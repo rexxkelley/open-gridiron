@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "packId": "og.base.m0",
+  "revision": 1,
+  "rulesId": "m0-04-movement-v1",
+  "tickRateHz": 60,
+  "units": {
+    "length": "meter",
+    "mass": "kilogram",
+    "angle": "radian",
+    "time": "second"
+  },
+  "teams": [
+    { "teamId": "og.base.iron", "displayName": "Iron" },
+    { "teamId": "og.base.timber", "displayName": "Timber" }
+  ],
+  "resources": [
+    { "kind": "field", "path": "field-v1.json", "sha256": "92595751639ec7a2b6a5973f9ba98fa4f433660a9e5e708c1b3d9226d287e551" },
+    { "kind": "players", "path": "players-v1.json", "sha256": "c0c66df30f351dcce568b391b5c963fcef567f69407a2cc327c52ef6c7d3baf2" }
+  ]
+}

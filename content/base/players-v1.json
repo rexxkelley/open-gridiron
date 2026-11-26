@@ -1,0 +1,335 @@
+{
+  "schemaVersion": 1,
+  "players": [
+    {
+      "playerId": "og.base.iron.ol.lt",
+      "displayName": "Bram Halvorsen",
+      "teamId": "og.base.iron",
+      "position": "OL",
+      "alignment": { "xMeters": -9.0, "yMeters": -3.2, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 149.0,
+        "maxSpeedMetersPerSecond": 4.8,
+        "maxSprintSpeedMetersPerSecond": 5.7,
+        "accelerationMetersPerSecondSquared": 2.8,
+        "brakingMetersPerSecondSquared": 3.6,
+        "turnRateRadiansPerSecond": 3.0
+      }
+    },
+    {
+      "playerId": "og.base.iron.ol.lg",
+      "displayName": "Emil Sarraf",
+      "teamId": "og.base.iron",
+      "position": "OL",
+      "alignment": { "xMeters": -9.0, "yMeters": -1.6, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 144.5,
+        "maxSpeedMetersPerSecond": 4.9,
+        "maxSprintSpeedMetersPerSecond": 5.8,
+        "accelerationMetersPerSecondSquared": 2.9,
+        "brakingMetersPerSecondSquared": 3.7,
+        "turnRateRadiansPerSecond": 3.1
+      }
+    },
+    {
+      "playerId": "og.base.iron.ol.c",
+      "displayName": "Tomas Ferrand",
+      "teamId": "og.base.iron",
+      "position": "OL",
+      "alignment": { "xMeters": -9.0, "yMeters": 0.0, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 151.0,
+        "maxSpeedMetersPerSecond": 4.8,
+        "maxSprintSpeedMetersPerSecond": 5.7,
+        "accelerationMetersPerSecondSquared": 2.8,
+        "brakingMetersPerSecondSquared": 3.8,
+        "turnRateRadiansPerSecond": 3.0
+      }
+    },
+    {
+      "playerId": "og.base.iron.ol.rg",
+      "displayName": "Nikolai Burr",
+      "teamId": "og.base.iron",
+      "position": "OL",
+      "alignment": { "xMeters": -9.0, "yMeters": 1.6, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 146.0,
+        "maxSpeedMetersPerSecond": 5.0,
+        "maxSprintSpeedMetersPerSecond": 5.9,
+        "accelerationMetersPerSecondSquared": 3.0,
+        "brakingMetersPerSecondSquared": 3.9,
+        "turnRateRadiansPerSecond": 3.2
+      }
+    },
+    {
+      "playerId": "og.base.iron.ol.rt",
+      "displayName": "Hollis Vane",
+      "teamId": "og.base.iron",
+      "position": "OL",
+      "alignment": { "xMeters": -9.0, "yMeters": 3.2, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 142.0,
+        "maxSpeedMetersPerSecond": 5.1,
+        "maxSprintSpeedMetersPerSecond": 6.0,
+        "accelerationMetersPerSecondSquared": 3.2,
+        "brakingMetersPerSecondSquared": 4.0,
+        "turnRateRadiansPerSecond": 3.4
+      }
+    },
+    {
+      "playerId": "og.base.iron.qb",
+      "displayName": "Kellan Voss",
+      "teamId": "og.base.iron",
+      "position": "QB",
+      "alignment": { "xMeters": -12.5, "yMeters": 0.0, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 99.5,
+        "maxSpeedMetersPerSecond": 6.6,
+        "maxSprintSpeedMetersPerSecond": 8.0,
+        "accelerationMetersPerSecondSquared": 4.3,
+        "brakingMetersPerSecondSquared": 5.1,
+        "turnRateRadiansPerSecond": 5.2
+      }
+    },
+    {
+      "playerId": "og.base.iron.rb",
+      "displayName": "Dax Moreau",
+      "teamId": "og.base.iron",
+      "position": "RB",
+      "alignment": { "xMeters": -14.0, "yMeters": 0.9, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 95.0,
+        "maxSpeedMetersPerSecond": 7.1,
+        "maxSprintSpeedMetersPerSecond": 8.8,
+        "accelerationMetersPerSecondSquared": 5.1,
+        "brakingMetersPerSecondSquared": 5.6,
+        "turnRateRadiansPerSecond": 5.8
+      }
+    },
+    {
+      "playerId": "og.base.iron.te",
+      "displayName": "Rhys Calder",
+      "teamId": "og.base.iron",
+      "position": "TE",
+      "alignment": { "xMeters": -9.0, "yMeters": 5.2, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 108.0,
+        "maxSpeedMetersPerSecond": 6.5,
+        "maxSprintSpeedMetersPerSecond": 7.9,
+        "accelerationMetersPerSecondSquared": 4.4,
+        "brakingMetersPerSecondSquared": 5.0,
+        "turnRateRadiansPerSecond": 4.8
+      }
+    },
+    {
+      "playerId": "og.base.iron.wr.left",
+      "displayName": "Jory Pell",
+      "teamId": "og.base.iron",
+      "position": "WR",
+      "alignment": { "xMeters": -9.0, "yMeters": -18.0, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 84.0,
+        "maxSpeedMetersPerSecond": 7.7,
+        "maxSprintSpeedMetersPerSecond": 9.3,
+        "accelerationMetersPerSecondSquared": 5.6,
+        "brakingMetersPerSecondSquared": 4.9,
+        "turnRateRadiansPerSecond": 6.4
+      }
+    },
+    {
+      "playerId": "og.base.iron.wr.right",
+      "displayName": "Soren Adair",
+      "teamId": "og.base.iron",
+      "position": "WR",
+      "alignment": { "xMeters": -9.0, "yMeters": 18.0, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 89.0,
+        "maxSpeedMetersPerSecond": 7.5,
+        "maxSprintSpeedMetersPerSecond": 9.1,
+        "accelerationMetersPerSecondSquared": 5.3,
+        "brakingMetersPerSecondSquared": 5.2,
+        "turnRateRadiansPerSecond": 6.1
+      }
+    },
+    {
+      "playerId": "og.base.iron.wr.slot",
+      "displayName": "Cato Lindqvist",
+      "teamId": "og.base.iron",
+      "position": "WR",
+      "alignment": { "xMeters": -10.5, "yMeters": 8.6, "headingRadians": 0.0 },
+      "physical": {
+        "massKilograms": 86.5,
+        "maxSpeedMetersPerSecond": 7.6,
+        "maxSprintSpeedMetersPerSecond": 9.2,
+        "accelerationMetersPerSecondSquared": 5.4,
+        "brakingMetersPerSecondSquared": 5.0,
+        "turnRateRadiansPerSecond": 6.2
+      }
+    },
+    {
+      "playerId": "og.base.timber.cb.left",
+      "displayName": "Marek Dune",
+      "teamId": "og.base.timber",
+      "position": "DB",
+      "alignment": { "xMeters": 3.5, "yMeters": -18.0, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 90.0,
+        "maxSpeedMetersPerSecond": 7.5,
+        "maxSprintSpeedMetersPerSecond": 9.1,
+        "accelerationMetersPerSecondSquared": 5.4,
+        "brakingMetersPerSecondSquared": 5.3,
+        "turnRateRadiansPerSecond": 6.2
+      }
+    },
+    {
+      "playerId": "og.base.timber.cb.right",
+      "displayName": "Ari Solberg",
+      "teamId": "og.base.timber",
+      "position": "DB",
+      "alignment": { "xMeters": 3.5, "yMeters": 18.0, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 92.5,
+        "maxSpeedMetersPerSecond": 7.4,
+        "maxSprintSpeedMetersPerSecond": 9.0,
+        "accelerationMetersPerSecondSquared": 5.3,
+        "brakingMetersPerSecondSquared": 5.2,
+        "turnRateRadiansPerSecond": 6.0
+      }
+    },
+    {
+      "playerId": "og.base.timber.dl.end.left",
+      "displayName": "Osric Tamm",
+      "teamId": "og.base.timber",
+      "position": "DL",
+      "alignment": { "xMeters": 8.6, "yMeters": -4.6, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 132.0,
+        "maxSpeedMetersPerSecond": 5.4,
+        "maxSprintSpeedMetersPerSecond": 6.4,
+        "accelerationMetersPerSecondSquared": 3.5,
+        "brakingMetersPerSecondSquared": 4.2,
+        "turnRateRadiansPerSecond": 3.5
+      }
+    },
+    {
+      "playerId": "og.base.timber.dl.end.right",
+      "displayName": "Lennart Quill",
+      "teamId": "og.base.timber",
+      "position": "DL",
+      "alignment": { "xMeters": 8.6, "yMeters": 4.6, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 134.5,
+        "maxSpeedMetersPerSecond": 5.3,
+        "maxSprintSpeedMetersPerSecond": 6.3,
+        "accelerationMetersPerSecondSquared": 3.4,
+        "brakingMetersPerSecondSquared": 4.1,
+        "turnRateRadiansPerSecond": 3.4
+      }
+    },
+    {
+      "playerId": "og.base.timber.dl.tackle.left",
+      "displayName": "Vance Okafor",
+      "teamId": "og.base.timber",
+      "position": "DL",
+      "alignment": { "xMeters": 8.6, "yMeters": -1.6, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 141.0,
+        "maxSpeedMetersPerSecond": 5.1,
+        "maxSprintSpeedMetersPerSecond": 6.1,
+        "accelerationMetersPerSecondSquared": 3.2,
+        "brakingMetersPerSecondSquared": 3.9,
+        "turnRateRadiansPerSecond": 3.3
+      }
+    },
+    {
+      "playerId": "og.base.timber.dl.tackle.right",
+      "displayName": "Piet Amundsen",
+      "teamId": "og.base.timber",
+      "position": "DL",
+      "alignment": { "xMeters": 8.6, "yMeters": 1.6, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 139.0,
+        "maxSpeedMetersPerSecond": 5.2,
+        "maxSprintSpeedMetersPerSecond": 6.2,
+        "accelerationMetersPerSecondSquared": 3.3,
+        "brakingMetersPerSecondSquared": 4.0,
+        "turnRateRadiansPerSecond": 3.4
+      }
+    },
+    {
+      "playerId": "og.base.timber.fs",
+      "displayName": "Bo Severin",
+      "teamId": "og.base.timber",
+      "position": "DB",
+      "alignment": { "xMeters": 19.0, "yMeters": 0.0, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 94.0,
+        "maxSpeedMetersPerSecond": 7.2,
+        "maxSprintSpeedMetersPerSecond": 8.8,
+        "accelerationMetersPerSecondSquared": 5.1,
+        "brakingMetersPerSecondSquared": 5.0,
+        "turnRateRadiansPerSecond": 5.9
+      }
+    },
+    {
+      "playerId": "og.base.timber.lb.mike",
+      "displayName": "Tobias Renn",
+      "teamId": "og.base.timber",
+      "position": "LB",
+      "alignment": { "xMeters": 12.5, "yMeters": 0.0, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 114.0,
+        "maxSpeedMetersPerSecond": 6.4,
+        "maxSprintSpeedMetersPerSecond": 7.8,
+        "accelerationMetersPerSecondSquared": 4.5,
+        "brakingMetersPerSecondSquared": 4.7,
+        "turnRateRadiansPerSecond": 4.6
+      }
+    },
+    {
+      "playerId": "og.base.timber.lb.sam",
+      "displayName": "Cy Merrick",
+      "teamId": "og.base.timber",
+      "position": "LB",
+      "alignment": { "xMeters": 12.5, "yMeters": 6.5, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 108.0,
+        "maxSpeedMetersPerSecond": 6.6,
+        "maxSprintSpeedMetersPerSecond": 8.0,
+        "accelerationMetersPerSecondSquared": 4.8,
+        "brakingMetersPerSecondSquared": 5.0,
+        "turnRateRadiansPerSecond": 4.7
+      }
+    },
+    {
+      "playerId": "og.base.timber.lb.will",
+      "displayName": "Nils Ager",
+      "teamId": "og.base.timber",
+      "position": "LB",
+      "alignment": { "xMeters": 12.5, "yMeters": -6.5, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 111.5,
+        "maxSpeedMetersPerSecond": 6.5,
+        "maxSprintSpeedMetersPerSecond": 7.9,
+        "accelerationMetersPerSecondSquared": 4.6,
+        "brakingMetersPerSecondSquared": 4.8,
+        "turnRateRadiansPerSecond": 4.5
+      }
+    },
+    {
+      "playerId": "og.base.timber.ss",
+      "displayName": "Ira Bell",
+      "teamId": "og.base.timber",
+      "position": "DB",
+      "alignment": { "xMeters": 15.0, "yMeters": 9.0, "headingRadians": -3.141592653589793 },
+      "physical": {
+        "massKilograms": 91.0,
+        "maxSpeedMetersPerSecond": 7.3,
+        "maxSprintSpeedMetersPerSecond": 8.9,
+        "accelerationMetersPerSecondSquared": 5.2,
+        "brakingMetersPerSecondSquared": 5.1,
+        "turnRateRadiansPerSecond": 6.0
+      }
+    }
+  ]
+}

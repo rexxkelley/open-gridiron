@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opengridiron:schema:content:field:v1",
+  "title": "OpenGridiron field resource v1",
+  "description": "Symmetric field dimensions in meters. X is longitudinal, Y lateral, origin at field center.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "goalLineDistanceMeters", "endZoneDepthMeters", "widthMeters"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "goalLineDistanceMeters": { "type": "number", "minimum": 60, "maximum": 130 },
+    "endZoneDepthMeters": { "type": "number", "minimum": 5, "maximum": 25 },
+    "widthMeters": { "type": "number", "minimum": 30, "maximum": 70 }
+  }
+}
