@@ -2,6 +2,23 @@
 
 M0-01 bootstrap is the starting point. Review ADR-018 through ADR-021 and [Contracts v1](../shared-contracts.md) before dispatch. A work package owns only its listed paths. Propose shared API changes to the contract owner and pause dependent integration if the contract changes. The M0-03 committed tick JSON is a read-only fixture for adapter and codec development. It is independent of the runtime replay fixture.
 
+## Status at documentation baseline
+
+This table records the integrated state at `89acdfb`. It is not the M0-09
+acceptance report and does not replace founder approval.
+
+| Ticket | State | Evidence and remaining gap |
+|---|---|---|
+| M0-01 | Complete | Solution, pins, scripts, CLI and Godot smoke entry points are present and build locally. |
+| M0-02/03 | Implemented; ADRs proposed | Contracts v1, coordinate and time conventions, dependency tests and fixtures exist. ADR-018 through ADR-021 still need founder approval. |
+| M0-04 | Integrated | `MatchRunner`, seeded streams, checkpoints, hash fixtures and endurance/benchmark evidence are present. The drill remains a placeholder movement slice. |
+| M0-05 | Integrated | `simulate`, `record`, `replay`, `verify`, `inspect` and `benchmark` are implemented; the checked-in fixture records and verifies with the pinned hash. Replay has no visual UI. |
+| M0-06 | Integrated | The Godot practice scene renders the real authority, and `--practice-check` compares split frames with direct kernel advances. Capsules only; no content loading or production animation. |
+| M0-07 | Implemented locally | Workflows, scripts, locks, architecture and license gates exist. Hosted GitHub runners have not executed the workflows. |
+| M0-08 | Implemented as a library | The loader and base pack validate, resolve and hash content, and initialize the kernel in tests. The CLI/client composition is not wired yet. |
+| M0-A | Evidence recorded | Original Blender sources, GLB exports, provenance and disposable Godot import checks exist. No production art or client staging. |
+| M0-09 | In progress | Documentation consistency and independent combined verification are being prepared. The final report, gate acceptance and M1 handoff are lead/founder-owned. |
+
 ## M0-04 · Simulation kernel
 
 The [M0-04 kernel handoff](M0-04-kernel.md) records the implemented entry points, replay fixture, measurement results and instructions for CLI and client integration.
@@ -54,7 +71,44 @@ The [M0-04 kernel handoff](M0-04-kernel.md) records the implemented entry points
 
 ## Integration order
 
-1. M0-07 can proceed from M0-01. The founder reviews M0-02/03. M0-A can start once ADR-019 is approved.
-2. Branch M0-04, M0-05, M0-06 and M0-08 from the approved contract baseline. They can develop on separate paths. M0-05 and M0-06 use checked-in contract fixtures until M0-04 publishes the construction/tick entry point. M0-08 validates content independently and agrees with M0-04 on initialization inputs.
+The original dispatch order was:
+
+1. M0-07 could proceed from M0-01. The founder reviews M0-02/03. M0-A could start once ADR-019 is approved.
+2. M0-04, M0-05, M0-06 and M0-08 branch from the approved contract baseline and develop on separate paths. M0-05 and M0-06 use checked-in fixtures until M0-04 publishes the construction/tick entry point. M0-08 validates content independently and agrees with M0-04 on initialization inputs.
 3. Integrate M0-04 before accepting the real CLI and presentation flows. Validate the M0-A import with the client owner. Route all contract changes through one owner.
 4. M0-09 independently checks the integrated evidence for M0-04 through M0-08, reviews M0-A evidence and runs the combined gate. The founder approves the gate before M1.
+
+At `89acdfb`, steps 1 through 3 are integrated in one branch, but the founder
+review of ADR-018 through ADR-021 and the M0-09 independent gate remain open. Do
+not describe integration as founder acceptance.
+
+## Confirmed integration entry points
+
+These commands were run locally against `89acdfb`; see
+[TOOLCHAIN.md](../TOOLCHAIN.md) for observed counts and environment limits.
+
+```powershell
+dotnet restore OpenGridiron.sln --locked-mode
+.\scripts\test.ps1 -Configuration Release -NoRestore -SkipGodotSmoke
+.\scripts\test.ps1 -Configuration Release -NoRestore
+.\scripts\verify-architecture.ps1
+.\scripts\check-licenses.ps1
+dotnet format OpenGridiron.sln --verify-no-changes --no-restore
+
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client -- --practice-check
+```
+
+The CLI fixture commands and expected hash are in [cli.md](../cli.md). The
+content pack is covered by the xUnit content tests; the CLI and client do not
+load it yet. The M0-09 reviewer should still rerun the combined sequence
+independently and record the actual output.
+
+## Deferred or unverified at this baseline
+
+- Founder approval of ADR-018 through ADR-021 and all licensing decisions.
+- Hosted CI on `ubuntu-latest`/`windows-latest`; only local Windows and WSL runs exist.
+- Linux Godot and desktop export packaging; the export-template directory is empty.
+- Content-loader composition into the CLI/client, content overrides and runtime mods.
+- Football mechanics beyond the movement drill: ball, contact, rules, AI, special teams, networking and franchise.
+- Cross-platform bitwise replay. Compare normalized projections and event order when native identities differ.

@@ -1,56 +1,174 @@
-# OpenGridiron — Start here (v0.2)
+# OpenGridiron — Start here (M0 integration baseline)
 
-## 1. Prepare Windows development environment
+This guide starts from the integrated M0 repository at baseline `89acdfb`. It replaces the original v0.2 kit-extraction checklist; use Git history if you need the bootstrap-era instructions. The repository is buildable and testable, but M0 is not accepted until the founder reviews the independent gate and approves the open ADR and licensing decisions.
 
-Install Godot 4 .NET (C#), a supported .NET SDK, Blender, Git and your chosen coding-agent host (e.g. T3 Code). Connect your existing Blender MCP integration to the session that will do asset work. The bootstrap agent verifies compatible installed versions; do not force .NET 10 if the pinned Godot toolchain fails compatibility tests. Do not manually create a Godot project; bootstrap owns this.
+## 1. Read the governing documents
 
-PowerShell checks (use the actual executable path for Godot/Blender if not on PATH):
+Before changing code or starting a new ticket:
+
+- [AGENTS.md](../AGENTS.md) — non-negotiable authority, determinism, licensing and work-protocol boundaries.
+- [MASTER_PLAN.md](MASTER_PLAN.md) — product scope, ratified ADR-001 through ADR-017, milestones and gates.
+- [architecture.md](architecture.md) — implemented module boundaries and authority ownership.
+- [adr/README.md](adr/README.md) — ADR-018 through ADR-021, still proposed for founder approval.
+- [milestones/M0-handoff.md](milestones/M0-handoff.md) — work-package paths, dependencies, acceptance evidence and current status.
+- [TOOLCHAIN.md](TOOLCHAIN.md) — verified tool versions, commands, pins and environment limitations.
+
+Do not treat a planned feature or a passed unit test as founder acceptance of an ADR, a license, or the M0 milestone gate.
+
+## 2. Prepare the environment
+
+Install what the work actually needs:
+
+1. **.NET SDK** matching `global.json` (`10.0.103`, `rollForward: latestFeature`).
+2. **Godot 4.7.2 .NET** for client work. It is not on `PATH` in the verified environment; the scripts also accept `-GodotExe` or `OPENGRIDIRON_GODOT_EXE`.
+3. **PowerShell 5.1 or 7** for the repository scripts.
+4. **Git** and your coding-agent host.
+5. **Blender 5.3** only for asset work. Blender MCP is optional authoring tooling, never a runtime requirement.
+
+Check the installed tools rather than assuming them:
 
 ```powershell
 git --version
 dotnet --info
 dotnet --list-sdks
+
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+if (Test-Path $godot) { & $godot --version }
 ```
 
-## 2. Extract and commit the kit
+If a tool is missing or a version differs, record the blocker and use the documented fallback. Do not force a newer .NET SDK or claim a smoke check you did not run.
 
-Create an empty `OpenGridiron` folder. Extract the ZIP contents directly into it (the archive contains AGENTS.md and docs/ at its root). Open that folder in T3 Code. If this is a new repository:
+## 3. Verify the integrated baseline
+
+From the repository root, run the core path first:
 
 ```powershell
-git init -b main
-git add AGENTS.md docs
-git commit -m "docs: establish OpenGridiron development plan"
+dotnet restore OpenGridiron.sln --locked-mode
+.\scripts\build.ps1
+.\scripts\test.ps1 -Configuration Release -NoRestore -SkipGodotSmoke
 ```
 
-If Git asks for user name/email, configure your own Git identity. If a repository already exists, do not reinitialize it; add the docs to an appropriate branch and reconcile any prior edits. Publishing to GitHub is optional at this stage.
+Expected at the documented baseline:
 
-Expected layout before any coding:
+- build completes with zero warnings and zero errors;
+- xUnit reports 168 passed, 0 failed;
+- the CLI prints `OPENGRIDIRON_CLI_SMOKE_OK:`.
 
-```
-OpenGridiron/
-  AGENTS.md
-  docs/
-    MASTER_PLAN.md
-    START_HERE.md
-    ASSET_PIPELINE.md
-    INITIAL_AGENT_PROMPTS.md
+Run the Godot path when the pinned editor is available:
+
+```powershell
+.\scripts\test.ps1 -Configuration Release -NoRestore
 ```
 
-## 3. Run exactly one bootstrap agent
+That adds a headless launch of `src/OpenGridiron.Client` and requires exit zero plus `OPENGRIDIRON_GODOT_SMOKE_OK:`. Run the deeper client parity check explicitly:
 
-Use your strongest available reasoning/coding model, not several competing agents. Paste Prompt 1 from `docs/INITIAL_AGENT_PROMPTS.md` (M0-01). It establishes pinned tools, minimal solution, Godot smoke scene, CLI and tests. Do not ask it to implement the entire roadmap. Approve build results and launch the scene yourself. Ask for missing test evidence rather than advancing if the baseline does not run.
+```powershell
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client -- --practice-check
+```
 
-## 4. Approve contracts, then parallelize
+A successful check prints tick hashes and `OPENGRIDIRON_PRACTICE_CHECK_OK`.
 
-Review [architecture](architecture.md), [shared contracts](shared-contracts.md) and the [M0 implementation handoff](milestones/M0-handoff.md) for the contract version, prerequisites, owned paths and acceptance criteria.
+Run the quality gates:
 
-- First M0-02/03 (Prompt 2): single architect owns shared contracts; M0-07 CI can overlap after bootstrap, but keep file ownership separate.
-- After M0-02 coordinate ADR: M0-A (Prompt 6A) technical artist can test Blender MCP and export/import conventions in a separate worktree. Use one Blender operator per scene/session. This is only a calibration mesh, not a production player.
-- After M0-03 contracts: M0-04 kernel (Prompt 3), M0-05 CLI (Prompt 4), M0-06 Godot (Prompt 5), M0-08 content (Prompt 6) can use shared fixtures and isolated paths. Integrate real kernel before accepting client/CLI. M0-07 uses Prompt 6 infrastructure portion. Separate the two owners for Prompt 6.
-- M0-09 independent reviewer (Prompt 7) checks all actual evidence. Founder approves integration and next milestone. Never let two agents edit shared Contracts concurrently.
+```powershell
+.\scripts\verify-architecture.ps1
+.\scripts\check-licenses.ps1
+dotnet format OpenGridiron.sln --verify-no-changes --no-restore
+```
 
-## 5. First playable movement milestone
+At baseline the architecture gate reports 35 checks and 0 failures, the license gate reports 9 checks and 0 failures, and formatting exits zero. See [TOOLCHAIN.md](TOOLCHAIN.md) for the recorded environment and historical M0-07 evidence.
 
-Once M0 is accepted, use the next-milestone planning prompt to split M1. In parallel, run Prompt 8 for the technical artist to create the single rigged proxy and basic locomotion clips, while the simulation agent handles movement and the presentation agent handles input/camera/animation integration. The rig is a visual experiment, not a dependency of authoritative locomotion. Review the live Godot build and replay parity before M2 passing.
+## 4. Run the actual M0 workflow
 
-The existing kit is a design specification, not a generated game. Exact tool versions, MCP features, export behavior, animation quality, performance and licensing boundaries still require actual verification. Do not advance solely because an agent reports that code compiles.
+### Core kernel and CLI
+
+The CLI shares the real `MatchRunner`; it is not a second simulation path. The main commands are:
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- --smoke
+dotnet run --project src/OpenGridiron.Cli -c Release -- simulate --players 22 --ticks 120 --seed 42 --json
+dotnet run --project src/OpenGridiron.Cli -c Release -- inspect tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.recording.json --json
+```
+
+Record and verify the checked-in seed-42 fixture through a temporary file so the committed recording is not overwritten:
+
+```powershell
+$recording = Join-Path $env:TEMP 'seed42-drill-22.recording.json'
+dotnet run --project src/OpenGridiron.Cli -c Release -- record `
+  --scenario tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.scenario.json `
+  --output $recording `
+  --build-id m0-05-fixture-build-v1 --environment-id m0-05-fixture-environment-v1
+
+dotnet run --project src/OpenGridiron.Cli -c Release -- verify $recording `
+  --expected-hash edabefac633e57e3347e9c3d6c9ae97f52ab5138dccaf58d274890a4031cf1b6 `
+  --build-id m0-05-fixture-build-v1 --environment-id m0-05-fixture-environment-v1
+```
+
+`--build-id` and `--environment-id` are controlled reproduction labels. Matching strings do not prove that a process actually ran in that environment. Full format and exit-code details are in [cli.md](cli.md).
+
+### Godot practice client
+
+Build the solution, then launch or inspect the practice scene:
+
+```powershell
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+dotnet build OpenGridiron.sln -c Debug
+& $godot --path src/OpenGridiron.Client
+& $godot --headless --path src/OpenGridiron.Client -- --practice-check
+& $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
+```
+
+The main scene is `res://scenes/Practice.tscn`. Controls are WASD or arrows to move player 1, Shift to request sprint, P to pause, Period to advance one tick while paused, and R to reset. The field, capsule players and camera are presentation; the kernel remains authoritative. See the [client README](../src/OpenGridiron.Client/README.md) for the current behavior and parity hashes.
+
+### Content validation
+
+`OpenGridiron.Simulation.Content.ContentPackLoader` validates `content/base/` and returns an immutable resolved pack. It is currently exercised by tests rather than a public CLI command:
+
+```powershell
+dotnet test tests/OpenGridiron.Tests/OpenGridiron.Tests.csproj -c Release `
+  --filter "FullyQualifiedName~OpenGridiron.Tests.Content"
+```
+
+The loader does not depend on the kernel or CLI. Wiring the resolved configuration, roster and gameplay digest into the CLI or client composition is integration work, not an already-shipped command. See [content-spec.md](content-spec.md) for the pack format and diagnostics.
+
+### Asset pipeline
+
+M0-A produced original calibration and player proxy sources, GLB exports and import evidence. The proxy is not staged into the shipping client. To reproduce the checks (use the installed Blender executable if `blender` is not on `PATH`):
+
+```powershell
+blender --background --factory-startup --python-exit-code 1 --python content/assets/source/m0-a/build.py
+blender --background --factory-startup content/assets/source/m0-a/m0-a.blend --python-exit-code 1 --python content/assets/source/m0-a/check_blender.py
+```
+
+Import validation uses a disposable Godot project, not the OpenGridiron client tree. Exact commands, measurements and limitations are in [milestones/M0-A-evidence.md](milestones/M0-A-evidence.md). Rebuilds can change GLB bytes, so validate measurements and playback rather than byte equality.
+
+## 5. Status, compatibility and limitations
+
+Implemented at the integrated baseline:
+
+- Contracts v1 and the fixed-tick `MatchRunner` with seeded streams, typed admission, immutable snapshots, ordered events, checkpoints and canonical hashes.
+- A headless CLI for deterministic drill simulation, recording, replay verification, inspection and benchmark measurement.
+- A Godot practice client with a 22-capsule field, keyboard/gamepad input, camera, pause, single-step, reset and a parity check against the real kernel.
+- A validated versioned field/player content pack and gameplay digest.
+- M0-A asset-pipeline evidence and provenance.
+
+Not implemented or not yet accepted:
+
+- Football mechanics beyond the movement drill: no ball, pass, catch, contact, blocking, rules, downs, clock, scoring, AI, special teams, networking or franchise.
+- Content-loader composition into the CLI/client, content overrides, registries or runtime mods.
+- Production rig, locomotion clips or client-staged GLB assets.
+- Desktop export packaging. The Godot export-template directory is empty in the verified environment.
+- Hosted CI execution. Workflows are committed and were run locally; GitHub-hosted runners have not reported.
+- Cross-platform bitwise replay. Same-build replay is the requirement; compare normalized snapshots and events when native identities differ.
+- Founder approval of ADR-018 through ADR-021, canonical license texts, GPLv3-only versus later, and the M0 integration gate.
+
+## 6. After the M0 gate
+
+The M0-09 independent review, final report and M1 handoff are separate, lead-owned deliverables. After the founder accepts M0:
+
+1. Review the actual gate evidence rather than the plan.
+2. Split M1 using the master-plan gates: field geometry, movement model, typed input and camera, a reviewed rig/animation spike, headless scenarios and parity.
+3. Keep contract changes with the contract owner and keep ADR, licensing and release decisions with the founder.
+
+Do not start M1 implementation merely because the M0 code compiles. The M0 gate must be accepted first.
