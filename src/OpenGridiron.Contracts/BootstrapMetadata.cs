@@ -3,8 +3,7 @@
 namespace OpenGridiron.Contracts;
 
 /// <summary>
-/// Minimal M0-01 bootstrap identity metadata for the engine-independent contracts assembly.
-/// Gameplay contracts are intentionally deferred to M0-02/M0-03.
+/// Identity reported by the M0-01 bootstrap smoke entry points.
 /// </summary>
 public static class BootstrapMetadata
 {

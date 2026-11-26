@@ -11,9 +11,11 @@ Blender MCP accelerates authoring, not gameplay. The reference simulator remains
 - Contract owner: coordinate axes, units, stable player/asset identifiers; no parallel edits to shared contracts.
 - Founder: approves visual style, provenance, external assets and any repository storage policy (e.g. Git LFS only if justified by file size). Reviewer checks import evidence and gameplay authority.
 
-## Conventions to approve in M0-A
+## Conventions to verify in M0-A
 
-Use meters and seconds; validate a one-meter cube, forward marker and ground-origin marker in Blender, exported GLB and Godot. Respect the simulation coordinate ADR and document the explicit conversion between Blender's Z-up authoring, glTF export and Godot's Y-up client. Do not assume axis signs or exporter defaults; measure them. Apply transforms appropriately before rigging/export and avoid negative or nonuniform object/armature scale in runtime assets. Player origin at ground under pelvis; gameplay collider is independent of mesh bounds. Stable names, one consistent humanoid skeleton convention, explicit equipment sockets (helmet, hands, shoulders) and asset IDs. Use a single simple rig initially; choose the exact bone list after import validation. No arbitrary commitments to a third-party rig standard.
+Follow [ADR-019](adr/019-field-coordinates-and-time.md). Use Blender metric scale 1.0. The authored field uses the simulation world axes. An oriented character faces local Blender −Y with +Z up and +X to its left. GLB and Godot target local +Z forward, +Y up and +X left under the mapping `(x, y, z) → (x, z, −y)`. Validate a one-meter cube, forward and left markers, and a ground-origin marker in Blender, exported GLB and Godot. Record the actual exporter and importer settings and measure the result.
+
+Place the player origin at ground under the pelvis. Gameplay colliders are independent of mesh bounds. Apply transforms appropriately before rigging and export and keep object/armature scale positive and uniform. Use stable names, asset IDs, one humanoid skeleton convention and explicit equipment sockets for helmet, hands and shoulders. Use a single simple rig initially and choose the exact bone list after import validation.
 
 ## M0-A: small pipeline proof
 

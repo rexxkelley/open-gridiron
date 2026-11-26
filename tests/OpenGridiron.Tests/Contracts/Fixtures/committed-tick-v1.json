@@ -1,0 +1,30 @@
+{
+  "Snapshot": {
+    "MatchId": { "Value": 1 },
+    "Tick": { "Value": 2 },
+    "Players": [
+      {
+        "EntityId": { "Value": 14 },
+        "PlayerId": { "Value": 1 },
+        "TeamId": { "Value": 1 },
+        "PositionMeters": { "X": 3, "Y": 4, "Z": 0 },
+        "VelocityMetersPerSecond": { "X": 1, "Y": 0, "Z": 0 },
+        "HeadingRadians": 0
+      }
+    ]
+  },
+  "Events": [
+    { "Tick": { "Value": 2 }, "Ordinal": 0, "Kind": 1, "PlayerId": { "Value": 1 } }
+  ],
+  "AppliedCommands": [
+    {
+      "SchemaVersion": 1,
+      "MatchId": { "Value": 1 },
+      "ControllerId": { "Value": 1 },
+      "Sequence": 3,
+      "IntendedTick": { "Value": 2 },
+      "PlayerId": { "Value": 1 },
+      "Intent": { "Longitudinal": 0.75, "Lateral": -0.25, "Sprint": true }
+    }
+  ]
+}
