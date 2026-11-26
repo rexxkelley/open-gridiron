@@ -19,7 +19,8 @@ internal sealed class PracticeDriver(IMatchRunner runner)
         _pendingTicks = 0;
     }
 
-    public void AdvanceFrame(double seconds, Action submitInput, Action<StepResult>? onCommit = null)
+    public void AdvanceFrame(double seconds, Action submitInput, Action<StepResult>? onCommit = null,
+        Func<bool>? stop = null)
     {
         if (Paused || !double.IsFinite(seconds) || seconds <= 0)
         {
@@ -33,6 +34,12 @@ internal sealed class PracticeDriver(IMatchRunner runner)
             StepResult result = Advance(submitInput);
             _pendingTicks--;
             onCommit?.Invoke(result);
+            if (stop?.Invoke() == true)
+            {
+                // Do not carry committed-result frames into the next practice phase.
+                _pendingTicks = 0;
+                break;
+            }
         }
     }
 

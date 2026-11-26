@@ -16,14 +16,16 @@ namespace OpenGridiron.Client;
 internal sealed class PlayView
 {
     private readonly ContactView _world;
-    private readonly PlayOptions _options;
-    private readonly ContactOptions _syntheticContact;
-    private readonly IReadOnlyDictionary<PlayerId, PlayVisual> _visuals;
+    private PlayOptions _options;
+    private ContactOptions _syntheticContact;
+    private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals;
     private readonly Dictionary<PlayerId, Label3D> _assignmentLabels = [];
     private readonly Label3D _quarterbackLabel;
     private readonly Label _status;
     private readonly Label _page;
+    private readonly Label _session;
     private readonly Label _help;
+    private PlayFrameState? _frame;
     private readonly MeshInstance3D _filmOverlay;
     private readonly ImmediateMesh _filmMesh = new();
     private readonly Material _leverageBlocker = PracticeField.Material(new Color("#6fd0ff"));
@@ -35,16 +37,17 @@ internal sealed class PlayView
     private PlayerId _focus = PlayDrill.QuarterbackId;
 
     public PlayView(Node3D scene, MatchSnapshot initial, SimulationConfiguration configuration, PlaySetup setup,
-        Color homeUniform, Color awayUniform)
+        PlayOptions options, Color homeUniform, Color awayUniform)
     {
         ArgumentNullException.ThrowIfNull(scene);
         ArgumentNullException.ThrowIfNull(initial);
         ArgumentNullException.ThrowIfNull(setup);
+        ArgumentNullException.ThrowIfNull(options);
         _current = initial;
-        _options = setup.Options;
+        _options = options;
         _debug = setup.Debug;
-        _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: setup.Options.Seed);
-        _visuals = PlayVisuals.Build(setup.Options);
+        _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
+        _visuals = PlayVisuals.Build(options);
         var profiles = _visuals.ToDictionary(
             static pair => pair.Key,
             static pair => new ContactPresentationProfile(pair.Value.RoleLabel,
@@ -100,16 +103,20 @@ internal sealed class PlayView
         scene.AddChild(hud);
         _status = AddLabel(hud, "PlayStatus", new Vector2(26, 18), 20);
         _page = AddLabel(hud, "PlayPage", new Vector2(26, 124), 14);
+        _session = AddLabel(hud, "PlaySession", new Vector2(700, 124), 14);
+        _session.CustomMinimumSize = new Vector2(540, 0);
+        _session.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _help = AddLabel(hud, "PlayHelp", new Vector2(26, -92), 14);
         _help.AnchorTop = 1;
         _help.AnchorBottom = 1;
         _help.OffsetTop = -92;
         _help.Text =
-            "P Pause   . Step   R Replay   C Camera   V Page (Off/Film/Contact/Log/All)   B Model   Tab Focus\n" +
-            "Space is pass/block in the contact drills; the committed play is authority-driven (no human command).";
+            "Enter/A Snap   [ ] / D-pad Offense   { } / LB RB Defense   R Next play   Q/E Target\n" +
+            "WASD/left stick QB move   Space/A throw   Tab Focus   C Camera   V Page   B Model   P Pause   . Step";
         Reset(initial);
     }
 
+    public Basis CameraBasis => _world.CameraBasis;
     public int ActorCount => _world.Actors.Count;
     public int AssignmentLabelCount => _assignmentLabels.Count;
     public bool HasAssignmentLabels => _assignmentLabels.Count == _world.Actors.Count && _assignmentLabels.Count == 22;
@@ -127,9 +134,28 @@ internal sealed class PlayView
     public int ContactRigCount => _world.ContactRigCount;
     public int UnboundClipCount => _world.UnboundClipCount;
     public bool HasBallAsset => _world.HasBallAsset;
+    public string SessionText => _session.Text;
+    public PlayFrameState? Frame => _frame;
 
     public string AssignmentLabelText(PlayerId player) =>
         _assignmentLabels.TryGetValue(player, out Label3D? label) ? label.Text : string.Empty;
+
+    /// <summary>M5 selection changes swap the playbook pair before tick zero is rebuilt.</summary>
+    public void SetOptions(PlayOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _options = options;
+        _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
+        _visuals = PlayVisuals.Build(options);
+        UpdateAssignmentLabels();
+    }
+
+    public void SetFrame(PlayFrameState? frame)
+    {
+        _frame = frame;
+        _session.Text = frame is null ? string.Empty : PlayHudText.Panel(frame);
+        _session.Visible = _session.Text.Length > 0;
+    }
 
     public void Reset(MatchSnapshot initial)
     {
@@ -185,30 +211,35 @@ internal sealed class PlayView
 
     public void CycleDebug() => _debug = PlayOptionsParser.NextDebug(_debug);
 
+    /// <summary>
+    /// Tab cycles the three practice focus targets: quarterback, the current ball carrier when it is not the
+    /// quarterback, and one defender. The defender is camera-only until the authority binds a controller.
+    /// </summary>
     public PlayerId FocusNext()
     {
+        int offenseCount = _options.Offense.Slots.Count;
         var candidates = new List<PlayerId> { PlayDrill.QuarterbackId };
-        Add(_current.Intelligence?.BallHandler);
-        Add(_current.Passing?.Diagnostics.Target);
-        Add(_current.Passing?.Ball.Owner);
-        foreach (PlayerSnapshot player in _current.Players)
+        PlayerId? owner = _current.Passing?.Ball.Owner;
+        if (owner is { } carrier && carrier != PlayDrill.QuarterbackId && carrier.Value <= offenseCount)
         {
-            Add(player.PlayerId);
+            candidates.Add(carrier);
+        }
+
+        PlayerId defender = owner is { } defensiveOwner && defensiveOwner.Value > offenseCount
+            ? defensiveOwner
+            : new PlayerId(offenseCount + 1);
+        if (!candidates.Contains(defender))
+        {
+            candidates.Add(defender);
         }
 
         int index = candidates.FindIndex(player => player == _focus);
         _focus = candidates[(index + 1) % candidates.Count];
         _world.SelectDriven(_focus);
         return _focus;
-
-        void Add(PlayerId? player)
-        {
-            if (player is { Value: > 0 } known && !candidates.Contains(known))
-            {
-                candidates.Add(known);
-            }
-        }
     }
+
+    public string FocusLabel => PlayHudText.Focus(_focus, _options);
 
     private static ContactDebug ContactDebugFor(PlayDebug debug) => debug switch
     {
@@ -279,7 +310,10 @@ internal sealed class PlayView
 
         PlayerId? target = _current.Passing?.Diagnostics.Target;
         string targetText = target is { } selected ? $"P{selected.Value}" : "-";
-        _quarterbackLabel.Text = $"QB {intelligence.BallDecision} -> {targetText}";
+        string human = _frame?.HumanThrowTarget is { } humanTarget
+            ? FormattableString.Invariant($" (human release -> P{humanTarget.Value})")
+            : string.Empty;
+        _quarterbackLabel.Text = $"QB {intelligence.BallDecision} -> {targetText}{human}";
     }
 
     private void UpdateFilmState()
@@ -349,22 +383,36 @@ internal sealed class PlayView
         DecisionTrace decision = current.Intelligence?.BallDecision ?? DecisionTrace.None;
         PlayerId? target = current.Passing?.Diagnostics.Target;
         string targetText = target is { } selected ? $"P{selected.Value}" : "-";
-        string phase = current.Passing?.Ball.Phase.ToString() ?? "-";
+        string ballPhase = current.Passing?.Ball.Phase.ToString() ?? "-";
         string owner = current.Passing?.Ball.Owner is { } ballOwner ? $"P{ballOwner.Value}" : "loose";
         string model = _world.Actors.Values.Any(static actor => actor.ShowingRig)
             ? $"Rig {_world.ContactRigCount}/{_world.Actors.Count}"
             : "Capsule fallback";
-        string ended = current.Contact?.Diagnostics?.RepState == ContactRepState.Ended
-            ? "  ·  R replays"
-            : string.Empty;
+        PlayPhase phase = _frame?.Phase ?? (current.Contact?.Diagnostics?.RepState == ContactRepState.Ended
+            ? PlayPhase.Result
+            : PlayPhase.Live);
+        int playNumber = (_frame?.Session?.PlayIndex ?? 0) + 1;
+        int limit = _frame?.Session?.MaxPlays ?? 0;
+        string bound = limit > 0 ? FormattableString.Invariant($"/{limit}") : " (unlimited)";
+        string focus = _frame?.FocusLabel ?? PlayHudText.Focus(_focus, _options);
+        string ended = phase switch
+        {
+            PlayPhase.Summary => "  ·  R starts a new session",
+            PlayPhase.Result => "  ·  R next selected play",
+            _ => string.Empty
+        };
         _status.Text = FormattableString.Invariant(
-                $"Play drill  ·  {_options.Offense.Id} vs {_options.Defense.Id}  ·  {_options.Shell}  ·  seed {_options.Seed}  ·  Tick {current.Tick.Value}  ·  {rep}\n") +
+                $"Play drill  ·  play {playNumber}{bound}  ·  {_options.Offense.Id} vs {_options.Defense.Id}  ·  {_options.Shell}  ·  seed {_options.Seed}  ·  Tick {current.Tick.Value}  ·  {rep}  ·  {phase}\n") +
             FormattableString.Invariant(
-                $"QB {decision} -> {targetText}  ·  Ball {phase} {owner}  ·  {(paused ? "Paused" : "Running")}  ·  {_world.CameraMode} camera  ·  {PlayOptionsParser.Name(_debug)} page  ·  {model}\n") +
+                $"QB {decision} -> {targetText}  ·  Ball {ballPhase} {owner}  ·  Focus {focus}  ·  {(paused ? "Paused" : "Running")}  ·  {_world.CameraMode} camera  ·  {PlayOptionsParser.Name(_debug)} page  ·  {model}\n") +
             $"{message}{ended}";
 
         _page.Text = BuildPage(current, decision, targetText);
         _page.Visible = _debug != PlayDebug.Off;
+
+        string panel = _frame is null ? string.Empty : PlayHudText.Panel(_frame);
+        _session.Text = panel;
+        _session.Visible = panel.Length > 0;
     }
 
     private string BuildPage(MatchSnapshot current, DecisionTrace decision, string targetText)

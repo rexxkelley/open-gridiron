@@ -17,14 +17,26 @@ internal enum PlayDebug
     All
 }
 
-internal sealed record PlaySetup(PlayOptions Options, PlayDebug Debug, string PlaysRoot);
+/// <summary>
+/// One parsed practice session: the first play's authority options plus the pre-snap pools and session bound.
+/// </summary>
+internal sealed record PlaySetup(
+    PlayOptions Options, PlayDebug Debug, string PlaysRoot,
+    IReadOnlyList<string> OffensePool, IReadOnlyList<string> DefensePool,
+    IReadOnlyDictionary<string, PlayDefinition> OffenseDefinitions,
+    IReadOnlyDictionary<string, PlayDefinition> DefenseDefinitions,
+    ulong BaseSeed, int MaxPlays);
 
 /// <summary>
-/// Parses the M4 play presentation options. It mirrors the CLI's play defaults and loads the same versioned
-/// playbook fixtures; the client never constructs a second authority.
+/// Parses the M4/M5 play presentation options. It mirrors the CLI's play and practice defaults and loads the
+/// same versioned playbook fixtures; the client never constructs a second authority.
 /// </summary>
 internal static class PlayOptionsParser
 {
+    public static readonly string[] DefaultOffensePool =
+        ["shotgun-slants", "shotgun-verticals", "shotgun-levels", "shotgun-qb-draw", "shotgun-qb-sweep"];
+    public static readonly string[] DefaultDefensePool = ["cover1", "cover2", "cover3"];
+
     private const string DefaultPlaysRoot = "content/base/plays";
     private const string OffenseSuffix = ".offense.json";
     private const string DefenseSuffix = ".defense.json";
@@ -41,7 +53,7 @@ internal static class PlayOptionsParser
                 throw new ArgumentException($"Unexpected play argument '{option}'.");
             }
 
-            if (option is "--play" or "--play-check")
+            if (option is "--play" or "--play-check" or "--practice-check")
             {
                 continue;
             }
@@ -65,29 +77,43 @@ internal static class PlayOptionsParser
             index++;
         }
 
-        CoverageShell shell = values.TryGetValue("--shell", out string? shellText)
-            ? ParseShell(shellText)
-            : CoverageShell.Man;
-        string offenseId = values.TryGetValue("--offense", out string? offenseText)
-            ? ValidateId(offenseText)
-            : "shotgun-slants";
-        string defenseId = values.TryGetValue("--defense", out string? defenseText)
-            ? ValidateId(defenseText)
-            : shell switch
-            {
-                CoverageShell.Cover2 => "cover2",
-                CoverageShell.Cover3 => "cover3",
-                _ => "cover1"
-            };
+        bool explicitShell = values.TryGetValue("--shell", out string? shellText);
+        CoverageShell shell = explicitShell ? ParseShell(shellText!) : CoverageShell.Man;
+        if (values.ContainsKey("--offense") && values.ContainsKey("--offense-pool"))
+        {
+            throw new ArgumentException("Specify either --offense or --offense-pool, not both.");
+        }
+
+        if (values.ContainsKey("--defense") && values.ContainsKey("--defense-pool"))
+        {
+            throw new ArgumentException("Specify either --defense or --defense-pool, not both.");
+        }
+
+        string[] offensePool = values.TryGetValue("--offense-pool", out string? offensePoolText)
+            ? ParsePool(offensePoolText, "--offense-pool")
+            : values.TryGetValue("--offense", out string? offenseText)
+                ? [ValidateId(offenseText)]
+                : DefaultOffensePool;
+        string[] defensePool = values.TryGetValue("--defense-pool", out string? defensePoolText)
+            ? ParsePool(defensePoolText, "--defense-pool")
+            : values.TryGetValue("--defense", out string? defenseText)
+                ? [ValidateId(defenseText)]
+                : explicitShell
+                    ? [DefenseIdFor(shell)]
+                    : DefaultDefensePool;
         ulong seed = values.TryGetValue("--seed", out string? seedText) ? ParseSeed(seedText) : 42;
         PlayDebug debug = values.TryGetValue("--debug", out string? debugText) ? ParseDebug(debugText) : PlayDebug.Film;
+        int maxPlays = values.TryGetValue("--plays", out string? playsText) ? ParsePlays(playsText) : 0;
         string root = values.TryGetValue("--plays-root", out string? rootText)
             ? ResolveExplicitRoot(rootText)
             : FindPlaysRoot();
 
-        PlayDefinition offense = Load(root, offenseId, OffenseSuffix);
-        PlayDefinition defense = Load(root, defenseId, DefenseSuffix);
-        var options = new PlayOptions(offense, defense, shell, seed);
+        Dictionary<string, PlayDefinition> offenseDefinitions =
+            LoadPool(root, offensePool, offense: true);
+        Dictionary<string, PlayDefinition> defenseDefinitions =
+            LoadPool(root, defensePool, offense: false);
+        var options = new PlayOptions(offenseDefinitions[offensePool[0]], defenseDefinitions[defensePool[0]],
+            ShellFor(defensePool[0]), seed);
         try
         {
             options.Validate();
@@ -97,11 +123,21 @@ internal static class PlayOptionsParser
             throw new ArgumentException($"Invalid play options: {error.Message}", error);
         }
 
-        return new PlaySetup(options, debug, root);
+        return new PlaySetup(options, debug, root, offensePool, defensePool, offenseDefinitions,
+            defenseDefinitions, seed, maxPlays);
     }
 
+    /// <summary>The M5 session derives the coverage shell from the selected defense fixture, like the CLI.</summary>
+    public static CoverageShell ShellFor(string defenseId) => defenseId switch
+    {
+        "cover2" => CoverageShell.Cover2,
+        "cover3" => CoverageShell.Cover3,
+        _ => CoverageShell.Man
+    };
+
     public static bool IsValueOption(string option) => option is
-        "--offense" or "--defense" or "--shell" or "--seed" or "--plays-root" or "--debug";
+        "--offense" or "--defense" or "--shell" or "--seed" or "--plays-root" or "--debug" or
+        "--plays" or "--offense-pool" or "--defense-pool";
 
     public static PlayDebug NextDebug(PlayDebug debug) => debug switch
     {
@@ -121,6 +157,48 @@ internal static class PlayOptionsParser
         PlayDebug.Log => "Log",
         PlayDebug.All => "All",
         _ => throw new ArgumentOutOfRangeException(nameof(debug))
+    };
+
+    private static Dictionary<string, PlayDefinition> LoadPool(string root, string[] ids, bool offense)
+    {
+        var definitions = new Dictionary<string, PlayDefinition>(StringComparer.Ordinal);
+        foreach (string id in ids)
+        {
+            if (!definitions.ContainsKey(id))
+            {
+                definitions.Add(id, Load(root, id, offense ? OffenseSuffix : DefenseSuffix));
+            }
+        }
+
+        return definitions;
+    }
+
+    private static string[] ParsePool(string text, string option)
+    {
+        string[] ids = text.Split(',');
+        if (ids.Length is < 1 or > 32)
+        {
+            throw new ArgumentException($"{option} needs one to 32 comma-separated play ids.");
+        }
+
+        for (int index = 0; index < ids.Length; index++)
+        {
+            ids[index] = ValidateId(ids[index].Trim());
+        }
+
+        return ids;
+    }
+
+    private static int ParsePlays(string text) =>
+        int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int plays) && plays is >= 1 and <= 200
+            ? plays
+            : throw new ArgumentException("--plays requires an integer from 1 to 200.");
+
+    private static string DefenseIdFor(CoverageShell shell) => shell switch
+    {
+        CoverageShell.Cover2 => "cover2",
+        CoverageShell.Cover3 => "cover3",
+        _ => "cover1"
     };
 
     private static PlayDefinition Load(string root, string id, string suffix)
