@@ -66,6 +66,30 @@ public sealed class ArchitectureBoundaryTests
         }
     }
 
+    [Theory]
+    [InlineData("Contracts")]
+    [InlineData("Simulation", "Contracts")]
+    [InlineData("Cli", "Contracts", "Simulation")]
+    [InlineData("Client", "Contracts", "Simulation")]
+    [InlineData("Tests", "Cli", "Contracts", "Simulation")]
+    public void SolutionProjectReferences_FollowApprovedDirection(string module, params string[] dependencies)
+    {
+        string name = $"OpenGridiron.{module}";
+        string directory = module == "Tests" ? "tests" : "src";
+        string projectPath = Path.Combine(FindRepoRoot(), directory, name, name + ".csproj");
+        XDocument project = XDocument.Load(projectPath);
+        string[] actual = project.Descendants("ProjectReference")
+            .Select(static element => Path.GetFileNameWithoutExtension(element.Attribute("Include")!.Value.Replace('\\', '/')))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(dependencies.Select(static dependency => $"OpenGridiron.{dependency}"), actual);
+
+        if (module == "Contracts")
+        {
+            Assert.Empty(project.Descendants("PackageReference"));
+        }
+    }
+
     private static string FindRepoRoot()
     {
         DirectoryInfo? dir = new(AppContext.BaseDirectory);

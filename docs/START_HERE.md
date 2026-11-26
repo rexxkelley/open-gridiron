@@ -42,6 +42,8 @@ Use your strongest available reasoning/coding model, not several competing agent
 
 ## 4. Approve contracts, then parallelize
 
+Review [architecture](architecture.md), [shared contracts](shared-contracts.md) and the [M0 implementation handoff](milestones/M0-handoff.md) for the contract version, prerequisites, owned paths and acceptance criteria.
+
 - First M0-02/03 (Prompt 2): single architect owns shared contracts; M0-07 CI can overlap after bootstrap, but keep file ownership separate.
 - After M0-02 coordinate ADR: M0-A (Prompt 6A) technical artist can test Blender MCP and export/import conventions in a separate worktree. Use one Blender operator per scene/session. This is only a calibration mesh, not a production player.
 - After M0-03 contracts: M0-04 kernel (Prompt 3), M0-05 CLI (Prompt 4), M0-06 Godot (Prompt 5), M0-08 content (Prompt 6) can use shared fixtures and isolated paths. Integrate real kernel before accepting client/CLI. M0-07 uses Prompt 6 infrastructure portion. Separate the two owners for Prompt 6.

@@ -108,6 +108,8 @@ Do not scaffold every future project with empty files. Start Contracts, Simulati
 
 ## 4. Architecture and simulation lifecycle
 
+The M0-02/03 baseline for founder review is detailed in [architecture](architecture.md), [simulation specification](simulation-spec.md), [shared contracts](shared-contracts.md) and [supplemental ADRs 018–021](adr/README.md). This section preserves the product baseline and initial sketches. Use those specifications for the v1 API, coordinate sign conventions and tick-level requirements.
+
 ```mermaid
 flowchart TD
   H[Human input] --> CMD[Validated tick-stamped commands]
@@ -272,6 +274,8 @@ Each milestone has a lead, test owner and reviewer. Dependencies refer to comple
 | M0-09 | Integration gate and release checklist | M0-04/05/06/07/08; review M0-A evidence | One command sequence exercises core, CLI, Godot adapter and replay; record actual smoke results |
 
 Parallelism: M0-02 and M0-07 can proceed once bootstrap is stable. After M0-03, simulation, client, CLI and content work can proceed on distinct paths with a stub or fixture; their merges depend on the real kernel. Do not have agents edit the shared Contracts project concurrently. No empty future services or fake implementations. M0-A can run separately after the coordinate ADR is approved; keep Blender source/export paths isolated from the client worktree. A missing MCP integration is not a core bootstrap blocker; validate manual or scripted Blender export if possible and record the limitation.
+
+The [M0 implementation handoff](milestones/M0-handoff.md) gives the exact owned paths, contract dependencies and acceptance evidence for each downstream work package.
 
 ### M1 — Locomotion and playable field
 

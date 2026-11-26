@@ -24,4 +24,8 @@
     <ProjectReference Include="..\..\src\OpenGridiron.Simulation\OpenGridiron.Simulation.csproj" />
     <ProjectReference Include="..\..\src\OpenGridiron.Cli\OpenGridiron.Cli.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Contracts/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
