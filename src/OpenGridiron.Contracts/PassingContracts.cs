@@ -62,7 +62,7 @@ public readonly record struct PassDiagnostics(
     PlayerId? Target, PassStyle Style, Vector3 AimMeters, Vector3 ReleasePositionMeters,
     Vector3 ReleaseVelocityMetersPerSecond, Vector3 PredictedLandingMeters, float FlightSeconds,
     float ThrowDistanceMeters, float ClosestApproachMeters, PassOutcome Outcome, CatchReason Reason,
-    CatchKind CatchKind);
+    CatchKind CatchKind, bool AimReachable = false);
 
 public sealed record PassingSnapshot(BallSnapshot Ball, SimulationTick PhaseStartedTick, PassDiagnostics Diagnostics);
 

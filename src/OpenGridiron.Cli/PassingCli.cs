@@ -180,10 +180,17 @@ internal static class PassingCli
         {
             stdout.WriteLine(JsonSerializer.Serialize(new
             {
-                verified, ticks = tape.Ticks.Length, finalHash = tape.Ticks[^1].Hash,
-                outcome = details.Outcome.ToString(), reason = details.Reason.ToString(),
-                style = details.Style.ToString(), details.ThrowDistanceMeters, details.FlightSeconds,
-                details.ClosestApproachMeters, details.ReleaseVelocityMetersPerSecond
+                verified,
+                ticks = tape.Ticks.Length,
+                finalHash = tape.Ticks[^1].Hash,
+                outcome = details.Outcome.ToString(),
+                reason = details.Reason.ToString(),
+                style = details.Style.ToString(),
+                details.ThrowDistanceMeters,
+                details.FlightSeconds,
+                details.ClosestApproachMeters,
+                details.ReleaseVelocityMetersPerSecond,
+                details.AimReachable
             }, Json));
             return;
         }

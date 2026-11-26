@@ -55,7 +55,11 @@ public static class PassingDrill
         {
             float lateral = i switch
             {
-                2 => -6, 3 => 7, 4 => -14, 5 => 15, 6 => 3,
+                2 => -6,
+                3 => 7,
+                4 => -14,
+                5 => 15,
+                6 => 3,
                 _ => -19 + (i - 7) * 2.7f
             };
             roster[i] = Player(i + 1, -8.3f - 0.4f * (i % 3), lateral,

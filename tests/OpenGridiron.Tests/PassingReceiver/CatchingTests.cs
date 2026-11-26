@@ -37,6 +37,18 @@ public sealed class CatchingTests
     }
 
     [Fact]
+    public void Check_RisingDiagonalPassUsesTheReachEnvelopeAboveTheFeet()
+    {
+        var receiver = PassingReceiverScenario.PlayerAt(Vector3.Zero);
+        CatchOpportunity opportunity = Catching.Check(
+            new Vector3(-1.6f, 0, 0.25f), new Vector3(0.12f, 0, 1.9f),
+            new Vector3(11, 0, 11), receiver, receiver, PassingReceiverScenario.Physical, Skill);
+
+        Assert.True(opportunity.Eligible);
+        Assert.InRange(opportunity.Fraction, 0.92f, 0.94f);
+    }
+
+    [Fact]
     public void Check_RelativeSweepUsesTheMovingReceiverNotTheTickStartPose()
     {
         var previous = PassingReceiverScenario.PlayerAt(Vector3.Zero);

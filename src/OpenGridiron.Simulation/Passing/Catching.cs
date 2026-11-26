@@ -68,10 +68,27 @@ internal static class Catching
         Vector3 relativeStart = from - previous.PositionMeters;
         Vector3 relativeEnd = to - current.PositionMeters;
         Vector3 relativeTravel = relativeEnd - relativeStart;
-        float travelLengthSquared = relativeTravel.LengthSquared();
+        float highestCatchHeight = physical.HeightMeters + VerticalReachFactor * reach;
+        Vector2 horizontalStart = new(relativeStart.X, relativeStart.Y);
+        Vector2 horizontalTravel = new(relativeTravel.X, relativeTravel.Y);
+        float travelLengthSquared = horizontalTravel.LengthSquared();
         float fraction = travelLengthSquared <= 1e-12f
             ? 0f
-            : Math.Clamp(-Vector3.Dot(relativeStart, relativeTravel) / travelLengthSquared, 0f, 1f);
+            : Math.Clamp(-Vector2.Dot(horizontalStart, horizontalTravel) / travelLengthSquared, 0f, 1f);
+
+        // Restrict the planar closest point to the portion at a reachable height. A diagonal
+        // ball may cross the reach envelope after its closest approach to the player's feet.
+        if (MathF.Abs(relativeTravel.Z) > PositionEpsilonMeters)
+        {
+            float atBottom = (LowestCatchHeightMeters - relativeStart.Z) / relativeTravel.Z;
+            float atTop = (highestCatchHeight - relativeStart.Z) / relativeTravel.Z;
+            float entry = MathF.Max(0, MathF.Min(atBottom, atTop));
+            float exit = MathF.Min(1, MathF.Max(atBottom, atTop));
+            if (entry <= exit)
+            {
+                fraction = Math.Clamp(fraction, entry, exit);
+            }
+        }
 
         Vector3 ball = Vector3.Lerp(from, to, fraction);
         Vector3 receiver = Vector3.Lerp(previous.PositionMeters, current.PositionMeters, fraction);
@@ -99,18 +116,17 @@ internal static class Catching
         float receiverSpeed = new Vector2(
             receiverVelocity.X, receiverVelocity.Y).Length();
 
-        float highestCatchHeight = physical.HeightMeters + VerticalReachFactor * reach;
         float maximumRelativeSpeed = BaseCatchSpeedMetersPerSecond + CatchSpeedPerTracking * tracking;
         CatchReason reason = CatchReason.None;
         if (horizontalDistance > reach)
         {
             reason = CatchReason.OutsideReach;
         }
-        else if (ballHeight < LowestCatchHeightMeters)
+        else if (ballHeight < LowestCatchHeightMeters - PositionEpsilonMeters)
         {
             reason = CatchReason.BelowReach;
         }
-        else if (ballHeight > highestCatchHeight)
+        else if (ballHeight > highestCatchHeight + PositionEpsilonMeters)
         {
             reason = CatchReason.AboveReach;
         }

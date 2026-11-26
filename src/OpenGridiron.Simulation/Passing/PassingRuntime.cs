@@ -151,10 +151,10 @@ internal sealed class PassingRuntime(
                 ball = Possession.Attach(ball, quarterback, height, BallPhase.Preparing);
                 Add(events, tick, SimulationEventKind.PassPreparing, quarterback.PlayerId);
                 return WithBall(WithDiagnostics(state with
-                    {
-                        Pending = action,
-                        Deadline = checked(tick.Value + Quarterback.PreparationTicks(_quarterback, rate))
-                    }, state.Projection.Diagnostics with { Style = action.Style, Target = action.Receiver }),
+                {
+                    Pending = action,
+                    Deadline = checked(tick.Value + Quarterback.PreparationTicks(_quarterback, rate))
+                }, state.Projection.Diagnostics with { Style = action.Style, Target = action.Receiver }),
                     ball, tick);
             case BallPhase.Preparing when tick.Value >= state.Deadline:
                 return Release(state, players, tick, events);
@@ -197,8 +197,11 @@ internal sealed class PassingRuntime(
         return WithBall(WithDiagnostics(state with { ReleasedTick = tick.Value, OutcomeRandomState = rng.State, Pending = default },
             state.Projection.Diagnostics with
             {
-                AimMeters = plan.Aim, ReleasePositionMeters = origin, ReleaseVelocityMetersPerSecond = plan.Velocity,
-                PredictedLandingMeters = plan.Landing
+                AimMeters = plan.Aim,
+                ReleasePositionMeters = origin,
+                ReleaseVelocityMetersPerSecond = plan.Velocity,
+                PredictedLandingMeters = plan.Landing,
+                AimReachable = plan.Reachable
             }), ball, tick);
     }
 
@@ -284,7 +287,8 @@ internal sealed class PassingRuntime(
             ? Possession.Attach(original with { Phase = BallPhase.Loose }, receiver, physical.HeightMeters, BallPhase.Possessed)
             : original with
             {
-                Phase = BallPhase.Loose, VelocityMetersPerSecond = original.VelocityMetersPerSecond * 0.28f,
+                Phase = BallPhase.Loose,
+                VelocityMetersPerSecond = original.VelocityMetersPerSecond * 0.28f,
                 PositionMeters = contact
             };
         Add(events, tick, caught ? SimulationEventKind.CatchCompleted : SimulationEventKind.CatchFailed, receiver.PlayerId);
@@ -297,7 +301,8 @@ internal sealed class PassingRuntime(
         return WithBall(WithDiagnostics(state with { OutcomeRandomState = rng.State }, diagnostics with
         {
             Outcome = caught ? PassOutcome.Caught : PassOutcome.Dropped,
-            Reason = caught ? CatchReason.None : CatchReason.SkillError, CatchKind = chance.Kind,
+            Reason = caught ? CatchReason.None : CatchReason.SkillError,
+            CatchKind = chance.Kind,
             ThrowDistanceMeters = Vector2.Distance(new(diagnostics.ReleasePositionMeters.X, diagnostics.ReleasePositionMeters.Y),
                 new(contact.X, contact.Y))
         }), ball, tick);
