@@ -12,7 +12,7 @@ public enum SnapStyle { Shotgun, UnderCenter }
 public enum PassStyle { Touch, Bullet, Lob }
 public enum RouteKind { Slant, Streak, Curl, Out, Dig, Post, Corner, Flat, Drag }
 public enum PassOutcome { None, Caught, Dropped, Incomplete, OutOfBounds, MissedSnap }
-public enum CatchReason { None, OutsideReach, BelowReach, AboveReach, TooFast, PoorAlignment, SkillError, NoOpportunity }
+public enum CatchReason { None, OutsideReach, BelowReach, AboveReach, TooFast, PoorAlignment, SkillError, NoOpportunity, Underthrown, Overthrown }
 public enum CatchKind { None, Standing, Running, OverShoulder, High, Low }
 
 /// <summary>One ball action accompanies the player's optional movement for this tick.</summary>
@@ -41,7 +41,21 @@ public readonly record struct BallIntent(
 /// <summary>World-space SI pose. At identity the ball's long axis points along simulation +X.</summary>
 public readonly record struct BallSnapshot(
     FootballId Id, BallPhase Phase, PlayerId? Owner, Vector3 PositionMeters, Vector3 VelocityMetersPerSecond,
-    Quaternion Orientation, Vector3 AngularVelocityRadiansPerSecond);
+    Quaternion Orientation, Vector3 AngularVelocityRadiansPerSecond)
+{
+    internal void Validate()
+    {
+        bool held = Phase is BallPhase.Possessed or BallPhase.Preparing;
+        if (Id.Value <= 0 || !Enum.IsDefined(Phase) || held != Owner.HasValue ||
+            Owner is { Value: <= 0 } || !Finite(PositionMeters) || !Finite(VelocityMetersPerSecond) ||
+            !Finite(AngularVelocityRadiansPerSecond) || !(Orientation.LengthSquared() is >= 0.998f and <= 1.002f))
+        {
+            throw new ArgumentException("The ball must have a finite pose, unit orientation and a phase-consistent owner.");
+        }
+    }
+
+    private static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+}
 
 /// <summary>Published drill facts used by presentation and deterministic practice replay.</summary>
 public readonly record struct PassDiagnostics(
@@ -108,4 +122,5 @@ public sealed record CatchAttributes(float Hands = 0.82f, float ReachMeters = 0.
 public sealed record PassingOptions(
     SnapStyle Snap = SnapStyle.Shotgun, RouteKind PrimaryRoute = RouteKind.Slant, ulong Seed = 42,
     QuarterbackAttributes? Quarterback = null, CatchAttributes? Receiver = null,
-    int PlayerCount = 5, FootballProperties? Football = null);
+    int PlayerCount = 5, FootballProperties? Football = null, float? SnapDepthMeters = null,
+    float SnapTimingMultiplier = 1, bool StartWithPossession = false);

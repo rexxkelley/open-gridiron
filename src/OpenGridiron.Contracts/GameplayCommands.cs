@@ -35,6 +35,11 @@ public readonly record struct CommandEnvelope(
         : this(schemaVersion, matchId, controllerId, sequence, intendedTick, playerId, intent, default)
     {
     }
+
+    public void Deconstruct(out int schemaVersion, out MatchId matchId, out ControllerId controllerId, out long sequence,
+        out SimulationTick intendedTick, out PlayerId playerId, out MoveIntent intent) =>
+        (schemaVersion, matchId, controllerId, sequence, intendedTick, playerId, intent) =
+        (SchemaVersion, MatchId, ControllerId, Sequence, IntendedTick, PlayerId, Intent);
 }
 
 /// <summary>Authoritative binding for an existing player. A null controller means unassigned.</summary>

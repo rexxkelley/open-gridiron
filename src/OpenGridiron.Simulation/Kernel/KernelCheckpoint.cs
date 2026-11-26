@@ -17,7 +17,7 @@ internal static class KernelCheckpoint
     internal static byte[] Encode(
         ReplayMetadata metadata, MatchSnapshot snapshot, PlayerInitialization[] roster, RandomStreamState randomState)
     {
-        bool locomotion = metadata.BackendId == MatchRunner.LocomotionBackendId;
+        bool locomotion = metadata.BackendId != MatchRunner.BackendId;
         int playerSize = locomotion ? PlayerSize + 2 * sizeof(float) : PlayerSize;
         var bytes = new byte[checked(HeaderSize + playerSize * roster.Length)];
         using var stream = new MemoryStream(bytes, writable: true);
@@ -139,7 +139,7 @@ internal static class KernelCheckpoint
         writer.Write(metadata.Configuration.Field.GoalLineDistanceMeters);
         writer.Write(metadata.Configuration.Field.EndZoneDepthMeters);
         writer.Write(metadata.Configuration.Field.WidthMeters);
-        if (metadata.BackendId == MatchRunner.LocomotionBackendId)
+        if (metadata.BackendId != MatchRunner.BackendId)
         {
             writer.Write(metadata.Configuration.PracticeRunoffMeters);
         }

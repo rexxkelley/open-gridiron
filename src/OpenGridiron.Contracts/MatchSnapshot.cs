@@ -36,6 +36,16 @@ public sealed class MatchSnapshot
 
             lastPlayerId = player.PlayerId.Value;
         }
+
+        if (passing is not null)
+        {
+            passing.Ball.Validate();
+            if (passing.PhaseStartedTick.Value > tick.Value ||
+                passing.Ball.Owner is { } owner && !Players.Any(player => player.PlayerId == owner))
+            {
+                throw new ArgumentException("The passing state must belong to this committed roster and tick.", nameof(passing));
+            }
+        }
     }
 
     public MatchId MatchId { get; }

@@ -3,10 +3,11 @@
 using System.Numerics;
 using System.Security.Cryptography;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Simulation.Kernel;
 
-/// <summary>Single-writer authority for an initialized movement drill.</summary>
+/// <summary>Single-writer authority for an initialized practice drill.</summary>
 public sealed class MatchRunner : IMatchRunner, IDisposable
 {
     public const string RandomAlgorithmId = "splitmix64-v1";
@@ -27,6 +28,9 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private readonly RandomStreamState _randomState;
     private readonly bool _locomotion;
     private readonly Vector2 _practiceHalfExtents;
+    private readonly PassingRuntime? _passing;
+    private PassingState? _passingState;
+    private PassingState? _nextPassing;
     private MatchSnapshot _snapshot;
     private int _activeOperation;
     private bool _disposed;
@@ -39,14 +43,19 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     {
     }
 
+    internal MatchRunner(ReplayMetadata metadata, IReadOnlyList<PlayerInitialization> players, PassingOptions passing)
+        : this(metadata, players, default, GetInitialStreams(metadata), RunMode.Initialized, passing)
+    {
+    }
+
     private MatchRunner(
         ReplayMetadata metadata, IReadOnlyList<PlayerInitialization> players,
-        SimulationTick tick, RandomStreamState randomState, RunMode mode)
+        SimulationTick tick, RandomStreamState randomState, RunMode mode, PassingOptions? passing = null)
     {
-        ValidateMetadata(metadata);
+        ValidateMetadata(metadata, passing is not null);
         ArgumentNullException.ThrowIfNull(players);
         Metadata = metadata;
-        _locomotion = metadata.BackendId == LocomotionBackendId;
+        _locomotion = metadata.BackendId != BackendId;
         if (_locomotion)
         {
             _practiceHalfExtents = new FieldLayout(Configuration.Field).PracticeHalfExtents(Configuration.PracticeRunoffMeters);
@@ -75,7 +84,14 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         }
 
         Array.Sort(_roster, static (left, right) => left.Pose.PlayerId.Value.CompareTo(right.Pose.PlayerId.Value));
-        _snapshot = new MatchSnapshot(metadata.MatchId, tick, Array.ConvertAll(_roster, static player => player.Pose));
+        if (passing is not null)
+        {
+            _passing = new PassingRuntime(passing, _roster, _practiceHalfExtents, Configuration.TickRateHz);
+            _passingState = _passing.Initialize();
+        }
+
+        _snapshot = new MatchSnapshot(metadata.MatchId, tick, Array.ConvertAll(_roster, static player => player.Pose),
+            _passingState?.Projection);
         for (int i = 0; i < _roster.Length; i++)
         {
             _playerSlots.Add(_roster[i].Pose.PlayerId, i);
@@ -147,7 +163,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             PlayerControl? control = known ? GetControl(slot) : null;
             CommandReceipt receipt = CommandValidation.ValidateAdmission(
                 submitted, Metadata.MatchId, _snapshot.Tick, submittingController, lastSequence, control, out CommandEnvelope scheduled);
-            if (receipt.IsScheduled && scheduled.Intent.KeepFacing && !_locomotion)
+            if (receipt.IsScheduled && !AllowsAction(scheduled, scheduled.IntendedTick.Value - _snapshot.Tick.Value == 1))
             {
                 receipt = new CommandReceipt(CommandRejection.DisallowedPhase);
             }
@@ -245,7 +261,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
                 bool known = _playerSlots.TryGetValue(command.PlayerId, out int slot);
                 CommandRejection rejection = CommandValidation.ValidateExecution(
                     command, Metadata.MatchId, tick, known ? GetControl(slot) : null,
-                    movementAllowed: _locomotion || !command.Intent.KeepFacing);
+                    movementAllowed: AllowsAction(command, checkPhase: true));
                 if (rejection != CommandRejection.None)
                 {
                     throw new ArgumentException($"Replay command for player {command.PlayerId.Value}: {rejection}.", nameof(appliedCommands));
@@ -270,13 +286,25 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     }
 
     /// <summary>Returns a detached replay checkpoint for the currently committed tick.</summary>
-    public byte[] CaptureCheckpoint()
+    public byte[] CaptureCheckpoint() => CaptureState(requireRestorable: true);
+
+    private byte[] CaptureState(bool requireRestorable)
     {
         EnterExclusive();
         try
         {
             RequireUsable();
+            if (requireRestorable && _passing is not null)
+            {
+                throw new NotSupportedException("Passing replays reconstruct tick zero from their versioned scenario.");
+            }
+
             byte[] bytes = KernelCheckpoint.Encode(Metadata, _snapshot, _roster, _randomState);
+            if (_passing is not null)
+            {
+                bytes = _passing.EncodeForHash(_passingState!, bytes);
+            }
+
             _diagnostics = _diagnostics with { CheckpointsCaptured = _diagnostics.CheckpointsCaptured + 1 };
             return bytes;
         }
@@ -287,7 +315,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     }
 
     /// <summary>Computes the lowercase SHA-256 digest of a canonical checkpoint.</summary>
-    public string ComputeStateHash() => Convert.ToHexStringLower(SHA256.HashData(CaptureCheckpoint()));
+    public string ComputeStateHash() => Convert.ToHexStringLower(SHA256.HashData(CaptureState(requireRestorable: false)));
 
     /// <summary>Restores an authority at a committed replay tick with empty ingress state.</summary>
     public static MatchRunner RestoreCheckpoint(ReplayMetadata metadata, ReadOnlySpan<byte> checkpoint)
@@ -359,7 +387,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
 
             consumed++;
             CommandRejection rejection = CommandValidation.ValidateExecution(
-                command, Metadata.MatchId, tick, GetControl(slot), movementAllowed: true);
+                command, Metadata.MatchId, tick, GetControl(slot), movementAllowed: AllowsAction(command, checkPhase: true));
             if (rejection == CommandRejection.None)
             {
                 (winners ??= []).Add(command);
@@ -388,13 +416,19 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private StepResult BuildStep(SimulationTick tick, IReadOnlyList<CommandEnvelope> applied)
     {
         Array.Clear(_intents);
+        BallIntent action = default;
         foreach (CommandEnvelope command in applied)
         {
             _intents[_playerSlots[command.PlayerId]] = command.Intent;
+            if (command.Ball.Kind != BallActionKind.None)
+            {
+                action = command.Ball;
+            }
         }
 
         try
         {
+            PassingState? staged = _passing?.PlanMovement(_passingState!, _snapshot, action, _intents);
             // Validate staged poses through the shared projection constructors before publishing anything.
             float stepSeconds = (float)Configuration.StepSeconds;
             foreach (int slot in _entityOrder)
@@ -403,6 +437,22 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
                     ? PlayerLocomotion.Advance(_snapshot.Players[slot], _intents[slot],
                         _roster[slot].PhysicalProperties, stepSeconds, _practiceHalfExtents)
                     : DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
+            }
+
+            if (_passing is not null)
+            {
+                var facts = new List<SimulationEvent>();
+                foreach (CommandEnvelope command in applied)
+                {
+                    if (command.Intent != default || command.Ball.Kind == BallActionKind.None)
+                    {
+                        facts.Add(new SimulationEvent(tick, facts.Count, SimulationEventKind.MovementIntentApplied, command.PlayerId));
+                    }
+                }
+
+                _nextPassing = _passing.Advance(staged!, _snapshot, _nextPlayers, tick, action, facts);
+                var passingSnapshot = new MatchSnapshot(Metadata.MatchId, tick, _nextPlayers, _nextPassing.Projection);
+                return new StepResult(passingSnapshot, facts, applied);
             }
 
             SimulationEvent[] events = applied.Count == 0 ? [] : new SimulationEvent[applied.Count];
@@ -432,8 +482,14 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             SnapshotsPublished = _diagnostics.SnapshotsPublished + 1,
             ReplayTicks = _diagnostics.ReplayTicks + (mode == RunMode.Replay ? 1 : 0)
         };
+        _passingState = _nextPassing;
         Volatile.Write(ref _snapshot, step.Snapshot);
     }
+
+    private bool AllowsAction(CommandEnvelope command, bool checkPhase) =>
+        (_locomotion || !command.Intent.KeepFacing) &&
+        (command.Ball.Kind == BallActionKind.None ||
+            _passing is not null && (!checkPhase || _passing.Allows(_passingState!, command, _snapshot.Players[0])));
 
     private PlayerControl GetControl(int slot) => new(_roster[slot].Pose.PlayerId, _roster[slot].ControllerId);
 
@@ -475,10 +531,11 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         return new RandomStreamState(metadata.Seeds);
     }
 
-    private static void ValidateMetadata(ReplayMetadata metadata)
+    private static void ValidateMetadata(ReplayMetadata metadata, bool passing = false)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        if (metadata.RulesId != RulesId || !IsSupportedBackend(metadata.BackendId) ||
+        bool validBackend = passing ? metadata.BackendId == PassingDrill.BackendId : IsSupportedBackend(metadata.BackendId);
+        if (metadata.RulesId != RulesId || !validBackend ||
             metadata.RandomAlgorithmId != RandomAlgorithmId ||
             (metadata.BackendId == BackendId && metadata.Configuration.PracticeRunoffMeters != 0))
         {
