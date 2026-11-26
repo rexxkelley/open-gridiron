@@ -1,0 +1,15 @@
+<Project Sdk="Godot.NET.Sdk/4.7.2">
+  <PropertyGroup>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <AssemblyName>OpenGridiron.Client</AssemblyName>
+    <RootNamespace>OpenGridiron.Client</RootNamespace>
+    <!-- Godot.NET.Sdk implicitly pins GodotSharp/Godot.SourceGenerators versions -->
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenGridiron.Contracts\OpenGridiron.Contracts.csproj" />
+    <ProjectReference Include="..\OpenGridiron.Simulation\OpenGridiron.Simulation.csproj" />
+  </ItemGroup>
+</Project>

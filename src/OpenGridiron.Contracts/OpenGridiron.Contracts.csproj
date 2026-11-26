@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>OpenGridiron.Contracts</AssemblyName>
+    <RootNamespace>OpenGridiron.Contracts</RootNamespace>
+  </PropertyGroup>
+</Project>

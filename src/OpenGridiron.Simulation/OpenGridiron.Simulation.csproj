@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>OpenGridiron.Simulation</AssemblyName>
+    <RootNamespace>OpenGridiron.Simulation</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenGridiron.Contracts\OpenGridiron.Contracts.csproj" />
+  </ItemGroup>
+</Project>

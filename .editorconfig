@@ -1,0 +1,24 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{cs,csproj,props,targets,sln,json,md,ps1,sh,yml,yaml}]
+indent_style = space
+
+[*.cs]
+indent_size = 4
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_sort_system_directives_first = true
+
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+
+[*.{csproj,props,targets,json,yml,yaml}]
+indent_size = 2
+
+[*.{tscn,tres,godot}]
+indent_style = tab
