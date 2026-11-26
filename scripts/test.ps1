@@ -4,6 +4,8 @@ param(
     [ValidateSet("Debug", "Release")]
     [string]$Configuration = "Debug",
     [string]$GodotExe = $env:OPENGRIDIRON_GODOT_EXE,
+    [string]$ResultsDirectory,
+    [switch]$NoRestore,
     [switch]$SkipGodotSmoke
 )
 
@@ -12,16 +14,32 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $solutionPath = Join-Path $repoRoot "OpenGridiron.sln"
-$testsProject = Join-Path $repoRoot "tests\OpenGridiron.Tests\OpenGridiron.Tests.csproj"
-$cliProject = Join-Path $repoRoot "src\OpenGridiron.Cli\OpenGridiron.Cli.csproj"
-$clientDir = Join-Path $repoRoot "src\OpenGridiron.Client"
+$testsProject = Join-Path $repoRoot "tests/OpenGridiron.Tests/OpenGridiron.Tests.csproj"
+$cliProject = Join-Path $repoRoot "src/OpenGridiron.Cli/OpenGridiron.Cli.csproj"
+$clientDir = Join-Path $repoRoot "src/OpenGridiron.Client"
+
+$buildArgs = @("build", $solutionPath, "--configuration", $Configuration)
+if ($NoRestore) {
+    $buildArgs += "--no-restore"
+}
 
 Write-Host "==> Building OpenGridiron.sln ($Configuration)"
-& dotnet build $solutionPath --configuration $Configuration
+& dotnet @buildArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$testArgs = @("test", $testsProject, "--configuration", $Configuration, "--no-build", "--verbosity", "normal")
+if (-not [string]::IsNullOrWhiteSpace($ResultsDirectory)) {
+    $resultsPath = $ResultsDirectory
+    if (-not [System.IO.Path]::IsPathRooted($resultsPath)) {
+        $resultsPath = Join-Path $repoRoot $resultsPath
+    }
+
+    $testArgs += @("--logger", "trx;LogFileName=OpenGridiron.Tests.trx", "--results-directory", $resultsPath)
+    Write-Host "==> Test results will be written to $resultsPath"
+}
+
 Write-Host "==> Running xUnit test suite"
-& dotnet test $testsProject --configuration $Configuration --no-build --verbosity normal
+& dotnet @testArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "==> Running CLI smoke check"
@@ -65,4 +83,4 @@ if ($godotExit -ne 0) {
 if (-not ($godotOutput -match "OPENGRIDIRON_GODOT_SMOKE_OK:")) {
     throw "Godot smoke output did not contain expected OPENGRIDIRON_GODOT_SMOKE_OK marker."
 }
-Write-Host "==> All M0-01 verification checks passed."
+Write-Host "==> All OpenGridiron verification checks passed."

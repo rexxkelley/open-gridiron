@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "GodotSharp": {
+        "type": "Transitive",
+        "resolved": "4.7.2",
+        "contentHash": "EPvfayB7b7MrBNdASvy86jRS5AbM9dprkVivcRD80g+ngn2M8KAIrBQH4NhyQL+pwxni0xVnuqhD9AFpZeNQpw=="
+      },
+      "opengridiron.client": {
+        "type": "Project",
+        "dependencies": {
+          "GodotSharp": "[4.7.2, )",
+          "OpenGridiron.Contracts": "[1.0.0, )",
+          "OpenGridiron.Simulation": "[1.0.0, )"
+        }
+      },
+      "opengridiron.contracts": {
+        "type": "Project"
+      },
+      "opengridiron.simulation": {
+        "type": "Project",
+        "dependencies": {
+          "OpenGridiron.Contracts": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}

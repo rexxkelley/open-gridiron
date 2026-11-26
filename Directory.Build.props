@@ -10,5 +10,9 @@
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <!-- Commit per-project packages.lock.json so CI can restore in locked mode.
+         The Godot SDK adds a Debug-only GodotSharpEditor package, so its lock file
+         would differ by configuration. The client stays pinned by Godot.NET.Sdk/4.7.2. -->
+    <RestorePackagesWithLockFile Condition="'$(MSBuildProjectName)' != 'OpenGridiron.Client'">true</RestorePackagesWithLockFile>
   </PropertyGroup>
 </Project>
