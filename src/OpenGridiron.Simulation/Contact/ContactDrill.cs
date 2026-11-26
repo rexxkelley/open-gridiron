@@ -191,8 +191,9 @@ public static class ContactDrill
 
         for (int i = 0; i < options.Defenders; i++)
         {
+            // Defenders spread laterally across the carrier's path; the angle shifts their depth line.
             float spread = DefenderSpread(i, options.Defenders);
-            Vector3 position = new(-9 + 7 * MathF.Cos(angle), spread * MathF.Sin(angle), 0);
+            Vector3 position = new(-9 + 7 * MathF.Cos(angle), spread, 0);
             int id = 1 + options.Blockers + i + 1;
             roster[1 + options.Blockers + i] = new PlayerInitialization(
                 Pose(new PlayerId(id), new TeamId(2), position, Vector3.Zero, -Math.PI),
@@ -214,8 +215,8 @@ public static class ContactDrill
     {
         <= 0 => 0,
         1 => 0,
-        2 => index == 0 ? -3.5f : 3.5f,
-        _ => (index - (count - 1) / 2f) * 3.2f
+        // Large rosters compress laterally so every defender starts inside the practice runoff.
+        _ => (index - (count - 1) / 2f) * Math.Min(3.2f, 40f / (count - 1))
     };
 
     private static PlayerSnapshot Pose(PlayerId id, TeamId team, Vector3 position, Vector3 velocity, double heading) =>

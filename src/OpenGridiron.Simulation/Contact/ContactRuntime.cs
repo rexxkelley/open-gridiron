@@ -202,15 +202,28 @@ internal sealed class ContactRuntime(
         {
             if (owner.Value - 1 == slot)
             {
-                // An uncommanded carrier coasts under his own momentum; the autopilot never steers him.
-                intents[slot] = default;
+                // An uncommanded ball carrier keeps running downfield in the tackle drills at the
+                // configured speed factor so he arrives at the cell's intended contact speed; a
+                // protected quarterback holds his ground instead.
+                if (options.Drill is ContactDrillKind.OpenFieldTackle or ContactDrillKind.CarrierContact)
+                {
+                    intents[slot] = CarrierAutopilot(roster[slot].PhysicalProperties);
+                }
+                else
+                {
+                    intents[slot] = default;
+                }
+
                 contactIntents[slot] = default;
                 return;
             }
 
             PlayerSnapshot carrier = previous.Players[owner.Value - 1];
             float distance = Vector3.Distance(carrier.PositionMeters, self.PositionMeters);
-            intents[slot] = Seek(self, carrier.PositionMeters);
+            // Pursuit leads the carrier by his committed velocity over the closing time so a moving
+            // carrier is intercepted at his path, not chased from his current position.
+            intents[slot] = Seek(self, InterceptTarget(self, carrier,
+                roster[slot].PhysicalProperties.MaxSprintSpeedMetersPerSecond));
             if (_defenderFlags[slot])
             {
                 if (state.Engagements.Any(e => e.DefenderSlot == slot))
@@ -1122,6 +1135,29 @@ internal sealed class ContactRuntime(
             : new MoveIntent(planar.X / length * 0.25f, planar.Y / length * 0.25f, false);
     }
 
+    /// <summary>Intercept point: the carrier's position led by his velocity over the closing time.</summary>
+    private static Vector3 InterceptTarget(PlayerSnapshot self, PlayerSnapshot carrier, float pursuitSpeed)
+    {
+        Vector3 delta = carrier.PositionMeters - self.PositionMeters;
+        float distance = MathF.Max(0.1f, delta.Length());
+        float toward = Vector3.Dot(carrier.VelocityMetersPerSecond, delta / distance);
+        float closing = pursuitSpeed + MathF.Max(0, toward);
+        float horizon = Math.Clamp(distance / MathF.Max(closing, 1f), 0f, 0.6f);
+        return carrier.PositionMeters + carrier.VelocityMetersPerSecond * horizon;
+    }
+
+    /// <summary>Sustains the configured carrier speed factor as a downfield running intent.</summary>
+    private MoveIntent CarrierAutopilot(PlayerPhysicalProperties physical)
+    {
+        float target = options.CarrierStartSpeedFactor * physical.MaxSprintSpeedMetersPerSecond;
+        if (target > physical.MaxSpeedMetersPerSecond)
+        {
+            return new MoveIntent(1, 0, true);
+        }
+
+        return new MoveIntent(Math.Clamp(target / physical.MaxSpeedMetersPerSecond, 0, 1), 0, false);
+    }
+
     private static RouteKind RouteAt(ulong seed)
     {
         int index = (int)(seed % 3);
@@ -1190,8 +1226,10 @@ internal sealed class ContactRuntime(
     }
 
     private static ContactSnapshot Projection(
-        IReadOnlyList<PlayerContactSnapshot> players, IReadOnlyList<EngagementSnapshot> engagements,
-        ContactDiagnostics diagnostics) => new(players, engagements) { Diagnostics = diagnostics };
+        PlayerContactSnapshot[] players, List<EngagementSnapshot> engagements,
+        ContactDiagnostics diagnostics) => new(
+        // Immutable copies keep the published projection safe from external mutation.
+        players.ToImmutableList(), engagements.ToImmutableList()) { Diagnostics = diagnostics };
 
     private static ContactDiagnostics LiveDiagnostics() => new(
         ContactRepState.Live, null, TackleOutcome.None, TackleReason.None, 0,
