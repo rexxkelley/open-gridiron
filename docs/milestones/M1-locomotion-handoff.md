@@ -1,5 +1,7 @@
 # M1 player locomotion handoff
 
+This is the planning handoff captured during M0-09. See the [implemented movement contract](M1-movement-contract.md) and [M1 completion report](M1-completion.md) for the current work-package mapping and results.
+
 Start after the founder accepts the [M0-09 review](M0-09-foundation.md) and names the movement and coordinate contract owners. The first playable slice controls one football player among the 22 practice-field placeholders. It uses measured acceleration, braking, limited turning, and an observable sprint speed. Keep the existing synthetic smoke fixture and capsule path available during development.
 
 ## Baseline and decisions

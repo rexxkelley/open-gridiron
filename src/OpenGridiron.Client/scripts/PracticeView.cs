@@ -77,7 +77,9 @@ internal sealed class PracticeView
                         Position = Vector3.Up * 0.007f,
                         Mesh = new CylinderMesh
                         {
-                            TopRadius = 0.34f, BottomRadius = 0.34f, Height = 0.004f,
+                            TopRadius = 0.34f,
+                            BottomRadius = 0.34f,
+                            Height = 0.004f,
                             Material = new StandardMaterial3D
                             {
                                 AlbedoColor = new Color(0.01f, 0.02f, 0.02f, 0.40f),

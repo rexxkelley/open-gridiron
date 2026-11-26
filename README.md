@@ -2,11 +2,11 @@
 
 Open-source American football simulation platform built with an engine-independent .NET simulation core and a Godot 4 .NET desktop client.
 
-> **Status: M0-09 verified locally, pending founder acceptance.** The repository builds, tests and runs locally on the verified Windows toolchain. The integrated M0 slices are a fixed-tick authoritative drill kernel, a headless CLI with replay verification, a Godot practice client consuming the same authority, a validated base content pack, and the M0-A asset-pipeline evidence. Football mechanics remain limited to a single movement drill: no ball, contact, rules, AI, special teams, networking or franchise. M0 gate acceptance and ADR-018 through ADR-021 approval remain founder decisions. See [Current status](#current-status) and the [M0-09 verification report](docs/milestones/M0-09-foundation.md).
+> **Status: M1 player locomotion and character presentation.** The interactive Godot practice drill shares its fixed-tick movement backend with the headless CLI. Milestone acceptance includes a hands-on keyboard and controller review. [M1 completion report](docs/milestones/M1-completion.md).
 
 ## Documentation
 
-- [docs/START_HERE.md](docs/START_HERE.md) - Environment setup and the current integrated M0 workflow
+- [docs/START_HERE.md](docs/START_HERE.md) - Environment setup, M1 practice and the M0 regression workflow
 - [docs/MASTER_PLAN.md](docs/MASTER_PLAN.md) - Product vision, ratified ADRs, architecture and milestone gates
 - [docs/architecture.md](docs/architecture.md) - Implemented module boundaries and authority ownership
 - [docs/cli.md](docs/cli.md) - Headless drill, recording, replay and benchmark commands
@@ -15,7 +15,7 @@ Open-source American football simulation platform built with an engine-independe
 - [docs/TOOLCHAIN.md](docs/TOOLCHAIN.md) - Verified local tool versions, pins and known environment limitations
 - [LICENSES/README.md](LICENSES/README.md) - Layered licensing boundaries and open founder decisions
 
-## Repository layout (M0 integration baseline)
+## Repository layout
 
 ```text
 OpenGridiron/
@@ -27,8 +27,8 @@ OpenGridiron/
   content/
     base/                      # Fictional field, players and manifest pack
     schemas/                   # JSON Schema documents mirroring loader rules
-    assets/source/m0-a/        # Editable Blender source and reproducible scripts
-    assets/export/m0-a/        # Calibration and player GLB exports
+    assets/source/            # Editable Blender sources and reproducible scripts
+    assets/export/            # Calibration and animated player GLB exports
   docs/                        # Master plan, ADRs, specs, handoffs and toolchain notes
   LICENSES/                    # License boundaries and asset/package provenance
   NOTICE                       # Third-party notice placeholder
@@ -89,6 +89,8 @@ To open the Godot practice client, open `src/OpenGridiron.Client/project.godot` 
 
 ```powershell
 $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+dotnet build OpenGridiron.sln
+& $godot --headless --path src/OpenGridiron.Client --import
 & $godot --path src/OpenGridiron.Client
 
 # Headless parity and smoke checks
@@ -96,29 +98,29 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 ```
 
-Practice controls are WASD or arrows to move player 1, Shift to request sprint, P to pause, Period to advance one tick while paused, and R to reset. The [client README](src/OpenGridiron.Client/README.md) records the current capsule/field behavior and the M0-09 parity fixture.
+Use WASD, the arrow keys or the gamepad stick to move, and Shift or the controller bumper to sprint. The controls, camera options and asset staging are documented in the [client README](src/OpenGridiron.Client/README.md).
 
-Run `./scripts/test-foundation.ps1` in PowerShell to verify the authored scenario through CLI record/replay and Godot parity.
+Run `./scripts/test-locomotion.ps1` in PowerShell for the local M1 verification gate, including the M0 regression and the M1 headless replay.
 
 ## Current status
 
-| Slice | State at baseline `89acdfb` | Known limits |
+| Slice | M1 behavior | Known limits |
 |---|---|---|
 | Contracts v1 | Implemented in `OpenGridiron.Contracts`; ADR-018 through ADR-021 remain proposed for founder approval. | Contract changes require the contract owner and review. |
-| Simulation kernel | `MatchRunner` implements a fixed-tick, seeded drill with up to 22 players, typed admission, immutable snapshots, ordered events, checkpoints and canonical hashes. | Movement is a 1 m/s drill with instant velocity and heading changes. No acceleration curve, boundaries, collision, ball, rules, AI or networking. |
+| Simulation kernel | `MatchRunner` implements fixed-tick bounded acceleration, braking, sprint, directional movement and practice limits. It publishes immutable snapshots and supports deterministic checkpoint replay. | The drill covers grounded movement for up to 22 synthetic players. Ball, contact, officiating and AI are deferred. |
 | Headless CLI | `simulate`, `record`, `replay`, `verify`, `inspect` and `benchmark` share the real kernel. Strict replay pins metadata and reports the first divergence. | No visual replay or film room. Exact hash equality assumes the same build, metadata and execution environment. |
-| Godot client | The practice scene renders the field and 22 capsule players from the same authority, with keyboard/gamepad input, camera, pause, single-step and reset. A headless parity check exercises the real driver. | Capsules only; no content-pack loading, ball, contact, rules, menus or production animation. |
+| Godot client | The practice scene renders a rigged controllable player, field and roster. It interpolates poses and follows the controlled player with a sports camera. | The capsule mode and the M0 validation entry points support debugging and regression checks. |
 | Content | `ContentPackLoader` validates the versioned manifest, field and 22-player pack, resolves immutable inputs and computes a gameplay digest. | The CLI and Godot can compose a practice drill from the validated pack. Overrides, registries and runtime mods are deferred. |
-| Assets (M0-A) | Original calibration and player proxy sources, GLB exports, provenance and import evidence exist. | The proxy is not staged into the shipping client, has no locomotion clips and establishes no production rig. |
+| Assets | The M1 practice player ships as a generated GLB, with an editable Blender source and original asset provenance. | One authored rig and outfit serve the drill. |
 | CI and quality gates | Workflows, scripts, architecture and license gates are checked in and were run locally. | The hosted GitHub workflows have not executed yet; Linux evidence is local WSL2 only. |
 | Licensing | Apache-2.0 / GPLv3 / CC BY 4.0 boundaries and provenance are documented. | Canonical license texts, GPLv3-only versus later, and external release policy remain founder decisions. |
 
 ## Known limitations
 
-- This is an M0 foundation, not a playable football game. The drill exercises authority, determinism and replay; it does not decide football outcomes.
-- Cross-platform bitwise replay is not promised. Same-build replay is the M0 requirement; compare normalized projections and event order across native identities.
+- The drill covers player movement and character presentation. Football actions begin with the future passing drill.
+- Exact replay is scoped to the same build, backend, runtime, inputs and execution environment.
 - Godot 4.7.2 .NET export templates are not installed in the verified environment, so desktop export packaging has not been tested.
-- The recorded CLI fixture uses a built-in drill content descriptor. It is not an M0-08 content-pack digest; composition of the loader into the CLI/client is later integration work.
+- The legacy CLI fixture uses the built-in drill digest. Authored scenarios use the installed content digest.
 - M0-A rebuilds can produce different GLB bytes even when parsed scene data and measurements match. Validate assets with the documented measurements and import checks.
 - Hosted CI is unexecuted. Do not describe the workflows, the Godot smoke or the Linux path as hosted-CI gates until they have actually run.
 

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
-using System.Globalization;
 
 namespace OpenGridiron.Client;
 

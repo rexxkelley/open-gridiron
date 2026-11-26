@@ -49,9 +49,17 @@ internal sealed class PracticeRig
     private static readonly string[] RequiredClips = ["Idle", "Walk", "Jog", "Sprint", "Brake"];
     private static readonly Dictionary<string, float> Speeds = new(StringComparer.Ordinal)
     {
-        ["Idle"] = 0, ["Walk"] = 1.6f, ["Jog"] = 3.4f, ["Run"] = 5.8f, ["Sprint"] = 8.5f,
-        ["StrafeLeft"] = 1.65f, ["StrafeRight"] = 1.65f, ["Backpedal"] = 2.7f,
-        ["Brake"] = 4f, ["CutLeft"] = 4.5f, ["CutRight"] = 4.5f
+        ["Idle"] = 0,
+        ["Walk"] = 1.6f,
+        ["Jog"] = 3.4f,
+        ["Run"] = 5.8f,
+        ["Sprint"] = 8.5f,
+        ["StrafeLeft"] = 1.65f,
+        ["StrafeRight"] = 1.65f,
+        ["Backpedal"] = 2.7f,
+        ["Brake"] = 4f,
+        ["CutLeft"] = 4.5f,
+        ["CutRight"] = 4.5f
     };
 
     private readonly Node3D _model;

@@ -1,6 +1,6 @@
 # OpenGridiron Verified Toolchain
 
-Last verified: 2026-11-25 on Windows 11 (`win-x64`, OS Version `10.0.26200`).
+Last verified for M1: 2026-11-26 on Windows 11 (`win-x64`, OS Version `10.0.26200`). The pinned .NET, Godot and Blender versions remain in use. M1 verified Blender MCP read-only access and Godot MCP version reporting. Its core gates also ran in Ubuntu WSL2. [M1 results and limits](milestones/M1-completion.md).
 The integrated M0 baseline at commit `89acdfb` was rechecked on the same date;
 see [current integrated baseline](#current-integrated-baseline-m0-09-docs-check).
 M0-07 also verified the Linux core path in WSL2 Ubuntu 26.04; see

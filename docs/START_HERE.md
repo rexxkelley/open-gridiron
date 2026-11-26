@@ -1,6 +1,6 @@
-# OpenGridiron — Start here (M0 integration baseline)
+# OpenGridiron — Start here
 
-This guide starts from the integrated M0 repository at baseline `89acdfb`. It replaces the original v0.2 kit-extraction checklist; use Git history if you need the bootstrap-era instructions. The repository is buildable and testable, but M0 is not accepted until the founder reviews the independent gate and approves the open ADR and licensing decisions.
+Start with the [client launch and controls](../src/OpenGridiron.Client/README.md) to play the M1 practice drill. The [M1 contract](milestones/M1-movement-contract.md) documents movement, geometry, rig conventions and ownership. See the [M1 completion report](milestones/M1-completion.md) for the verification gate and hands-on review. The M0 workflow below remains available as a regression reference.
 
 ## 1. Read the governing documents
 
@@ -48,10 +48,10 @@ dotnet restore OpenGridiron.sln --locked-mode
 .\scripts\test.ps1 -Configuration Release -NoRestore -SkipGodotSmoke
 ```
 
-Expected at the documented baseline:
+Expected on the M1 integration branch:
 
 - build completes with zero warnings and zero errors;
-- xUnit reports 168 passed, 0 failed;
+- xUnit reports 305 passed, 0 failed;
 - the CLI prints `OPENGRIDIRON_CLI_SMOKE_OK:`.
 
 Run the Godot path when the pinned editor is available:
@@ -163,12 +163,8 @@ Not implemented or not yet accepted:
 - Cross-platform bitwise replay. Same-build replay is the requirement; compare normalized snapshots and events when native identities differ.
 - Founder approval of ADR-018 through ADR-021, canonical license texts, GPLv3-only versus later, and the M0 integration gate.
 
-## 6. After the M0 gate
+## 6. Verify and play M1
 
-Review the [M0-09 evidence](milestones/M0-09-foundation.md) and [M1 handoff](milestones/M1-locomotion-handoff.md). After the founder accepts M0:
+Run `./scripts/test-locomotion.ps1` with the pinned Godot .NET executable. It runs the M0 regression first, then imports the M1 rig and compares an authored 1,680-tick CLI recording with Godot at simulated 30, 60 and 120 FPS. Run the main scene normally for the interactive drill. [Controls and launch commands](../src/OpenGridiron.Client/README.md).
 
-1. Review the actual gate evidence rather than the plan.
-2. Split M1 using the master-plan gates: field geometry, movement model, typed input and camera, a reviewed rig/animation spike, headless scenarios and parity.
-3. Keep contract changes with the contract owner and keep ADR, licensing and release decisions with the founder.
-
-Do not start M1 implementation merely because the M0 code compiles. The M0 gate must be accepted first.
+The [M1 completion report](milestones/M1-completion.md) records the local results, outstanding human gameplay evaluation and proposed development tag. Founder decisions on the ADRs and release licensing remain recorded in the [M0-09 evidence](milestones/M0-09-foundation.md).

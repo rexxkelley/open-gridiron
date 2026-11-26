@@ -9,8 +9,9 @@ not alter the frozen movement contract.
 - Measured build: `integration/m1-locomotion` at `fa72e1f` plus this independent test commit.
 - Rules remain `m0-04-movement-v1`; the M1 backend is `m1-locomotion-v1`. The legacy
   `m0-04-drill-v1` backend remains available and its pinned checkpoint fixtures still pass.
-- Tick rate is 60 Hz. Scenario configurations use the maximum legal 20 m practice runoff so the
-  measured drills do not touch a boundary; the authored practice scenario uses the 5 m default.
+- Tick rate is 60 Hz. The straight-line calibration uses 20 m of practice runoff and stays away
+  from the boundary. The long direction-cycle benchmarks may reach the boundary. The authored
+  practice scenario uses the 5 m default.
 - Profiles are the fictional `LocomotionProfiles` reference athletes. Measurements below use the
   wide receiver unless a test explicitly compares profiles.
 - Wall-clock numbers are advisory. The tests assert only deterministic simulation facts; no test
@@ -80,7 +81,7 @@ steering, so they are not simply `angle / turnRate`.
 
 Run on the environment above with Release build, no debugger and tiered JIT at its default. Each
 row except the extended run warms up with 500 operations and then measures the stated sample count.
-One operation is one approval plus one committed tick for the moving scenarios, or one object
+One operation is one committed tick with each moving player's input submitted, or one object
 construction for the snapshot row. Allocations are per-thread allocated bytes.
 
 | Scenario | Ops | Wall ms | p50 us | p95 us | p99 us | Allocated bytes | Bytes/op |
