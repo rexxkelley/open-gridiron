@@ -8,12 +8,19 @@ namespace OpenGridiron.Contracts;
 public sealed class MatchSnapshot
 {
     public MatchSnapshot(MatchId matchId, SimulationTick tick, IReadOnlyList<PlayerSnapshot> players)
+        : this(matchId, tick, players, null)
+    {
+    }
+
+    [System.Text.Json.Serialization.JsonConstructor]
+    public MatchSnapshot(MatchId matchId, SimulationTick tick, IReadOnlyList<PlayerSnapshot> players, PassingSnapshot? passing = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(matchId.Value, nameof(matchId));
         ArgumentNullException.ThrowIfNull(players);
 
         MatchId = matchId;
         Tick = tick;
+        Passing = passing;
         Players = players.ToImmutableList();
 
         var entityIds = new HashSet<EntityId>();
@@ -34,4 +41,6 @@ public sealed class MatchSnapshot
     public MatchId MatchId { get; }
     public SimulationTick Tick { get; }
     public IReadOnlyList<PlayerSnapshot> Players { get; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PassingSnapshot? Passing { get; }
 }

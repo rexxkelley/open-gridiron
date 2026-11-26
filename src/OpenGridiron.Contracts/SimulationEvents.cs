@@ -6,7 +6,19 @@ namespace OpenGridiron.Contracts;
 
 public enum SimulationEventKind
 {
-    MovementIntentApplied = 1
+    MovementIntentApplied = 1,
+    SnapStarted,
+    SnapCompleted,
+    PossessionAcquired,
+    PossessionReleased,
+    PassPreparing,
+    PassReleased,
+    CatchOpportunity,
+    CatchCompleted,
+    CatchFailed,
+    BallGrounded,
+    BallOut,
+    PracticeRepEnded
 }
 
 /// <summary>A committed fact identified within its match by tick and zero-based ordinal.</summary>

@@ -27,7 +27,15 @@ public readonly record struct CommandEnvelope(
     long Sequence,
     SimulationTick IntendedTick,
     PlayerId PlayerId,
-    MoveIntent Intent);
+    MoveIntent Intent,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] BallIntent Ball = default)
+{
+    public CommandEnvelope(int schemaVersion, MatchId matchId, ControllerId controllerId, long sequence,
+        SimulationTick intendedTick, PlayerId playerId, MoveIntent intent)
+        : this(schemaVersion, matchId, controllerId, sequence, intendedTick, playerId, intent, default)
+    {
+    }
+}
 
 /// <summary>Authoritative binding for an existing player. A null controller means unassigned.</summary>
 public readonly record struct PlayerControl(PlayerId PlayerId, ControllerId? ControllerId);
@@ -109,6 +117,11 @@ public static class CommandValidation
             return new(CommandRejection.NonfiniteIntent);
         }
 
+        if (!command.Ball.IsCanonical())
+        {
+            return new(CommandRejection.Malformed);
+        }
+
         scheduledCommand = command with
         {
             Intent = new MoveIntent(
@@ -160,7 +173,7 @@ public static class CommandValidation
             return CommandRejection.NonfiniteIntent;
         }
 
-        return IsCanonicalAxis(intent.Longitudinal) && IsCanonicalAxis(intent.Lateral)
+        return IsCanonicalAxis(intent.Longitudinal) && IsCanonicalAxis(intent.Lateral) && command.Ball.IsCanonical()
             ? CommandRejection.None
             : CommandRejection.Malformed;
     }
