@@ -2,6 +2,7 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using System.Globalization;
 
 namespace OpenGridiron.Client;
 
@@ -68,7 +69,35 @@ internal static class PracticeField
 
         AddMarks(root, "YardLines", yards, stripe, width, paint);
         AddMarks(root, "HashMarks", hashes, stripe, hashLength, paint);
+        if (field == FieldDimensions.Reference)
+        {
+            AddYardNumbers(root, layout, side);
+        }
+
         return root;
+    }
+
+    private static void AddYardNumbers(Node3D root, FieldLayout layout, double sideline)
+    {
+        // The number baselines face the nearest sideline with their feet 12 yards inbounds.
+        double lateral = sideline - 12 * FootballUnits.MetersPerYard - FootballUnits.MetersPerYard;
+        for (int yards = 10; yards < 100; yards += 10)
+        {
+            foreach (int sign in new[] { -1, 1 })
+            {
+                root.AddChild(new Label3D
+                {
+                    Text = Math.Min(yards, 100 - yards).ToString(CultureInfo.InvariantCulture),
+                    Position = Point(layout.YardLineXMeters(yards, 1), sign * lateral, 0.017),
+                    RotationDegrees = new Vector3(-90, sign > 0 ? 180 : 0, 0),
+                    PixelSize = 0.023f,
+                    FontSize = 96,
+                    OutlineSize = 0,
+                    Modulate = new Color("#c9dacd"),
+                    DoubleSided = false
+                });
+            }
+        }
     }
 
     internal static StandardMaterial3D Material(Color color) => new()

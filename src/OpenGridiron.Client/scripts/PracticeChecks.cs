@@ -10,12 +10,14 @@ namespace OpenGridiron.Client;
 
 internal static class PracticeChecks
 {
-    public static void RunLocomotion(PracticeView view, Func<MatchRunner> createRunner)
+    public static void RunLocomotion(PracticeView view, PlayerPhysicalProperties physical, Func<MatchRunner> createRunner)
     {
         const int ticks = 1680;
         Require(PracticeInput.ApplyDeadzone(new Vector2(0.12f, 0.12f)) == Vector2.Zero, "Radial deadzone.");
         Require(Mathf.IsEqualApprox(PracticeInput.ApplyDeadzone(new Vector2(0.6f, 0)).Length(), 0.5f),
             "Radial deadzone must rescale analog intensity.");
+        Require(PracticeInput.ApplyDeadzone(new Vector2(0.25f, 0), 0.3f) == Vector2.Zero,
+            "The configured deadzone must override the default.");
         var camera = new Basis(Vector3.Up, Mathf.Pi / 2) * new Basis(Vector3.Right, -Mathf.Pi / 4);
         MoveIntent cameraUp = PracticeInput.CameraRelative(new Vector2(0, 0.5f), camera, true, true);
         Require(Mathf.IsEqualApprox(cameraUp.Longitudinal, -0.5f) && Mathf.IsZeroApprox(cameraUp.Lateral) &&
@@ -75,7 +77,7 @@ internal static class PracticeChecks
                     actual.AppliedCommands.SequenceEqual(baseline.AppliedCommands), $"M1 commit parity at {fps} FPS, tick {commits}.");
                 previous = current;
                 current = actual.Snapshot;
-                view.UpdateMotion(PracticeMotion.From(previous.Players[0], current.Players[0], runner.Configuration.StepSeconds),
+                view.UpdateMotion(PracticeMotion.From(previous.Players[0], current.Players[0], runner.Configuration.StepSeconds, physical),
                     paused: false, snap: false);
             }
 

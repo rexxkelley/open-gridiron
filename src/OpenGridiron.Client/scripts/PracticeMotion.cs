@@ -5,15 +5,19 @@ using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Client;
 
-internal readonly record struct PracticeMotion(float Speed, string Gait, string? Transition)
+internal readonly record struct PracticeMotion(float Speed, float SpeedChangePerSecond, string Gait, string? Transition)
 {
-    public static PracticeMotion From(PlayerSnapshot previous, PlayerSnapshot current, double stepSeconds)
+    public static PracticeMotion From(PlayerSnapshot previous, PlayerSnapshot current, double stepSeconds,
+        PlayerPhysicalProperties physical)
     {
         Vector3 velocity = PracticeField.Point(current.VelocityMetersPerSecond);
         float speed = velocity.Length();
+        Vector3 previousVelocity = PracticeField.Point(previous.VelocityMetersPerSecond);
+        float previousSpeed = previousVelocity.Length();
+        float speedChange = (speed - previousSpeed) / (float)stepSeconds;
         if (speed < 0.15f)
         {
-            return new(speed, "Idle", null);
+            return new(speed, speedChange, "Idle", null);
         }
 
         float yaw = (float)FieldCoordinates.ToGodotModelYawRadians(current.HeadingRadians);
@@ -21,28 +25,26 @@ internal readonly record struct PracticeMotion(float Speed, string Gait, string?
         var left = new Vector3(facing.Z, 0, -facing.X);
         float forwardSpeed = velocity.Dot(facing);
         float lateralSpeed = velocity.Dot(left);
+        float sprintThreshold = Mathf.Lerp(physical.MaxSpeedMetersPerSecond, physical.MaxSprintSpeedMetersPerSecond, 0.25f);
         string gait = forwardSpeed < -0.5f * speed ? "Backpedal" :
             Mathf.Abs(lateralSpeed) > Mathf.Abs(forwardSpeed) ? (lateralSpeed > 0 ? "StrafeLeft" : "StrafeRight") :
-            speed < 2.5f ? "Walk" : speed < 4.6f ? "Jog" : speed < 7.15f ? "Run" : "Sprint";
+            speed > sprintThreshold ? "Sprint" : speed < 2.5f ? "Walk" : speed < 4.6f ? "Jog" : "Run";
 
-        Vector3 previousVelocity = PracticeField.Point(previous.VelocityMetersPerSecond);
-        float previousSpeed = previousVelocity.Length();
-        float braking = (previousSpeed - speed) / (float)stepSeconds;
         float lateralAcceleration = previousSpeed < 2f ? 0f :
             previousVelocity.Normalized().Cross(velocity - previousVelocity).Y / (float)stepSeconds;
-        string? transition = previousSpeed > 2f && braking > 3.5f ? "Brake" :
+        string? transition = previousSpeed > 2f && speedChange < -3.5f ? "Brake" :
             Mathf.Abs(lateralAcceleration) > 5.5f ? (lateralAcceleration > 0 ? "CutLeft" : "CutRight") : null;
-        return new(speed, gait, transition);
+        return new(speed, speedChange, gait, transition);
     }
 }
 
 internal sealed class PracticeRig
 {
-    private static readonly string[] RequiredClips = ["Idle", "Walk", "Jog", "Sprint"];
+    private static readonly string[] RequiredClips = ["Idle", "Walk", "Jog", "Sprint", "Brake"];
     private static readonly Dictionary<string, float> Speeds = new(StringComparer.Ordinal)
     {
         ["Idle"] = 0, ["Walk"] = 1.6f, ["Jog"] = 3.4f, ["Run"] = 5.8f, ["Sprint"] = 8.5f,
-        ["StrafeLeft"] = 3f, ["StrafeRight"] = 3f, ["Backpedal"] = 2.7f,
+        ["StrafeLeft"] = 1.26f, ["StrafeRight"] = 1.26f, ["Backpedal"] = 2.7f,
         ["Brake"] = 4f, ["CutLeft"] = 4.5f, ["CutRight"] = 4.5f
     };
 
@@ -60,8 +62,11 @@ internal sealed class PracticeRig
     }
 
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
+    public string? Playing => _playing;
 
-    public static PracticeRig? Attach(Node3D parent)
+    public void SetHeight(float heightMeters) => _model.Scale = Vector3.One * (heightMeters / 1.914f);
+
+    public static PracticeRig? Attach(Node3D parent, Color teamColor)
     {
         const string path = "res://assets/m1/player.glb";
         if (!ResourceLoader.Exists(path) || GD.Load<PackedScene>(path) is not { } scene)
@@ -94,8 +99,27 @@ internal sealed class PracticeRig
             return null;
         }
 
+        TintUniform(rig, teamColor);
         parent.AddChild(rig);
         return new PracticeRig(rig, player, clips);
+    }
+
+    private static void TintUniform(Node3D model, Color teamColor)
+    {
+        foreach (Node child in model.FindChildren("*", "MeshInstance3D", owned: false))
+        {
+            var mesh = (MeshInstance3D)child;
+            for (int i = 0; i < mesh.GetSurfaceOverrideMaterialCount(); i++)
+            {
+                if (mesh.GetActiveMaterial(i) is StandardMaterial3D material &&
+                    material.ResourceName is "Jersey" or "Helmet")
+                {
+                    var tinted = (StandardMaterial3D)material.Duplicate();
+                    tinted.AlbedoColor = teamColor;
+                    mesh.SetSurfaceOverrideMaterial(i, tinted);
+                }
+            }
+        }
     }
 
     public void Update(PracticeMotion motion, bool snap)
@@ -134,7 +158,11 @@ internal sealed class PracticeRig
             _playing = clip;
         }
 
-        _player.SpeedScale = Speeds[clip] > 0 ? Mathf.Clamp(speed / Speeds[clip], 0.45f, 1.8f) : 1f;
+        float scale = Speeds[clip] > 0 ? speed / (Speeds[clip] * _model.Scale.X) : 1f;
+        float maximum = clip is "StrafeLeft" or "StrafeRight" ? 2.4f : 1.8f;
+        _player.SpeedScale = IsTransition(clip)
+            ? Mathf.Clamp(scale, 0.8f, 1.3f)
+            : Mathf.Clamp(scale, 0.3f, maximum);
     }
 
     private static bool IsTransition(string clip) => clip is "Brake" or "CutLeft" or "CutRight";

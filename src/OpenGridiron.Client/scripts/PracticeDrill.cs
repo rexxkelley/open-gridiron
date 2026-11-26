@@ -35,6 +35,17 @@ internal static class PracticeDrill
         _ => throw new ArgumentOutOfRangeException(nameof(profile))
     };
 
+    public static PlayerPhysicalProperties PhysicalProfile(ResolvedContentPack? pack, int profile) => profile switch
+    {
+        0 when pack is not null => pack.Players[0].PhysicalProperties,
+        1 => LocomotionProfiles.WideReceiver,
+        2 => LocomotionProfiles.RunningBack,
+        3 => LocomotionProfiles.Quarterback,
+        4 => LocomotionProfiles.Linebacker,
+        5 => LocomotionProfiles.OffensiveLineman,
+        _ => throw new ArgumentOutOfRangeException(nameof(profile))
+    };
+
     public static MatchRunner CreateLocomotion(ResolvedContentPack? pack, int profile)
     {
         const string environment = "m1-client-practice-v1";
@@ -54,15 +65,7 @@ internal static class PracticeDrill
             return MatchRunner.CreateDrill(metadata, PlayerCount);
         }
 
-        PlayerPhysicalProperties physical = profile switch
-        {
-            1 => LocomotionProfiles.WideReceiver,
-            2 => LocomotionProfiles.RunningBack,
-            3 => LocomotionProfiles.Quarterback,
-            4 => LocomotionProfiles.Linebacker,
-            5 => LocomotionProfiles.OffensiveLineman,
-            _ => throw new ArgumentOutOfRangeException(nameof(profile))
-        };
+        PlayerPhysicalProperties physical = PhysicalProfile(pack, profile);
         using var synthetic = pack is null ? MatchRunner.CreateDrill(metadata, PlayerCount) : null;
         PlayerInitialization[] roster = pack is null
             ? synthetic!.Snapshot.Players.Select(pose => Initialize(pose, LocomotionProfiles.WideReceiver)).ToArray()

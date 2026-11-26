@@ -12,18 +12,25 @@ internal sealed class PracticeView
     private readonly Dictionary<PlayerId, Node3D> _players = [];
     private readonly Camera3D _camera;
     private readonly Label _status;
+    private readonly Label _debug;
     private readonly Node3D _controlledCapsule;
     private readonly MeshInstance3D _vectors;
     private readonly ImmediateMesh _vectorMesh = new();
     private readonly Material _headingMaterial = PracticeField.Material(Colors.Gold);
     private readonly Material _velocityMaterial = PracticeField.Material(Colors.Aqua);
+    private readonly Material _desiredMaterial = PracticeField.Material(new Color("#ed8df5"));
     private readonly PracticeRig? _rig;
     private readonly Vector2 _halfExtents;
     private bool _overview;
     private bool _showVectors;
     private bool _capsule;
+    private bool _snapCamera = true;
+    private Vector3 _cameraFocus;
+    private Vector3 _targetFocus;
+    private Vector3 _focusVelocity;
 
-    public PracticeView(Node3D scene, MatchSnapshot initial, SimulationConfiguration configuration, bool locomotion)
+    public PracticeView(Node3D scene, MatchSnapshot initial, SimulationConfiguration configuration, bool locomotion,
+        Color homeUniform, Color awayUniform)
     {
         var bounds = new FieldLayout(configuration.Field).PracticeHalfExtents(configuration.PracticeRunoffMeters);
         _halfExtents = new Vector2(bounds.X, bounds.Y);
@@ -61,7 +68,26 @@ internal sealed class PracticeView
             bool controlled = pose.PlayerId == PracticeDrill.Player;
             if (controlled)
             {
-                _rig = locomotion ? PracticeRig.Attach(root) : null;
+                _rig = locomotion ? PracticeRig.Attach(root, pose.TeamId.Value == 1 ? homeUniform : awayUniform) : null;
+                if (locomotion)
+                {
+                    root.AddChild(new MeshInstance3D
+                    {
+                        Name = "GroundShadow",
+                        Position = Vector3.Up * 0.007f,
+                        Mesh = new CylinderMesh
+                        {
+                            TopRadius = 0.34f, BottomRadius = 0.34f, Height = 0.004f,
+                            Material = new StandardMaterial3D
+                            {
+                                AlbedoColor = new Color(0.01f, 0.02f, 0.02f, 0.40f),
+                                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+                            }
+                        },
+                        Scale = new Vector3(1, 1, 0.72f)
+                    });
+                }
             }
 
             root.AddChild(new Label3D
@@ -86,6 +112,9 @@ internal sealed class PracticeView
         _status = new Label { Name = "Status", Position = new Vector2(26, 22) };
         _status.AddThemeFontSizeOverride("font_size", 21);
         hud.AddChild(_status);
+        _debug = new Label { Name = "MovementDebug", Position = new Vector2(26, 83), Visible = false };
+        _debug.AddThemeFontSizeOverride("font_size", 16);
+        hud.AddChild(_debug);
         var help = new Label
         {
             OffsetLeft = 26,
@@ -93,11 +122,11 @@ internal sealed class PracticeView
             AnchorTop = 1,
             AnchorBottom = 1,
             Text = "WASD / Arrows · Move     Shift · Sprint     Ctrl · Hold facing     P · Pause     . · Step     R · Reset\n" +
-                "C · Camera     V · Vectors     B · Model     1–5 · Profile     0 · Authored profile\n" +
+                "C · Camera     V · Movement debug     B · Model     1–5 · Profile     0 · Authored profile\n" +
                 "Stick · Move     LB · Sprint     L3 · Hold facing     Start · Pause     RB · Step     Back · Reset     X · Camera     Y · Profile"
         };
         hud.AddChild(help);
-        foreach (var label in new[] { _status, help })
+        foreach (var label in new[] { _status, _debug, help })
         {
             label.AddThemeColorOverride("font_outline_color", new Color("#101b21"));
             label.AddThemeConstantOverride("outline_size", 7);
@@ -109,7 +138,11 @@ internal sealed class PracticeView
     public bool HasRig => _rig is not null;
     public bool ShowingRig => _rig?.Visible == true;
 
-    public void ToggleCamera() => _overview = !_overview;
+    public void ToggleCamera()
+    {
+        _overview = !_overview;
+        _snapCamera = true;
+    }
     public void ToggleVectors() => _showVectors = !_showVectors;
 
     public void ToggleModel()
@@ -135,11 +168,43 @@ internal sealed class PracticeView
 
     public void SetPaused(bool paused) => _rig?.SetPaused(paused);
 
+    public void SetAthleteHeight(float heightMeters)
+    {
+        _rig?.SetHeight(heightMeters);
+        _snapCamera = true;
+    }
+
     public void Present(MatchSnapshot previous, MatchSnapshot current, float alpha, PracticeMotion motion,
-        string profile, bool paused, bool keepFacing, CommandRejection rejection)
+        PlayerPhysicalProperties physical, string profile, bool paused, MoveIntent desired, CommandRejection rejection)
     {
         ApplyPoses(previous, current, alpha);
-        Vector3 focus = _players[PracticeDrill.Player].Position;
+        _targetFocus = _players[PracticeDrill.Player].Position;
+        PlayerSnapshot controlled = current.Players[0];
+        _focusVelocity = PracticeField.Point(controlled.VelocityMetersPerSecond);
+        DrawVectors(_targetFocus, controlled, desired);
+        string admission = rejection == CommandRejection.None ? "" : $"  ·  Input rejected ({rejection})";
+        string facing = desired.KeepFacing ? "  ·  Facing locked" : "";
+        string model = ShowingRig ? "Rig" : HasRig ? "Capsule" : "Capsule fallback";
+        _status.Text = FormattableString.Invariant(
+            $"{profile}  ·  {motion.Speed:F2} m/s  ·  {motion.Transition ?? motion.Gait}{facing}\n{(paused ? "Paused" : "Running")}  ·  Tick {current.Tick.Value}  ·  {model}{admission}");
+        _debug.Visible = _showVectors;
+        if (_showVectors)
+        {
+            var velocity = controlled.VelocityMetersPerSecond;
+            string desiredDirection = Direction(desired.Longitudinal, desired.Lateral);
+            string velocityDirection = Direction(velocity.X, velocity.Y);
+            string animation = ShowingRig ? _rig!.Playing ?? "Idle" : "–";
+            string simulation = profile == "M0 parity practice" ? "M0 fixture" : "Simulation";
+            _debug.Text = FormattableString.Invariant($"""
+                {simulation}  ·  Run / sprint cap {physical.MaxSpeedMetersPerSecond:F1} / {physical.MaxSprintSpeedMetersPerSecond:F1} m/s  ·  Δspeed/dt {motion.SpeedChangePerSecond:+0.00;-0.00;0.00} m/s²
+                Facing {controlled.HeadingRadians * 180 / Math.PI:F0}°  ·  Desired {desiredDirection}  ·  Velocity {velocityDirection}  ·  Clip {animation}
+                Gold  Facing     Magenta  Desired     Cyan  Velocity
+                """);
+        }
+    }
+
+    public void TrackCamera(double seconds, float distance, float pitchDegrees, bool paused)
+    {
         if (_overview)
         {
             Vector2 viewport = _camera.GetViewport().GetVisibleRect().Size;
@@ -150,19 +215,22 @@ internal sealed class PracticeView
         }
         else
         {
+            distance = float.IsFinite(distance) ? Mathf.Clamp(distance, 6, 25) : 13.5f;
+            pitchDegrees = float.IsFinite(pitchDegrees) ? Mathf.Clamp(pitchDegrees, 20, 75) : 39;
+            Vector3 lead = paused ? Vector3.Zero : (_focusVelocity * 0.16f).LimitLength(1.5f);
+            Vector3 target = _targetFocus + lead + Vector3.Up * 0.9f;
+            _cameraFocus = _snapCamera
+                ? target
+                : _cameraFocus.Lerp(target, 1 - Mathf.Exp(-8 * (float)Math.Clamp(seconds, 0, 0.1)));
+
+            float pitch = Mathf.DegToRad(pitchDegrees);
             _camera.Projection = Camera3D.ProjectionType.Perspective;
             _camera.Fov = 52;
-            _camera.Position = focus + new Vector3(0, 9.5f, 11.5f);
-            _camera.LookAt(focus + new Vector3(0, 0.85f, -1.25f), Vector3.Up);
+            _camera.Position = _cameraFocus + new Vector3(0, Mathf.Sin(pitch), Mathf.Cos(pitch)) * distance;
+            _camera.LookAt(_cameraFocus, Vector3.Up);
         }
 
-        PlayerSnapshot controlled = current.Players[0];
-        DrawVectors(focus, controlled);
-        string admission = rejection == CommandRejection.None ? "" : $"  ·  Input rejected ({rejection})";
-        string facing = keepFacing ? "  ·  Facing locked" : "";
-        string model = ShowingRig ? "Rig" : HasRig ? "Capsule" : "Capsule fallback";
-        _status.Text = FormattableString.Invariant(
-            $"{profile}  ·  {motion.Speed:F2} m/s  ·  {motion.Transition ?? motion.Gait}{facing}\n{(paused ? "Paused" : "Running")}  ·  Tick {current.Tick.Value}  ·  {model}{admission}");
+        _snapCamera = false;
     }
 
     public void ApplyPoses(MatchSnapshot previous, MatchSnapshot current, float alpha)
@@ -180,7 +248,11 @@ internal sealed class PracticeView
     internal static float InterpolateYaw(double from, double to, float alpha) =>
         (float)FieldCoordinates.ToGodotModelYawRadians(from + FieldCoordinates.NormalizeHeadingRadians(to - from) * alpha);
 
-    private void DrawVectors(Vector3 focus, PlayerSnapshot controlled)
+    private static string Direction(float x, float y) => x * x + y * y < 0.0001f
+        ? "–"
+        : FormattableString.Invariant($"{MathF.Atan2(y, x) * 180 / MathF.PI:F0}°");
+
+    private void DrawVectors(Vector3 focus, PlayerSnapshot controlled, MoveIntent desired)
     {
         _vectors.Visible = _showVectors;
         if (!_showVectors)
@@ -192,8 +264,10 @@ internal sealed class PracticeView
         float yaw = (float)FieldCoordinates.ToGodotModelYawRadians(controlled.HeadingRadians);
         Vector3 forward = new Vector3(Mathf.Sin(yaw), 0, Mathf.Cos(yaw)) * 2.4f;
         Vector3 velocity = PracticeField.Point(controlled.VelocityMetersPerSecond) * 0.65f;
+        Vector3 requested = PracticeField.Point(desired.Longitudinal, desired.Lateral).LimitLength(1) * 3.3f;
         _vectorMesh.ClearSurfaces();
         AddArrow(origin, forward, _headingMaterial);
+        AddArrow(origin + Vector3.Up * 0.25f, requested, _desiredMaterial);
         AddArrow(origin + Vector3.Up * 0.13f, velocity, _velocityMaterial);
     }
 

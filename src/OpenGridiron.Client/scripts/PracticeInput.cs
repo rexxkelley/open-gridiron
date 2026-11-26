@@ -7,9 +7,9 @@ namespace OpenGridiron.Client;
 
 internal static class PracticeInput
 {
-    private const float StickDeadzone = 0.2f;
+    public const float DefaultStickDeadzone = 0.2f;
 
-    public static MoveIntent Read(Basis camera, bool locomotion)
+    public static MoveIntent Read(Basis camera, bool locomotion, float stickDeadzone)
     {
         var direction = new Vector2(
             Axis(Key.D, Key.Right) - Axis(Key.A, Key.Left),
@@ -20,7 +20,8 @@ internal static class PracticeInput
         if (devices.Count > 0)
         {
             int pad = devices[0];
-            direction += ApplyDeadzone(new Vector2(Input.GetJoyAxis(pad, JoyAxis.LeftX), -Input.GetJoyAxis(pad, JoyAxis.LeftY)));
+            var stick = new Vector2(Input.GetJoyAxis(pad, JoyAxis.LeftX), -Input.GetJoyAxis(pad, JoyAxis.LeftY));
+            direction += ApplyDeadzone(stick, stickDeadzone);
             sprint |= Input.IsJoyButtonPressed(pad, JoyButton.LeftShoulder);
             keepFacing |= Input.IsJoyButtonPressed(pad, JoyButton.LeftStick);
         }
@@ -31,11 +32,11 @@ internal static class PracticeInput
             : new MoveIntent(direction.X, direction.Y, sprint);
     }
 
-    internal static Vector2 ApplyDeadzone(Vector2 stick)
+    internal static Vector2 ApplyDeadzone(Vector2 stick, float deadzone = DefaultStickDeadzone)
     {
         float magnitude = stick.Length();
-        return magnitude <= StickDeadzone ? Vector2.Zero :
-            stick / magnitude * ((Mathf.Min(magnitude, 1) - StickDeadzone) / (1 - StickDeadzone));
+        return !float.IsFinite(magnitude) || magnitude <= deadzone ? Vector2.Zero :
+            stick / magnitude * ((Mathf.Min(magnitude, 1) - deadzone) / (1 - deadzone));
     }
 
     internal static MoveIntent CameraRelative(Vector2 direction, Basis camera, bool sprint, bool keepFacing)
