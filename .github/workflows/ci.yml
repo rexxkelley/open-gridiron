@@ -1,0 +1,161 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+
+jobs:
+  core:
+    name: Core build, tests and CLI smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.103
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore locked dependencies
+        run: dotnet restore OpenGridiron.sln --locked-mode
+
+      - name: Build, test and smoke
+        shell: pwsh
+        run: ./scripts/test.ps1 -Configuration Release -NoRestore -SkipGodotSmoke -ResultsDirectory TestResults
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-${{ matrix.os }}
+          path: TestResults
+          if-no-files-found: warn
+          retention-days: 7
+
+  architecture:
+    name: Architecture and license gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.103
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore locked test dependencies
+        run: dotnet restore tests/OpenGridiron.Tests/OpenGridiron.Tests.csproj --locked-mode
+
+      - name: Verify approved project graph
+        shell: pwsh
+        run: ./scripts/verify-architecture.ps1
+
+      - name: Run architecture boundary tests
+        run: dotnet test tests/OpenGridiron.Tests/OpenGridiron.Tests.csproj -c Release --no-restore --filter "FullyQualifiedName~ArchitectureBoundaryTests" --logger "console;verbosity=normal"
+
+      - name: Verify license policy
+        shell: pwsh
+        run: ./scripts/check-licenses.ps1
+
+  formatting:
+    name: Formatting verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.103
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore locked dependencies
+        run: dotnet restore OpenGridiron.sln --locked-mode
+
+      - name: Verify formatting
+        run: dotnet format OpenGridiron.sln --verify-no-changes --no-restore
+
+  godot-smoke:
+    name: Godot headless smoke (Windows, advisory)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 10.0.103
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Download pinned Godot 4 .NET editor
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'Godot_v4.7.2-stable_mono_win64.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'godot'
+          curl.exe -sSL -o $archive 'https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_mono_win64.zip'
+          if ($LASTEXITCODE -ne 0) { throw "Godot download failed with exit code $LASTEXITCODE." }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination -Force
+          $executables = @(Get-ChildItem -LiteralPath $destination -Recurse -Filter 'Godot_v4.7.2-stable_mono_win64_console.exe' -File)
+          if ($executables.Count -ne 1) { throw "Expected one Godot console executable, found $($executables.Count)." }
+          "OPENGRIDIRON_GODOT_EXE=$($executables[0].FullName)" >> $env:GITHUB_ENV
+
+      - name: Restore locked dependencies
+        run: dotnet restore OpenGridiron.sln --locked-mode
+
+      - name: Build, test and Godot smoke
+        shell: pwsh
+        run: ./scripts/test.ps1 -Configuration Release -NoRestore -GodotExe $env:OPENGRIDIRON_GODOT_EXE -ResultsDirectory TestResults
+
+      - name: Upload Godot smoke log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: godot-smoke-logs
+          path: TestResults
+          if-no-files-found: warn
+          retention-days: 7
