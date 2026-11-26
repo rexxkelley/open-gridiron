@@ -265,7 +265,7 @@ Each milestone has a lead, test owner and reviewer. Dependencies refer to comple
 | M0-01 | Bootstrap .NET solution, Godot C# project, pinned tools, build scripts, core test matrix | None | Clean checkout builds CLI/core; Godot .NET project opens and smoke scene launches on a tested desktop; document toolchain |
 | M0-02 | Architecture ADRs and coordinate/time conventions | M0-01 skeleton | Approved ADRs, field-axis tests, dependency graph; no Godot imports in core |
 | M0-03 | Minimal command/snapshot/event types and match ownership contracts | M0-02 | Compile-time contracts and tests for command rejection, immutable snapshots and ordered event stream |
-| M0-04 | Fixed tick kernel, seeded PRNG, trivial player state and replay checkpoint | M0-03 | Same-build repeated run produces same canonical state hash; rejected commands do not mutate state |
+| M0-04 | [Fixed tick kernel, seeded PRNG, drill player state and replay checkpoint](milestones/M0-04-kernel.md) | M0-03 | Same-build canonical replay and restore, rejected-command nonmutation, 22 players, 100,000 consecutive ticks and measured baseline |
 | M0-05 | CLI run/drill/replay smoke commands | M0-03/04 | Scriptable output and nonzero failure exit; deterministic example fixture checked into tests |
 | M0-06 | Godot debug client adapter, field and placeholder player | M0-03; integrate M0-04 | Render authoritative state and input intent; no gameplay state written by client |
 | M0-07 | CI, dependency/license policy, coding guidelines, PR template, fixture framework | M0-01 | Clean build/test jobs, architecture gate, documented PR and license policy |

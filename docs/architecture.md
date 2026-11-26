@@ -35,6 +35,8 @@ One match has one authoritative writer for gameplay state, control assignments, 
 
 The composition root holds `IMatchRunner`. Input and state consumers depend on `IMatchHost` and immutable committed results. Registration assigns each input source a `ControllerId`; an explicit binding authorizes movement of a `PlayerId`. Humans, bounded AI policies and future remote players all submit movement intent through authority-controlled bindings. A future transport binds the authenticated session to the submitting controller before passing along an envelope. The C# interface expresses capabilities for trusted in-process code. A transport or host boundary is required for untrusted callers.
 
+M0-04 implements both capabilities with `OpenGridiron.Simulation.Kernel.MatchRunner`. Its live and replay entry points share one commit path. The current drill uses fixed controller bindings, orders movement by entity ID and publishes immutable projections in player ID order. The composition root owns pacing, reset by replacement and replay checkpoint cadence. See the [kernel handoff](milestones/M0-04-kernel.md) for entry points and measured costs.
+
 Scene nodes render the pose in the latest snapshots and may interpolate between two committed ticks. They send field-relative movement from keyboard or gamepad input. They derive neither player positions for the kernel nor gameplay outcomes from Godot/Jolt. Visual root motion, IK and ragdolls act on the presentation subtree. Committed events drive HUD, audio and later broadcast, and finalized summaries can eventually be consumed by a league module.
 
 ## Internal extension boundaries

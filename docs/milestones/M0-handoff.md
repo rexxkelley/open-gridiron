@@ -4,6 +4,8 @@ M0-01 bootstrap is the starting point. Review ADR-018 through ADR-021 and [Contr
 
 ## M0-04 · Simulation kernel
 
+The [M0-04 kernel handoff](M0-04-kernel.md) records the implemented entry points, replay fixture, measurement results and instructions for CLI and client integration.
+
 - **Prerequisites and contracts** — Approved M0-02/03. Use `IMatchRunner`, `IMatchHost`, `SimulationConfiguration`, `PlayerPhysicalProperties`, `CommandValidation`, `StepResult`, `DeterministicSeeds` and `ReplayMetadata`.
 - **Owned paths** — `src/OpenGridiron.Simulation/Kernel/**`, `tests/OpenGridiron.Tests/Kernel/**`. Publish construction and replay entry points from the kernel and record their use with the fixture handoff.
 - **Responsibilities** — Initialize a deterministic one-player drill with an explicit binding and tick-zero snapshot. Implement serialized admission, bounded scheduling, trivial finite player advancement to exercise movement, ordered commits, a versioned seeded PRNG and restorable checkpoints with canonical hashes. The fixture specifies init inputs, positive and rejected submissions, expected event and tick outcomes, checkpoint and hash. Provide an applied-intent replay path to M0-05.

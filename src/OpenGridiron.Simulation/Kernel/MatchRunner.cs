@@ -1,0 +1,458 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Numerics;
+using System.Security.Cryptography;
+using OpenGridiron.Contracts;
+
+namespace OpenGridiron.Simulation.Kernel;
+
+/// <summary>Single-writer authority for an initialized M0 movement drill.</summary>
+public sealed class MatchRunner : IMatchRunner, IDisposable
+{
+    public const string RandomAlgorithmId = "splitmix64-v1";
+    public const string BackendId = "m0-04-drill-v1";
+    public const string RulesId = "m0-04-movement-v1";
+    public const int MaximumBatchTicks = 256;
+    internal const int MaximumDrillPlayers = 22;
+    private const int LeadTicks = CommandValidation.MaximumInputLeadTicks;
+
+    private readonly PlayerInitialization[] _roster;
+    private readonly Dictionary<PlayerId, int> _playerSlots = [];
+    private readonly Dictionary<ControllerId, long> _sequences = [];
+    private readonly CommandEnvelope?[][] _scheduled = new CommandEnvelope?[LeadTicks][];
+    private readonly int[] _entityOrder;
+    private readonly MoveIntent[] _intents;
+    private readonly PlayerSnapshot[] _nextPlayers;
+    private readonly RandomStreamState _randomState;
+    private MatchSnapshot _snapshot;
+    private int _activeOperation;
+    private bool _disposed;
+    private bool _faulted;
+    private RunMode _mode;
+    private KernelDiagnostics _diagnostics;
+
+    public MatchRunner(ReplayMetadata metadata, IReadOnlyList<PlayerInitialization> players)
+        : this(metadata, players, default, GetInitialStreams(metadata), RunMode.Initialized)
+    {
+    }
+
+    private MatchRunner(
+        ReplayMetadata metadata, IReadOnlyList<PlayerInitialization> players,
+        SimulationTick tick, RandomStreamState randomState, RunMode mode)
+    {
+        ValidateMetadata(metadata);
+        ArgumentNullException.ThrowIfNull(players);
+        Metadata = metadata;
+        _randomState = randomState;
+        _mode = mode;
+        _roster = players.ToArray();
+        foreach (PlayerInitialization player in _roster)
+        {
+            ArgumentNullException.ThrowIfNull(player);
+            ArgumentNullException.ThrowIfNull(player.Pose);
+            ArgumentNullException.ThrowIfNull(player.PhysicalProperties);
+            if (player.ControllerId is { Value: <= 0 })
+            {
+                throw new ArgumentException("Controller bindings must use positive IDs.", nameof(players));
+            }
+        }
+
+        Array.Sort(_roster, static (left, right) => left.Pose.PlayerId.Value.CompareTo(right.Pose.PlayerId.Value));
+        _snapshot = new MatchSnapshot(metadata.MatchId, tick, Array.ConvertAll(_roster, static player => player.Pose));
+        for (int i = 0; i < _roster.Length; i++)
+        {
+            _playerSlots.Add(_roster[i].Pose.PlayerId, i);
+            if (_roster[i].ControllerId is { } controller)
+            {
+                _sequences.TryAdd(controller, 0);
+            }
+        }
+
+        _entityOrder = Enumerable.Range(0, _roster.Length).OrderBy(i => _roster[i].Pose.EntityId.Value).ToArray();
+        _intents = new MoveIntent[_roster.Length];
+        _nextPlayers = new PlayerSnapshot[_roster.Length];
+        int controlledPlayers = _roster.Count(static player => player.ControllerId.HasValue);
+        _diagnostics = new KernelDiagnostics
+        {
+            EntityCount = _roster.Length,
+            CommandBufferCapacity = checked(controlledPlayers * LeadTicks),
+            SnapshotsPublished = 1
+        };
+
+        for (int i = 0; i < _scheduled.Length; i++)
+        {
+            _scheduled[i] = new CommandEnvelope?[_roster.Length];
+        }
+    }
+
+    public ReplayMetadata Metadata { get; }
+    public SimulationConfiguration Configuration => Metadata.Configuration;
+    public MatchSnapshot Snapshot => Volatile.Read(ref _snapshot);
+
+    /// <summary>Initializes an original synthetic roster with one controller per player and seeded poses.</summary>
+    public static MatchRunner CreateDrill(ReplayMetadata metadata, int playerCount = 1)
+    {
+        ValidateMetadata(metadata);
+        ArgumentOutOfRangeException.ThrowIfNegative(playerCount);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(playerCount, MaximumDrillPlayers);
+        var players = new PlayerInitialization[playerCount];
+        var physical = new PlayerPhysicalProperties(90, 5, 8, 4, 5, 6);
+        var random = new SplitMix64(metadata.Seeds.WorldGeneration);
+        FieldDimensions field = metadata.Configuration.Field;
+        for (int i = 0; i < players.Length; i++)
+        {
+            int sign = i % 2 == 0 ? 1 : -1;
+            int id = i + 1;
+            var position = new Vector3(
+                (float)(-sign * field.GoalLineXMeters * (0.1 + 0.05 * random.NextUnitInterval())),
+                (float)(field.SidelineYMeters * ((i / 2 - 5) * 0.15 + 0.04 * random.NextUnitInterval())),
+                0);
+            var pose = new PlayerSnapshot(
+                new EntityId(id), new PlayerId(id), new TeamId(i % 2 + 1), position, Vector3.Zero, sign > 0 ? 0 : -Math.PI);
+            players[i] = new PlayerInitialization(pose, physical, new ControllerId(id));
+        }
+
+        var streams = new RandomStreamState(metadata.Seeds) with { WorldGeneration = random.State };
+        return new MatchRunner(metadata, players, default, streams, RunMode.Initialized);
+    }
+
+    public CommandReceipt Submit(ControllerId submittingController, in CommandEnvelope command)
+    {
+        EnterExclusive();
+        try
+        {
+            RequireLiveMode();
+            CommandEnvelope submitted = command;
+            _sequences.TryGetValue(submittingController, out long lastSequence);
+            bool known = _playerSlots.TryGetValue(submitted.PlayerId, out int slot);
+            PlayerControl? control = known ? GetControl(slot) : null;
+            CommandReceipt receipt = CommandValidation.ValidateAdmission(
+                submitted, Metadata.MatchId, _snapshot.Tick, submittingController, lastSequence, control, out CommandEnvelope scheduled);
+            if (!receipt.IsScheduled)
+            {
+                _diagnostics = _diagnostics with
+                {
+                    RejectedSubmissions = _diagnostics.RejectedSubmissions + 1,
+                    LastAdmissionRejection = receipt.Rejection
+                };
+                return receipt;
+            }
+
+            CommandEnvelope?[] bucket = Bucket(scheduled.IntendedTick);
+            bool replaced = bucket[slot].HasValue;
+            _sequences[submittingController] = scheduled.Sequence;
+            bucket[slot] = scheduled;
+            _mode = RunMode.Live;
+            _diagnostics = _diagnostics with
+            {
+                ScheduledCommands = _diagnostics.ScheduledCommands + 1,
+                PendingCommands = _diagnostics.PendingCommands + (replaced ? 0 : 1),
+                SupersededCommands = _diagnostics.SupersededCommands + (replaced ? 1 : 0)
+            };
+            return receipt;
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    public StepResult AdvanceOneTick()
+    {
+        EnterExclusive();
+        try
+        {
+            RequireLiveMode();
+            return AdvanceLiveTick(NextTick());
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    /// <summary>Commits a bounded batch. Each returned result describes one independently committed tick.</summary>
+    public IReadOnlyList<StepResult> AdvanceTicks(int tickCount)
+    {
+        EnterExclusive();
+        try
+        {
+            RequireLiveMode();
+            ArgumentOutOfRangeException.ThrowIfNegative(tickCount);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(tickCount, MaximumBatchTicks);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(tickCount, long.MaxValue - _snapshot.Tick.Value);
+            var results = new StepResult[tickCount];
+            for (int i = 0; i < results.Length; i++)
+            {
+                results[i] = AdvanceLiveTick(NextTick());
+            }
+
+            return Array.AsReadOnly(results);
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    /// <summary>Commits recorded winners in player order through the same tick path.</summary>
+    public StepResult AdvanceReplayTick(ReadOnlySpan<CommandEnvelope> appliedCommands)
+    {
+        EnterExclusive();
+        try
+        {
+            RequireUsable();
+            if (_mode == RunMode.Live)
+            {
+                throw new InvalidOperationException("Replay requires a fresh runner or a restored checkpoint.");
+            }
+
+            SimulationTick tick = NextTick();
+            // Freeze the inputs so validation and execution use the same values.
+            if (appliedCommands.Length > _roster.Length)
+            {
+                throw new ArgumentException("Replay has more commands than players.", nameof(appliedCommands));
+            }
+
+            CommandEnvelope[] commands = appliedCommands.ToArray();
+            int previousPlayerId = 0;
+            foreach (CommandEnvelope command in commands)
+            {
+                bool known = _playerSlots.TryGetValue(command.PlayerId, out int slot);
+                CommandRejection rejection = CommandValidation.ValidateExecution(
+                    command, Metadata.MatchId, tick, known ? GetControl(slot) : null, movementAllowed: true);
+                if (rejection != CommandRejection.None)
+                {
+                    throw new ArgumentException($"Replay command for player {command.PlayerId.Value}: {rejection}.", nameof(appliedCommands));
+                }
+
+                if (command.PlayerId.Value <= previousPlayerId)
+                {
+                    throw new ArgumentException("Replay winners must be unique and sorted by player ID.", nameof(appliedCommands));
+                }
+
+                previousPlayerId = command.PlayerId.Value;
+            }
+
+            StepResult result = BuildStep(tick, commands);
+            Publish(result, RunMode.Replay);
+            return result;
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    /// <summary>Returns a detached replay checkpoint for the currently committed tick.</summary>
+    public byte[] CaptureCheckpoint()
+    {
+        EnterExclusive();
+        try
+        {
+            RequireUsable();
+            byte[] bytes = KernelCheckpoint.Encode(Metadata, _snapshot, _roster, _randomState);
+            _diagnostics = _diagnostics with { CheckpointsCaptured = _diagnostics.CheckpointsCaptured + 1 };
+            return bytes;
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    /// <summary>Computes the lowercase SHA-256 digest of a canonical checkpoint.</summary>
+    public string ComputeStateHash() => Convert.ToHexStringLower(SHA256.HashData(CaptureCheckpoint()));
+
+    /// <summary>Restores an authority at a committed replay tick with empty ingress state.</summary>
+    public static MatchRunner RestoreCheckpoint(ReplayMetadata metadata, ReadOnlySpan<byte> checkpoint)
+    {
+        ValidateMetadata(metadata);
+        var (tick, players, randomState) = KernelCheckpoint.Decode(metadata, checkpoint);
+        return new MatchRunner(metadata, players, tick, randomState, RunMode.Replay);
+    }
+
+    public KernelDiagnostics GetDiagnostics()
+    {
+        EnterExclusive();
+        try
+        {
+            return _diagnostics with
+            {
+                Tick = _snapshot.Tick,
+                ElapsedSeconds = Configuration.ElapsedSeconds(_snapshot.Tick)
+            };
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    public void Dispose()
+    {
+        EnterExclusive();
+        try
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            foreach (CommandEnvelope?[] bucket in _scheduled)
+            {
+                Array.Clear(bucket);
+            }
+
+            _diagnostics = _diagnostics with { PendingCommands = 0 };
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    private StepResult AdvanceLiveTick(SimulationTick tick)
+    {
+        CommandEnvelope?[] bucket = Bucket(tick);
+        List<CommandEnvelope>? winners = null;
+        int consumed = 0;
+        for (int slot = 0; slot < bucket.Length; slot++)
+        {
+            if (bucket[slot] is not { } command)
+            {
+                continue;
+            }
+
+            consumed++;
+            CommandRejection rejection = CommandValidation.ValidateExecution(
+                command, Metadata.MatchId, tick, GetControl(slot), movementAllowed: true);
+            if (rejection == CommandRejection.None)
+            {
+                (winners ??= []).Add(command);
+            }
+            else
+            {
+                _diagnostics = _diagnostics with
+                {
+                    ExecutionRejectedCommands = _diagnostics.ExecutionRejectedCommands + 1,
+                    LastExecutionRejection = rejection
+                };
+            }
+        }
+
+        StepResult result = BuildStep(tick, winners is null ? Array.Empty<CommandEnvelope>() : winners);
+        if (consumed != 0)
+        {
+            Array.Clear(bucket);
+            _diagnostics = _diagnostics with { PendingCommands = _diagnostics.PendingCommands - consumed };
+        }
+
+        Publish(result, RunMode.Live);
+        return result;
+    }
+
+    private StepResult BuildStep(SimulationTick tick, IReadOnlyList<CommandEnvelope> applied)
+    {
+        Array.Clear(_intents);
+        foreach (CommandEnvelope command in applied)
+        {
+            _intents[_playerSlots[command.PlayerId]] = command.Intent;
+        }
+
+        try
+        {
+            // Validate staged poses through the shared projection constructors before publishing anything.
+            float stepSeconds = (float)Configuration.StepSeconds;
+            foreach (int slot in _entityOrder)
+            {
+                _nextPlayers[slot] = DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
+            }
+
+            SimulationEvent[] events = applied.Count == 0 ? [] : new SimulationEvent[applied.Count];
+            for (int i = 0; i < events.Length; i++)
+            {
+                events[i] = new SimulationEvent(tick, i, SimulationEventKind.MovementIntentApplied, applied[i].PlayerId);
+            }
+
+            var snapshot = new MatchSnapshot(Metadata.MatchId, tick, _nextPlayers);
+            return new StepResult(snapshot, events, applied);
+        }
+        catch (ArgumentException exception)
+        {
+            _faulted = true;
+            _diagnostics = _diagnostics with { StateValidationFailures = _diagnostics.StateValidationFailures + 1 };
+            throw new InvalidOperationException("Staged simulation state failed validation. Retire this runner.", exception);
+        }
+    }
+
+    private void Publish(StepResult step, RunMode mode)
+    {
+        _mode = mode;
+        _diagnostics = _diagnostics with
+        {
+            AppliedCommands = _diagnostics.AppliedCommands + step.AppliedCommands.Count,
+            MovementSystemExecutions = _diagnostics.MovementSystemExecutions + 1,
+            SnapshotsPublished = _diagnostics.SnapshotsPublished + 1,
+            ReplayTicks = _diagnostics.ReplayTicks + (mode == RunMode.Replay ? 1 : 0)
+        };
+        Volatile.Write(ref _snapshot, step.Snapshot);
+    }
+
+    private PlayerControl GetControl(int slot) => new(_roster[slot].Pose.PlayerId, _roster[slot].ControllerId);
+
+    private CommandEnvelope?[] Bucket(SimulationTick tick) => _scheduled[tick.Value % LeadTicks];
+
+    private SimulationTick NextTick() => new(checked(_snapshot.Tick.Value + 1));
+
+    private void EnterExclusive()
+    {
+        if (Interlocked.CompareExchange(ref _activeOperation, 1, 0) != 0)
+        {
+            throw new InvalidOperationException("The match already has an active operation. Serialize calls in the driver.");
+        }
+    }
+
+    private void ExitExclusive() => Volatile.Write(ref _activeOperation, 0);
+
+    private void RequireLiveMode()
+    {
+        RequireUsable();
+        if (_mode == RunMode.Replay)
+        {
+            throw new InvalidOperationException("The runner is in replay mode.");
+        }
+    }
+
+    private void RequireUsable()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_faulted)
+        {
+            throw new InvalidOperationException("The runner faulted during state validation and must be retired.");
+        }
+    }
+
+    private static RandomStreamState GetInitialStreams(ReplayMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        return new RandomStreamState(metadata.Seeds);
+    }
+
+    private static void ValidateMetadata(ReplayMetadata metadata)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        if (metadata.RulesId != RulesId || metadata.BackendId != BackendId || metadata.RandomAlgorithmId != RandomAlgorithmId)
+        {
+            throw new ArgumentException("Replay metadata must identify the M0-04 rules, backend and PRNG.", nameof(metadata));
+        }
+    }
+
+    private enum RunMode
+    {
+        Initialized,
+        Live,
+        Replay
+    }
+}
