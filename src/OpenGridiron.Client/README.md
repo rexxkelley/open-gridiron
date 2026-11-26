@@ -9,6 +9,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --path src/OpenGridiron.Client
 & $godot --headless --path src/OpenGridiron.Client -- --m1-check
 & $godot --headless --path src/OpenGridiron.Client -- --practice-check
+& $godot --headless --path src/OpenGridiron.Client -- --play --play-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
 ```
@@ -47,7 +48,8 @@ player policies.
 
 The default launch remains the M1 movement drill. `--passing` starts the M2 passing
 drill and `--passing-check` runs its headless check; `--contact` starts the M3 contact
-drills and `--contact-check` runs their headless check. All leave the M1 startup,
+drills and `--contact-check` runs their headless check; `--play` starts the M4 committed
+11v11 play and `--play-check` runs its headless check. All leave the M1 startup,
 content pack, `--practice-check` and `--m1-check` regression paths available.
 
 ## M3 physical confrontation drills
@@ -184,6 +186,65 @@ selected drill.
 - The authority validates every initial pose against the practice bounds. Very large
   `--defenders` counts can exceed the line-battle or contested seed layout's lateral spread; the
   client reports the authority error and exits instead of starting a malformed roster.
+
+## M4 committed play and film overlay
+
+`--play` renders one complete 11v11 assignment-driven repetition from the frozen
+`PlayDrill.Create(PlayOptions)` authority. The client submits no gameplay commands: the authority plans
+all 22 participants, executes the contact and ball pipeline, and publishes `IntelligenceSnapshot` beside
+the committed players, football and contact projections. The film overlay reads only those snapshots and
+the ordered events; it never decides a route, throw, contest, tackle or outcome.
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --play
+& $godot --path src/OpenGridiron.Client -- --play --offense shotgun-verticals --defense cover2 --shell cover2 --seed 7
+& $godot --headless --path src/OpenGridiron.Client -- --play --play-check
+```
+
+`--offense` defaults to `shotgun-slants`, `--shell` to `man`, `--seed` to 42 and `--defense` to the
+shell's canonical fixture (`cover1`, `cover2` or `cover3`) unless supplied. `--plays-root` overrides the
+fixture directory. Without it the client looks for `content/base/plays` under the process working
+directory (the documented launch uses the repository root), then derives the repository root from the
+Godot project, and finally falls back to the build-staged `res://assets/plays` copy. The client build
+copies `content/base/plays/*.json` to the ignored `src/OpenGridiron.Client/assets/plays/` directory.
+`--debug off|film|contact|log|all` selects the initial page; the default is `film`.
+
+| Action | Keyboard | Controller |
+|---|---|---|
+| Replay the committed repetition from tick zero | R | Back |
+| Cycle follow, overhead and ball cameras | C | X |
+| Cycle Off, Film, Contact, Log and All pages | V | R3 |
+| Toggle rig and capsule fallbacks | B | B |
+| Pause or resume | P | Start |
+| Advance one tick while paused | . | RB |
+| Switch the film focus (QB, ball handler, target, then roster) | Tab | D-pad up |
+| Pass/block | Space | A |
+
+The play repetition is authority-driven, so the shared `Space` pass/block binding does not submit a
+command; it reports that the quarterback read is committed. `Tab` still switches the followed
+participant, and the camera keeps tracking the committed pose. Play starts on the overhead camera so
+all 22 assignment labels are visible; `C` cycles to follow and ball views.
+
+### Film overlay page
+
+The Film page draws one label over every player with the committed assignment kind and route
+(`PassRoute Slant`, `CheckRelease Flat`, `ManCover P3`, `ZoneCover`, `PassProtect`, `Rush`, and so on).
+The quarterback carries the frozen decision trace and target (`QB Throw -> P3`); the same read and
+ball phase appear in the HUD. Active engagement leverage from `ContactSnapshot.Engagements` is drawn as
+colour-coded arrows, and the page lists the ordered play log: pass release, contest, catch or
+interception, down, fumble/recovery and `PracticeRepEnded` with tick and player. Contact and Log pages
+reuse the M3 contact rings, engagement arrows and event log; All composes them with the film labels and
+play log. The actor, football, contact-clip and three-dimensional debug rendering reuse `ContactView`.
+
+`--play --play-check` runs Man, Cover2 and Cover3 through the real authority for at most 600 ticks each.
+Each repetition must end with `PracticeRepEnded` or reach the bound, every published snapshot must carry
+22 sorted assignment rows, and the batch must contain at least one `PassReleased`. It also replays Man
+tick by tick, presents a transcript through the production film view, and prints exactly
+`OPENGRIDIRON_PLAY_CHECK_OK shells=3 plays=3 assignments=22 passes=<n>`, exiting nonzero on failure.
+The play overlay adds no authority, no human command path and no visual outcome computation.
 
 ## M2 passing drill
 
