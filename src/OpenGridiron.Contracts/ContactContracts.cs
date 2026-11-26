@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Serialization;
+
+namespace OpenGridiron.Contracts;
+
+public enum ContactActionKind { None, Tackle, Block, Shed, ProtectBall, Recover }
+
+/// <summary>Tackle commitment. Wrap is conservative, Aggressive trades balance for closing force.</summary>
+public enum TackleStyle { Standard, Wrap, Aggressive }
+
+/// <summary>Authoritative per-player contact status. Downed is a rep-terminal fact.</summary>
+public enum ContactStatus { Open, Engaged, Wrapping, Wrapped, Stumbled, Downed }
+
+public enum EngagementLeverage { Neutral, BlockerAdvantage, DefenderAdvantage }
+
+public enum TackleOutcome
+{
+    None, Missed, Glancing, CarrierStumbled, BrokenByCarrier, Wrapped, DraggingCarrier, Completed, Assisted
+}
+
+public enum TackleReason
+{
+    None, OutsideReach, PoorAngle, Outrun, WeakGrip, CarrierStrength, DefenderImbalance, WrapHeld, CarrierDowned
+}
+
+public enum ContestOutcome
+{
+    None, UncontestedCatch, ContestedCatch, Interception, PassDeflected, DroppedContest, ContactIncompletion
+}
+
+public enum FumbleReason { None, TackleStrip, CollisionStrip, HitWhilePreparing }
+
+public enum ContactRepState { Live, Ended }
+
+/// <summary>One contact action accompanies the player's optional movement and ball action for this tick.</summary>
+/// <remarks>
+/// Tackle, Shed and ProtectBall address the carrier, the player's current engagement and the carried football
+/// respectively and take no target. Block requires an explicit target player. Aggressiveness is in [-1, 1]:
+/// at most -0.5 selects a conservative wrap tackle, at least 0.5 an aggressive committed tackle.
+/// </remarks>
+public readonly record struct ContactIntent(
+    ContactActionKind Kind, PlayerId? Target = null, float Aggressiveness = 0)
+{
+    public static ContactIntent Tackle(float aggressiveness = 0) => new(ContactActionKind.Tackle, null, aggressiveness);
+    public static ContactIntent Block(PlayerId target, float aggressiveness = 0) =>
+        new(ContactActionKind.Block, target, aggressiveness);
+    public static ContactIntent Shed(float aggressiveness = 0) => new(ContactActionKind.Shed, null, aggressiveness);
+    public static ContactIntent ProtectBall() => new(ContactActionKind.ProtectBall);
+    public static ContactIntent Recover() => new(ContactActionKind.Recover);
+
+    internal bool IsCanonical() => Kind switch
+    {
+        ContactActionKind.None => this == default,
+        ContactActionKind.Tackle => Target is null && IsCanonicalEffort(),
+        ContactActionKind.Block => Target is { Value: > 0 } && IsCanonicalEffort(),
+        ContactActionKind.Shed => Target is null && IsCanonicalEffort(),
+        ContactActionKind.ProtectBall => Target is null && IsCanonicalEffort(),
+        ContactActionKind.Recover => Target is null && Aggressiveness == 0,
+        _ => false
+    };
+
+    private bool IsCanonicalEffort() => Aggressiveness is >= -1 and <= 1;
+}
+
+/// <summary>
+/// Match-start contact capabilities. Strength fields are normalized technique/force multipliers applied to the
+/// player's SI mass; reach and collision geometry are SI meters. The kernel derives effective contact mass and
+/// force from mass, ground traction and these values. All normalized fields are in [0, 1].
+/// </summary>
+public sealed record ContactAttributes(
+    float Strength = 0.7f,
+    float TackleTechnique = 0.7f,
+    float BlockTechnique = 0.7f,
+    float ShedTechnique = 0.6f,
+    float Balance = 0.75f,
+    float ContactStability = 0.75f,
+    float TackleReachMeters = 1.05f,
+    float Grip = 0.7f,
+    float Anticipation = 0.7f,
+    float BallSecurity = 0.8f,
+    float MomentumRetention = 0.7f,
+    float CollisionRadiusMeters = 0.36f)
+{
+    public static ContactAttributes Reference { get; } = new();
+
+    public void Validate()
+    {
+        if (!(Strength is >= 0 and <= 1 && TackleTechnique is >= 0 and <= 1 && BlockTechnique is >= 0 and <= 1 &&
+              ShedTechnique is >= 0 and <= 1 && Balance is >= 0 and <= 1 && ContactStability is >= 0 and <= 1 &&
+              Grip is >= 0 and <= 1 && Anticipation is >= 0 and <= 1 && BallSecurity is >= 0 and <= 1 &&
+              MomentumRetention is >= 0 and <= 1 &&
+              TackleReachMeters is >= 0.6f and <= 1.6f && CollisionRadiusMeters is >= 0.2f and <= 0.6f))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ContactAttributes), "Invalid contact attributes.");
+        }
+    }
+}
+
+/// <summary>Committed contact projection for one player. Balance is in [0, 1].</summary>
+public readonly record struct PlayerContactSnapshot(PlayerId Player, ContactStatus Status, float Balance)
+{
+    internal void Validate()
+    {
+        if (Player.Value <= 0 || !Enum.IsDefined(Status) || !(Balance is >= 0 and <= 1))
+        {
+            throw new ArgumentException("A player contact projection needs a valid status and bounded balance.");
+        }
+    }
+}
+
+/// <summary>One active blocking engagement. Leverage describes who is winning the sustained contact.</summary>
+public readonly record struct EngagementSnapshot(
+    PlayerId Blocker, PlayerId Defender, EngagementLeverage Leverage, SimulationTick StartedTick)
+{
+    internal void Validate()
+    {
+        if (Blocker.Value <= 0 || Defender.Value <= 0 || Blocker == Defender || !Enum.IsDefined(Leverage) ||
+            StartedTick.Value < 0)
+        {
+            throw new ArgumentException("An engagement needs two distinct players and a defined leverage state.");
+        }
+    }
+}
+
+/// <summary>Rep-level contact facts for diagnostics, replay and the client debug overlay.</summary>
+public readonly record struct ContactDiagnostics(
+    ContactRepState RepState,
+    PlayerId? LastTackler,
+    TackleOutcome LastTackleOutcome,
+    TackleReason LastTackleReason,
+    float LastClosingSpeedMetersPerSecond,
+    PlayerId? LastFumbleCarrier,
+    FumbleReason LastFumbleReason,
+    PlayerId? LastRecoverer,
+    PlayerId? LastContestWinner,
+    ContestOutcome LastContestOutcome)
+{
+    internal void Validate()
+    {
+        if (!Enum.IsDefined(RepState) || !Enum.IsDefined(LastTackleOutcome) || !Enum.IsDefined(LastTackleReason) ||
+            !Enum.IsDefined(LastFumbleReason) || !Enum.IsDefined(LastContestOutcome) ||
+            !float.IsFinite(LastClosingSpeedMetersPerSecond) || LastClosingSpeedMetersPerSecond < 0)
+        {
+            throw new ArgumentException("Contact diagnostics must use defined states and finite values.");
+        }
+    }
+}
+
+/// <summary>Published contact state when a drill enables physical confrontation.</summary>
+public sealed record ContactSnapshot(
+    IReadOnlyList<PlayerContactSnapshot> Players, IReadOnlyList<EngagementSnapshot> Engagements)
+{
+    public ContactDiagnostics? Diagnostics { get; init; }
+
+    internal void Validate(IReadOnlyList<PlayerSnapshot> roster, SimulationTick tick)
+    {
+        ArgumentNullException.ThrowIfNull(Players);
+        ArgumentNullException.ThrowIfNull(Engagements);
+        int lastPlayerId = 0;
+        foreach (PlayerContactSnapshot player in Players)
+        {
+            player.Validate();
+            if (player.Player.Value <= lastPlayerId)
+            {
+                throw new ArgumentException("Contact players must be sorted by ascending player ID.");
+            }
+
+            lastPlayerId = player.Player.Value;
+        }
+
+        (int, int) lastPair = (0, 0);
+        foreach (EngagementSnapshot engagement in Engagements)
+        {
+            engagement.Validate();
+            if (engagement.StartedTick.Value > tick.Value ||
+                engagement.Blocker.Value < lastPair.Item1 ||
+                (engagement.Blocker.Value == lastPair.Item1 && engagement.Defender.Value <= lastPair.Item2))
+            {
+                throw new ArgumentException(
+                    "Engagements must be sorted by blocker then defender and belong to this tick.");
+            }
+
+            lastPair = (engagement.Blocker.Value, engagement.Defender.Value);
+        }
+
+        HashSet<PlayerId> present = [];
+        foreach (PlayerSnapshot player in roster)
+        {
+            present.Add(player.PlayerId);
+        }
+
+        if (Players.Any(player => !present.Contains(player.Player)) ||
+            Engagements.Any(engagement => !present.Contains(engagement.Blocker) || !present.Contains(engagement.Defender)))
+        {
+            throw new ArgumentException("Contact projections must reference the committed roster.");
+        }
+
+        foreach (PlayerContactSnapshot player in Players)
+        {
+            if (player.Status == ContactStatus.Downed && Diagnostics?.RepState != ContactRepState.Ended)
+            {
+                // A downed carrier is terminal within the practice-repetition policy; the integration owns the
+                // exact rep-end transition and sets Diagnostics before publication.
+                throw new ArgumentException("A downed player requires an ended contact rep state.");
+            }
+        }
+
+        Diagnostics?.Validate();
+    }
+}
+
+/// <summary>Contact practice scenario selector. Each kind fixes roster composition and scripted participants.</summary>
+public enum ContactDrillKind { OpenFieldTackle, LineBattle, ContestedPassing, CarrierContact }
+
+/// <summary>
+/// Configurable contact practice scenario. The authority resolves roster composition, initial poses and
+/// scripted defender movement from the drill kind, seed and these bounded inputs.
+/// </summary>
+public sealed record ContactOptions(
+    ContactDrillKind Drill = ContactDrillKind.OpenFieldTackle,
+    ulong Seed = 42,
+    int Defenders = 1,
+    int Blockers = 0,
+    ContactAttributes? Carrier = null,
+    ContactAttributes? Defender = null,
+    ContactAttributes? Blocker = null,
+    float ApproachAngleDegrees = 0,
+    float CarrierStartSpeedFactor = 1)
+{
+    public void Validate()
+    {
+        if (!Enum.IsDefined(Drill) || Defenders is < 1 or > 21 || Blockers is < 0 or > 3 ||
+            !(ApproachAngleDegrees is >= -90 and <= 90) || !(CarrierStartSpeedFactor is >= 0 and <= 1))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ContactOptions), "Invalid contact drill options.");
+        }
+
+        Carrier?.Validate();
+        Defender?.Validate();
+        Blocker?.Validate();
+    }
+}

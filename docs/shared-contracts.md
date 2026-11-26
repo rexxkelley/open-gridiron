@@ -24,6 +24,13 @@ M1 extends the compatible constructors with optional height and ground traction 
 
 M2 adds the optional typed `CommandEnvelope.Ball` beside movement. `MatchSnapshot.Passing` publishes one immutable ball and passing diagnostics when the drill enables it. The authority commits ball events in causal order and publishes one atomic match snapshot. The M0 and M1 scenarios retain their original command and checkpoint formats. [M2 passing contract](milestones/M2-passing-contract.md).
 
+M3 adds the optional typed `CommandEnvelope.Contact` beside movement and the ball action, following the same
+compatibility path: legacy movement and passing JSON omits it and old fixtures still bind. `MatchSnapshot.Contact`
+publishes the immutable contact projection (per-player status and balance, active blocking engagements, rep
+diagnostics) when a drill enables physical confrontation. New event kinds cover engagement, tackle, fumble,
+recovery and contest facts; existing kinds are unchanged. The contact solver, tackle, block, contest and fumble
+helpers are internal to `OpenGridiron.Simulation.Contact`. [M3 contact contract](milestones/M3-contact-contract.md).
+
 M0-08 owns a small manifest for a player/field fixture. It includes an explicit supported schema version, stable pack ID and revision, gameplay resources and declared numeric units. Use an ordered set of normalized relative paths and resolved IDs to compute a deterministic gameplay digest from verified bytes. Freeze digest rules alongside the manifest version. Duplicate IDs, missing references, unsupported versions, nonfinite values, unit mismatches and unsafe paths fail before match creation. Keep authored field geometry in rules/fixture content and supply the resolved `FieldDimensions` to both the kernel and client through configuration. `FieldDimensions.Reference` is a bootstrap default. It defines neither a renderer mesh nor a complete professional rulebook.
 
 Gameplay envelope version, resolved configuration schema version, content pack schema/version and replay file format are independent. Unknown major formats require explicit support before loading. Content changes yield a new gameplay digest, even when the schema version stays the same. During a run, the configuration and gameplay data remain fixed.

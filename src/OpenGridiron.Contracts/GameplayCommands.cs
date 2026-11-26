@@ -28,11 +28,18 @@ public readonly record struct CommandEnvelope(
     SimulationTick IntendedTick,
     PlayerId PlayerId,
     MoveIntent Intent,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] BallIntent Ball = default)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] BallIntent Ball = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ContactIntent Contact = default)
 {
     public CommandEnvelope(int schemaVersion, MatchId matchId, ControllerId controllerId, long sequence,
         SimulationTick intendedTick, PlayerId playerId, MoveIntent intent)
-        : this(schemaVersion, matchId, controllerId, sequence, intendedTick, playerId, intent, default)
+        : this(schemaVersion, matchId, controllerId, sequence, intendedTick, playerId, intent, default, default)
+    {
+    }
+
+    public CommandEnvelope(int schemaVersion, MatchId matchId, ControllerId controllerId, long sequence,
+        SimulationTick intendedTick, PlayerId playerId, MoveIntent intent, BallIntent ball)
+        : this(schemaVersion, matchId, controllerId, sequence, intendedTick, playerId, intent, ball, default)
     {
     }
 
@@ -127,6 +134,11 @@ public static class CommandValidation
             return new(CommandRejection.Malformed);
         }
 
+        if (!command.Contact.IsCanonical())
+        {
+            return new(CommandRejection.Malformed);
+        }
+
         scheduledCommand = command with
         {
             Intent = new MoveIntent(
@@ -178,7 +190,8 @@ public static class CommandValidation
             return CommandRejection.NonfiniteIntent;
         }
 
-        return IsCanonicalAxis(intent.Longitudinal) && IsCanonicalAxis(intent.Lateral) && command.Ball.IsCanonical()
+        return IsCanonicalAxis(intent.Longitudinal) && IsCanonicalAxis(intent.Lateral) &&
+            command.Ball.IsCanonical() && command.Contact.IsCanonical()
             ? CommandRejection.None
             : CommandRejection.Malformed;
     }

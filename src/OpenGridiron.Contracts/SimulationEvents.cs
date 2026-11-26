@@ -18,7 +18,18 @@ public enum SimulationEventKind
     CatchFailed,
     BallGrounded,
     BallOut,
-    PracticeRepEnded
+    PracticeRepEnded,
+    ContactEngaged,
+    EngagementEnded,
+    BlockShed,
+    TackleAttempted,
+    TackleMissed,
+    TackleBroken,
+    CarrierDowned,
+    FumbleForced,
+    BallRecovered,
+    PassDefended,
+    Interception
 }
 
 /// <summary>A committed fact identified within its match by tick and zero-based ordinal.</summary>

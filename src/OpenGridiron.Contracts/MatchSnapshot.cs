@@ -13,7 +13,7 @@ public sealed class MatchSnapshot
     }
 
     [System.Text.Json.Serialization.JsonConstructor]
-    public MatchSnapshot(MatchId matchId, SimulationTick tick, IReadOnlyList<PlayerSnapshot> players, PassingSnapshot? passing = null)
+    public MatchSnapshot(MatchId matchId, SimulationTick tick, IReadOnlyList<PlayerSnapshot> players, PassingSnapshot? passing = null, ContactSnapshot? contact = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(matchId.Value, nameof(matchId));
         ArgumentNullException.ThrowIfNull(players);
@@ -21,6 +21,7 @@ public sealed class MatchSnapshot
         MatchId = matchId;
         Tick = tick;
         Passing = passing;
+        Contact = contact;
         Players = players.ToImmutableList();
 
         var entityIds = new HashSet<EntityId>();
@@ -47,6 +48,8 @@ public sealed class MatchSnapshot
                 throw new ArgumentException("The passing state must belong to this committed roster and tick.", nameof(passing));
             }
         }
+
+        contact?.Validate(Players, tick);
     }
 
     public MatchId MatchId { get; }
@@ -54,4 +57,6 @@ public sealed class MatchSnapshot
     public IReadOnlyList<PlayerSnapshot> Players { get; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public PassingSnapshot? Passing { get; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ContactSnapshot? Contact { get; }
 }
