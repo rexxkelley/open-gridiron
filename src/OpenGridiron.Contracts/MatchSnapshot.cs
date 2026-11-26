@@ -13,7 +13,7 @@ public sealed class MatchSnapshot
     }
 
     [System.Text.Json.Serialization.JsonConstructor]
-    public MatchSnapshot(MatchId matchId, SimulationTick tick, IReadOnlyList<PlayerSnapshot> players, PassingSnapshot? passing = null, ContactSnapshot? contact = null)
+    public MatchSnapshot(MatchId matchId, SimulationTick tick, IReadOnlyList<PlayerSnapshot> players, PassingSnapshot? passing = null, ContactSnapshot? contact = null, IntelligenceSnapshot? intelligence = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(matchId.Value, nameof(matchId));
         ArgumentNullException.ThrowIfNull(players);
@@ -22,6 +22,7 @@ public sealed class MatchSnapshot
         Tick = tick;
         Passing = passing;
         Contact = contact;
+        Intelligence = intelligence;
         Players = players.ToImmutableList();
 
         var entityIds = new HashSet<EntityId>();
@@ -50,6 +51,7 @@ public sealed class MatchSnapshot
         }
 
         contact?.Validate(Players, tick);
+        intelligence?.Validate(Players);
     }
 
     public MatchId MatchId { get; }
@@ -59,4 +61,6 @@ public sealed class MatchSnapshot
     public PassingSnapshot? Passing { get; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ContactSnapshot? Contact { get; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IntelligenceSnapshot? Intelligence { get; }
 }
