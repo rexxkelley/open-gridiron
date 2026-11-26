@@ -7,13 +7,18 @@ namespace OpenGridiron.Contracts;
 /// <summary>Match-start physical inputs for the movement slice, expressed in SI units.</summary>
 public sealed record PlayerPhysicalProperties
 {
+    public const float DefaultHeightMeters = 1.85f;
+    public const float DefaultGroundTraction = 1;
+
     public PlayerPhysicalProperties(
         float massKilograms,
         float maxSpeedMetersPerSecond,
         float maxSprintSpeedMetersPerSecond,
         float accelerationMetersPerSecondSquared,
         float brakingMetersPerSecondSquared,
-        float turnRateRadiansPerSecond)
+        float turnRateRadiansPerSecond,
+        float heightMeters = DefaultHeightMeters,
+        float groundTraction = DefaultGroundTraction)
     {
         RequirePositiveFinite(massKilograms, nameof(massKilograms));
         RequirePositiveFinite(maxSpeedMetersPerSecond, nameof(maxSpeedMetersPerSecond));
@@ -22,6 +27,15 @@ public sealed record PlayerPhysicalProperties
         RequirePositiveFinite(accelerationMetersPerSecondSquared, nameof(accelerationMetersPerSecondSquared));
         RequirePositiveFinite(brakingMetersPerSecondSquared, nameof(brakingMetersPerSecondSquared));
         RequirePositiveFinite(turnRateRadiansPerSecond, nameof(turnRateRadiansPerSecond));
+        if (!float.IsFinite(heightMeters) || heightMeters is < 1 or > 2.5f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(heightMeters));
+        }
+
+        if (!float.IsFinite(groundTraction) || groundTraction is < 0.2f or > 2)
+        {
+            throw new ArgumentOutOfRangeException(nameof(groundTraction));
+        }
 
         MassKilograms = massKilograms;
         MaxSpeedMetersPerSecond = maxSpeedMetersPerSecond;
@@ -29,6 +43,8 @@ public sealed record PlayerPhysicalProperties
         AccelerationMetersPerSecondSquared = accelerationMetersPerSecondSquared;
         BrakingMetersPerSecondSquared = brakingMetersPerSecondSquared;
         TurnRateRadiansPerSecond = turnRateRadiansPerSecond;
+        HeightMeters = heightMeters;
+        GroundTraction = groundTraction;
     }
 
     public float MassKilograms { get; }
@@ -37,6 +53,8 @@ public sealed record PlayerPhysicalProperties
     public float AccelerationMetersPerSecondSquared { get; }
     public float BrakingMetersPerSecondSquared { get; }
     public float TurnRateRadiansPerSecond { get; }
+    public float HeightMeters { get; }
+    public float GroundTraction { get; }
 
     private static void RequirePositiveFinite(float value, string parameterName)
     {

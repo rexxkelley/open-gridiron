@@ -4,9 +4,15 @@ using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
 
-/// <summary>Requested field-relative planar movement and optional sprint.</summary>
+/// <summary>Requested field-relative planar movement, sprint and optional facing lock.</summary>
 [method: JsonConstructor]
-public readonly record struct MoveIntent(float Longitudinal, float Lateral, bool Sprint);
+public readonly record struct MoveIntent(
+    float Longitudinal, float Lateral, bool Sprint,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool KeepFacing = false)
+{
+    public void Deconstruct(out float longitudinal, out float lateral, out bool sprint) =>
+        (longitudinal, lateral, sprint) = (Longitudinal, Lateral, Sprint);
+}
 
 /// <summary>Untrusted, tick-addressed input. Admission validates the envelope and clamps finite axes.</summary>
 [method: JsonConstructor]
@@ -102,7 +108,8 @@ public static class CommandValidation
         scheduledCommand = command with
         {
             Intent = new MoveIntent(
-                ClampAxis(command.Intent.Longitudinal), ClampAxis(command.Intent.Lateral), command.Intent.Sprint)
+                ClampAxis(command.Intent.Longitudinal), ClampAxis(command.Intent.Lateral),
+                command.Intent.Sprint, command.Intent.KeepFacing)
         };
         return new(CommandRejection.None);
     }

@@ -9,17 +9,20 @@ namespace OpenGridiron.Simulation.Kernel;
 
 internal static class KernelCheckpoint
 {
-    private const uint Magic = 0x314B474F; // OGK1
+    private const uint LegacyMagic = 0x314B474F; // OGK1
+    private const uint LocomotionMagic = 0x324B474F; // OGK2
     private const int HeaderSize = sizeof(uint) + 32 + sizeof(long) + 3 * sizeof(ulong) + sizeof(int);
     private const int PlayerSize = 4 * sizeof(int) + 12 * sizeof(float) + sizeof(double);
 
     internal static byte[] Encode(
         ReplayMetadata metadata, MatchSnapshot snapshot, PlayerInitialization[] roster, RandomStreamState randomState)
     {
-        var bytes = new byte[checked(HeaderSize + PlayerSize * roster.Length)];
+        bool locomotion = metadata.BackendId == MatchRunner.LocomotionBackendId;
+        int playerSize = locomotion ? PlayerSize + 2 * sizeof(float) : PlayerSize;
+        var bytes = new byte[checked(HeaderSize + playerSize * roster.Length)];
         using var stream = new MemoryStream(bytes, writable: true);
         using var writer = new BinaryWriter(stream);
-        writer.Write(Magic);
+        writer.Write(locomotion ? LocomotionMagic : LegacyMagic);
         writer.Write(MetadataDigest(metadata));
         writer.Write(snapshot.Tick.Value);
         writer.Write(randomState.Outcomes);
@@ -44,6 +47,11 @@ internal static class KernelCheckpoint
             writer.Write(physical.AccelerationMetersPerSecondSquared);
             writer.Write(physical.BrakingMetersPerSecondSquared);
             writer.Write(physical.TurnRateRadiansPerSecond);
+            if (locomotion)
+            {
+                writer.Write(physical.HeightMeters);
+                writer.Write(physical.GroundTraction);
+            }
         }
 
         return bytes;
@@ -52,7 +60,10 @@ internal static class KernelCheckpoint
     internal static (SimulationTick Tick, PlayerInitialization[] Players, RandomStreamState RandomState) Decode(
         ReplayMetadata metadata, ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length < HeaderSize || BinaryPrimitives.ReadUInt32LittleEndian(bytes) != Magic)
+        bool locomotion = metadata.BackendId == MatchRunner.LocomotionBackendId;
+        uint magic = locomotion ? LocomotionMagic : LegacyMagic;
+        int playerSize = locomotion ? PlayerSize + 2 * sizeof(float) : PlayerSize;
+        if (bytes.Length < HeaderSize || BinaryPrimitives.ReadUInt32LittleEndian(bytes) != magic)
         {
             throw new InvalidDataException("Unsupported or truncated kernel checkpoint header.");
         }
@@ -66,7 +77,7 @@ internal static class KernelCheckpoint
         long tickValue = reader.ReadInt64();
         var randomState = new RandomStreamState(reader.ReadUInt64(), reader.ReadUInt64(), reader.ReadUInt64());
         int count = reader.ReadInt32();
-        if (tickValue < 0 || count < 0 || (long)PlayerSize * count != bytes.Length - HeaderSize)
+        if (tickValue < 0 || count < 0 || (long)playerSize * count != bytes.Length - HeaderSize)
         {
             throw new InvalidDataException("Invalid kernel checkpoint tick, roster size or length.");
         }
@@ -103,7 +114,9 @@ internal static class KernelCheckpoint
                 var pose = new PlayerSnapshot(entity, player, team, position, velocity, BitConverter.Int64BitsToDouble(headingBits));
                 var physical = new PlayerPhysicalProperties(
                     reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
-                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle());
+                    reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
+                    locomotion ? reader.ReadSingle() : PlayerPhysicalProperties.DefaultHeightMeters,
+                    locomotion ? reader.ReadSingle() : PlayerPhysicalProperties.DefaultGroundTraction);
                 players[i] = new PlayerInitialization(pose, physical, controller == 0 ? null : new ControllerId(controller));
             }
         }
@@ -126,6 +139,10 @@ internal static class KernelCheckpoint
         writer.Write(metadata.Configuration.Field.GoalLineDistanceMeters);
         writer.Write(metadata.Configuration.Field.EndZoneDepthMeters);
         writer.Write(metadata.Configuration.Field.WidthMeters);
+        if (metadata.BackendId == MatchRunner.LocomotionBackendId)
+        {
+            writer.Write(metadata.Configuration.PracticeRunoffMeters);
+        }
         WriteOrdinalString(writer, metadata.ContentSha256);
         WriteOrdinalString(writer, metadata.RulesId);
         WriteOrdinalString(writer, metadata.BackendId);

@@ -6,11 +6,12 @@ using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Simulation.Kernel;
 
-/// <summary>Single-writer authority for an initialized M0 movement drill.</summary>
+/// <summary>Single-writer authority for an initialized movement drill.</summary>
 public sealed class MatchRunner : IMatchRunner, IDisposable
 {
     public const string RandomAlgorithmId = "splitmix64-v1";
     public const string BackendId = "m0-04-drill-v1";
+    public const string LocomotionBackendId = "m1-locomotion-v1";
     public const string RulesId = "m0-04-movement-v1";
     public const int MaximumBatchTicks = 256;
     internal const int MaximumDrillPlayers = 22;
@@ -24,6 +25,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private readonly MoveIntent[] _intents;
     private readonly PlayerSnapshot[] _nextPlayers;
     private readonly RandomStreamState _randomState;
+    private readonly bool _locomotion;
+    private readonly Vector2 _practiceHalfExtents;
     private MatchSnapshot _snapshot;
     private int _activeOperation;
     private bool _disposed;
@@ -43,6 +46,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         ValidateMetadata(metadata);
         ArgumentNullException.ThrowIfNull(players);
         Metadata = metadata;
+        _locomotion = metadata.BackendId == LocomotionBackendId;
+        _practiceHalfExtents = PlayerLocomotion.PracticeHalfExtents(metadata.Configuration);
         _randomState = randomState;
         _mode = mode;
         _roster = players.ToArray();
@@ -54,6 +59,11 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             if (player.ControllerId is { Value: <= 0 })
             {
                 throw new ArgumentException("Controller bindings must use positive IDs.", nameof(players));
+            }
+
+            if (_locomotion)
+            {
+                PlayerLocomotion.ValidateInitialPlayer(player, _practiceHalfExtents);
             }
         }
 
@@ -96,7 +106,9 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(playerCount);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(playerCount, MaximumDrillPlayers);
         var players = new PlayerInitialization[playerCount];
-        var physical = new PlayerPhysicalProperties(90, 5, 8, 4, 5, 6);
+        var physical = metadata.BackendId == LocomotionBackendId
+            ? LocomotionProfiles.WideReceiver
+            : new PlayerPhysicalProperties(90, 5, 8, 4, 5, 6);
         var random = new SplitMix64(metadata.Seeds.WorldGeneration);
         FieldDimensions field = metadata.Configuration.Field;
         for (int i = 0; i < players.Length; i++)
@@ -269,7 +281,14 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     {
         ValidateMetadata(metadata);
         var (tick, players, randomState) = KernelCheckpoint.Decode(metadata, checkpoint);
-        return new MatchRunner(metadata, players, tick, randomState, RunMode.Replay);
+        try
+        {
+            return new MatchRunner(metadata, players, tick, randomState, RunMode.Replay);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new InvalidDataException("Kernel checkpoint does not contain a supported player state.", exception);
+        }
     }
 
     public KernelDiagnostics GetDiagnostics()
@@ -367,7 +386,10 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             float stepSeconds = (float)Configuration.StepSeconds;
             foreach (int slot in _entityOrder)
             {
-                _nextPlayers[slot] = DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
+                _nextPlayers[slot] = _locomotion
+                    ? PlayerLocomotion.Advance(_snapshot.Players[slot], _intents[slot],
+                        _roster[slot].PhysicalProperties, stepSeconds, _practiceHalfExtents)
+                    : DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
             }
 
             SimulationEvent[] events = applied.Count == 0 ? [] : new SimulationEvent[applied.Count];
@@ -443,11 +465,16 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private static void ValidateMetadata(ReplayMetadata metadata)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        if (metadata.RulesId != RulesId || metadata.BackendId != BackendId || metadata.RandomAlgorithmId != RandomAlgorithmId)
+        if (metadata.RulesId != RulesId || !IsSupportedBackend(metadata.BackendId) ||
+            metadata.RandomAlgorithmId != RandomAlgorithmId ||
+            (metadata.BackendId == BackendId && metadata.Configuration.PracticeRunoffMeters != 0))
         {
-            throw new ArgumentException("Replay metadata must identify the M0-04 rules, backend and PRNG.", nameof(metadata));
+            throw new ArgumentException("Replay metadata must identify supported rules, movement backend, configuration and PRNG.",
+                nameof(metadata));
         }
     }
+
+    public static bool IsSupportedBackend(string backendId) => backendId is BackendId or LocomotionBackendId;
 
     private enum RunMode
     {
