@@ -275,7 +275,7 @@ internal static class ScenarioLoader
             if (input.Controller != input.Player)
             {
                 throw new CliUsageException(
-                    $"Input controller {input.Controller} must equal player {input.Player} for the seeded drill binding.");
+                    $"Input controller {input.Controller} must equal player {input.Player} for the drill binding.");
             }
 
             if (input.Sequence <= 0)
@@ -337,7 +337,7 @@ internal static class ScenarioLoader
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
+            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 !document.RootElement.TryGetProperty("format", out JsonElement format) ||
                 format.ValueKind != JsonValueKind.String ||

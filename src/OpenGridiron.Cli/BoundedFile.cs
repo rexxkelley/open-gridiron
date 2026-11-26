@@ -19,17 +19,19 @@ internal static class BoundedFile
                 throw new CliMalformedInputException($"The {kind} file '{path}' does not exist.");
             }
 
-            if (info.Length > maximumBytes)
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            long length = stream.Length;
+            if (length > maximumBytes)
             {
                 throw new CliMalformedInputException(
                     $"The {kind} file '{path}' exceeds the {maximumBytes}-byte limit.");
             }
 
-            byte[] bytes = File.ReadAllBytes(path);
-            if (bytes.Length > maximumBytes)
+            byte[] bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            if (stream.ReadByte() != -1)
             {
-                throw new CliMalformedInputException(
-                    $"The {kind} file '{path}' exceeds the {maximumBytes}-byte limit.");
+                throw new CliMalformedInputException($"The {kind} file '{path}' changed size during the read.");
             }
 
             return bytes;

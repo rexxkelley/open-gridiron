@@ -49,3 +49,7 @@ The Blender checker reports source and raw GLB results. Godot exits zero and pri
 M0-06 owns client staging. If validating the proxy there, copy the GLBs to an agreed path under the client `res://`, import at scale 1, and retain the capsule as the fallback. The local model front is `+Z`. At simulation heading `h`, the presentation adapter applies the ADR-019 position mapping and model yaw `normalize(h + π/2)`. Preserve snapshot authority over position, heading and collision. Import caches and temporary staging copies belong outside version control.
 
 M0-09 can rerun the disposable import as part of independent review and coordinate client-specific checks with M0-06. The current evidence covers the calibration pipeline and idle. Locomotion, retargeting and joint-deformation quality remain for M1-04.
+
+## M0-09 regeneration check
+
+The independent M0-09 rerun regenerated both exports in a disposable copy. Both byte streams differed from the checked-in exports, and the player JSON changed one primitive’s index accessor reference. Blender source checks, the measured axes and dimensions, and Godot idle playback passed again. Reproduction is evaluated by those assertions.

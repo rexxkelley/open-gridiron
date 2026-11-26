@@ -154,10 +154,10 @@ internal static class RecordingCodec
                 $"Recording format version {recording.FormatVersion} is not supported; expected {CurrentFormatVersion}.");
         }
 
-        if (recording.Initialization.Kind != "drill")
+        if (recording.Initialization.Kind is not ("drill" or ContentInput.InitializationKind))
         {
             throw new CliIncompatibleException(
-                $"Recording initialization kind '{recording.Initialization.Kind}' is not supported; expected 'drill'.");
+                $"Recording initialization kind '{recording.Initialization.Kind}' is not supported.");
         }
 
         if (recording.Metadata.ContractVersion != ContractVersion.Current)
@@ -172,6 +172,11 @@ internal static class RecordingCodec
             throw new CliIncompatibleException(
                 $"Recording configuration schema {recording.Metadata.Configuration.SchemaVersion} is not supported; " +
                 $"expected {SimulationConfiguration.CurrentSchemaVersion}.");
+        }
+
+        if (recording.Initialization.Kind == "drill")
+        {
+            ContentInput.RequireSynthetic(recording.Initialization.ContentPackId, recording.Metadata.ContentSha256);
         }
 
         RequireIdentity("rules", recording.Metadata.RulesId, MatchRunner.RulesId);
@@ -266,7 +271,7 @@ internal static class RecordingCodec
     {
         try
         {
-            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8 });
+            using JsonDocument document = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = 8, AllowDuplicateProperties = false });
             if (document.RootElement.ValueKind != JsonValueKind.Object ||
                 !document.RootElement.TryGetProperty("format", out JsonElement format) ||
                 format.ValueKind != JsonValueKind.String ||
@@ -318,7 +323,7 @@ internal static class RecordingCodec
         }
 
         RequireText(path, "contentSha256", metadata.ContentSha256, 64);
-        if (!metadata.ContentSha256.All(char.IsAsciiHexDigitLower))
+        if (metadata.ContentSha256.Length != 64 || !metadata.ContentSha256.All(char.IsAsciiHexDigitLower))
         {
             throw new CliMalformedInputException(
                 $"Recording '{path}' contentSha256 must be lowercase hexadecimal.");
@@ -374,6 +379,7 @@ internal static class RecordingCodec
                 $"Recording '{path}' has more than {MaximumTicks} ticks.");
         }
 
+        var seenSequences = new HashSet<(int Controller, long Sequence)>();
         for (int i = 0; i < document.Ticks.Count; i++)
         {
             RecordingTick tick = document.Ticks[i];
@@ -407,6 +413,12 @@ internal static class RecordingCodec
                 {
                     throw new CliMalformedInputException(
                         $"Recording '{path}' tick {tick.Tick} contains an invalid or unsorted applied command.");
+                }
+
+                if (!seenSequences.Add((command.ControllerId, command.Sequence)))
+                {
+                    throw new CliMalformedInputException(
+                        $"Recording '{path}' tick {tick.Tick} repeats sequence {command.Sequence} for controller {command.ControllerId}.");
                 }
 
                 lastPlayerId = command.PlayerId;

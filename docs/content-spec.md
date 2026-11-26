@@ -252,7 +252,13 @@ PlayerInitialization[] players = pack.Players
 using var runner = new MatchRunner(metadata, players);
 ```
 
-The gameplay digest must be recorded in replay metadata and checked for compatibility before exact playback. A
+M0-09's CLI and Godot practice composition both use `ContentDrill.Create` for this policy, with one controller ID
+per resolved player ID. The [validation script](../scripts/test-foundation.ps1) loads the pack independently
+in both hosts and compares the canonical checkpoints of their committed ticks.
+`verify --content` also reconstructs the tick-zero checkpoint from the installed pack, so a changed digest,
+roster or binding fails before replay.
+
+The gameplay digest is recorded in replay metadata and checked against the installed pack when supplied. A
 changed digest with an unchanged schema is still a different gameplay input. The host should also hand
 `pack.Configuration` (including the resolved `FieldDimensions`) to the presentation adapter so the client derives
 geometry from the same authoritative values rather than parsing content itself.

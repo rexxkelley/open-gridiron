@@ -11,12 +11,12 @@ namespace OpenGridiron.Client;
 internal static class PracticeChecks
 {
     public static void Run(Node3D scene, IReadOnlyDictionary<PlayerId, Node3D> players,
-        Action<MatchSnapshot> applyPoses)
+        Action<MatchSnapshot> applyPoses, Func<MatchRunner> createRunner)
     {
         CheckField(scene.GetNode<Node3D>("Field"));
-        using var direct = PracticeDrill.Create();
-        using var splitFrames = PracticeDrill.Create();
-        using var catchUpFrame = PracticeDrill.Create();
+        using var direct = createRunner();
+        using var splitFrames = createRunner();
+        using var catchUpFrame = createRunner();
         string initialHash = direct.ComputeStateHash();
         Require(splitFrames.ComputeStateHash() == initialHash && catchUpFrame.ComputeStateHash() == initialHash,
             "Tick-zero metadata and roster must match.");
@@ -64,7 +64,7 @@ internal static class PracticeChecks
         }
 
         Require(!Near(initialPosition, players[PracticeDrill.Player].Position), "Accepted input must move the capsule.");
-        CheckPauseAndBudget();
+        CheckPauseAndBudget(createRunner);
     }
 
     private static void PrintCheckpoint(MatchRunner runner)
@@ -137,9 +137,9 @@ internal static class PracticeChecks
         _ => null
     };
 
-    private static void CheckPauseAndBudget()
+    private static void CheckPauseAndBudget(Func<MatchRunner> createRunner)
     {
-        using var runner = PracticeDrill.Create();
+        using var runner = createRunner();
         var driver = new PracticeDriver(runner);
         int samples = 0;
         void Sample() => samples++;

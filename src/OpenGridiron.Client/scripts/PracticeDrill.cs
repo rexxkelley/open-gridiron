@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Content;
 using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Client;
@@ -17,7 +18,10 @@ internal static class PracticeDrill
         MatchRunner.RulesId, MatchRunner.BackendId, "m0-06-practice-fixture-v1",
         "m0-06-parity-fixture", MatchRunner.RandomAlgorithmId, new DeterministicSeeds(11, 13, 42));
 
-    public static MatchRunner Create() => MatchRunner.CreateDrill(Metadata, PlayerCount);
+    public static MatchRunner Create(ResolvedContentPack? pack = null) => pack is null
+        ? MatchRunner.CreateDrill(Metadata, PlayerCount)
+        : ContentDrill.Create(pack, Metadata.MatchId, Metadata.Seeds,
+            "m0-09-content-fixture-v1", "m0-09-content-parity-v1");
 }
 
 internal sealed class PracticeController(IMatchHost host)

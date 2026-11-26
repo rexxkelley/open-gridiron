@@ -2,12 +2,14 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Content;
 using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Client;
 
 public partial class Practice : Node3D
 {
+    private ResolvedContentPack? _pack;
     private MatchRunner? _authority;
     private PracticeDriver _driver = null!;
     private PracticeController _controller = null!;
@@ -26,6 +28,12 @@ public partial class Practice : Node3D
         if (args.Contains("--smoke-exit", StringComparer.Ordinal))
         {
             CallDeferred(nameof(LaunchBootstrapSmoke));
+            return;
+        }
+
+        if (!TryLoadContent(args))
+        {
+            GetTree().Quit(2);
             return;
         }
 
@@ -96,9 +104,41 @@ public partial class Practice : Node3D
         }
     }
 
+    private bool TryLoadContent(string[] args)
+    {
+        int index = Array.IndexOf(args, "--content");
+        if (index < 0)
+        {
+            return true;
+        }
+
+        if (index + 1 == args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal) ||
+            Array.LastIndexOf(args, "--content") != index)
+        {
+            GD.PushError("--content requires one pack directory.");
+            return false;
+        }
+
+        ContentLoadResult result = ContentPackLoader.Load(args[index + 1]);
+        if (result.Pack is not { } pack)
+        {
+            GD.PushError(string.Join(System.Environment.NewLine, result.Diagnostics));
+            return false;
+        }
+
+        if (pack.RulesId != MatchRunner.RulesId || pack.Teams.Count != 2 || pack.Players.Count > PracticeDrill.PlayerCount)
+        {
+            GD.PushError("Practice content must use the current drill rules, two teams and up to 22 players.");
+            return false;
+        }
+
+        _pack = pack;
+        return true;
+    }
+
     private void ResetDrill()
     {
-        var runner = PracticeDrill.Create();
+        var runner = PracticeDrill.Create(_pack);
         _authority?.Dispose();
         _authority = runner;
         _driver = new PracticeDriver(runner);
@@ -235,7 +275,7 @@ public partial class Practice : Node3D
         try
         {
             CheckControls();
-            PracticeChecks.Run(this, _players, ApplyPoses);
+            PracticeChecks.Run(this, _players, ApplyPoses, () => PracticeDrill.Create(_pack));
             GD.Print("OPENGRIDIRON_PRACTICE_CHECK_OK");
             GetTree().Quit(0);
         }

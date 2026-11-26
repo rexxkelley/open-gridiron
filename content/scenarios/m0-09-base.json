@@ -1,0 +1,44 @@
+{
+  "format": "opengridiron.scenario",
+  "formatVersion": 1,
+  "name": "m0-09-base-pack",
+  "playerCount": 22,
+  "ticks": 3,
+  "matchId": 17,
+  "seeds": {
+    "outcomes": 11,
+    "intelligence": 13,
+    "worldGeneration": 42
+  },
+  "configuration": {
+    "schemaVersion": 1,
+    "tickRateHz": 60,
+    "field": {
+      "goalLineDistanceMeters": 91.44,
+      "endZoneDepthMeters": 9.144,
+      "widthMeters": 48.768
+    }
+  },
+  "contentSha256": "375e1c3c8fcfec796418af41c8ddfbd0baf6b69eba4a30a67d33e2db873f7dc6",
+  "contentPackId": "og.base.m0",
+  "inputs": [
+    {
+      "tick": 1,
+      "player": 1,
+      "controller": 1,
+      "sequence": 1,
+      "longitudinal": 1,
+      "lateral": 0,
+      "sprint": false
+    },
+    {
+      "tick": 3,
+      "player": 1,
+      "controller": 1,
+      "sequence": 2,
+      "longitudinal": 0,
+      "lateral": 1,
+      "sprint": false
+    }
+  ]
+}

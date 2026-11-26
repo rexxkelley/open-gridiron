@@ -16,6 +16,7 @@ internal static class CliJson
         NumberHandling = JsonNumberHandling.Strict,
         MaxDepth = 64,
         AllowTrailingCommas = false,
+        AllowDuplicateProperties = false,
         ReadCommentHandling = JsonCommentHandling.Disallow
     };
 

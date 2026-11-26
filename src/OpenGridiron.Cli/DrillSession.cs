@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Content;
 using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Cli;
@@ -13,10 +14,23 @@ internal sealed record DrillExecution(
 
 internal static class DrillSession
 {
-    internal static DrillExecution Run(DrillScenario scenario, string buildId, string environmentId)
+    internal static DrillExecution Run(DrillScenario scenario, string buildId, string environmentId,
+        ResolvedContentPack? pack)
     {
-        ReplayMetadata metadata = scenario.CreateMetadata(buildId, environmentId);
-        using var runner = MatchRunner.CreateDrill(metadata, scenario.PlayerCount);
+        if (pack is null)
+        {
+            ContentInput.RequireSynthetic(scenario.ContentPackId, scenario.ContentSha256);
+        }
+        else
+        {
+            ContentInput.RequireMatch(pack, scenario.ContentPackId, scenario.ContentSha256,
+                scenario.Configuration, scenario.PlayerCount);
+        }
+
+        using var runner = pack is null
+            ? MatchRunner.CreateDrill(scenario.CreateMetadata(buildId, environmentId), scenario.PlayerCount)
+            : ContentDrill.Create(pack, new MatchId(scenario.MatchId), scenario.Seeds, buildId, environmentId);
+        ReplayMetadata metadata = runner.Metadata;
 
         string initialHash = runner.ComputeStateHash();
         byte[] checkpoint = runner.CaptureCheckpoint();
@@ -67,7 +81,7 @@ internal static class DrillSession
             Metadata = RecordingConvert.Metadata(metadata),
             Initialization = new RecordingInitialization
             {
-                Kind = "drill",
+                Kind = pack is null ? "drill" : ContentInput.InitializationKind,
                 PlayerCount = scenario.PlayerCount,
                 ContentPackId = scenario.ContentPackId,
                 Checkpoint = Convert.ToBase64String(checkpoint)

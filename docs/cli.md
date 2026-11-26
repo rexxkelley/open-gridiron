@@ -83,28 +83,46 @@ message to stderr.
 ```
 
 Bounds: at most 22 players, 10,000 ticks, 100,000 scheduled inputs and 1 MiB of scenario
-JSON. Tick rate is 1–240 Hz. The scenario target is `CreateDrill`, so each input controller
-must equal its player. Inputs are sorted by tick and player; one input per player per tick
+JSON. Tick rate is 1–240 Hz. Each input controller must equal its player in the current
+drill binding policy. Inputs are sorted by tick and player; one input per player per tick
 is allowed, and controller sequences must increase in that order. Finite axes are accepted
 and are normalized by admission, so an out-of-range axis is recorded after clamping. Tick 2
 has no input and is a normal idle commit.
 
 The `contentSha256` value above is SHA-256 of the UTF-8 built-in descriptor
 `opengridiron-drill-pack-v1@m0-05`. This is a supported drill-content identity, independent
-of the M0-08 content manifest work.
+of the authored pack format. Synthetic scenarios and recordings must use this digest and
+`opengridiron-drill-pack-v1`.
+
+For an authored pack, use the [M0-09 scenario](../content/scenarios/m0-09-base.json) as a
+template. Supply `--content <pack-directory>` to `simulate` or `record` with `--scenario`.
+The loaded pack must match the scenario’s pack ID, gameplay digest, configuration and
+roster size. The simulation uses the pack’s poses, physical limits and rules identity.
+Each match-local player ID is bound to the controller with the same number.
+
+```powershell
+$recording = Join-Path ([IO.Path]::GetTempPath()) ('og-base-' + [guid]::NewGuid() + '.json')
+dotnet run --project src/OpenGridiron.Cli -c Release -- record --scenario content/scenarios/m0-09-base.json --content content/base --output $recording
+dotnet run --project src/OpenGridiron.Cli -c Release -- verify $recording --content content/base
+```
+
+Verify with `--content` to require the installed pack and its reconstructed tick-zero
+state and bindings to match the recording. Omitting the flag verifies the self-contained
+checkpoint. Hash comparison verifies deterministic execution. It does not authenticate
+the recorder or certify an installed pack unless that pack is supplied.
 
 ## Recording format v1
 
 A recording is bounded to 64 MiB and 10,000 tick records. It is JSON with strict member
-validation; unknown members, missing required members, non-finite numbers and out-of-range
-values are rejected.
+validation. Unknown, duplicate or missing required members, non-finite numbers and
+out-of-range values are rejected.
 
 | Field | Meaning |
 |---|---|
 | `format`, `formatVersion` | `opengridiron.replay`, `1` |
 | `scenario` | Scenario name for provenance |
 | `metadata` | Contract version, match ID, resolved configuration, content digest, rules/backend/build/environment/PRNG IDs and all three seeds |
-| `initialization` | `kind: "drill"`, player count, content pack ID and base64 `OGK1` tick-zero checkpoint |
+| `initialization` | `kind: "drill"` for the synthetic fixture or `kind: "content"` for a validated pack, player count, content pack ID and base64 `OGK1` tick-zero checkpoint |
 | `initialHash` | SHA-256 of the decoded checkpoint bytes |
 | `initialSnapshot` | Full tick-zero player projection |
 | `ticks` | One record per committed tick: tick number, applied commands in player order, ordered events, canonical state hash |
@@ -112,7 +130,8 @@ values are rejected.
 | `finalSnapshot` | Full final player projection |
 
 Each applied command stores the schema version, match/controller/sequence/intended tick,
-player and normalized intent. Each event stores tick, ordinal, kind and player. The only
+player and normalized intent. Controller and sequence pairs are unique across the recording.
+Sequences may execute out of order if live admission scheduled them that way. Each event stores tick, ordinal, kind and player. The only
 event kind in format v1 is `MovementIntentApplied`. Recording v1 has no compression,
 authentication or encryption and must not be treated as a trusted input from an untrusted
 peer.

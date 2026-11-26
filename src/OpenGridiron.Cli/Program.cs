@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation;
+using OpenGridiron.Simulation.Content;
 
 namespace OpenGridiron.Cli;
 
@@ -101,7 +102,7 @@ public static class CliApplication
             args,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--scenario", "--players", "--ticks", "--match-id", "--seed",
+                "--scenario", "--content", "--players", "--ticks", "--match-id", "--seed",
                 "--outcomes-seed", "--intelligence-seed", "--world-generation-seed", "--tick-rate",
                 "--build-id", "--environment-id", "--output"
             },
@@ -116,6 +117,11 @@ public static class CliApplication
         }
         else
         {
+            if (parsed.Has("--content"))
+            {
+                throw new CliUsageException("--content requires --scenario.");
+            }
+
             ulong seed = parsed.ULong("--seed", 42);
             scenario = ScenarioLoader.CreateDefault(
                 parsed.Int("--players", 22, 1, ScenarioLoader.MaximumPlayers),
@@ -130,7 +136,8 @@ public static class CliApplication
 
         string buildId = Identity(parsed, "--build-id", CliIdentity.DefaultBuildId);
         string environmentId = Identity(parsed, "--environment-id", CliIdentity.DefaultEnvironmentId);
-        DrillExecution execution = DrillSession.Run(scenario, buildId, environmentId);
+        DrillExecution execution = DrillSession.Run(scenario, buildId, environmentId,
+            parsed.Optional("--content") is { } packPath ? ContentInput.Load(packPath) : null);
         RecordingDocument recording = execution.Recording;
         var result = new CliResult
         {
@@ -168,7 +175,7 @@ public static class CliApplication
             args,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--scenario", "--output", "--build-id", "--environment-id"
+                "--scenario", "--content", "--output", "--build-id", "--environment-id"
             },
             new HashSet<string>(StringComparer.Ordinal) { "--json" });
 
@@ -177,7 +184,8 @@ public static class CliApplication
         DrillScenario scenario = ScenarioLoader.Load(scenarioPath);
         string buildId = Identity(parsed, "--build-id", CliIdentity.DefaultBuildId);
         string environmentId = Identity(parsed, "--environment-id", CliIdentity.DefaultEnvironmentId);
-        DrillExecution execution = DrillSession.Run(scenario, buildId, environmentId);
+        DrillExecution execution = DrillSession.Run(scenario, buildId, environmentId,
+            parsed.Optional("--content") is { } packPath ? ContentInput.Load(packPath) : null);
         int bytes = RecordingCodec.Write(outputPath, execution.Recording);
 
         bool json = parsed.Has("--json");
@@ -221,7 +229,7 @@ public static class CliApplication
             args,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--expected-hash", "--build-id", "--environment-id"
+                "--expected-hash", "--content", "--build-id", "--environment-id"
             },
             new HashSet<string>(StringComparer.Ordinal) { "--json" });
 
@@ -235,7 +243,8 @@ public static class CliApplication
         RecordingDocument recording = RecordingCodec.Read(path);
         string buildId = Identity(parsed, "--build-id", CliIdentity.DefaultBuildId);
         string environmentId = Identity(parsed, "--environment-id", CliIdentity.DefaultEnvironmentId);
-        ReplayVerdict verdict = ReplayVerifier.Verify(path, recording, buildId, environmentId, expectedHash);
+        ResolvedContentPack? pack = parsed.Optional("--content") is { } packPath ? ContentInput.Load(packPath) : null;
+        ReplayVerdict verdict = ReplayVerifier.Verify(path, recording, buildId, environmentId, expectedHash, pack);
 
         var result = new CliResult
         {
@@ -455,6 +464,7 @@ public static class CliApplication
         stdout.WriteLine("  OpenGridiron.Cli inspect <recording.json> [--json]");
         stdout.WriteLine("  OpenGridiron.Cli benchmark [--players N] [--ticks N] [--warmup N] [--seed N] [--json]");
         stdout.WriteLine("  OpenGridiron.Cli --version | --help");
+        stdout.WriteLine("Use --content <pack-directory> with a scenario or to verify a recording against an installed pack.");
         stdout.WriteLine("Replay commands accept --build-id and --environment-id for controlled fixture reproduction.");
         stdout.WriteLine("Exit codes: 0 success, 1 verification failure, 2 usage, 3 malformed/corrupt input,");
         stdout.WriteLine("            4 incompatible version/build/environment, 5 internal error.");

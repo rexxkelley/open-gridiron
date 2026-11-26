@@ -23,7 +23,24 @@ Right moves toward the positive goal. Up moves toward simulation lateral +Y and 
 
 The field dimensions follow ADR-019. Five-yard lines and professional inbounds hashes at intervening one-yard intervals use the [field markings reference](https://operations.nfl.com/the-rules/nfl-rulebook). The scene uses procedural meshes and local materials.
 
-## M0-09 parity fixture
+## M0-09 content parity
+
+From the repository root, run `./scripts/test-foundation.ps1` in PowerShell. It records
+and verifies the authored 22-player base pack in the CLI and compares all four canonical
+checkpoints against the actual Godot practice driver. The pack directory must be readable
+by the engine. Pass an absolute path to start the same authored roster interactively:
+
+```powershell
+$pack = (Resolve-Path content/base).Path
+& $godot --path src/OpenGridiron.Client -- --content $pack
+& $godot --headless --path src/OpenGridiron.Client -- --practice-check --content $pack
+```
+
+The optional pack uses the current drill rules, two teams and up to 22 players. The
+automated parity check expects the base pack’s reference field and 22-player roster.
+Reset keeps the validated pack and reconstructs its tick-zero state.
+
+## Synthetic parity fixture
 
 `--practice-check` runs the same `PracticeDriver` and `PracticeController` as the client. It compares six half-step frames and one three-step catch-up frame to three direct `MatchRunner.AdvanceOneTick` calls. The check compares all 22 players' complete snapshots, ordered events and applied commands at each commit, then compares final canonical checkpoint hashes. The split-frame path also attempts a nonfinite move and a move targeting player 2 at tick 2. Both attempts are rejected and the controller can still use sequence 2 at tick 3. The check presents the split-frame snapshots through the production pose adapter and requires a final `OPENGRIDIRON_PRACTICE_CHECK_OK` marker.
 

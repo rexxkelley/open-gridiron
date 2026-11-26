@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Content;
 using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Cli;
@@ -24,7 +25,8 @@ internal static class ReplayVerifier
         RecordingDocument recording,
         string buildId,
         string environmentId,
-        string? expectedHash)
+        string? expectedHash,
+        ResolvedContentPack? pack)
     {
         RecordingCodec.CheckCompatibility(recording, buildId, environmentId);
         ReplayMetadata metadata = RecordingCodec.ToReplayMetadata(recording);
@@ -44,6 +46,11 @@ internal static class ReplayVerifier
 
         using (runner)
         {
+            if (pack is not null)
+            {
+                RequireContentCheckpoint(recording, metadata, pack, runner);
+            }
+
             if (runner.Snapshot.Tick.Value != 0)
             {
                 throw new CliMalformedInputException(
@@ -157,6 +164,24 @@ internal static class ReplayVerifier
                 RecordingConvert.Snapshot(runner.Snapshot),
                 recording.Metadata,
                 recording.Initialization.PlayerCount);
+        }
+    }
+
+    private static void RequireContentCheckpoint(RecordingDocument recording, ReplayMetadata metadata,
+        ResolvedContentPack pack, MatchRunner restored)
+    {
+        if (recording.Initialization.Kind != ContentInput.InitializationKind)
+        {
+            throw new CliIncompatibleException("The recording was initialized as a synthetic drill.");
+        }
+
+        ContentInput.RequireMatch(pack, recording.Initialization.ContentPackId, metadata.ContentSha256,
+            metadata.Configuration, recording.Initialization.PlayerCount);
+        using MatchRunner expected = ContentDrill.Create(pack, metadata.MatchId, metadata.Seeds,
+            metadata.BuildId, metadata.EnvironmentId);
+        if (expected.ComputeStateHash() != restored.ComputeStateHash())
+        {
+            throw new CliIncompatibleException("The recording checkpoint does not match the installed content roster and bindings.");
         }
     }
 

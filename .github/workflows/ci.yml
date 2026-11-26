@@ -144,12 +144,9 @@ jobs:
           if ($executables.Count -ne 1) { throw "Expected one Godot console executable, found $($executables.Count)." }
           "OPENGRIDIRON_GODOT_EXE=$($executables[0].FullName)" >> $env:GITHUB_ENV
 
-      - name: Restore locked dependencies
-        run: dotnet restore OpenGridiron.sln --locked-mode
-
-      - name: Build, test and Godot smoke
+      - name: Build, test and verify content-backed Godot parity
         shell: pwsh
-        run: ./scripts/test.ps1 -Configuration Release -NoRestore -GodotExe $env:OPENGRIDIRON_GODOT_EXE -ResultsDirectory TestResults
+        run: ./scripts/test-foundation.ps1 -GodotExe $env:OPENGRIDIRON_GODOT_EXE -ResultsDirectory TestResults
 
       - name: Upload Godot smoke log
         if: always()
