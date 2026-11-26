@@ -51,6 +51,44 @@ public sealed class RunPlayTests
         }
     }
 
+    [Fact]
+    public void SweepMovesOutsideTheDrawLaneAndBothFinishOnContact()
+    {
+        (float drawLateralTravel, bool drawDown) = ObserveCarry("shotgun-qb-draw");
+        (float sweepLateralTravel, bool sweepDown) = ObserveCarry("shotgun-qb-sweep");
+
+        Assert.InRange(drawLateralTravel, -0.2f, 1.25f);
+        Assert.True(sweepLateralTravel > drawLateralTravel + 1f,
+            $"Sweep lateral travel was {sweepLateralTravel:F2} m versus {drawLateralTravel:F2} m on draw.");
+        Assert.True(drawDown);
+        Assert.True(sweepDown);
+    }
+
+    private static (float LateralTravel, bool Down) ObserveCarry(string offenseId)
+    {
+        PlayOptions options = Options(offenseId);
+        using MatchRunner runner = PlayDrill.Create(options);
+        float startY = options.Offense.Slots.Single(static slot => slot.Slot == 0).AlignmentMeters.Y;
+        float lateralTravel = 0f;
+        bool down = false;
+        for (int tick = 1; tick <= 500; tick++)
+        {
+            StepResult result = runner.AdvanceOneTick();
+            if (tick <= 75)
+            {
+                lateralTravel = result.Snapshot.Players[0].PositionMeters.Y - startY;
+            }
+
+            down |= result.Events.Any(static fact => fact.Kind == SimulationEventKind.CarrierDowned);
+            if (result.Snapshot.Contact!.Diagnostics!.Value.RepState == ContactRepState.Ended)
+            {
+                break;
+            }
+        }
+
+        return (lateralTravel, down);
+    }
+
     private static PlayOptions Options(string offenseId) => new(
         PlaybookLoader.LoadFile(Path.Combine(PlaysRoot, offenseId + ".offense.json")),
         PlaybookLoader.LoadFile(Path.Combine(PlaysRoot, "cover2.defense.json")),

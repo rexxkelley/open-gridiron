@@ -5,6 +5,7 @@ using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Simulation.Intelligence;
 
@@ -25,29 +26,24 @@ internal sealed class PlayRuntime
 {
     private const int OffenseCount = 11;
     private const int QuarterbackSlot = 0;
+    private const int CheckReleaseTicks = 42;
 
     private readonly PlayOptions _options;
     private readonly PlayerInitialization[] _roster;
     private readonly PlaySlot[] _rosterSlots;
     private readonly PlayAssignment[] _rosterAssignments;
     private readonly ContactRuntime _contact;
-    private readonly MoveIntent[] _moves;
-    private readonly ContactIntent[] _contacts;
-    private readonly bool[] _commanded;
+    private readonly float _dt;
     private readonly PlayerAssignmentSnapshot[] _assignmentRows;
-    private readonly BallIntent[] _ballActions = new BallIntent[OffenseCount];
 
     public PlayRuntime(PlayOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
+        _dt = 1f / rate;
         _roster = roster;
         _rosterSlots = new PlaySlot[roster.Length];
         _rosterAssignments = new PlayAssignment[roster.Length];
-        _moves = new MoveIntent[roster.Length];
-        _contacts = new ContactIntent[roster.Length];
-        _commanded = new bool[roster.Length];
-        Array.Fill(_commanded, true);
         _assignmentRows = new PlayerAssignmentSnapshot[roster.Length];
         var attributes = new ContactAttributes[roster.Length];
         for (int slot = 0; slot < roster.Length; slot++)
@@ -72,7 +68,9 @@ internal sealed class PlayRuntime
         // The play uses the generic contact/ball pipeline with per-role contact attributes.
         var contactOptions = ContactDrill.Resolve(new ContactOptions(ContactDrillKind.CarrierContact,
             Seed: options.Seed, Defenders: 1));
-        _contact = new ContactRuntime(contactOptions, roster, bounds, rate, attributes);
+        FieldDimensions field = FieldDimensions.Reference;
+        var fieldBounds = new Vector2((float)field.EndLineXMeters, (float)field.SidelineYMeters);
+        _contact = new ContactRuntime(contactOptions, roster, bounds, rate, attributes, options.Offense, fieldBounds);
     }
 
     public PlayState Initialize() => new(_contact.Initialize(), DecisionTrace.None, default, 0);
@@ -80,6 +78,25 @@ internal sealed class PlayRuntime
     /// <summary>Execution-time legality for a human ball action: the driven quarterback may throw a held ball.</summary>
     public bool AllowsBall(PlayState state, CommandEnvelope command) =>
         _contact.AllowsBall(state.Contact, command);
+
+    public bool Allows(PlayState state, CommandEnvelope command)
+    {
+        if (IsEnded(state))
+        {
+            return false;
+        }
+
+        int slot = command.PlayerId.Value - 1;
+        if (slot < OffenseCount && (slot != QuarterbackSlot || !_options.ScriptedQuarterback) &&
+            state.Contact.Ball.Owner != command.PlayerId)
+        {
+            return false;
+        }
+
+        return _contact.Allows(state.Contact, command);
+    }
+
+    public static bool IsEnded(PlayState state) => state.Contact.RepEndTick >= 0;
 
     /// <summary>True when the driven quarterback currently owns the ball and the scripted policy is overridden.</summary>
     public static bool QuarterbackControlled(PlayState state, PlayerId player) =>
@@ -94,8 +111,18 @@ internal sealed class PlayRuntime
         ContactIntent[] contacts, ReadOnlySpan<bool> commanded, out BallIntent action)
     {
         action = default;
+        if (IsEnded(state))
+        {
+            return state;
+        }
+
         DecisionTrace decision = state.Decision;
         PlayerId handler = new(QuarterbackSlot + 1);
+        ContactState contact = state.Contact;
+        ImmutableArray<int>.Builder? routes = null;
+        BallSnapshot ball = contact.Ball;
+        Span<int> blockTargets = stackalloc int[OffenseCount];
+        OffensePolicy.AssignBlocks(_options.Offense, previous, blockTargets);
         for (int slot = 0; slot < _roster.Length; slot++)
         {
             if (commanded[slot])
@@ -106,74 +133,105 @@ internal sealed class PlayRuntime
 
             if (slot == QuarterbackSlot)
             {
-                BallSnapshot ball = previous.Passing?.Ball ?? default;
-                bool owns = ball.Owner?.Value == QuarterbackSlot + 1 &&
-                    ball.Phase is BallPhase.Possessed or BallPhase.Preparing;
-                if (!owns)
+                if (!_options.ScriptedQuarterback || ball.Owner != handler || ball.Phase != BallPhase.Possessed)
                 {
-                    // Once the ball has left the quarterback, the committed read is frozen and the policy
-                    // stops issuing ball decisions.
-                    _moves[slot] = default;
-                    _contacts[slot] = default;
-                    continue;
-                }
-
-                if (ball.Phase == BallPhase.Preparing)
-                {
-                    // The release is already scheduled; hold the pocket without re-deciding.
-                    _moves[slot] = default;
-                    _contacts[slot] = default;
                     continue;
                 }
 
                 PlayIntent plan = OffensePolicy.PlanQuarterback(_options, previous, (int)tick.Value, out decision);
-                _moves[slot] = plan.Move;
-                _contacts[slot] = plan.Contact;
+                moves[slot] = plan.Move;
+                contacts[slot] = plan.Contact;
                 if (plan.Ball.Kind == BallActionKind.Pass)
                 {
                     action = plan.Ball;
                 }
 
-                handler = _roster[slot].Pose.PlayerId;
             }
             else if (slot < OffenseCount)
             {
-                PlayIntent plan = OffensePolicy.Plan(_rosterAssignments[slot], _rosterSlots[slot], previous, slot,
-                    (int)tick.Value);
-                _moves[slot] = plan.Move;
-                _contacts[slot] = plan.Contact;
+                if (ball.Owner?.Value == slot + 1)
+                {
+                    moves[slot] = new MoveIntent(1, 0, Sprint: true);
+                    continue;
+                }
+
+                PlayAssignment assignment = _rosterAssignments[slot];
+                bool trackingPass = ball.Phase == BallPhase.InFlight && contact.Pending.Receiver?.Value == slot + 1;
+                bool runningRoute = assignment.Kind == AssignmentKind.PassRoute ||
+                    assignment.Kind == AssignmentKind.CheckRelease && (trackingPass || contact.RouteCursors[slot] > 0 ||
+                        tick.Value >= CheckReleaseTicks || ball.Phase is BallPhase.InFlight or BallPhase.Loose);
+                if (runningRoute)
+                {
+                    PlayerSnapshot receiver = previous.Players[slot];
+                    PlayerPhysicalProperties physical = _roster[slot].PhysicalProperties;
+                    Vector3? intercept = trackingPass ? ReceiverRoutes.Intercept(ball, receiver, physical, _dt) : null;
+                    RouteStep route = ReceiverRoutes.Plan(assignment.Route, _roster[slot].Pose.PositionMeters,
+                        receiver, contact.RouteCursors[slot], physical, intercept);
+                    moves[slot] = route.Intent;
+                    if (route.Index != contact.RouteCursors[slot])
+                    {
+                        (routes ??= contact.RouteCursors.ToBuilder())[slot] = route.Index;
+                    }
+                }
+                else
+                {
+                    PlayIntent plan = OffensePolicy.Plan(assignment, _rosterSlots[slot], previous, slot,
+                        (int)tick.Value, blockTargets[slot]);
+                    moves[slot] = plan.Move;
+                    contacts[slot] = plan.Contact;
+                }
             }
             else
             {
-                DefenseIntent plan = DefensePolicy.Plan(_rosterAssignments[slot], _rosterSlots[slot], previous,
-                    slot, _options.Shell, (int)tick.Value);
-                _moves[slot] = plan.Move;
-                _contacts[slot] = plan.Contact;
+                PlayerSnapshot defender = previous.Players[slot];
+                AssignmentKind assignment = _rosterAssignments[slot].Kind;
+                bool readBall = ball.Phase == BallPhase.InFlight &&
+                    assignment is AssignmentKind.ManCover or AssignmentKind.ZoneCover &&
+                    Vector3.DistanceSquared(ball.PositionMeters, defender.PositionMeters) <= 36f;
+                if (readBall && ReceiverRoutes.Intercept(ball, defender, _roster[slot].PhysicalProperties, _dt)
+                        is { } intercept)
+                {
+                    moves[slot] = DefensePolicy.BreakOnPass(defender, intercept);
+                    continue;
+                }
+
+                DefenseIntent plan = ball.Owner is { Value: > 1 and <= OffenseCount } ||
+                    ball.Owner == handler && previous.Players[QuarterbackSlot].PositionMeters.X >= 0
+                    ? DefensePolicy.ChaseCarrier(defender, previous.Players[ball.Owner!.Value.Value - 1])
+                    : DefensePolicy.Plan(_rosterAssignments[slot], _rosterSlots[slot], previous,
+                        slot, _options.Shell, (int)tick.Value);
+                moves[slot] = plan.Move;
+                contacts[slot] = plan.Contact;
             }
         }
 
-        for (int slot = 0; slot < _roster.Length; slot++)
+        if (routes is not null)
         {
-            if (commanded[slot])
-            {
-                // A human-commanded participant keeps the admitted intents; the policy must not overwrite.
-                continue;
-            }
-
-            moves[slot] = _moves[slot];
-            contacts[slot] = _contacts[slot];
+            contact = contact with { RouteCursors = routes.ToImmutable() };
         }
 
-        return state with { Decision = decision, BallHandler = handler, DecisionTick = tick.Value };
+        return state with { Contact = contact, Decision = decision, BallHandler = handler, DecisionTick = tick.Value };
     }
 
     /// <summary>Advances the contact/ball pipeline; callers publish the mutated player poses.</summary>
     public PlayState Advance(PlayState state, MatchSnapshot previous, PlayerSnapshot[] players, SimulationTick tick,
         BallIntent action, ReadOnlySpan<ContactIntent> contacts, List<SimulationEvent> events)
     {
-        // Pass through to the contact runtime with every slot explicitly commanded (no drill autopilot).
+        if (IsEnded(state))
+        {
+            for (int slot = 0; slot < players.Length; slot++)
+            {
+                players[slot] = previous.Players[slot];
+            }
+
+            return state;
+        }
+
         ContactState contact = _contact.Advance(state.Contact, previous, players, tick, action, contacts, events);
-        return state with { Contact = contact };
+        DecisionTrace decision = events.Exists(static fact => fact.Kind == SimulationEventKind.PassPreparing) &&
+            state.Decision is not (DecisionTrace.Throw or DecisionTrace.CheckDown)
+            ? DecisionTrace.Throw : state.Decision;
+        return state with { Contact = contact, Decision = decision, BallHandler = contact.Ball.Owner ?? state.BallHandler };
     }
 
     /// <summary>The intelligence projection published alongside the proven contact and ball projections.</summary>

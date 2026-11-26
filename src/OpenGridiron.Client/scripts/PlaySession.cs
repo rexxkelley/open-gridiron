@@ -14,6 +14,7 @@ internal sealed class PlaySession
 {
     private readonly IReadOnlyDictionary<string, PlayDefinition> _offenseDefinitions;
     private readonly IReadOnlyDictionary<string, PlayDefinition> _defenseDefinitions;
+    private readonly bool _scriptedQuarterback;
 
     public PlaySession(PlaySetup setup, int? maxPlaysOverride = null)
     {
@@ -22,6 +23,7 @@ internal sealed class PlaySession
         DefensePool = setup.DefensePool;
         _offenseDefinitions = setup.OffenseDefinitions;
         _defenseDefinitions = setup.DefenseDefinitions;
+        _scriptedQuarterback = setup.Options.ScriptedQuarterback;
         BaseSeed = setup.BaseSeed;
         MaxPlays = maxPlaysOverride ?? setup.MaxPlays;
         if (OffensePool.Count == 0 || DefensePool.Count == 0 ||
@@ -191,7 +193,8 @@ internal sealed class PlaySession
                 $"The selected practice fixtures '{offenseId}' vs '{defenseId}' were not loaded.");
         }
 
-        return new PlayOptions(offense, defense, PlayOptionsParser.ShellFor(defenseId), CurrentSeed);
+        return new PlayOptions(offense, defense, PlayOptionsParser.ShellFor(defenseId), CurrentSeed,
+            _scriptedQuarterback);
     }
 
     private static int Wrap(int value, int count) => ((value % count) + count) % count;

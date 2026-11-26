@@ -596,13 +596,15 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     }
 
     private bool AllowsAction(CommandEnvelope command, bool checkPhase) =>
+        (!checkPhase || _play is null || _play.Allows(_playState!, command)) &&
         (_locomotion || !command.Intent.KeepFacing) &&
         (command.Ball.Kind == BallActionKind.None ||
             _passing is not null && (!checkPhase || _passing.Allows(_passingState!, command, _snapshot.Players[0])) ||
             _contact is not null && (!checkPhase || _contact.AllowsBall(_contactState!, command)) ||
             _play is not null && (!checkPhase || _play.AllowsBall(_playState!, command))) &&
         (command.Contact.Kind == ContactActionKind.None ||
-            _contact is not null && (!checkPhase || _contact.Allows(_contactState!, command)));
+            _contact is not null && (!checkPhase || _contact.Allows(_contactState!, command)) ||
+            _play is not null);
 
     private PlayerControl GetControl(int slot) => new(_roster[slot].Pose.PlayerId, _roster[slot].ControllerId);
 

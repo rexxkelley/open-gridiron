@@ -102,7 +102,8 @@ internal static class DefensePolicy
         return assignment.Kind switch
         {
             AssignmentKind.ManCover => PlanMan(self, assignment, previous, ball),
-            AssignmentKind.ZoneCover when shell == CoverageShell.Man => PlanMan(self, assignment, previous, ball),
+            AssignmentKind.ZoneCover when shell == CoverageShell.Man && slot.Role != PositionRole.Safety =>
+                PlanMan(self, assignment, previous, ball),
             AssignmentKind.ZoneCover => PlanZone(self, assignment, slot, previous, ball, shell),
             AssignmentKind.Rush => PlanRush(self, previous, ball),
             AssignmentKind.Pursue => PlanPursue(self, ball),
@@ -133,7 +134,7 @@ internal static class DefensePolicy
             Vector2.Distance(Planar(ball.PositionMeters), receiverPosition) <= ContestBallRadiusMeters;
         MoveIntent move = contest
             ? DriveToward(selfPosition, receiverPosition)
-            : Seek(selfPosition, LeverageTarget(receiverPosition, ball));
+            : Seek(selfPosition, LeverageTarget(receiverPosition + Planar(receiver.VelocityMetersPerSecond) * 0.14f, ball));
         return CoverageIntent(self, ball, receiver, move);
     }
 
@@ -235,6 +236,12 @@ internal static class DefensePolicy
             return default;
         }
 
+        return ChaseCarrier(self, carrier);
+    }
+
+    internal static DefenseIntent ChaseCarrier(PlayerSnapshot self, PlayerSnapshot carrier)
+    {
+        Vector2 selfPosition = Planar(self.PositionMeters);
         Vector2 carrierPosition = Planar(carrier.PositionMeters);
         float distance = Vector2.Distance(selfPosition, carrierPosition);
         if (distance <= PursueTackleRadiusMeters)
@@ -248,6 +255,9 @@ internal static class DefensePolicy
         return new DefenseIntent(
             Seek(selfPosition, carrierPosition + carrierVelocity * leadSeconds), default);
     }
+
+    internal static MoveIntent BreakOnPass(PlayerSnapshot defender, Vector3 intercept) =>
+        DriveToward(Planar(defender.PositionMeters), Planar(intercept));
 
     /// <summary>
     /// Contain keeps the assignment's longitudinal landmark and mirrors the carrier's clamped lateral

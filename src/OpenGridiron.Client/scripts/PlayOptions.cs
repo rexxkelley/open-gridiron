@@ -53,7 +53,7 @@ internal static class PlayOptionsParser
                 throw new ArgumentException($"Unexpected play argument '{option}'.");
             }
 
-            if (option is "--play" or "--play-check" or "--practice-check")
+            if (option is "--play" or "--play-check" or "--practice-check" or "--auto-qb")
             {
                 continue;
             }
@@ -102,7 +102,10 @@ internal static class PlayOptionsParser
                     ? [DefenseIdFor(shell)]
                     : DefaultDefensePool;
         ulong seed = values.TryGetValue("--seed", out string? seedText) ? ParseSeed(seedText) : 42;
-        PlayDebug debug = values.TryGetValue("--debug", out string? debugText) ? ParseDebug(debugText) : PlayDebug.Film;
+        bool check = args.Contains("--play-check", StringComparer.Ordinal) ||
+            args.Contains("--practice-check", StringComparer.Ordinal);
+        PlayDebug debug = values.TryGetValue("--debug", out string? debugText) ? ParseDebug(debugText) :
+            check ? PlayDebug.Film : PlayDebug.Off;
         int maxPlays = values.TryGetValue("--plays", out string? playsText) ? ParsePlays(playsText) : 0;
         string root = values.TryGetValue("--plays-root", out string? rootText)
             ? ResolveExplicitRoot(rootText)
@@ -113,7 +116,8 @@ internal static class PlayOptionsParser
         Dictionary<string, PlayDefinition> defenseDefinitions =
             LoadPool(root, defensePool, offense: false);
         var options = new PlayOptions(offenseDefinitions[offensePool[0]], defenseDefinitions[defensePool[0]],
-            ShellFor(defensePool[0]), seed);
+            ShellFor(defensePool[0]), seed,
+            ScriptedQuarterback: check || args.Contains("--auto-qb", StringComparer.Ordinal));
         try
         {
             options.Validate();

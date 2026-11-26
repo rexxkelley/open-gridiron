@@ -18,7 +18,7 @@
     { "slot": 10, "role": "Tackle", "alignmentMeters": { "x": 0, "y": 3 }, "eligible": false }
   ],
   "assignments": [
-    { "slot": 0, "kind": "Carry", "depthMeters": 16 },
+    { "slot": 0, "kind": "Carry", "zoneCenter": { "x": -1, "y": 7 }, "depthMeters": 16 },
     { "slot": 1, "kind": "RunBlock", "depthMeters": 0 },
     { "slot": 2, "kind": "RunBlock", "depthMeters": 0 },
     { "slot": 3, "kind": "RunBlock", "depthMeters": 0 },

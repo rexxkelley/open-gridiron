@@ -66,7 +66,7 @@ internal sealed class ContactActor
             Position = new Vector3(0, 1.35f, 0.36f)
         });
         _rig = allowRig ? ContactRig.Attach(_root, uniform) : null;
-        _rig?.SetHeight(_height);
+        _rig?.SetDimensions(_height, collisionRadius);
         _label = new Label3D
         {
             Text = _identity,
@@ -141,6 +141,8 @@ internal sealed class ContactActor
         _label.Text = selected ? $"▶ {_identity}" : _identity;
         _label.Modulate = selected ? new Color("#fff396") : Colors.White;
     }
+
+    public void ShowIdentity(bool visible) => _label.Visible = visible;
 
     public void UpdatePose(PlayerSnapshot from, PlayerSnapshot to, float alpha)
     {
@@ -261,6 +263,23 @@ internal sealed class ContactActor
     public void PlayCatchElevated() => _rig?.PlayOneShot(ContactAnimationPlan.CatchElevated,
         ContactAnimationPlan.CatchElevatedCatchSeconds, 0.1f);
 
+    public void PlayCatch(float ballHeight)
+    {
+        if (ballHeight > _height + 0.15f)
+        {
+            PlayCatchElevated();
+        }
+        else
+        {
+            _rig?.PlayOneShot("CatchRun", 0.37f, 0.06);
+        }
+    }
+
+    public void PrepareThrow(float seconds) => _rig?.PlayOneShot("Throw", blend: 0.06,
+        playbackScale: 0.60f / Math.Max(seconds, 0.016f));
+
+    public void ReleaseThrow() => _rig?.PlayOneShot("Throw", 0.60f, 0.06, restart: true);
+
     public void PlayPassBreakup() => _rig?.PlayOneShot(ContactAnimationPlan.PassBreakup,
         ContactAnimationPlan.PassBreakupSwatSeconds, 0.08f);
 
@@ -332,15 +351,18 @@ internal sealed class ContactRig
 {
     private const string ContactPath = "res://assets/m3/player-contact.glb";
     private const string LocomotionPath = "res://assets/m1/player.glb";
+    private const string PassingPath = "res://assets/m2/player-actions.glb";
     private static readonly string[] GaitClips =
         ["Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal"];
     private static readonly string[] TransitionClips = ["Brake", "CutLeft", "CutRight"];
+    private static readonly string[] PassingClips = ["Throw", "CatchRun"];
     private static readonly string[] RequiredGait = ["Idle", "Walk", "Jog"];
     private static readonly string[] LoopClips =
     [
         "Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal",
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
-        ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect
+        ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
+        ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRush
     ];
     private static readonly Dictionary<string, float> Speeds = new(StringComparer.Ordinal)
     {
@@ -400,6 +422,7 @@ internal sealed class ContactRig
         }
 
         BorrowLocomotion(player, clips);
+        BorrowClips(player, clips, PassingPath, PassingClips);
         if (RequiredGait.Any(clip => !clips.ContainsKey(clip)))
         {
             model.Free();
@@ -455,7 +478,13 @@ internal sealed class ContactRig
             return;
         }
 
-        if (!TryInstantiate(LocomotionPath, out Node3D sourceModel, out AnimationPlayer sourcePlayer,
+        BorrowClips(target, clips, LocomotionPath, [.. GaitClips, .. TransitionClips]);
+    }
+
+    private static void BorrowClips(AnimationPlayer target, Dictionary<string, StringName> clips,
+        string sourcePath, string[] requestedClips)
+    {
+        if (!TryInstantiate(sourcePath, out Node3D sourceModel, out AnimationPlayer sourcePlayer,
                 out _))
         {
             return;
@@ -465,7 +494,7 @@ internal sealed class ContactRig
         foreach (string name in sourcePlayer.GetAnimationList())
         {
             string clip = ShortName(name);
-            if ((!GaitClips.Contains(clip) && !TransitionClips.Contains(clip)) || clips.ContainsKey(clip))
+            if (!requestedClips.Contains(clip) || clips.ContainsKey(clip))
             {
                 continue;
             }
@@ -505,7 +534,12 @@ internal sealed class ContactRig
         return false;
     }
 
-    public void SetHeight(float heightMeters) => _model.Scale = Vector3.One * (heightMeters / 1.914f);
+    public void SetDimensions(float heightMeters, float radiusMeters)
+    {
+        float height = heightMeters / 1.914f;
+        float build = Mathf.Clamp(0.93f + (radiusMeters - 0.35f) * 1.65f, 0.86f, 1.23f);
+        _model.Scale = new Vector3(height * build, height, height);
+    }
 
     public void SetPaused(bool paused)
     {
@@ -608,7 +642,7 @@ internal sealed class ContactRig
         if (clampSpeed)
         {
             float nominal = Speeds.GetValueOrDefault(clip);
-            float scale = nominal > 0 ? motionSpeed / (nominal * _model.Scale.X) : 1;
+            float scale = nominal > 0 ? motionSpeed / (nominal * _model.Scale.Z) : 1;
             _player.SpeedScale = TransitionClips.Contains(clip)
                 ? Mathf.Clamp(scale, 0.8f, 1.3f)
                 : Mathf.Clamp(scale, 0.3f, 1.8f);
@@ -619,14 +653,15 @@ internal sealed class ContactRig
         }
     }
 
-    public void PlayOneShot(string clip, float seekSeconds = 0, double blend = 0.1f)
+    public void PlayOneShot(string clip, float seekSeconds = 0, double blend = 0.1f,
+        float playbackScale = 1, bool restart = false)
     {
         if (!_clips.TryGetValue(clip, out StringName? maybeAnimation) || maybeAnimation is not { } animation)
         {
             return;
         }
 
-        if (_oneShot == clip && _player.IsPlaying())
+        if (!restart && _oneShot == clip && _player.IsPlaying())
         {
             return;
         }
@@ -634,7 +669,7 @@ internal sealed class ContactRig
         _player.Play(animation, blend);
         Animation? played = _player.GetAnimation(animation);
         _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), true);
-        _player.SpeedScale = 1;
+        _player.SpeedScale = playbackScale;
         _oneShot = clip;
         _playing = clip;
         LastStartedClip = clip;
@@ -660,7 +695,7 @@ internal sealed class ContactRig
                     material.ResourceName is "Jersey" or "Helmet")
                 {
                     var tinted = (StandardMaterial3D)material.Duplicate();
-                    tinted.AlbedoColor = teamColor;
+                    tinted.AlbedoColor = material.ResourceName == "Helmet" ? teamColor.Darkened(0.36f) : teamColor;
                     mesh.SetSurfaceOverrideMaterial(index, tinted);
                 }
             }

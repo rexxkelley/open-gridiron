@@ -36,6 +36,10 @@ internal sealed class ContactView
     private readonly PassingBallVisual _ball;
     private readonly Vector2 _halfExtents;
     private readonly bool _manageHud;
+    private readonly bool _playMode;
+    private readonly int _tickRate;
+    private readonly HashSet<PlayerId> _offensiveLine = [];
+    private readonly HashSet<PlayerId> _defensiveLine = [];
     private readonly List<string> _log = [];
     private MatchSnapshot _previous;
     private MatchSnapshot _current;
@@ -63,6 +67,8 @@ internal sealed class ContactView
         _bindings = bindings;
         _debugMode = debug;
         _manageHud = manageHud;
+        _playMode = profiles is not null;
+        _tickRate = configuration.TickRateHz;
         _drivenPlayer = bindings.Count > 0 ? bindings[0].Player : null;
         var layout = new FieldLayout(configuration.Field);
         System.Numerics.Vector2 bounds = layout.PracticeHalfExtents(configuration.PracticeRunoffMeters);
@@ -79,7 +85,13 @@ internal sealed class ContactView
                 AmbientLightEnergy = 0.6f
             }
         });
-        scene.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-55, -30, 0), LightEnergy = 1.2f });
+        scene.AddChild(new DirectionalLight3D
+        {
+            RotationDegrees = new Vector3(-52, -32, 0),
+            LightEnergy = 1.2f,
+            ShadowEnabled = _playMode,
+            DirectionalShadowMaxDistance = 90
+        });
 
         foreach (PlayerSnapshot pose in initial.Players)
         {
@@ -91,6 +103,15 @@ internal sealed class ContactView
                 ContactRoles.PhysicalFor(options, pose.PlayerId).HeightMeters;
             float radius = presentation?.RadiusMeters ?? ContactRoles.CollisionRadius(options, pose.PlayerId);
             string role = presentation?.Role ?? ContactRoles.RoleFor(options, pose.PlayerId);
+            if (presentation is not null && role is "C" or "G" or "T")
+            {
+                _offensiveLine.Add(pose.PlayerId);
+            }
+            else if (presentation is not null && role is "DE" or "DT")
+            {
+                _defensiveLine.Add(pose.PlayerId);
+            }
+
             var actor = new ContactActor(scene, pose,
                 pose.TeamId.Value == 1 ? homeUniform : awayUniform, allowRig: true, height, radius, role);
             _actors.Add(pose.PlayerId, actor);
@@ -216,8 +237,12 @@ internal sealed class ContactView
     {
         _previous = previous;
         _current = current;
-        _drivenPlayer = drivenPlayer;
-        _explicitTarget = explicitTarget;
+        if (_drivenPlayer != drivenPlayer || _explicitTarget != explicitTarget)
+        {
+            _drivenPlayer = drivenPlayer;
+            _explicitTarget = explicitTarget;
+            UpdateSelectionLabels();
+        }
         _protectPlayer = protectPlayer is { } protect && current.Passing?.Ball.Owner == protect ? protect : null;
         _repEnded = current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         ApplyPoses(previous, current, alpha);
@@ -268,11 +293,21 @@ internal sealed class ContactView
         UpdateSelectionLabels();
     }
 
-    public void SetExplicitTarget(PlayerId? target) => _explicitTarget = target;
+    public void SetExplicitTarget(PlayerId? target)
+    {
+        _explicitTarget = target;
+        UpdateSelectionLabels();
+    }
 
     public void CycleCamera()
     {
         _cameraMode = ContactControls.NextCamera(_cameraMode);
+        _snapCamera = true;
+    }
+
+    public void FollowCamera()
+    {
+        _cameraMode = ContactCameraMode.Follow;
         _snapCamera = true;
     }
 
@@ -312,7 +347,7 @@ internal sealed class ContactView
         {
             Vector2 viewport = _camera.GetViewport().GetVisibleRect().Size;
             _camera.Projection = Camera3D.ProjectionType.Orthogonal;
-            _camera.Size = Math.Max(_halfExtents.Y, _halfExtents.X * viewport.Y / viewport.X) * 2.12f;
+            _camera.Size = Math.Max(_halfExtents.Y, _halfExtents.X * viewport.Y / Math.Max(1, viewport.X)) * 2.12f;
             _camera.Position = new Vector3(0, Math.Max(85, _halfExtents.Length()), 0);
             _camera.LookAt(Vector3.Zero, Vector3.Forward);
             _snapCamera = false;
@@ -358,6 +393,7 @@ internal sealed class ContactView
         foreach ((PlayerId id, ContactActor actor) in _actors)
         {
             actor.SetSelected(id == _drivenPlayer);
+            actor.ShowIdentity(!_playMode || id == _drivenPlayer || id == _explicitTarget);
         }
     }
 
@@ -375,6 +411,21 @@ internal sealed class ContactView
 
         switch (simulationEvent.Kind)
         {
+            case SimulationEventKind.PassPreparing:
+                if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? preparing) &&
+                    snapshot.Passing?.ScheduledTransitionTick is { } release)
+                {
+                    preparing.PrepareThrow((float)(release.Value - simulationEvent.Tick.Value) / _tickRate);
+                }
+
+                break;
+            case SimulationEventKind.PassReleased:
+                if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? thrower))
+                {
+                    thrower.ReleaseThrow();
+                }
+
+                break;
             case SimulationEventKind.TackleAttempted:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? tackler))
                 {
@@ -421,7 +472,14 @@ internal sealed class ContactView
                 {
                     if (contestClip == ContactAnimationPlan.CatchElevated)
                     {
-                        contestActor.PlayCatchElevated();
+                        if (_playMode && _previous.Passing is { } pass)
+                        {
+                            contestActor.PlayCatch(pass.Ball.PositionMeters.Z);
+                        }
+                        else
+                        {
+                            contestActor.PlayCatchElevated();
+                        }
                     }
                     else
                     {
@@ -452,8 +510,10 @@ internal sealed class ContactView
             EngagementSnapshot? engagement = FindEngagement(_current, id);
             bool protect = _protectPlayer == id && carrier == id;
             float speed = motions.TryGetValue(id, out PracticeMotion motion) ? motion.Speed : 0;
+            bool linedUp = _playMode && _current.Tick.Value == 0;
             actor.ApplyState(contact, protect, carrier == id, engagement,
-                ContactRoles.IsLineBattleBlocker(_options, id), ContactRoles.IsLineBattleRusher(_options, id), speed);
+                linedUp && _offensiveLine.Contains(id) || ContactRoles.IsLineBattleBlocker(_options, id),
+                linedUp && _defensiveLine.Contains(id) || ContactRoles.IsLineBattleRusher(_options, id), speed);
             bool debugVisible = _debugMode is ContactDebug.Contact or ContactDebug.All;
             actor.SetDebugVisible(debugVisible);
             if (debugVisible)

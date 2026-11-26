@@ -247,7 +247,10 @@ internal sealed record PlayFrameState(
     PlaySession? Session,
     string FocusLabel,
     PlayerId? HumanThrowTarget,
-    PlayRepResult? Result);
+    PlayRepResult? Result)
+{
+    public PlayerId? SelectedTarget { get; init; }
+}
 
 /// <summary>Pure HUD text composition from committed results and the practice selection.</summary>
 internal static class PlayHudText
@@ -283,7 +286,7 @@ internal static class PlayHudText
         var lines = new List<string>
         {
             FormattableString.Invariant(
-                $"PRACTICE SELECTION  ·  play {play}{bound}  ·  seed {state.Options.Seed}")
+                $"PRACTICE SELECTION  ·  rep {play}{bound}")
         };
         if (session is null)
         {
@@ -304,8 +307,7 @@ internal static class PlayHudText
             lines.Add($"  {(index == session.DefenseIndex ? ">" : " ")} {session.DefensePool[index]}");
         }
 
-        lines.Add("[ / ] or D-pad left/right  offense   ·   { } or LB/RB  defense");
-        lines.Add("ENTER/A snap   ·   R next selected play   ·   Tab focus");
+        lines.Add("ENTER/A  Snap");
         return string.Join("\n", lines);
     }
 
@@ -348,7 +350,8 @@ internal static class PlayHudText
         ArgumentNullException.ThrowIfNull(options);
         string role = player.Value == PlayDrillQuarterbackId ? "QB" :
             player.Value > options.Offense.Slots.Count ? "Defender" : "Ball carrier";
-        string ownership = player.Value == PlayDrillQuarterbackId ? "controller 1" : "camera only";
+        string ownership = !options.ScriptedQuarterback && player.Value > options.Offense.Slots.Count
+            ? "controller 2" : player.Value == PlayDrillQuarterbackId ? "controller 1" : "camera only";
         return FormattableString.Invariant($"P{player.Value} {role} ({ownership})");
     }
 

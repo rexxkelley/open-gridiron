@@ -84,7 +84,7 @@ internal sealed class PassingRuntime(
             PlayerSnapshot player = previous.Players[slot];
             PlayerPhysicalProperties physical = roster[slot].PhysicalProperties;
             Vector3? chase = ball.Phase == BallPhase.InFlight && state.Projection.Diagnostics.Target == player.PlayerId
-                ? Intercept(ball, player, physical)
+                ? ReceiverRoutes.Intercept(ball, player, physical, _dt)
                 : null;
             RouteStep move = ReceiverRoutes.Plan(RouteAt(slot), roster[slot].Pose.PositionMeters, player,
                 state.Routes[slot], physical, chase);
@@ -96,20 +96,6 @@ internal sealed class PassingRuntime(
         }
 
         return cursors is null ? state : state with { Routes = cursors.ToImmutable() };
-    }
-
-    private Vector3? Intercept(BallSnapshot ball, PlayerSnapshot receiver, PlayerPhysicalProperties physical)
-    {
-        Vector3 offset = ball.PositionMeters - receiver.PositionMeters;
-        offset.Z = 0;
-        float seconds = Math.Clamp(offset.Length() / Math.Max(5, ball.VelocityMetersPerSecond.Length()), 0.08f, 0.58f);
-        Vector3 future = FootballPhysics.PredictPosition(ball.PositionMeters, ball.VelocityMetersPerSecond, _ball, _dt, seconds);
-        float reach = physical.MaxSpeedMetersPerSecond * seconds + _catching.ReachMeters;
-        return future.Z is >= 0.40f and <= 2.65f &&
-            Vector2.DistanceSquared(new(future.X, future.Y),
-                new(receiver.PositionMeters.X, receiver.PositionMeters.Y)) <= reach * reach
-            ? future
-            : null;
     }
 
     public PassingState Advance(PassingState state, MatchSnapshot previous, PlayerSnapshot[] players, SimulationTick tick,

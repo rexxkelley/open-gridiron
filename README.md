@@ -2,11 +2,11 @@
 
 Open-source American football simulation platform built with an engine-independent .NET simulation core and a Godot 4 .NET desktop client.
 
-> **Status: M1 player locomotion and character presentation.** The interactive Godot practice drill shares its fixed-tick movement backend with the headless CLI. Milestone acceptance includes a hands-on keyboard and controller review. [M1 completion report](docs/milestones/M1-completion.md).
+> **Status: M5 11v11 practice.** Choose a play, control the quarterback or a defender, and review the rep in the film view. Godot and the CLI share the fixed-tick .NET authority. [Client controls](src/OpenGridiron.Client/README.md#m5-play-selection-practice-session).
 
 ## Documentation
 
-- [docs/START_HERE.md](docs/START_HERE.md) - Environment setup, M1 practice and the M0 regression workflow
+- [docs/START_HERE.md](docs/START_HERE.md) - Environment setup and milestone verification
 - [docs/MASTER_PLAN.md](docs/MASTER_PLAN.md) - Product vision, ratified ADRs, architecture and milestone gates
 - [docs/architecture.md](docs/architecture.md) - Implemented module boundaries and authority ownership
 - [docs/cli.md](docs/cli.md) - Headless drill, recording, replay and benchmark commands
@@ -58,7 +58,7 @@ dotnet restore OpenGridiron.sln --locked-mode
 .\scripts\test.ps1 -SkipGodotSmoke
 ```
 
-The integrated baseline currently runs 168 xUnit tests. The scripts print `OPENGRIDIRON_CLI_SMOKE_OK:` and, when the Godot smoke runs, `OPENGRIDIRON_GODOT_SMOKE_OK:`.
+The smoke scripts print `OPENGRIDIRON_CLI_SMOKE_OK:` and `OPENGRIDIRON_GODOT_SMOKE_OK:` when those checks pass.
 
 Individual commands:
 
@@ -98,16 +98,16 @@ dotnet build OpenGridiron.sln
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 ```
 
-Use WASD, the arrow keys or the gamepad stick to move, and Shift or the controller bumper to sprint. The controls, camera options and asset staging are documented in the [client README](src/OpenGridiron.Client/README.md).
+Press Enter or A to snap, move with WASD or the left stick, and press Space or A to throw. Tab or D-pad up switches sides. R or Back loads the next rep. [Client controls](src/OpenGridiron.Client/README.md#m5-play-selection-practice-session).
 
-Run `./scripts/test-locomotion.ps1` in PowerShell for the local M1 verification gate, including the M0 regression and the M1 headless replay.
+Run `./scripts/test-play.ps1` in PowerShell for the M5 gate and earlier milestone regressions. Use `dotnet run --project src/OpenGridiron.Cli -c Release -- practice --plays 100 --seed 7` for headless practice.
 
 ## Current status
 
-| Slice | M1 behavior | Known limits |
+| Slice | Practice behavior | Known limits |
 |---|---|---|
 | Contracts v1 | Implemented in `OpenGridiron.Contracts`; ADR-018 through ADR-021 remain proposed for founder approval. | Contract changes require the contract owner and review. |
-| Simulation kernel | `MatchRunner` implements fixed-tick bounded acceleration, braking, sprint, directional movement and practice limits. It publishes immutable snapshots and supports deterministic checkpoint replay. | The drill covers grounded movement for up to 22 synthetic players. Ball, contact, officiating and AI are deferred. |
+| Simulation kernel | `MatchRunner` advances locomotion, contact, ball flight and assignment-driven play at 60 Hz. It publishes immutable snapshots and supports deterministic checkpoint replay. | Practice uses one spot and short repetitions. |
 | Headless CLI | `simulate`, `record`, `replay`, `verify`, `inspect` and `benchmark` share the real kernel. Strict replay pins metadata and reports the first divergence. | No visual replay or film room. Exact hash equality assumes the same build, metadata and execution environment. |
 | Godot client | The practice scene renders a rigged controllable player, field and roster. It interpolates poses and follows the controlled player with a sports camera. | The capsule mode and the M0 validation entry points support debugging and regression checks. |
 | Content | `ContentPackLoader` validates the versioned manifest, field and 22-player pack, resolves immutable inputs and computes a gameplay digest. | The CLI and Godot can compose a practice drill from the validated pack. Overrides, registries and runtime mods are deferred. |
@@ -117,7 +117,7 @@ Run `./scripts/test-locomotion.ps1` in PowerShell for the local M1 verification 
 
 ## Known limitations
 
-- The drill covers player movement and character presentation. Football actions begin with the future passing drill.
+- Practice supports designed quarterback runs, passing and contact. Handoffs, full officiating, game clocks, scoring and special teams remain future work.
 - Exact replay is scoped to the same build, backend, runtime, inputs and execution environment.
 - Godot 4.7.2 .NET export templates are not installed in the verified environment, so desktop export packaging has not been tested.
 - The legacy CLI fixture uses the built-in drill digest. Authored scenarios use the installed content digest.

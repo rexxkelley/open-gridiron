@@ -117,6 +117,22 @@ internal static class ReceiverRoutes
         _ => throw new ArgumentOutOfRangeException(nameof(route), route, "Unknown route kind.")
     };
 
+    internal static Vector3? Intercept(BallSnapshot ball, PlayerSnapshot receiver,
+        PlayerPhysicalProperties physical, float dt)
+    {
+        Vector2 offset = new(ball.PositionMeters.X - receiver.PositionMeters.X,
+            ball.PositionMeters.Y - receiver.PositionMeters.Y);
+        float seconds = Math.Clamp(offset.Length() / Math.Max(5, ball.VelocityMetersPerSecond.Length()), 0.08f, 0.58f);
+        Vector3 future = FootballPhysics.PredictPosition(ball.PositionMeters, ball.VelocityMetersPerSecond,
+            FootballProperties.Reference, dt, seconds);
+        float reach = physical.MaxSpeedMetersPerSecond * seconds + CatchAttributes.Reference.ReachMeters;
+        return future.Z is >= 0.40f and <= 2.65f &&
+            Vector2.DistanceSquared(new(future.X, future.Y),
+                new(receiver.PositionMeters.X, receiver.PositionMeters.Y)) <= reach * reach
+            ? future
+            : null;
+    }
+
     /// <summary>
     /// Selects the next route or intercept target. The returned intent is applied through M1;
     /// speed is limited by the braking budget so sharp breaks and the route end are reachable.

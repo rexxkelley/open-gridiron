@@ -11,7 +11,7 @@ namespace OpenGridiron.Simulation.Intelligence;
 /// <summary>Constructs one 11v11 assignment-driven play repetition for the client and headless drivers.</summary>
 public static class PlayDrill
 {
-    public const string BackendId = "m4-play-v1";
+    public const string BackendId = "m4-play-v2";
     public static PlayerId QuarterbackId { get; } = new(1);
     public static ControllerId Controller { get; } = new(1);
 
@@ -48,14 +48,16 @@ public static class PlayDrill
             PlayDefinition definition = offense ? options.Offense : options.Defense;
             int local = offense ? slot : slot - options.Offense.Slots.Count;
             PlaySlot source = definition.Slots[local];
-            float side = offense ? 0 : 0;
-            Vector3 position = new(source.AlignmentMeters.X, source.AlignmentMeters.Y, side);
+            Vector3 position = new(source.AlignmentMeters.X, source.AlignmentMeters.Y, 0);
             double heading = offense ? 0 : -Math.PI;
+            ControllerId? controller = offense
+                ? local == 0 || !options.ScriptedQuarterback && source.Eligible ? Controller : null
+                : !options.ScriptedQuarterback ? new ControllerId(2) : null;
             roster[slot] = new PlayerInitialization(
                 new PlayerSnapshot(new EntityId(slot + 1), new PlayerId(slot + 1),
                     new TeamId(offense ? 1 : 2), position, Vector3.Zero, heading),
                 PhysicalFor(source.Role, offense),
-                offense ? (local == 0 ? Controller : null) : null);
+                controller);
         }
 
         return roster;

@@ -53,7 +53,7 @@ public partial class Practice : Node3D
             return;
         }
 
-        if (args.Contains("--play", StringComparer.Ordinal) ||
+        if (args.Length == 0 || args.Contains("--play", StringComparer.Ordinal) ||
             args.Contains("--play-check", StringComparer.Ordinal))
         {
             if (args.Contains("--content", StringComparer.Ordinal))

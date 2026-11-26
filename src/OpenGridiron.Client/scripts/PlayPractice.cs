@@ -18,6 +18,8 @@ namespace OpenGridiron.Client;
     "Godot owns attached nodes; the authority runner is explicitly disposed on play change and exit.")]
 public partial class PlayPractice : Node3D
 {
+    private static readonly PracticeMotion Standing = new(0, 0, "Idle", null);
+
     private enum CheckMode
     {
         None,
@@ -29,16 +31,16 @@ public partial class PlayPractice : Node3D
     public float ControllerDeadzone { get; set; } = PracticeInput.DefaultStickDeadzone;
 
     [Export(PropertyHint.Range, "6,25,0.1")]
-    public float CameraDistanceMeters { get; set; } = 14.5f;
+    public float CameraDistanceMeters { get; set; } = 19f;
 
     [Export(PropertyHint.Range, "20,75,0.5")]
-    public float CameraPitchDegrees { get; set; } = 42f;
+    public float CameraPitchDegrees { get; set; } = 48f;
 
     [Export]
-    public Color HomeUniform { get; set; } = new("#36739e");
+    public Color HomeUniform { get; set; } = new("#3c83c6");
 
     [Export]
-    public Color AwayUniform { get; set; } = new("#a85a39");
+    public Color AwayUniform { get; set; } = new("#c55730");
 
     private readonly Dictionary<PlayerId, PracticeMotion> _motions = [];
     private readonly List<SimulationEvent> _playEvents = [];
@@ -56,11 +58,11 @@ public partial class PlayPractice : Node3D
     private PlayerId? _pendingThrow;
     private PlayerId? _humanThrowTarget;
     private PlayerId? _targetOverride;
+    private int _tackleInputTicks;
     private PlayRepResult? _displayedResult;
     private PlayPhase _phase = PlayPhase.PreSnap;
     private CheckMode _checkMode;
     private int _ticks;
-    private bool _movementNoticeShown;
     private string _message = string.Empty;
 
     internal PlaySetup Setup => _setup;
@@ -127,7 +129,8 @@ public partial class PlayPractice : Node3D
             return;
         }
 
-        AddChild(PracticeField.Create(Host.Configuration.Field, Host.Configuration.PracticeRunoffMeters));
+        AddChild(PracticeField.Create(Host.Configuration.Field, Host.Configuration.PracticeRunoffMeters,
+            practicePresentation: true));
         _view = new PlayView(this, _current, Host.Configuration, _setup, _options, HomeUniform, AwayUniform);
         _view.SetOptions(_options);
         _view.UpdateMotion(_motions, _driver.Paused, snap: true);
@@ -168,6 +171,11 @@ public partial class PlayPractice : Node3D
             return;
         }
 
+        if (_phase != PlayPhase.PreSnap && command is PlayCommand.SelectDefensePrev or PlayCommand.SelectDefenseNext)
+        {
+            return;
+        }
+
         Apply(command);
         GetViewport().SetInputAsHandled();
         Present();
@@ -182,6 +190,7 @@ public partial class PlayPractice : Node3D
         {
             return false;
         }
+
 
         _driver.AdvanceFrame(1.0, SubmitHeldInput, Commit, () => _phase != PlayPhase.Live);
         Present();
@@ -234,7 +243,7 @@ public partial class PlayPractice : Node3D
         _pendingThrow = null;
         _humanThrowTarget = null;
         _targetOverride = null;
-        _movementNoticeShown = false;
+        _tackleInputTicks = 0;
         _phase = PlayPhase.PreSnap;
         if (!keepResult)
         {
@@ -267,17 +276,16 @@ public partial class PlayPractice : Node3D
         if (_phase == PlayPhase.Summary)
         {
             options = _session.Start();
-            _displayedResult = null;
+            BeginPlay(options, keepResult: false);
             _message = "New practice session";
         }
         else
         {
             options = _session.NextPlay();
+            BeginPlay(options, keepResult: true);
             _message = FormattableString.Invariant(
                 $"Next play · {_session.OffensePool[_session.OffenseIndex]} vs {_session.DefensePool[_session.DefenseIndex]}");
         }
-
-        BeginPlay(options, keepResult: true);
     }
 
     private void SnapPlay()
@@ -292,7 +300,7 @@ public partial class PlayPractice : Node3D
         _ticks = 0;
         _pendingThrow = null;
         _humanThrowTarget = null;
-        _targetOverride = null;
+        _targetOverride ??= DefaultTarget();
         _displayedResult = null;
         _message = "Snap";
     }
@@ -307,8 +315,8 @@ public partial class PlayPractice : Node3D
             PlayerPhysicalProperties physical = _visuals.TryGetValue(current.PlayerId, out PlayVisual? visual)
                 ? visual.Physical
                 : LocomotionProfiles.WideReceiver;
-            _motions[current.PlayerId] = PracticeMotion.From(previous, current, Host.Configuration.StepSeconds,
-                physical);
+            _motions[current.PlayerId] = RepEnded(_current) ? Standing :
+                PracticeMotion.From(previous, current, Host.Configuration.StepSeconds, physical);
         }
 
         _view?.UpdateMotion(_motions, _driver.Paused, snap);
@@ -372,8 +380,12 @@ public partial class PlayPractice : Node3D
         _view.TrackCamera(delta, CameraDistanceMeters, CameraPitchDegrees, _driver.Paused);
     }
 
-    private PlayFrameState BuildFrame() => new(_phase, _options, _session, _view?.FocusLabel ??
-        PlayHudText.Focus(PlayDrill.QuarterbackId, _options), _humanThrowTarget, _displayedResult);
+    private PlayFrameState BuildFrame() => new(_phase, _options, _session, _view.FocusLabel,
+        _humanThrowTarget, _displayedResult)
+    {
+        SelectedTarget = _view.FocusPlayer.Value <= _options.Offense.Slots.Count &&
+                (_phase == PlayPhase.PreSnap || CanThrow()) ? _targetOverride ?? DefaultTarget() : null
+    };
 
     private void SubmitHeldInput()
     {
@@ -383,25 +395,37 @@ public partial class PlayPractice : Node3D
         }
 
         BallSnapshot? ball = _current.Passing?.Ball;
-        bool quarterbackHolds = ball is { Phase: BallPhase.Possessed, Owner: { } owner } &&
+        PlayerId focus = _view.FocusPlayer;
+        if (!_options.ScriptedQuarterback && focus.Value > _options.Offense.Slots.Count)
+        {
+            ContactIntent tackle = _tackleInputTicks > 0 && ball is
+            { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner.Value: <= 11 }
+                ? ContactIntent.Tackle() : default;
+            _tackleInputTicks = Math.Max(0, _tackleInputTicks - 1);
+            _submitter.Submit(new ControllerId(2), focus, ReadMovement(), contact: tackle);
+            return;
+        }
+
+        if (!_options.ScriptedQuarterback && ball is { Phase: BallPhase.Possessed, Owner: { } carrier } &&
+            carrier != PlayDrill.QuarterbackId && carrier.Value <= _options.Offense.Slots.Count)
+        {
+            _submitter.Submit(PlayDrill.Controller, carrier, ReadMovement());
+            return;
+        }
+
+        bool quarterbackHolds = ball is { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner } &&
             owner == PlayDrill.QuarterbackId;
-        if (!quarterbackHolds || _view.FocusPlayer != PlayDrill.QuarterbackId)
+        if (!quarterbackHolds)
         {
             _pendingThrow = null;
             return;
         }
 
         MoveIntent movement = ReadMovement();
-        bool throwNow = _pendingThrow is { };
+        bool throwNow = ball?.Phase == BallPhase.Possessed && _pendingThrow is { };
         if (!throwNow && movement == default)
         {
             return;
-        }
-
-        if (movement != default && !_movementNoticeShown)
-        {
-            _movementNoticeShown = true;
-            _message = "QB move accepted; M4 PlayRuntime currently drops commanded QB locomotion.";
         }
 
         BallIntent ballIntent = throwNow
@@ -443,14 +467,14 @@ public partial class PlayPractice : Node3D
             return;
         }
 
-        if (_view.FocusPlayer != PlayDrill.QuarterbackId)
+        if (!_options.ScriptedQuarterback && _view.FocusPlayer.Value > _options.Offense.Slots.Count)
         {
-            _message = "Defender and carrier focus are camera-only; the authority binds controller 1 to the QB.";
+            _tackleInputTicks = 12;
+            _message = "Tackle queued";
             return;
         }
 
-        if (_current.Passing?.Ball is not { Phase: BallPhase.Possessed, Owner: { } owner } ||
-            owner != PlayDrill.QuarterbackId)
+        if (!CanThrow())
         {
             _message = "The authority owns the ball; only the bound quarterback may throw while he possesses it.";
             return;
@@ -472,9 +496,9 @@ public partial class PlayPractice : Node3D
 
     private void CycleTarget(int delta)
     {
-        if (_phase != PlayPhase.Live)
+        if (_phase != PlayPhase.PreSnap && !CanThrow())
         {
-            _message = "Throw targets are selected while the ball is live.";
+            _message = "Choose a target before release.";
             return;
         }
 
@@ -488,7 +512,7 @@ public partial class PlayPractice : Node3D
         PlayerId current = _targetOverride is { } selected && candidates.Contains(selected)
             ? selected
             : CommittedTarget(candidates) ?? candidates[0];
-        int index = candidates.ToList().IndexOf(current);
+        int index = candidates.IndexOf(current);
         _targetOverride = candidates[(index + delta + candidates.Count) % candidates.Count];
         _message = FormattableString.Invariant($"Throw target P{_targetOverride.Value}");
     }
@@ -496,20 +520,28 @@ public partial class PlayPractice : Node3D
     private PlayerId? CommittedTarget(IReadOnlyList<PlayerId> candidates) =>
         _current.Passing?.Diagnostics.Target is { } target && candidates.Contains(target) ? target : null;
 
+    private bool CanThrow() => _phase == PlayPhase.Live && _current.Passing?.Ball is
+    { Phase: BallPhase.Possessed, Owner: { } owner } && owner == PlayDrill.QuarterbackId;
+
+    private PlayerId? DefaultTarget()
+    {
+        for (int slot = 1; slot < _options.Offense.Slots.Count; slot++)
+        {
+            if (_options.Offense.Slots[slot].Eligible && _options.Offense.Assignments[slot].Kind == AssignmentKind.PassRoute)
+            {
+                return new PlayerId(slot + 1);
+            }
+        }
+
+        return null;
+    }
+
     private List<PlayerId> ThrowCandidates()
     {
         var candidates = new List<PlayerId>();
         for (int slot = 1; slot < _options.Offense.Slots.Count; slot++)
         {
             if (_options.Offense.Slots[slot].Eligible)
-            {
-                candidates.Add(new PlayerId(slot + 1));
-            }
-        }
-
-        if (candidates.Count == 0)
-        {
-            for (int slot = 1; slot < _options.Offense.Slots.Count; slot++)
             {
                 candidates.Add(new PlayerId(slot + 1));
             }
@@ -584,6 +616,8 @@ public partial class PlayPractice : Node3D
                 break;
             case PlayCommand.FocusNext:
                 {
+                    _pendingThrow = null;
+                    _tackleInputTicks = 0;
                     PlayerId focus = _view.FocusNext();
                     _message = FormattableString.Invariant(
                         $"Film focus P{focus.Value} ({_view.FocusLabel})");

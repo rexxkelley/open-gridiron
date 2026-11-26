@@ -82,7 +82,7 @@ internal static class PlayControls
         PlayCommand.Pause => "Pause",
         PlayCommand.Step => "Step",
         PlayCommand.FocusNext => "Film focus",
-        PlayCommand.PassBlockHint => "Pass/block is authority-owned",
+        PlayCommand.PassBlockHint => "Throw or tackle",
         PlayCommand.Snap => "Snap",
         PlayCommand.SelectOffensePrev => "Previous offense",
         PlayCommand.SelectOffenseNext => "Next offense",

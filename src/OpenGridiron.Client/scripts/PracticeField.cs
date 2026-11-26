@@ -20,7 +20,7 @@ internal static class PracticeField
         return new Vector3(mapped.X, mapped.Y, mapped.Z);
     }
 
-    public static Node3D Create(FieldDimensions field, double runoffMeters)
+    public static Node3D Create(FieldDimensions field, double runoffMeters, bool practicePresentation = false)
     {
         var root = new Node3D { Name = "Field" };
         var layout = new FieldLayout(field);
@@ -38,7 +38,26 @@ internal static class PracticeField
             var bounds = layout.PracticeHalfExtents(runoffMeters);
             AddPlane(root, "Runoff", Point(0, height: -0.025), bounds.X * 2, bounds.Y * 2, new Color("#2b4840"));
         }
-        AddPlane(root, "Turf", Point(0), goal * 2, width, new Color("#24634b"));
+        if (practicePresentation)
+        {
+            const int bandCount = 20;
+            double bandWidth = goal * 2 / bandCount;
+            var darkBands = new List<Vector3>(bandCount / 2);
+            var lightBands = new List<Vector3>(bandCount / 2);
+            for (int i = 0; i < bandCount; i++)
+            {
+                (i % 2 == 0 ? darkBands : lightBands).Add(Point(-goal + (i + 0.5) * bandWidth));
+            }
+
+            AddMarks(root, "TurfDark", darkBands, bandWidth, width, TurfMaterial(new Color("#2f6842")));
+            AddMarks(root, "TurfLight", lightBands, bandWidth, width, TurfMaterial(new Color("#376f49")));
+            var midfield = new Color("#9bcdcc");
+            AddPlane(root, "PracticeLine", Point(0, height: 0.019), 0.11, width, midfield);
+        }
+        else
+        {
+            AddPlane(root, "Turf", Point(0), goal * 2, width, new Color("#24634b"));
+        }
         AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width, new Color("#244f69"));
         AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width, new Color("#724936"));
 
@@ -104,6 +123,13 @@ internal static class PracticeField
     {
         AlbedoColor = color,
         ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+    };
+
+    private static StandardMaterial3D TurfMaterial(Color color) => new()
+    {
+        AlbedoColor = color,
+        Roughness = 1,
+        MetallicSpecular = 0
     };
 
     private static void AddPlane(Node3D root, string name, Vector3 position, double length, double width, Color color)

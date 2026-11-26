@@ -1,5 +1,7 @@
 # M5 completion report — playable 11v11 practice sandbox
 
+See the [M5 gameplay quality pass](M5-gameplay-quality.md) for the follow-up implementation and current validation. This report records the original integration baseline.
+
 **Milestone:** M5 | **Branch:** `integration/m3-contact` (M2→M3→M4→M5 line)
 **Baseline:** M4 completion `837e944` (887-test suite, `OPENGRIDIRON_PLAY_OK`)
 **Date:** 2026-11-26

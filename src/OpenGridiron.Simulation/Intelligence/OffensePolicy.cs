@@ -15,7 +15,7 @@ internal readonly record struct PlayIntent(MoveIntent Move, ContactIntent Contac
 /// definition; defensive assignments and the defensive definition are never consulted. Movement stays inside
 /// the M1 intent envelope and sprint is requested only when the planar step has a forward component.
 /// </summary>
-internal static class OffensePolicy
+internal static partial class OffensePolicy
 {
     private const int DropbackTicks = 25;
     private const float DropbackDepthMeters = 6f;
@@ -46,7 +46,8 @@ internal static class OffensePolicy
     /// slot. Route shapes come from the M2 authored polylines, anchored at the slot alignment.
     /// </summary>
     public static PlayIntent Plan(
-        PlayAssignment assignment, PlaySlot slot, MatchSnapshot previous, int playerSlot, int tick)
+        PlayAssignment assignment, PlaySlot slot, MatchSnapshot previous, int playerSlot, int tick,
+        int? blockTarget = null)
     {
         ArgumentNullException.ThrowIfNull(assignment);
         ArgumentNullException.ThrowIfNull(slot);
@@ -92,6 +93,8 @@ internal static class OffensePolicy
         return assignment.Kind switch
         {
             AssignmentKind.PassRoute => new PlayIntent(RunRoute(assignment.Route, anchor, position), default, default),
+            AssignmentKind.PassProtect or AssignmentKind.RunBlock when blockTarget is { } target =>
+                PlanAssignedBlock(assignment.Kind, previous, position, anchor, target),
             AssignmentKind.PassProtect => Protect(previous, player, position),
             AssignmentKind.CheckRelease => CheckRelease(previous, player, position, anchor),
             AssignmentKind.RunBlock => RunBlock(previous, player, position),
@@ -121,17 +124,14 @@ internal static class OffensePolicy
             ReadinessTick + (int)MathF.Round(deepest * ReadinessTicksPerRouteMeter));
     }
 
-    /// <summary>Designed run: the quarterback cuts to the side away from his alignment and gets downhill.</summary>
-    private static MoveIntent CarryRun(PlayerSnapshot quarterback)
+    /// <summary>A designed carry approaches its authored lane before turning upfield.</summary>
+    private static MoveIntent CarryRun(PlayDefinition offense, PlayerSnapshot quarterback)
     {
-        float lane = Math.Clamp(
-            quarterback.PositionMeters.Y + (quarterback.PositionMeters.Y <= 0 ? 2.5f : -2.5f), -8f, 8f);
-        var target = new Vector3(quarterback.PositionMeters.X + 14, lane, 0);
-        Vector2 delta = new(target.X - quarterback.PositionMeters.X, target.Y - quarterback.PositionMeters.Y);
-        float length = delta.Length();
-        return length < 0.5f
-            ? new MoveIntent(1, 0, Sprint: true)
-            : new MoveIntent(delta.X / length, delta.Y / length, Sprint: true);
+        Vector2 position = Planar(quarterback);
+        Vector2 lane = RunLane(offense);
+        Vector2 direction = Vector2.Normalize(new Vector2(
+            Math.Clamp(lane.X - position.X, 2f, 6f), lane.Y - position.Y));
+        return new MoveIntent(direction.X, direction.Y, Sprint: direction.X >= 0.65f);
     }
 
     /// <summary>
@@ -169,7 +169,7 @@ internal static class OffensePolicy
             // Designed run: the quarterback carries downhill immediately; the read and pass branches are
             // unreachable and the trace commits to Carry.
             decision = DecisionTrace.Carry;
-            return new PlayIntent(CarryRun(quarterback), default, default);
+            return new PlayIntent(CarryRun(options.Offense, quarterback), default, default);
         }
 
         if (!ready)
@@ -177,7 +177,7 @@ internal static class OffensePolicy
             if (tick < DropbackTicks && quarterbackPosition.X > -DropbackDepthMeters)
             {
                 decision = DecisionTrace.Dropback;
-                return new PlayIntent(new MoveIntent(DropbackAxis, 0f, Sprint: false), default, default);
+                return new PlayIntent(new MoveIntent(DropbackAxis, 0f, Sprint: false, KeepFacing: true), default, default);
             }
 
             decision = DecisionTrace.Read;
@@ -442,7 +442,7 @@ internal static class OffensePolicy
             };
         }
 
-        return new MoveIntent(0f, Axis(lateral), Sprint: false);
+        return new MoveIntent(0f, Axis(lateral), Sprint: false, KeepFacing: true);
     }
 
     private static MoveIntent Scramble(Vector2 quarterback, PlayerSnapshot? rusher)

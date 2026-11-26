@@ -1,6 +1,6 @@
 # OpenGridiron — Start here
 
-Start with the [client launch and controls](../src/OpenGridiron.Client/README.md) to play the M1 practice drill. The [M1 contract](milestones/M1-movement-contract.md) documents movement, geometry, rig conventions and ownership. See the [M1 completion report](milestones/M1-completion.md) for the verification gate and hands-on review. The M0 workflow below remains available as a regression reference.
+Start with the [client launch and controls](../src/OpenGridiron.Client/README.md#m5-play-selection-practice-session) to play 11v11 practice. Run `./scripts/test-play.ps1` for the M5 gate. The M0 and M1 procedures below document their original regression fixtures.
 
 ## 1. Read the governing documents
 

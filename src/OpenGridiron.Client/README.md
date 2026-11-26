@@ -1,6 +1,6 @@
 # Practice client
 
-Build from the repository root with the pinned .NET SDK and Godot .NET editor. Launch the project normally for the movement drill.
+Build from the repository root with the pinned .NET SDK and Godot .NET editor. A normal launch opens 11v11 practice. Pass `-- --movement` to open the M1 movement drill.
 
 ```powershell
 dotnet build OpenGridiron.sln -c Debug
@@ -215,7 +215,7 @@ under the process working directory (the documented launch uses the repository r
 repository root from the Godot project, and finally falls back to the build-staged `res://assets/plays`
 copy. The client build copies `content/base/plays/*.json` to the ignored
 `src/OpenGridiron.Client/assets/plays/` directory. `--debug off|film|contact|log|all` selects the
-initial page; the default is `film`.
+initial page. Interactive practice starts with the overlays off, and the headless checks select the film view.
 
 | Action | Keyboard | Controller |
 |---|---|---|
@@ -225,7 +225,7 @@ initial page; the default is `film`.
 | Next selected play (or restart the bounded session) | R | Back |
 | Switch focus between QB, ball carrier and defender | Tab | D-pad up |
 | Cycle the human throw target | Q / E | D-pad down |
-| Submit QB movement (see the authority limitation below) | WASD or arrows | Left stick |
+| Move the controlled player | WASD or arrows | Left stick |
 | Sprint / hold facing | Shift / Ctrl | LB / L3 |
 | Throw while the QB holds the ball | Space | A |
 | Cycle follow, overhead and ball cameras | C | X |
@@ -234,12 +234,9 @@ initial page; the default is `film`.
 | Pause or resume | P | Start |
 | Advance one tick while paused | . | R3 |
 
-`--play` now starts the M5 practice session described below; `--play-check` keeps the M4 film
-gate. The authority plans every participant, while the bound quarterback may receive typed movement
-and a pass through the validated command envelope. The shared `Space` binding reports that the
-scripted read is authority-owned before the snap, after the whistle, or when the QB no longer holds
-the ball. `Tab` keeps the camera on the committed pose. Play starts on the overhead camera so all 22
-assignment labels are visible; `C` cycles to follow and ball views.
+`--play` starts the M5 practice session below. `--play-check` runs the scripted three-shell film gate.
+Interactive play starts with a behind-the-offense follow camera. Cycle to overhead with `C` and open
+the film overlay with `V` to see all 22 assignments.
 
 ### Film overlay page
 
@@ -261,7 +258,7 @@ The play overlay adds no authority and no visual outcome computation.
 
 ## M5 play-selection practice session
 
-`--play` is a playable practice session. Each play joins one offense fixture and one defense fixture
+A normal launch or `--play` opens an 11v11 practice session. Each play joins one offense fixture and one defense fixture
 from the same versioned playbook, constructs a fresh `PlayDrill` runner, and starts at tick zero with
 the pre-snap selection overlay. The overlay lists the practice selection and can be changed before the
 snap; the authority still plans all 22 participants after the snap.
@@ -271,6 +268,7 @@ dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
 $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client --import
 & $godot --path src/OpenGridiron.Client -- --play
+& $godot --path src/OpenGridiron.Client -- --play --auto-qb
 & $godot --path src/OpenGridiron.Client -- --play --plays 3
 & $godot --path src/OpenGridiron.Client -- --play --offense-pool shotgun-slants,shotgun-qb-draw --defense-pool cover1,cover2
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
@@ -294,12 +292,12 @@ rotating default.
 | Change the offense selection | [ / ] | D-pad left/right |
 | Change the defense selection | { / } | LB/RB |
 | Snap the selected play | Enter | A |
-| Submit QB movement relative to the camera (see limitation below) | WASD or arrows | Left stick |
+| Move the quarterback, runner or defender relative to the camera | WASD or arrows | Left stick |
 | Request sprint | Shift | LB |
 | Strafe or backpedal while holding facing | Ctrl | L3 |
-| Throw at the selected target while the QB has the ball | Space | A |
+| Throw on offense or tackle on defense | Space | A |
 | Cycle the human throw target | Q / E | D-pad down |
-| Focus the QB, ball carrier or defender | Tab | D-pad up |
+| Switch between the offense and a nearby defender | Tab | D-pad up |
 | Next selected play / restart a completed session | R | Back |
 | Cycle follow, overhead and ball cameras | C | X |
 | Cycle Off, Film, Contact, Log and All pages | V | Y |
@@ -315,25 +313,11 @@ include `[RELEASE]`, `[CATCH]`, `[INCOMPLETE]`, `[INTERCEPTION]`, `[SACK]`, `[RU
 no other outcome is reported as `REP ENDED`. The client never computes a catch, tackle, score or
 possession change.
 
-The human QB path submits typed `MoveIntent` and `BallIntent.Pass` commands through
-`MatchRunner.Submit`; a human throw appears in the film label as a human release while the committed
-read stays visible. The pass path is verified end to end: the command is admitted, becomes the
-committed ball action and reaches `PassReleased`.
-
-**Known authority limitation (M4 `PlayRuntime`).** Human QB movement is not effective in this
-revision. `PlayRuntime.Plan` copies its private policy intent array over every slot after planning
-(`Array.Copy(_moves, moves, _roster.Length)`), so the commanded slot's admitted `MoveIntent` is
-replaced by the last scripted move before locomotion. The client submits and reports the typed
-movement command but does not fake a local pose; the HUD warns once when movement is requested. The
-fix belongs to the simulation owner (preserve `moves[slot]` for commanded slots) and is not made in
-this client ticket. Until then, leave movement released and the scripted dropback continues; Space/A
-throws still work.
-
-`Tab` is focus/camera switching only for the ball carrier and defender: the M4 drill binds controller 1
-to the quarterback and no controller to any defender, so the client must not and does not submit
-commands for them. The defender focus label therefore reads `camera only`. A real defender control
-path requires an authority binding change (a second controller on the first defender), not a
-client-side ownership claim.
+In manual practice the quarterback waits for input. Choose a receiver with Q/E and use the gold field marker
+to find the selected target. Control follows an offensive receiver when the simulation commits the catch.
+Tab selects the defender nearest the ball. Press Space during pursuit to attempt a tackle at contact. Switch back
+with Tab to control the offense again. Use `--auto-qb` for a scripted quarterback and camera-only switching.
+The client submits typed commands through `MatchRunner.Submit` and animates the committed results.
 
 `--play --practice-check` runs three consecutive plays through the real authority with the default
 pools. It selects a pass concept on play zero, cycles the pre-snap offense to a run concept for play
