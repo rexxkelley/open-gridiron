@@ -41,7 +41,9 @@ internal static class ContentInput
         SimulationConfiguration configuration, int playerCount)
     {
         if (pack.PackId != packId || pack.ContentSha256 != digest ||
-            pack.Configuration != configuration || pack.Players.Count != playerCount)
+            pack.Configuration.SchemaVersion != configuration.SchemaVersion ||
+            pack.Configuration.TickRateHz != configuration.TickRateHz ||
+            pack.Configuration.Field != configuration.Field || pack.Players.Count != playerCount)
         {
             throw new CliIncompatibleException(
                 "Content pack ID, gameplay digest, configuration and roster size must match the declared scenario or recording.");

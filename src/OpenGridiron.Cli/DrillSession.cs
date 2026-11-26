@@ -27,9 +27,7 @@ internal static class DrillSession
                 scenario.Configuration, scenario.PlayerCount);
         }
 
-        using var runner = pack is null
-            ? MatchRunner.CreateDrill(scenario.CreateMetadata(buildId, environmentId), scenario.PlayerCount)
-            : ContentDrill.Create(pack, new MatchId(scenario.MatchId), scenario.Seeds, buildId, environmentId);
+        using MatchRunner runner = CreateRunner(scenario, buildId, environmentId, pack);
         ReplayMetadata metadata = runner.Metadata;
 
         string initialHash = runner.ComputeStateHash();
@@ -94,6 +92,22 @@ internal static class DrillSession
         };
 
         return new DrillExecution(recording, appliedCommandCount, eventCount, runner.Snapshot.Tick.Value);
+    }
+
+    private static MatchRunner CreateRunner(DrillScenario scenario, string buildId, string environmentId,
+        ResolvedContentPack? pack)
+    {
+        try
+        {
+            return pack is null
+                ? MatchRunner.CreateDrill(scenario.CreateMetadata(buildId, environmentId), scenario.PlayerCount)
+                : ContentDrill.Create(pack, new MatchId(scenario.MatchId), scenario.Seeds, buildId, environmentId,
+                    scenario.BackendId, scenario.Configuration.PracticeRunoffMeters);
+        }
+        catch (ArgumentException exception)
+        {
+            throw new CliUsageException($"Cannot initialize the drill: {exception.Message}");
+        }
     }
 
     private static void Submit(MatchRunner runner, ReplayMetadata metadata, ScheduledInput input)

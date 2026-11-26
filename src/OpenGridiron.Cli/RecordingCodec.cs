@@ -119,7 +119,8 @@ internal static class RecordingCodec
                 new FieldDimensions(
                     metadata.Configuration.Field.GoalLineDistanceMeters,
                     metadata.Configuration.Field.EndZoneDepthMeters,
-                    metadata.Configuration.Field.WidthMeters));
+                    metadata.Configuration.Field.WidthMeters),
+                metadata.Configuration.PracticeRunoffMeters);
         }
         catch (Exception exception) when (exception is ArgumentException or NullReferenceException)
         {
@@ -180,7 +181,13 @@ internal static class RecordingCodec
         }
 
         RequireIdentity("rules", recording.Metadata.RulesId, MatchRunner.RulesId);
-        RequireIdentity("backend", recording.Metadata.BackendId, MatchRunner.BackendId);
+        if (!MatchRunner.IsSupportedBackend(recording.Metadata.BackendId) ||
+            (recording.Metadata.BackendId == MatchRunner.BackendId && recording.Metadata.Configuration.PracticeRunoffMeters != 0))
+        {
+            throw new CliIncompatibleException(
+                $"Recording backend '{recording.Metadata.BackendId}' or its practice configuration is incompatible.");
+        }
+
         RequireIdentity("random algorithm", recording.Metadata.RandomAlgorithmId, MatchRunner.RandomAlgorithmId);
         RequireIdentity("build", recording.Metadata.BuildId, buildId);
         RequireIdentity("environment", recording.Metadata.EnvironmentId, environmentId);

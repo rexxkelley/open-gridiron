@@ -178,7 +178,7 @@ internal static class ReplayVerifier
         ContentInput.RequireMatch(pack, recording.Initialization.ContentPackId, metadata.ContentSha256,
             metadata.Configuration, recording.Initialization.PlayerCount);
         using MatchRunner expected = ContentDrill.Create(pack, metadata.MatchId, metadata.Seeds,
-            metadata.BuildId, metadata.EnvironmentId);
+            metadata.BuildId, metadata.EnvironmentId, metadata.BackendId, metadata.Configuration.PracticeRunoffMeters);
         if (expected.ComputeStateHash() != restored.ComputeStateHash())
         {
             throw new CliIncompatibleException("The recording checkpoint does not match the installed content roster and bindings.");

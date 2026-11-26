@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Numerics;
+using System.Text.Json.Serialization;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
 
@@ -40,6 +41,9 @@ internal sealed record RecordingConfiguration
     public required int SchemaVersion { get; init; }
     public required int TickRateHz { get; init; }
     public required RecordingField Field { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double PracticeRunoffMeters { get; init; }
 }
 
 internal sealed record RecordingField
@@ -88,6 +92,9 @@ internal sealed record RecordedIntent
     public required float Longitudinal { get; init; }
     public required float Lateral { get; init; }
     public required bool Sprint { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepFacing { get; init; }
 }
 
 internal sealed record RecordedEvent
@@ -134,6 +141,7 @@ internal static class RecordingConvert
         {
             SchemaVersion = metadata.Configuration.SchemaVersion,
             TickRateHz = metadata.Configuration.TickRateHz,
+            PracticeRunoffMeters = metadata.Configuration.PracticeRunoffMeters,
             Field = new RecordingField
             {
                 GoalLineDistanceMeters = metadata.Configuration.Field.GoalLineDistanceMeters,
@@ -182,7 +190,8 @@ internal static class RecordingConvert
         {
             Longitudinal = command.Intent.Longitudinal,
             Lateral = command.Intent.Lateral,
-            Sprint = command.Intent.Sprint
+            Sprint = command.Intent.Sprint,
+            KeepFacing = command.Intent.KeepFacing
         }
     };
 

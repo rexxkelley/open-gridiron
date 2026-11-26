@@ -14,7 +14,7 @@ internal static class RecordingComparison
         command.Sequence,
         new SimulationTick(command.IntendedTick),
         new PlayerId(command.PlayerId),
-        new MoveIntent(command.Intent.Longitudinal, command.Intent.Lateral, command.Intent.Sprint));
+        new MoveIntent(command.Intent.Longitudinal, command.Intent.Lateral, command.Intent.Sprint, command.Intent.KeepFacing));
 
     internal static string? Commands(
         IReadOnlyList<RecordedCommand> expected, IReadOnlyList<CommandEnvelope> actual)
@@ -35,6 +35,7 @@ internal static class RecordingComparison
                 left.IntendedTick != right.IntendedTick.Value ||
                 left.PlayerId != right.PlayerId.Value ||
                 left.Intent.Sprint != right.Intent.Sprint ||
+                left.Intent.KeepFacing != right.Intent.KeepFacing ||
                 BitConverter.SingleToInt32Bits(left.Intent.Longitudinal) !=
                 BitConverter.SingleToInt32Bits(right.Intent.Longitudinal) ||
                 BitConverter.SingleToInt32Bits(left.Intent.Lateral) !=
@@ -125,12 +126,12 @@ internal static class RecordingComparison
     private static string Describe(RecordedCommand command) =>
         $"controller={command.ControllerId} sequence={command.Sequence} tick={command.IntendedTick} " +
         $"player={command.PlayerId} intent=({Format(command.Intent.Longitudinal)},{Format(command.Intent.Lateral)}," +
-        $"sprint={command.Intent.Sprint})";
+        $"sprint={command.Intent.Sprint}, keepFacing={command.Intent.KeepFacing})";
 
     private static string Describe(CommandEnvelope command) =>
         $"controller={command.ControllerId.Value} sequence={command.Sequence} tick={command.IntendedTick.Value} " +
         $"player={command.PlayerId.Value} intent=({Format(command.Intent.Longitudinal)},{Format(command.Intent.Lateral)}," +
-        $"sprint={command.Intent.Sprint})";
+        $"sprint={command.Intent.Sprint}, keepFacing={command.Intent.KeepFacing})";
 
     private static string Describe(RecordedVector vector) =>
         $"({Format(vector.X)},{Format(vector.Y)},{Format(vector.Z)})";

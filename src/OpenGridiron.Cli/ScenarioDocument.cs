@@ -13,6 +13,7 @@ internal sealed record ScenarioDocument
     public required string Format { get; init; }
     public required int FormatVersion { get; init; }
     public required string Name { get; init; }
+    public string BackendId { get; init; } = MatchRunner.BackendId;
     public required int PlayerCount { get; init; }
     public required int Ticks { get; init; }
     public required int MatchId { get; init; }
@@ -35,6 +36,7 @@ internal sealed record ScenarioConfiguration
     public required int SchemaVersion { get; init; }
     public required int TickRateHz { get; init; }
     public required ScenarioField Field { get; init; }
+    public double PracticeRunoffMeters { get; init; }
 }
 
 internal sealed record ScenarioField
@@ -53,11 +55,13 @@ internal sealed record ScenarioInput
     public required float Longitudinal { get; init; }
     public required float Lateral { get; init; }
     public required bool Sprint { get; init; }
+    public bool KeepFacing { get; init; }
 }
 
 /// <summary>Validated scenario with inputs in deterministic execution order.</summary>
 internal sealed record DrillScenario(
     string Name,
+    string BackendId,
     int PlayerCount,
     int Ticks,
     int MatchId,
@@ -73,7 +77,7 @@ internal sealed record DrillScenario(
         Configuration,
         ContentSha256,
         MatchRunner.RulesId,
-        MatchRunner.BackendId,
+        BackendId,
         buildId,
         environmentId,
         MatchRunner.RandomAlgorithmId,
@@ -189,6 +193,11 @@ internal static class ScenarioLoader
             throw new CliUsageException("Scenario name must contain 1 to 128 characters.");
         }
 
+        if (!MatchRunner.IsSupportedBackend(document.BackendId))
+        {
+            throw new CliIncompatibleException($"Scenario '{path}' declares an unsupported movement backend.");
+        }
+
         if (document.PlayerCount is < 1 or > MaximumPlayers)
         {
             throw new CliUsageException($"Scenario playerCount must be 1 to {MaximumPlayers}.");
@@ -234,11 +243,17 @@ internal static class ScenarioLoader
                 new FieldDimensions(
                     document.Configuration.Field.GoalLineDistanceMeters,
                     document.Configuration.Field.EndZoneDepthMeters,
-                    document.Configuration.Field.WidthMeters));
+                    document.Configuration.Field.WidthMeters),
+                document.Configuration.PracticeRunoffMeters);
         }
         catch (Exception exception) when (exception is ArgumentException or NullReferenceException)
         {
             throw new CliUsageException($"Scenario configuration is invalid: {exception.Message}");
+        }
+
+        if (document.BackendId == MatchRunner.BackendId && configuration.PracticeRunoffMeters != 0)
+        {
+            throw new CliUsageException("Practice runoff requires the M1 locomotion backend.");
         }
 
         if (document.Inputs is null)
@@ -289,6 +304,11 @@ internal static class ScenarioLoader
                     $"Input axes for player {input.Player} at tick {input.Tick} must be finite.");
             }
 
+            if (input.KeepFacing && document.BackendId == MatchRunner.BackendId)
+            {
+                throw new CliUsageException("Facing lock requires the M1 locomotion backend.");
+            }
+
             if (!seen.Add((input.Tick, input.Player)))
             {
                 throw new CliUsageException(
@@ -297,7 +317,7 @@ internal static class ScenarioLoader
 
             scheduled.Add(new ScheduledInput(
                 input.Tick, input.Player, input.Controller, input.Sequence,
-                new MoveIntent(input.Longitudinal, input.Lateral, input.Sprint)));
+                new MoveIntent(input.Longitudinal, input.Lateral, input.Sprint, input.KeepFacing)));
         }
 
         scheduled.Sort(static (left, right) =>
@@ -322,6 +342,7 @@ internal static class ScenarioLoader
 
         return new DrillScenario(
             document.Name,
+            document.BackendId,
             document.PlayerCount,
             document.Ticks,
             document.MatchId,

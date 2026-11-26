@@ -140,6 +140,11 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             PlayerControl? control = known ? GetControl(slot) : null;
             CommandReceipt receipt = CommandValidation.ValidateAdmission(
                 submitted, Metadata.MatchId, _snapshot.Tick, submittingController, lastSequence, control, out CommandEnvelope scheduled);
+            if (receipt.IsScheduled && scheduled.Intent.KeepFacing && !_locomotion)
+            {
+                receipt = new CommandReceipt(CommandRejection.DisallowedPhase);
+            }
+
             if (!receipt.IsScheduled)
             {
                 _diagnostics = _diagnostics with
@@ -232,7 +237,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             {
                 bool known = _playerSlots.TryGetValue(command.PlayerId, out int slot);
                 CommandRejection rejection = CommandValidation.ValidateExecution(
-                    command, Metadata.MatchId, tick, known ? GetControl(slot) : null, movementAllowed: true);
+                    command, Metadata.MatchId, tick, known ? GetControl(slot) : null,
+                    movementAllowed: _locomotion || !command.Intent.KeepFacing);
                 if (rejection != CommandRejection.None)
                 {
                     throw new ArgumentException($"Replay command for player {command.PlayerId.Value}: {rejection}.", nameof(appliedCommands));
