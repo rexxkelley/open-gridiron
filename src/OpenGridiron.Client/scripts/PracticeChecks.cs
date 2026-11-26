@@ -10,6 +10,107 @@ namespace OpenGridiron.Client;
 
 internal static class PracticeChecks
 {
+    public static void RunLocomotion(PracticeView view, Func<MatchRunner> createRunner)
+    {
+        const int ticks = 1680;
+        Require(PracticeInput.ApplyDeadzone(new Vector2(0.12f, 0.12f)) == Vector2.Zero, "Radial deadzone.");
+        Require(Mathf.IsEqualApprox(PracticeInput.ApplyDeadzone(new Vector2(0.6f, 0)).Length(), 0.5f),
+            "Radial deadzone must rescale analog intensity.");
+        var camera = new Basis(Vector3.Up, Mathf.Pi / 2) * new Basis(Vector3.Right, -Mathf.Pi / 4);
+        MoveIntent cameraUp = PracticeInput.CameraRelative(new Vector2(0, 0.5f), camera, true, true);
+        Require(Mathf.IsEqualApprox(cameraUp.Longitudinal, -0.5f) && Mathf.IsZeroApprox(cameraUp.Lateral) &&
+            cameraUp.Sprint && cameraUp.KeepFacing, "Camera-relative intent and held flags.");
+        Require(Mathf.IsEqualApprox(PracticeView.InterpolateYaw(Math.PI - 0.1, -Math.PI + 0.1, 0.5f), -Mathf.Pi / 2),
+            "Heading interpolation must take the shortest path across the wrap.");
+
+        using var direct = createRunner();
+        var expected = new List<StepResult>(ticks);
+        long sequence = 0;
+        for (int tick = 1; tick <= ticks; tick++)
+        {
+            if (LocomotionIntent(tick) is { } intent)
+            {
+                var command = new CommandEnvelope(ContractVersion.Current, direct.Snapshot.MatchId, PracticeDrill.Controller,
+                    ++sequence, new SimulationTick(tick), PracticeDrill.Player, intent);
+                Require(direct.Submit(PracticeDrill.Controller, command).IsScheduled, "Direct M1 command admission.");
+            }
+
+            expected.Add(direct.AdvanceOneTick());
+        }
+
+        string finalHash = direct.ComputeStateHash();
+        Require(expected[119].Snapshot.Players[0].VelocityMetersPerSecond.Length() > 1f, "Sprint accelerated.");
+        Require(expected[239].Snapshot.Players[0].VelocityMetersPerSecond.Length() < 0.01f, "Neutral released and stopped.");
+        if (direct.Configuration.Field == FieldDimensions.Reference)
+        {
+            var bounds = new FieldLayout(direct.Configuration.Field).PracticeHalfExtents(direct.Configuration.PracticeRunoffMeters);
+            PlayerSnapshot edge = direct.Snapshot.Players[0];
+            Require(Mathf.IsEqualApprox(edge.PositionMeters.X, bounds.X) && Mathf.IsZeroApprox(edge.VelocityMetersPerSecond.X),
+                "The final sprint reaches the practice edge and loses outward velocity.");
+        }
+
+        bool initiallyRig = view.ShowingRig;
+        foreach (int fps in new[] { 30, 60, 120 })
+        {
+            using var runner = createRunner();
+            var driver = new PracticeDriver(runner);
+            var controller = new PracticeController(runner);
+            MatchSnapshot previous = runner.Snapshot;
+            MatchSnapshot current = previous;
+            int commits = 0;
+            void Submit()
+            {
+                if (LocomotionIntent(commits + 1) is { } intent)
+                {
+                    Require(controller.Submit(intent).IsScheduled, "Paced M1 command admission.");
+                }
+            }
+
+            void Compare(StepResult actual)
+            {
+                StepResult baseline = expected[commits++];
+                Require(actual.Snapshot.Tick == baseline.Snapshot.Tick &&
+                    actual.Snapshot.Players.SequenceEqual(baseline.Snapshot.Players) &&
+                    actual.Events.SequenceEqual(baseline.Events) &&
+                    actual.AppliedCommands.SequenceEqual(baseline.AppliedCommands), $"M1 commit parity at {fps} FPS, tick {commits}.");
+                previous = current;
+                current = actual.Snapshot;
+                view.UpdateMotion(PracticeMotion.From(previous.Players[0], current.Players[0], runner.Configuration.StepSeconds),
+                    paused: false, snap: false);
+            }
+
+            // Exact-duration pacing for the reference fixture. At other tick rates, stop on the target commit.
+            while (commits < ticks)
+            {
+                double remaining = (ticks - commits - driver.PoseAlpha) / runner.Configuration.TickRateHz;
+                driver.AdvanceFrame(Math.Min(1.0 / fps, remaining + 1e-10), Submit, Compare);
+                view.ApplyPoses(previous, current, driver.PoseAlpha);
+                Vector3 a = PracticeField.Point(previous.Players[0].PositionMeters);
+                Vector3 b = PracticeField.Point(current.Players[0].PositionMeters);
+                Vector3 actual = view.Players[PracticeDrill.Player].Position;
+                Require(Near(actual, a + (b - a) * driver.PoseAlpha), "Sub-tick render position.");
+            }
+
+            Require(runner.ComputeStateHash() == finalHash, "M1 checkpoint parity across frame pacing and model toggles.");
+            GD.Print($"OPENGRIDIRON_M1_PACING fps={fps} ticks={commits} rig={view.ShowingRig} sha256={finalHash}");
+            view.ToggleModel();
+            Require(view.ShowingRig == (view.HasRig && (fps == 60 ? initiallyRig : !initiallyRig)), "Rig/capsule toggle.");
+        }
+
+        view.ToggleModel();
+    }
+
+    private static MoveIntent? LocomotionIntent(long tick) => tick switch
+    {
+        <= 120 => new MoveIntent(1, 0, true),
+        <= 240 => null,
+        <= 300 => new MoveIntent(0, 1, false, true),
+        <= 360 => new MoveIntent(-1, 0, true, true),
+        <= 420 => new MoveIntent(0, -1, true),
+        <= 480 => new MoveIntent(0, 1, true),
+        _ => new MoveIntent(1, 0, true)
+    };
+
     public static void Run(Node3D scene, IReadOnlyDictionary<PlayerId, Node3D> players,
         Action<MatchSnapshot> applyPoses, Func<MatchRunner> createRunner)
     {

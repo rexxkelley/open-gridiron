@@ -11,6 +11,7 @@ internal sealed class PracticeDriver(IMatchRunner runner)
 
     public IMatchHost Host => runner;
     public bool Paused { get; private set; }
+    public float PoseAlpha => Paused ? 1f : (float)_pendingTicks;
 
     public void TogglePause()
     {

@@ -1,11 +1,13 @@
-# M0-06 practice client
+# Practice client
 
 Build from the repository root with the pinned .NET SDK and Godot .NET editor. Launch the project normally for the movement drill.
 
 ```powershell
 dotnet build OpenGridiron.sln -c Debug
 $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
 & $godot --path src/OpenGridiron.Client
+& $godot --headless --path src/OpenGridiron.Client -- --m1-check
 & $godot --headless --path src/OpenGridiron.Client -- --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
@@ -13,15 +15,50 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 
 | Action | Keyboard | Controller |
 |---|---|---|
-| Move player 1 | WASD or arrows | First connected pad's left stick |
+| Move player 1 relative to the camera | WASD or arrows | First connected pad's left stick |
 | Request sprint | Shift | LB |
+| Strafe or backpedal while holding facing | Ctrl | L3 (hold stick click) |
 | Pause or resume | P | Start |
 | Advance one tick while paused | Period | RB |
 | Reset and resume from tick zero | R | Back |
+| Switch follow and overhead cameras | C | X |
+| Switch the controlled player model | B | |
+| Show heading (gold) and velocity (cyan) | V | |
+| Switch athlete profile and restart the drill | 1–5, or 0 for the authored pack | Y cycles profiles |
 
-Right moves toward the positive goal. Up moves toward simulation lateral +Y and Godot −Z. The driver commits at most four ticks per render frame and drops excess accumulated wall time after a stall. Reset restores the original roster and clears pending time and the input sequence. Sprint is an intent flag in M0-04. Player speed stays at the movement kernel's drill speed. Field paint has no gameplay effects. The drill currently has no boundary adjudication, collision, ball or other player policies.
+Desktop practice uses the M1 locomotion backend and five meters of runoff. The base
+synthetic practice starts with the wide receiver. Keys 1–5 select wide receiver,
+running back, quarterback, linebacker or offensive lineman. A content pack starts
+with its authored profile and key 0 restores it. Reset preserves the selected profile.
+The left stick has a 20% radial deadzone and rescales the remaining travel. The HUD
+reports committed speed and the gait or transition inferred from authoritative motion.
+
+The driver commits at most four ticks per render frame and drops excess accumulated
+wall time after a stall. Position and shortest-path yaw interpolate between the last
+two commits with one tick of render delay. Pause and reset show the committed pose.
+Field paint has no gameplay effects. The drill has no player collisions, ball or other
+player policies.
 
 The field dimensions follow ADR-019. Five-yard lines and professional inbounds hashes at intervening one-yard intervals use the [field markings reference](https://operations.nfl.com/the-rules/nfl-rulebook). The scene uses procedural meshes and local materials.
+
+## M1 rig staging and check
+
+The client build stages `content/assets/export/m1/player.glb` into
+`res://assets/m1/player.glb` when the canonical export exists. Run Godot's import
+step after building to register the staged scene. Staged files, import metadata
+and caches are generated locally. The controlled player uses the rig when the
+import provides a skeleton and the Idle, Walk, Jog and Sprint clips. The capsule
+is available with B and is selected automatically when the rig is unavailable.
+Visual clips crossfade and scale playback from committed motion. The authored
+ground-root stays in place and the snapshot drives the outer player transform.
+
+`--m1-check` compares 1,680 direct runner commits to the same sprint, release,
+strafe, backpedal, cut and boundary inputs at simulated 30, 60 and 120 render
+frames per second. It checks snapshots, ordered events, applied commands,
+checkpoint hashes and interpolated transforms. Add `--require-rig` to this check
+after staging and importing the canonical GLB to require the rig and exercise the
+model toggle at those frame rates. `--practice-check` still selects the M0 backend
+and its original fixture metadata and checkpoint bytes.
 
 ## M0-09 content parity
 
