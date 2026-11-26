@@ -5,6 +5,9 @@ using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Client;
 
+/// <summary>Presentation-only identity for one committed participant.</summary>
+internal sealed record ContactPresentationProfile(string Role, float HeightMeters, float RadiusMeters);
+
 /// <summary>
 /// M3 presentation: committed contact/ball snapshots in, actors, model clips and debug projections out.
 /// The view never recomputes eligibility, leverage or outcomes.
@@ -32,6 +35,7 @@ internal sealed class ContactView
     private readonly Label3D _tackleHint;
     private readonly PassingBallVisual _ball;
     private readonly Vector2 _halfExtents;
+    private readonly bool _manageHud;
     private readonly List<string> _log = [];
     private MatchSnapshot _previous;
     private MatchSnapshot _current;
@@ -50,13 +54,15 @@ internal sealed class ContactView
 
     public ContactView(Node3D scene, MatchSnapshot initial, SimulationConfiguration configuration,
         ContactOptions options, ContactDebug debug, IReadOnlyList<ContactBinding> bindings, Color homeUniform,
-        Color awayUniform)
+        Color awayUniform, IReadOnlyDictionary<PlayerId, ContactPresentationProfile>? profiles = null,
+        bool manageHud = true)
     {
         _previous = initial;
         _current = initial;
         _options = options;
         _bindings = bindings;
         _debugMode = debug;
+        _manageHud = manageHud;
         _drivenPlayer = bindings.Count > 0 ? bindings[0].Player : null;
         var layout = new FieldLayout(configuration.Field);
         System.Numerics.Vector2 bounds = layout.PracticeHalfExtents(configuration.PracticeRunoffMeters);
@@ -77,11 +83,16 @@ internal sealed class ContactView
 
         foreach (PlayerSnapshot pose in initial.Players)
         {
-            float height = ContactRoles.PhysicalFor(options, pose.PlayerId).HeightMeters;
-            float radius = ContactRoles.CollisionRadius(options, pose.PlayerId);
+            ContactPresentationProfile? presentation = profiles is not null &&
+                profiles.TryGetValue(pose.PlayerId, out ContactPresentationProfile? resolved)
+                ? resolved
+                : null;
+            float height = presentation?.HeightMeters ??
+                ContactRoles.PhysicalFor(options, pose.PlayerId).HeightMeters;
+            float radius = presentation?.RadiusMeters ?? ContactRoles.CollisionRadius(options, pose.PlayerId);
+            string role = presentation?.Role ?? ContactRoles.RoleFor(options, pose.PlayerId);
             var actor = new ContactActor(scene, pose,
-                pose.TeamId.Value == 1 ? homeUniform : awayUniform, allowRig: true, height, radius,
-                ContactRoles.RoleFor(options, pose.PlayerId));
+                pose.TeamId.Value == 1 ? homeUniform : awayUniform, allowRig: true, height, radius, role);
             _actors.Add(pose.PlayerId, actor);
         }
 
@@ -112,6 +123,14 @@ internal sealed class ContactView
             "E Tackle   Q Block   F Shed   X Protect ball   G Recover   Tab Switch controller   Z Target   Space Pass (contested)\n" +
             "R Reset   C Camera   V Debug page   B Model   P Pause   . Step   WASD/left stick Move   Shift/LB Sprint   Ctrl/L3 Hold facing\n" +
             "Pad: Y Tackle   A Primary (pass in contested)   D-pad ← Protect   → Shed   ↓ Recover   ↑ Switch   Start Pause   Back Reset";
+        if (!_manageHud)
+        {
+            _status.Visible = false;
+            _debug.Visible = false;
+            _help.Visible = false;
+            _tackleHint.Visible = false;
+        }
+
         Reset(initial, options, bindings);
     }
 
@@ -460,6 +479,15 @@ internal sealed class ContactView
     private void UpdateHud(MatchSnapshot current, bool paused, PlayerId? drivenPlayer, PlayerId? explicitTarget,
         CommandRejection rejection, string message, ContactIntent lastContact)
     {
+        if (!_manageHud)
+        {
+            _status.Visible = false;
+            _debug.Visible = false;
+            _help.Visible = false;
+            _tackleHint.Visible = false;
+            return;
+        }
+
         ContactBinding? binding = _bindings.FirstOrDefault(candidate => candidate.Player == drivenPlayer);
         string role = binding is null ? "–" : $"{binding.Label} · C{binding.Controller.Value}";
         string target = explicitTarget is { } selected ? $"P{selected.Value}" : "nearest";

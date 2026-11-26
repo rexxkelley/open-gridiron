@@ -14,11 +14,14 @@
     <M2ActionsStaged>$(MSBuildProjectDirectory)/assets/m2/player-actions.glb</M2ActionsStaged>
     <M3ContactSource>$(MSBuildProjectDirectory)/../../content/assets/export/m3/player-contact.glb</M3ContactSource>
     <M3ContactStaged>$(MSBuildProjectDirectory)/assets/m3/player-contact.glb</M3ContactStaged>
+    <PlayFixtureSource>$(MSBuildProjectDirectory)/../../content/base/plays</PlayFixtureSource>
+    <PlayFixtureStaged>$(MSBuildProjectDirectory)/assets/plays</PlayFixtureStaged>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\OpenGridiron.Contracts\OpenGridiron.Contracts.csproj" />
     <ProjectReference Include="..\OpenGridiron.Simulation\OpenGridiron.Simulation.csproj" />
+    <PlayFixture Include="$(PlayFixtureSource)/*.json" />
   </ItemGroup>
 
   <Target Name="StageM1Player" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
@@ -42,5 +45,12 @@
     <Copy SourceFiles="$(M3ContactSource)" DestinationFiles="$(M3ContactStaged)"
           SkipUnchangedFiles="true" Condition="Exists('$(M3ContactSource)')" />
     <Delete Files="$(M3ContactStaged);$(M3ContactStaged).import" Condition="!Exists('$(M3ContactSource)')" />
+  </Target>
+
+  <Target Name="StagePlayFixtures" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(PlayFixtureStaged)" Condition="Exists('$(PlayFixtureSource)')" />
+    <Copy SourceFiles="@(PlayFixture)" DestinationFolder="$(PlayFixtureStaged)"
+          SkipUnchangedFiles="true" Condition="Exists('$(PlayFixtureSource)')" />
+    <Delete Files="$(PlayFixtureStaged)/*.json" Condition="!Exists('$(PlayFixtureSource)')" />
   </Target>
 </Project>

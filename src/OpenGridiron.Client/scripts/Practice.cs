@@ -53,6 +53,20 @@ public partial class Practice : Node3D
             return;
         }
 
+        if (args.Contains("--play", StringComparer.Ordinal) ||
+            args.Contains("--play-check", StringComparer.Ordinal))
+        {
+            if (args.Contains("--content", StringComparer.Ordinal))
+            {
+                GD.PushError("Play mode does not use --content; it loads the versioned content/base/plays fixtures.");
+                GetTree().Quit(2);
+                return;
+            }
+
+            AddChild(new PlayPractice());
+            return;
+        }
+
         if (args.Contains("--contact", StringComparer.Ordinal) ||
             args.Contains("--contact-check", StringComparer.Ordinal))
         {
