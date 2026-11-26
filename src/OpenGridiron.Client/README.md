@@ -10,6 +10,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --m1-check
 & $godot --headless --path src/OpenGridiron.Client -- --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --play --play-check
+& $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
 ```
@@ -48,9 +49,10 @@ player policies.
 
 The default launch remains the M1 movement drill. `--passing` starts the M2 passing
 drill and `--passing-check` runs its headless check; `--contact` starts the M3 contact
-drills and `--contact-check` runs their headless check; `--play` starts the M4 committed
-11v11 play and `--play-check` runs its headless check. All leave the M1 startup,
-content pack, `--practice-check` and `--m1-check` regression paths available.
+drills and `--contact-check` runs their headless check; `--play` starts the M5 play-selection
+practice session, `--play-check` runs the M4 film check and `--play --practice-check` runs the
+M5 session check. All leave the M1 startup, content pack, bare `--practice-check` and
+`--m1-check` regression paths available.
 
 ## M3 physical confrontation drills
 
@@ -189,11 +191,12 @@ selected drill.
 
 ## M4 committed play and film overlay
 
-`--play` renders one complete 11v11 assignment-driven repetition from the frozen
-`PlayDrill.Create(PlayOptions)` authority. The client submits no gameplay commands: the authority plans
-all 22 participants, executes the contact and ball pipeline, and publishes `IntelligenceSnapshot` beside
-the committed players, football and contact projections. The film overlay reads only those snapshots and
-the ordered events; it never decides a route, throw, contest, tackle or outcome.
+The M4 film overlay presents a complete 11v11 assignment-driven repetition from the frozen
+`PlayDrill.Create(PlayOptions)` authority. It is available in the M5 practice session and in the
+`--play-check` gate. The authority plans all 22 participants, executes the contact and ball pipeline,
+and publishes `IntelligenceSnapshot` beside the committed players, football and contact projections.
+The film overlay reads only those snapshots and the ordered events; it never decides a route, throw,
+contest, tackle or outcome.
 
 ```powershell
 dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
@@ -204,29 +207,39 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --play --play-check
 ```
 
-`--offense` defaults to `shotgun-slants`, `--shell` to `man`, `--seed` to 42 and `--defense` to the
-shell's canonical fixture (`cover1`, `cover2` or `cover3`) unless supplied. `--plays-root` overrides the
-fixture directory. Without it the client looks for `content/base/plays` under the process working
-directory (the documented launch uses the repository root), then derives the repository root from the
-Godot project, and finally falls back to the build-staged `res://assets/plays` copy. The client build
-copies `content/base/plays/*.json` to the ignored `src/OpenGridiron.Client/assets/plays/` directory.
-`--debug off|film|contact|log|all` selects the initial page; the default is `film`.
+The first session selection mirrors the CLI play defaults: `shotgun-slants` vs `cover1`, Man, seed 42.
+`--offense`/`--defense` without a pool restrict that side to the named fixture for single-play launches;
+`--shell` without `--defense` restricts the default defense pool to that shell's canonical fixture.
+`--plays-root` overrides the fixture directory. Without it the client looks for `content/base/plays`
+under the process working directory (the documented launch uses the repository root), then derives the
+repository root from the Godot project, and finally falls back to the build-staged `res://assets/plays`
+copy. The client build copies `content/base/plays/*.json` to the ignored
+`src/OpenGridiron.Client/assets/plays/` directory. `--debug off|film|contact|log|all` selects the
+initial page; the default is `film`.
 
 | Action | Keyboard | Controller |
 |---|---|---|
-| Replay the committed repetition from tick zero | R | Back |
+| Snap the selected play | Enter | A |
+| Cycle the pre-snap offense | [ / ] | D-pad left/right |
+| Cycle the pre-snap defense | { / } | LB/RB |
+| Next selected play (or restart the bounded session) | R | Back |
+| Switch focus between QB, ball carrier and defender | Tab | D-pad up |
+| Cycle the human throw target | Q / E | D-pad down |
+| Submit QB movement (see the authority limitation below) | WASD or arrows | Left stick |
+| Sprint / hold facing | Shift / Ctrl | LB / L3 |
+| Throw while the QB holds the ball | Space | A |
 | Cycle follow, overhead and ball cameras | C | X |
-| Cycle Off, Film, Contact, Log and All pages | V | R3 |
+| Cycle Off, Film, Contact, Log and All pages | V | Y |
 | Toggle rig and capsule fallbacks | B | B |
 | Pause or resume | P | Start |
-| Advance one tick while paused | . | RB |
-| Switch the film focus (QB, ball handler, target, then roster) | Tab | D-pad up |
-| Pass/block | Space | A |
+| Advance one tick while paused | . | R3 |
 
-The play repetition is authority-driven, so the shared `Space` pass/block binding does not submit a
-command; it reports that the quarterback read is committed. `Tab` still switches the followed
-participant, and the camera keeps tracking the committed pose. Play starts on the overhead camera so
-all 22 assignment labels are visible; `C` cycles to follow and ball views.
+`--play` now starts the M5 practice session described below; `--play-check` keeps the M4 film
+gate. The authority plans every participant, while the bound quarterback may receive typed movement
+and a pass through the validated command envelope. The shared `Space` binding reports that the
+scripted read is authority-owned before the snap, after the whistle, or when the QB no longer holds
+the ball. `Tab` keeps the camera on the committed pose. Play starts on the overhead camera so all 22
+assignment labels are visible; `C` cycles to follow and ball views.
 
 ### Film overlay page
 
@@ -244,7 +257,94 @@ Each repetition must end with `PracticeRepEnded` or reach the bound, every publi
 22 sorted assignment rows, and the batch must contain at least one `PassReleased`. It also replays Man
 tick by tick, presents a transcript through the production film view, and prints exactly
 `OPENGRIDIRON_PLAY_CHECK_OK shells=3 plays=3 assignments=22 passes=<n>`, exiting nonzero on failure.
-The play overlay adds no authority, no human command path and no visual outcome computation.
+The play overlay adds no authority and no visual outcome computation.
+
+## M5 play-selection practice session
+
+`--play` is a playable practice session. Each play joins one offense fixture and one defense fixture
+from the same versioned playbook, constructs a fresh `PlayDrill` runner, and starts at tick zero with
+the pre-snap selection overlay. The overlay lists the practice selection and can be changed before the
+snap; the authority still plans all 22 participants after the snap.
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --play
+& $godot --path src/OpenGridiron.Client -- --play --plays 3
+& $godot --path src/OpenGridiron.Client -- --play --offense-pool shotgun-slants,shotgun-qb-draw --defense-pool cover1,cover2
+& $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
+```
+
+The default offense pool is `shotgun-slants`, `shotgun-verticals`, `shotgun-levels`, `shotgun-qb-draw`
+and `shotgun-qb-sweep`; the default defense pool is `cover1`, `cover2` and `cover3`. These equal the CLI
+`practice` pools. Play `n` uses `offense[n % count]`, `defense[n % count]`, seed `base + n` and the
+coverage shell derived from the defense id (`cover1` → Man, `cover2` → Cover2, `cover3` → Cover3).
+`--seed`, `--plays-root`, `--offense-pool`, `--defense-pool` and `--plays` match the CLI's intent.
+`--offense` or `--defense` without a pool restricts that side to one selection for compatibility with
+single-play launches; `--shell` without `--defense` restricts the defense pool to that shell's fixture.
+`--plays N` (1–200) bounds the session. The default is unlimited. After the Nth whistle the session
+shows a summary and waits for `R`, which starts a new session at play zero. `R` at any other time
+constructs the next selected play at tick zero; the previous result stays on screen until the next
+snap. Selection cycling before a snap overrides that play only; the following reset restores the
+rotating default.
+
+| Action | Keyboard | Controller |
+|---|---|---|
+| Change the offense selection | [ / ] | D-pad left/right |
+| Change the defense selection | { / } | LB/RB |
+| Snap the selected play | Enter | A |
+| Submit QB movement relative to the camera (see limitation below) | WASD or arrows | Left stick |
+| Request sprint | Shift | LB |
+| Strafe or backpedal while holding facing | Ctrl | L3 |
+| Throw at the selected target while the QB has the ball | Space | A |
+| Cycle the human throw target | Q / E | D-pad down |
+| Focus the QB, ball carrier or defender | Tab | D-pad up |
+| Next selected play / restart a completed session | R | Back |
+| Cycle follow, overhead and ball cameras | C | X |
+| Cycle Off, Film, Contact, Log and All pages | V | Y |
+| Toggle rig and capsule fallbacks | B | B |
+| Pause or resume | P | Start |
+| Advance one tick while paused | . | R3 |
+
+The pre-snap panel remains visible until the snap. The result panel derives only committed facts: the
+quarterback decision trace and target from `IntelligenceSnapshot` and the passing diagnostics, the tick
+count from the steps actually advanced, and outcome chips from ordered `SimulationEvent` kinds. Chips
+include `[RELEASE]`, `[CATCH]`, `[INCOMPLETE]`, `[INTERCEPTION]`, `[SACK]`, `[RUN ENDED]`, `[PROTECTED]`,
+`[BROKEN TACKLE]`, `[FUMBLE]`, `[RECOVERED]`, `[OUT OF BOUNDS]` and `[WHISTLE]`. A bare whistle with
+no other outcome is reported as `REP ENDED`. The client never computes a catch, tackle, score or
+possession change.
+
+The human QB path submits typed `MoveIntent` and `BallIntent.Pass` commands through
+`MatchRunner.Submit`; a human throw appears in the film label as a human release while the committed
+read stays visible. The pass path is verified end to end: the command is admitted, becomes the
+committed ball action and reaches `PassReleased`.
+
+**Known authority limitation (M4 `PlayRuntime`).** Human QB movement is not effective in this
+revision. `PlayRuntime.Plan` copies its private policy intent array over every slot after planning
+(`Array.Copy(_moves, moves, _roster.Length)`), so the commanded slot's admitted `MoveIntent` is
+replaced by the last scripted move before locomotion. The client submits and reports the typed
+movement command but does not fake a local pose; the HUD warns once when movement is requested. The
+fix belongs to the simulation owner (preserve `moves[slot]` for commanded slots) and is not made in
+this client ticket. Until then, leave movement released and the scripted dropback continues; Space/A
+throws still work.
+
+`Tab` is focus/camera switching only for the ball carrier and defender: the M4 drill binds controller 1
+to the quarterback and no controller to any defender, so the client must not and does not submit
+commands for them. The defender focus label therefore reads `camera only`. A real defender control
+path requires an authority binding change (a second controller on the first defender), not a
+client-side ownership claim.
+
+`--play --practice-check` runs three consecutive plays through the real authority with the default
+pools. It selects a pass concept on play zero, cycles the pre-snap offense to a run concept for play
+one, and returns to the rotating default for play two. It verifies each rep ends or reaches the
+700-tick bound, the offense and defense selection indices follow the rotating defaults and seeds, every
+snapshot publishes 22 assignments and contact rows, and the result HUD text carries the committed
+decision, target, tick count and chips. It also submits a QB movement and pass command, asserts the
+unbound defender is rejected, presents the final result through the production view, and checks
+`R` advances to the next pre-snap play. The marker is
+`OPENGRIDIRON_PRACTICE_SESSION_OK plays=3 ended=<n> selection=<offense pool count>`; `selection` is the
+number of offense plays offered by the pre-snap selection (5 with the default pool).
 
 ## M2 passing drill
 

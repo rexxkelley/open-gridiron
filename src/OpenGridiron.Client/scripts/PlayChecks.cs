@@ -222,8 +222,10 @@ internal static class PlayChecks
             "The HUD publishes the quarterback read.");
 
         PlayerId focus = view.FocusPlayer;
-        Require(view.FocusNext() != focus, "Tab focus switches the followed participant.");
-        Require(view.FocusNext() != focus, "Focus continues cycling through committed participants.");
+        PlayerId nextFocus = view.FocusNext();
+        Require(nextFocus != focus, "Tab focus switches the followed participant.");
+        Require(view.FocusNext() != nextFocus,
+            "Focus continues cycling between the quarterback, carrier and defender.");
 
         practice.ApplyForCheck(PlayCommand.Reset);
         Require(practice.Current.Tick.Value == 0 && !practice.Finished,
