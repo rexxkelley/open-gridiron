@@ -58,6 +58,10 @@ These implemented pieces do not approve ADR-018 through ADR-021, resolve licensi
 
 The Godot practice driver and CLI can select `m1-locomotion-v1` in the same `MatchRunner`. The backend uses validated player capabilities, field layout and fixed delta to integrate ground-plane movement. Its checkpoint format pins practice runoff and the new physical inputs. The client observes immutable committed pose pairs and chooses visual gait, playback and camera state outside the tick. [Movement contract and ownership](milestones/M1-movement-contract.md).
 
+## M2 offline passing practice
+
+`PassingDrill` composes the existing `MatchRunner` with one ball and a bounded practice roster. Receiver movement is submitted internally as typed movement intent and processed by M1 locomotion. Ball resolution runs after movement and shares the same atomic publication. Godot consumes the football pose and passing events through the same immutable snapshots used by headless replay. [Passing contract and ownership](milestones/M2-passing-contract.md).
+
 ## Internal extension boundaries
 
 - The reference movement module consumes bounded intent and player capabilities. Future ball and contact modules consume authoritative inputs and return ordered facts or proposals. The kernel applies state transitions, and rules arbitrate legal outcomes. Keep replacement seams internal until an alternate backend has a testable consumer and versioned capability, state and replay contracts.

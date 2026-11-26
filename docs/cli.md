@@ -254,6 +254,18 @@ dotnet run --project src/OpenGridiron.Cli -c Release -- verify $tape --content c
 
 Scenario v1 accepts optional `backendId` (`m0-04-drill-v1` by default or `m1-locomotion-v1`), optional `configuration.practiceRunoffMeters` (default 0, maximum 20 m) and optional per-command `keepFacing` (default false). Set `m1-locomotion-v1` to use facing lock and practice runoff. Installed packs supply geometry, tick rate and the roster. Runoff belongs to the scenario or recording configuration. Recording format v1 accepts the same optional fields and chooses the matching checkpoint decoder by backend ID. Existing M0 flag-driven commands and pinned recordings keep their original semantics.
 
+## M2 headless passing
+
+`passing` runs a snap and scripted throw through the same host as Godot. Use `--snap Shotgun|UnderCenter`, `--route`, `--style Touch|Bullet|Lob`, `--seed`, `--throw-tick`, `--target`, `--moving`, or `--unreachable` to change the run. `--output` records initial settings, canonical inputs, events and state hashes. `passing-verify` replays that file with the same build and runtime.
+
+```powershell
+$tape = Join-Path ([IO.Path]::GetTempPath()) 'opengridiron-pass.json'
+dotnet run --project src/OpenGridiron.Cli -c Release -- passing --style Touch --output $tape
+dotnet run --project src/OpenGridiron.Cli -c Release -- passing-verify $tape
+```
+
+The M2 replay reconstructs tick zero from the drill settings. `record` and `verify` still handle the M0 and M1 recording format. [M2 contract](milestones/M2-passing-contract.md).
+
 ## Limitations and integration needs
 
 - The scenario can use the seeded drill or an installed authored roster. Formation changes and other football actions are future work.

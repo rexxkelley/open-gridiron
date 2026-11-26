@@ -24,6 +24,20 @@ Order: admit ballots for tick, resolve owner/action eligibility against the prio
 
 ## Implementation signatures
 
+| From → to | Authority trigger | Owner after transition |
+|---|---|---|
+| Ready → Snapping | QB snap command accepted at a legal receiving distance | None |
+| Snapping → Possessed | Single hand-reach intersection at the scheduled reception tick | QB |
+| Snapping → Loose | Hand outside reach at reception | None |
+| Possessed → Preparing | Valid QB pass command with an eligible receiver or manual spot | QB |
+| Preparing → InFlight | Preparation deadline and post-move hand release | None |
+| InFlight → Possessed | Earliest eligible catch with successful execution | Catching receiver |
+| InFlight → Loose | Failed catch or ground impact with residual motion | None |
+| InFlight or Loose → Grounded or Dead | Settling, boundary or flight timeout | None |
+| Any → Ready | Reset constructs a fresh runner | None |
+
+The selected snap style sets the initial depth and nominal reception duration. A faster transfer request still respects the snap speed ceiling. The QB may adjust while the ball is ready, then step away from the launch-locked reception point and miss the snap.
+
 Implementation helpers are internal in `OpenGridiron.Simulation.Passing`. Tests already have friend access. Own listed files only. Keep intermediate checkout test doubles local and uncommitted.
 
 - `FootballPhysics.Align(Vector3 direction) : Quaternion`, `Step(BallSnapshot ball, FootballProperties properties, Vector2 halfExtents, float dt) : BallStep`, `PredictPosition(Vector3 origin, Vector3 velocity, FootballProperties properties, float dt, float seconds) : Vector3`, `PredictLanding(Vector3 origin, Vector3 velocity, FootballProperties properties, Vector2 halfExtents, float dt) : Vector3`. `BallStep(BallSnapshot Ball, Vector3 SweepStart, Vector3 SweepEnd, bool GroundContact, bool OutOfBounds)` uses the first separated flight segment up to the first hit. Practice bounds are the same rectangular runoff as the players. Keep gravity/drag integration consistent between prediction and real flight. After release no component sees a target.
@@ -34,7 +48,7 @@ Implementation helpers are internal in `OpenGridiron.Simulation.Passing`. Tests 
 
 ## Numerical and asset checks
 
-Use fixed dt, at most a bounded local contact loop, deterministic bitwise hashes on supported builds, and finite field-scale ranges. Football defaults approximate an official ball's mass and dimensions. Drag, spiral, bounce, surface and skill values are provisional. Distinguish mechanics from visual attachment and whole-game rules. [Rule 2 reference](https://operations.nfl.com/rules-officiating/2026-nfl-rulebook).
+Use fixed dt, at most a bounded local contact loop, deterministic bitwise hashes on supported builds, and finite field-scale ranges. The reference mass, length and radius (0.411 kg, 0.280 m and 0.086 m) approximate the professional ball dimensions. Drag, spin, bounce, surface and skill values are provisional. Distinguish mechanics from visual attachment and whole-game rules. [NFL Rule 2, ball dimensions](https://static.www.nfl.com/image/upload/fl_attachment/league/tqivdkzt9mu6wdgsh1ku.pdf#page=9).
 
 Optional practice initialization can override snap depth within the selected alignment's bounds, set the snap tick duration multiplier from 0.65 to 1.8, or start with the QB in possession. Replay fingerprints these resolved options. The default practice scene starts ready for a snap.
 

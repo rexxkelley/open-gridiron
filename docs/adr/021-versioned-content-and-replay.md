@@ -10,6 +10,8 @@ Record canonical applied intents and committed outcomes. Exact replay verifies a
 
 ## Alternatives and consequences
 
+The offline M2 tape reconstructs the passing drill from a versioned scenario and resolved attributes. Each tick records applied external input and compares its committed state hash and ordered events. Internal receiver movement is recomputed deterministically. The M0 and M1 checkpoint formats remain supported. [M2 replay commands](../cli.md#m2-headless-passing).
+
 Recomputing policies from seed alone is smaller on disk but makes forensic replay sensitive to policy changes and adds policy evaluation to playback. Recording all raw attempts captures transport diagnostics, but would couple resimulation to arrival and supersession. Applied-intent recordings isolate deterministic execution. They require a trusted replay path, an initialization/checkpoint codec and explicit policy random-state handling when stochastic AI lands. Cross-architecture bitwise equivalence is outside the initial replay gate.
 
 A generic data/plugin loader would expand the attack surface before a movement fixture needs it. A small explicit gameplay manifest is sufficient for M0-08. Content parsing and replay codec work stay with their downstream owners. Renderer and Blender imports can evolve under art provenance and compatibility checks separately.

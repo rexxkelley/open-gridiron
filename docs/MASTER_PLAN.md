@@ -290,6 +290,8 @@ The implementation breakdown, ownership and mapping to these roadmap IDs are in 
 
 ### M2 — Passing vertical slice
 
+The [M2 contract and ownership map](milestones/M2-passing-contract.md) reconciles the offline implementation brief with the existing roadmap IDs below. The loopback spike remains a separate roadmap item.
+
 - M2-01 Single authoritative ball, possession transitions, snap and release command; ball cannot be owned by two entities.
 - M2-02 Ballistic solver with gravity, bounded initial velocity, ground/boundary contacts, swept interception candidates; test analytic flight in vacuum before adding drag.
 - M2-03 Receiver route primitive and catch window; QB aiming, release delay and dispersion using seeded skill parameters.
