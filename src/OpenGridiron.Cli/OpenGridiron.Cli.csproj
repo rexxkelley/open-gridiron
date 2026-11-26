@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>OpenGridiron.Cli</AssemblyName>
+    <RootNamespace>OpenGridiron.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\OpenGridiron.Contracts\OpenGridiron.Contracts.csproj" />
+    <ProjectReference Include="..\OpenGridiron.Simulation\OpenGridiron.Simulation.csproj" />
+  </ItemGroup>
+</Project>
