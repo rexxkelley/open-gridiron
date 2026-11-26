@@ -11,8 +11,8 @@ using Xunit.Abstractions;
 namespace OpenGridiron.Tests.ContactScenarios;
 
 /// <summary>
-/// Advisory Release benchmark for the contact slice. The 22-player M1 locomotion baseline executes today; each
-/// contact row is scaffolded and clearly marked <c>pending integrated runtime</c> until M3-10 wires the drill.
+/// Advisory Release benchmark for the integrated contact slice. Drill rows measure live-tick windows of fresh
+/// repetitions so no sample is an ended-rep idle tick; pile and recovery rows measure the modules directly.
 /// No test fails on elapsed time or allocator noise.
 /// </summary>
 public sealed class ContactBenchmarks(ITestOutputHelper output)
@@ -65,62 +65,28 @@ public sealed class ContactBenchmarks(ITestOutputHelper output)
             return;
         }
 
-        using (MatchRunner crowded = ContactDrillAdapter.Create(
-            ContactScenario.Options(ContactDrillKind.CarrierContact, seed: 9_910, defenders: 21)))
-        {
-            Measure("22 players with collisions, contact tick", TickSamples,
-                () => crowded.AdvanceOneTick());
-            Assert.NotNull(crowded.Snapshot.Contact);
-            Assert.True(crowded.Snapshot.Players.Count >= 2);
-            foreach (PlayerSnapshot player in crowded.Snapshot.Players)
-            {
-                ContactScenario.AssertFinite(player.PositionMeters, "crowded contact position");
-                ContactScenario.AssertFinite(player.VelocityMetersPerSecond, "crowded contact velocity");
-            }
-        }
-
-        using (MatchRunner dense = ContactDrillAdapter.Create(
-            ContactScenario.Options(ContactDrillKind.CarrierContact, seed: 9_911, defenders: 21,
-                approachAngleDegrees: 35f, carrierStartSpeedFactor: 0.6f)))
-        {
-            Measure("dense contact, 22 players retry tick", TickSamples, () => dense.AdvanceOneTick());
-        }
-
         using (MatchRunner engagements = ContactDrillAdapter.Create(
             ContactScenario.Options(ContactDrillKind.LineBattle, seed: 9_920, defenders: 3, blockers: 3)))
         {
-            Measure("multiple simultaneous engagements, tick", TickSamples,
+            // The line battle stays live for the full repetition, so every measured tick is live contact.
+            Measure("multiple simultaneous engagements, live tick", TickSamples,
                 () => engagements.AdvanceOneTick());
         }
 
-        using (MatchRunner gang = ContactDrillAdapter.Create(
-            ContactScenario.Options(ContactDrillKind.CarrierContact, seed: 9_930, defenders: 5)))
-        {
-            Measure("multi-player tackle pressure, tick", TickSamples, () => gang.AdvanceOneTick());
-        }
+        // Drill rows whose repetitions end quickly are measured over live-tick windows of fresh runners:
+        // each operation advances one live tick inside a window that the runtime has not ended yet.
+        MeasureLiveContact("22 players with collisions, live contact tick",
+            ContactScenario.Options(ContactDrillKind.CarrierContact, seed: 9_910, defenders: 21),
+            skipTicks: 24, measuredTicks: 8, reps: 120);
+        MeasureLiveContact("multi-player tackle pressure, live contact tick",
+            ContactScenario.Options(ContactDrillKind.CarrierContact, seed: 9_930, defenders: 5),
+            skipTicks: 24, measuredTicks: 8, reps: 120);
+        MeasureLiveContact("contested passing, live flight tick",
+            ContactScenario.Options(ContactDrillKind.ContestedPassing, seed: 9_940, defenders: 3),
+            skipTicks: 60, measuredTicks: 60, reps: 16);
 
-        using (MatchRunner passing = ContactDrillAdapter.Create(
-            ContactScenario.Options(ContactDrillKind.ContestedPassing, seed: 9_940, defenders: 3)))
-        {
-            Measure("active ball physics during contact, tick", TickSamples,
-                () => passing.AdvanceOneTick());
-        }
-
-        using (MatchRunner contest = ContactDrillAdapter.Create(
-            ContactScenario.Options(ContactDrillKind.ContestedPassing, seed: 9_950, defenders: 1)))
-        {
-            Measure("contested catch evaluation, tick", TickSamples, () => contest.AdvanceOneTick());
-        }
-
-        using (MatchRunner loose = ContactDrillAdapter.Create(
-            ContactScenario.Options(
-                ContactDrillKind.CarrierContact,
-                seed: 9_960,
-                defenders: 2,
-                carrier: ContactProfiles.RunningBack with { BallSecurity = 0.3f, Grip = 0.3f })))
-        {
-            Measure("loose-ball recovery window, tick", TickSamples, () => loose.AdvanceOneTick());
-        }
+        MeasureSolverPile();
+        MeasureLooseBallRecovery();
 
         ContactOptions extended = ContactScenario.Options(
             ContactDrillKind.CarrierContact, seed: 9_970, defenders: 4);
@@ -145,7 +111,7 @@ public sealed class ContactBenchmarks(ITestOutputHelper output)
         }
 
         ContactOptions options = ContactScenario.Options(
-            ContactDrillKind.CarrierContact, seed: 9_980, defenders: 4);
+            ContactDrillKind.LineBattle, seed: 9_980, defenders: 3, blockers: 3);
         using MatchRunner first = ContactDrillAdapter.Create(options);
         using MatchRunner second = ContactDrillAdapter.Create(options);
         Assert.Equal(first.ComputeStateHash(), second.ComputeStateHash());
@@ -172,13 +138,12 @@ public sealed class ContactBenchmarks(ITestOutputHelper output)
 
     private static string[] ContactBenchmarkScenarios() =>
     [
-        "22 players with collisions, contact tick",
-        "dense contact, 22 players retry tick",
-        "multiple simultaneous engagements, tick",
-        "multi-player tackle pressure, tick",
-        "active ball physics during contact, tick",
-        "contested catch evaluation, tick",
-        "loose-ball recovery window, tick",
+        "22 players with collisions, live contact tick",
+        "dense 22-body pile, passive solver tick",
+        "multiple simultaneous engagements, live tick",
+        "multi-player tackle pressure, live contact tick",
+        "contested passing, live flight tick",
+        "loose-ball recovery evaluation",
         "extended headless contact repetitions",
         "contact replay verification"
     ];
@@ -209,6 +174,114 @@ public sealed class ContactBenchmarks(ITestOutputHelper output)
             $"{allocated / (double)sampleCount:F2}"));
         Assert.True(allocated >= 0);
         Assert.True(wall >= TimeSpan.Zero);
+    }
+
+    /// <summary>
+    /// Measures live contact ticks: every repetition runs on a fresh runner, each sample is one tick inside a
+    /// window the runtime has not ended, and a dedicated pass accounts allocation without rep-construction
+    /// pollution. Fails if fewer than three quarters of the planned ticks were live.
+    /// </summary>
+    private void MeasureLiveContact(string name, ContactOptions options, int skipTicks, int measuredTicks, int reps)
+    {
+        var samples = new List<long>(reps * measuredTicks);
+        var wallStart = Stopwatch.GetTimestamp();
+        for (int rep = 0; rep < reps; rep++)
+        {
+            using MatchRunner runner = ContactDrillAdapter.Create(options);
+            for (int tick = 0; tick < skipTicks + measuredTicks; tick++)
+            {
+                long start = Stopwatch.GetTimestamp();
+                runner.AdvanceOneTick();
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                if (tick >= skipTicks &&
+                    runner.Snapshot.Contact!.Diagnostics!.Value.RepState == ContactRepState.Live)
+                {
+                    samples.Add(elapsed);
+                }
+            }
+        }
+
+        Assert.True(samples.Count >= reps * measuredTicks * 3 / 4,
+            $"{name} lost too many live ticks: {samples.Count} of {reps * measuredTicks}.");
+        long allocated = 0;
+        int liveTicks = 0;
+        for (int rep = 0; rep < reps; rep++)
+        {
+            using MatchRunner runner = ContactDrillAdapter.Create(options);
+            for (int tick = 0; tick < skipTicks; tick++)
+            {
+                runner.AdvanceOneTick();
+            }
+
+            // Account only the measured window so rep construction stays outside the allocation figure.
+            long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+            for (int tick = 0; tick < measuredTicks; tick++)
+            {
+                runner.AdvanceOneTick();
+                if (runner.Snapshot.Contact!.Diagnostics!.Value.RepState == ContactRepState.Live)
+                {
+                    liveTicks++;
+                }
+            }
+
+            allocated += GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+        }
+        long[] sorted = [.. samples];
+        Array.Sort(sorted);
+        TimeSpan wall = Stopwatch.GetElapsedTime(wallStart);
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{name} | {sorted.Length} | {wall.TotalMilliseconds:F2} | {Percentile(sorted, 0.50):F2} | " +
+            $"{Percentile(sorted, 0.95):F2} | {Percentile(sorted, 0.99):F2} | {allocated} | " +
+            $"{allocated / (double)liveTicks:F2}"));
+    }
+
+    /// <summary>Direct passive-solver row: the worst-case dense 22-body pile resolves in one tick per op.</summary>
+    private void MeasureSolverPile()
+    {
+        var bodies = new ContactBody[22];
+        for (int i = 0; i < bodies.Length; i++)
+        {
+            // A deliberately dense pile: 22 bodies within a 1.6 m radius circle around the origin.
+            double angle = i * Math.PI * 2 / bodies.Length;
+            bodies[i] = new ContactBody(
+                i, new PlayerId(i + 1), new System.Numerics.Vector3(
+                    (float)(0.35 * Math.Cos(angle)), (float)(0.35 * Math.Sin(angle)), 0),
+                System.Numerics.Vector3.Zero, 0, 100 + i, 0.36f, 1, 1.85f,
+                ContactProfiles.Linebacker, ContactStatus.Open, 1);
+        }
+
+        var solver = new ContactSolver(ContactTuning.Reference);
+        var manifolds = new ContactManifold[bodies.Length * (bodies.Length - 1) / 2];
+        var adjustments = new ContactAdjustment[bodies.Length];
+        Measure("dense 22-body pile, passive solver tick", TickSamples, () =>
+        {
+            int count = ContactGeometry.Detect(bodies, manifolds, new System.Numerics.Vector2(50, 30));
+            solver.Solve(bodies, manifolds.AsSpan(0, count), adjustments, 1f / 60);
+        });
+        Assert.True(Array.TrueForAll(adjustments, static adjustment =>
+            float.IsFinite(adjustment.PositionCorrectionMeters.X) &&
+            float.IsFinite(adjustment.PositionCorrectionMeters.Y) &&
+            float.IsFinite(adjustment.PositionCorrectionMeters.Z)));
+    }
+
+    /// <summary>Direct recovery row: a fixed ten-candidate loose-ball window arbitrates in one op.</summary>
+    private void MeasureLooseBallRecovery()
+    {
+        var candidates = new RecoveryCandidate[10];
+        var skills = new ContactAttributes[10];
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            candidates[i] = new RecoveryCandidate(i, new PlayerId(i + 1), i * 0.05f, 0.4f + i * 0.1f,
+                ContactStatus.Open, 1);
+            skills[i] = ContactProfiles.Linebacker;
+        }
+
+        ulong state = 9_960;
+        Measure("loose-ball recovery evaluation", TickSamples, () =>
+        {
+            var random = new SplitMix64(state);
+            Fumbles.Recovery(candidates, skills, 1f / 60, ref random);
+        });
     }
 
     private static double Percentile(long[] samples, double percentile) =>

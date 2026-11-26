@@ -391,8 +391,9 @@ internal static class ContactScenario
     internal static void AssertInsidePracticeBounds(PlayerSnapshot player)
     {
         SimulationConfiguration configuration = SimulationConfiguration.Default;
-        double boundX = configuration.Field.EndLineXMeters + configuration.PracticeRunoffMeters + 0.5;
-        double boundY = configuration.Field.SidelineYMeters + configuration.PracticeRunoffMeters + 0.5;
+        // The contact drill runs with the default practice runoff; the plain Default keeps zero for old data.
+        double boundX = configuration.Field.EndLineXMeters + SimulationConfiguration.DefaultPracticeRunoffMeters + 0.5;
+        double boundY = configuration.Field.SidelineYMeters + SimulationConfiguration.DefaultPracticeRunoffMeters + 0.5;
         Assert.True(Math.Abs(player.PositionMeters.X) <= boundX,
             $"Player {player.PlayerId.Value} X {player.PositionMeters.X} is outside practice bounds.");
         Assert.True(Math.Abs(player.PositionMeters.Y) <= boundY,
