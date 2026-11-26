@@ -98,7 +98,7 @@ def loft(rig, name, rings, mat, count=28):
 
 
 def oval(rig, name, center, radii, mat, bone, tilt=0):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=14)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12)
     primitive = bpy.context.object
     rotation = Quaternion((0, 1, 0), tilt)
     verts = [Vector(center) + rotation @ Vector(tuple(a * b for a, b in zip(v.co, radii)))
@@ -111,9 +111,9 @@ def oval(rig, name, center, radii, mat, bone, tilt=0):
 def tube(rig, name, path, radius, mat, bone):
     curve = bpy.data.curves.new(name, "CURVE")
     curve.dimensions = "3D"
-    curve.resolution_u = 8
+    curve.resolution_u = 6
     curve.bevel_depth = radius
-    curve.bevel_resolution = 2
+    curve.bevel_resolution = 1
     curve.use_fill_caps = True
     spline = curve.splines.new("BEZIER")
     spline.bezier_points.add(len(path) - 1)
@@ -161,8 +161,7 @@ def body(rig):
     pelvis, chest, head = {"Pelvis": 1}, {"Chest": 1}, {"Head": 1}
     loft(rig, "Compression shell and hip pads", [
         (0, .904, .150, -.071, .091, pelvis), (0, .949, .215, -.114, .117, pelvis),
-        (0, 1.000, .219, -.127, .124, pelvis), (0, 1.097, .186, -.109, .107, pelvis),
-        (0, 1.110, .180, -.106, .105, pelvis)], pants)
+        (0, 1.000, .207, -.119, .114, pelvis), (0, 1.050, .181, -.106, .101, pelvis)], pants)
     loft(rig, "Tailored practice jersey", [
         (0, 1.039, .193, -.117, .110, pelvis), (0, 1.082, .187, -.117, .111, pelvis),
         (0, 1.153, .186, -.121, .115, {"Pelvis": .6, "Chest": .4}),
@@ -171,8 +170,8 @@ def body(rig):
         (0, 1.410, .255, -.167, .136, chest), (0, 1.480, .258, -.158, .132, chest),
         (0, 1.529, .225, -.124, .118, chest), (0, 1.570, .087, -.079, .082, chest)], jersey, 40)
     oval(rig, "Collar binding", (0, 0, 1.554), (.111, .097, .035), trim, "Chest")
-    loft(rig, "Waist binding", [(0, 1.031, .204, -.122, .119, pelvis),
-                                (0, 1.057, .200, -.122, .119, pelvis)], trim, 40)
+    loft(rig, "Waist binding", [(0, 1.030, .202, -.126, .121, pelvis),
+                                (0, 1.056, .197, -.124, .119, pelvis)], trim, 40)
     oval(rig, "Neck", (0, 0, 1.582), (.071, .067, .082), skin, "Head")
     uniform_number(rig, True, cream)
     uniform_number(rig, False, cream)
@@ -210,8 +209,8 @@ def body(rig):
     oval(rig, "Jaw", (0, -.043, 1.642), (.066, .069, .058), skin, "Head")
     oval(rig, "Nose", (0, -.113, 1.711), (.023, .029, .034), skin, "Head")
     for _, s in SIDES:
-        oval(rig, "Eye", (s * .040, -.107, 1.734), (.017, .008, .008), cream, "Head")
-        oval(rig, "Pupil", (s * .039, -.114, 1.734), (.006, .003, .006), ink, "Head")
+        oval(rig, "Eye", (s * .040, -.107, 1.734), (.015, .006, .004), cream, "Head")
+        oval(rig, "Pupil", (s * .039, -.112, 1.734), (.005, .003, .004), ink, "Head")
         oval(rig, "Earhole surround", (s * .121, -.002, 1.701), (.017, .033, .033), ink, "Head")
         oval(rig, "Mounting stud", (s * .131, -.049, 1.694), (.009, .012, .012), metal, "Head")
         tube(rig, "Facemask upright", [(s * .130, -.050, 1.695), (s * .120, -.134, 1.664),
@@ -233,7 +232,7 @@ def body(rig):
               (s * .356, 0, 1.584), (s * .353, .066, 1.573), (s * .337, .105, 1.542)],
              .005, cream, upper)
         loft(rig, "Compression sleeve", [
-            (s * .337, 1.309, .071, -.077, .071, ub), (s * .317, 1.388, .095, -.102, .102, ub),
+            (s * .341, 1.309, .087, -.091, .080, ub), (s * .317, 1.388, .095, -.102, .102, ub),
             (s * .291, 1.483, .103, -.129, .128, ub), (s * .270, 1.552, .081, -.074, .075, ub)], jersey)
         loft(rig, "Continuous arm", [
             (s * .460, .982, .040, -.105, -.021, fb),
@@ -288,6 +287,7 @@ def main():
     rig = skeleton()
     body(rig)
     if "--model-only" not in sys.argv:
+        sys.dont_write_bytecode = True
         sys.path.insert(0, str(SOURCE))
         from locomotion import animate
         animate(rig)
