@@ -48,6 +48,49 @@ public sealed class CliFailureTests
     }
 
     [Fact]
+    public void Verify_IncompatibleEnvironmentHeader_ReturnsIncompatible()
+    {
+        string path = CliTestSupport.MutateRecording(root =>
+            root["metadata"]!["environmentId"] = "tampered-environment");
+        try
+        {
+            CliRun run = CliTestSupport.Run(
+                "verify", path,
+                "--build-id", CliTestSupport.FixtureBuildId,
+                "--environment-id", CliTestSupport.FixtureEnvironmentId);
+
+            Assert.Equal(CliExitCodes.Incompatible, run.ExitCode);
+            Assert.Contains("environment", run.Stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("tampered-environment", run.Stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void Verify_UnsupportedFormatVersion_ReturnsIncompatible()
+    {
+        string path = CliTestSupport.MutateRecording(root =>
+            root["formatVersion"] = 2);
+        try
+        {
+            CliRun run = CliTestSupport.Run(
+                "verify", path,
+                "--build-id", CliTestSupport.FixtureBuildId,
+                "--environment-id", CliTestSupport.FixtureEnvironmentId);
+
+            Assert.Equal(CliExitCodes.Incompatible, run.ExitCode);
+            Assert.Contains("format version 2", run.Stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void Verify_MalformedRecording_ReturnsMalformedInput()
     {
         string path = CliTestSupport.NewTemporaryPath();

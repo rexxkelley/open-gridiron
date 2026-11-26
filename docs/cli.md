@@ -218,10 +218,10 @@ dotnet test tests/OpenGridiron.Tests/OpenGridiron.Tests.csproj -c Debug --no-bui
   --filter "FullyQualifiedName~OpenGridiron.Tests.Cli"
 ```
 
-The Debug and Release full suites passed 124 tests, including 19 CLI cases covering
+The Debug and Release full suites passed 126 tests, including 21 CLI cases covering
 recording/verification, live-run equivalence, checked-in fixture hashes, altered expected
-hash, incompatible build header, malformed recording, corrupt checkpoint, state and event
-divergence, invalid arguments and repeatable benchmark output.
+hash, incompatible build/environment/format headers, malformed recording, corrupt
+checkpoint, state and event divergence, invalid arguments and repeatable benchmark output.
 
 ## Limitations and integration needs
 
