@@ -92,6 +92,8 @@ public static class CliApplication
             "benchmark" => RunBenchmark(rest, stdout),
             "passing" => PassingCli.Demo(rest, stdout),
             "passing-verify" => PassingCli.Verify(rest, stdout, stderr),
+            "contact" => ContactCli.Demo(rest, stdout),
+            "contact-verify" => ContactCli.Verify(rest, stdout, stderr),
             _ when command.StartsWith("--", StringComparison.Ordinal) =>
                 throw new CliUsageException($"Unknown arguments: {string.Join(' ', args)}"),
             _ => throw new CliUsageException($"Unknown command '{args[0]}'.")
@@ -467,6 +469,8 @@ public static class CliApplication
         stdout.WriteLine("  OpenGridiron.Cli benchmark [--players N] [--ticks N] [--warmup N] [--seed N] [--json]");
         stdout.WriteLine("  OpenGridiron.Cli passing [--snap Shotgun|UnderCenter] [--route Slant] [--style Touch|Bullet|Lob] [--seed N] [--target 3|4|5] [--throw-tick N] [--moving] [--unreachable] [--output FILE] [--json]");
         stdout.WriteLine("  OpenGridiron.Cli passing-verify FILE [--json]");
+        stdout.WriteLine("  OpenGridiron.Cli contact [--drill open-field|line-battle|contested|carrier-contact] [--seed N] [--defenders N] [--blockers N] [--angle DEG] [--carrier-speed PCT] [--output FILE] [--json]");
+        stdout.WriteLine("  OpenGridiron.Cli contact-verify FILE [--json]");
         stdout.WriteLine("  OpenGridiron.Cli --version | --help");
         stdout.WriteLine("Use --content <pack-directory> with a scenario or to verify a recording against an installed pack.");
         stdout.WriteLine("Replay commands accept --build-id and --environment-id for controlled fixture reproduction.");
