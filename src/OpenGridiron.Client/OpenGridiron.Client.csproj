@@ -8,6 +8,10 @@
     <TargetFramework>net10.0</TargetFramework>
     <M1PlayerSource>$(MSBuildProjectDirectory)/../../content/assets/export/m1/player.glb</M1PlayerSource>
     <M1PlayerStaged>$(MSBuildProjectDirectory)/assets/m1/player.glb</M1PlayerStaged>
+    <M2FootballSource>$(MSBuildProjectDirectory)/../../content/assets/export/m2/football.glb</M2FootballSource>
+    <M2FootballStaged>$(MSBuildProjectDirectory)/assets/m2/football.glb</M2FootballStaged>
+    <M2ActionsSource>$(MSBuildProjectDirectory)/../../content/assets/export/m2/player-actions.glb</M2ActionsSource>
+    <M2ActionsStaged>$(MSBuildProjectDirectory)/assets/m2/player-actions.glb</M2ActionsStaged>
   </PropertyGroup>
 
   <ItemGroup>
@@ -19,5 +23,15 @@
     <Copy SourceFiles="$(M1PlayerSource)" DestinationFiles="$(M1PlayerStaged)"
           SkipUnchangedFiles="true" Condition="Exists('$(M1PlayerSource)')" />
     <Delete Files="$(M1PlayerStaged);$(M1PlayerStaged).import" Condition="!Exists('$(M1PlayerSource)')" />
+  </Target>
+
+  <Target Name="StageM2Assets" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(MSBuildProjectDirectory)/assets/m2" Condition="Exists('$(M2FootballSource)') Or Exists('$(M2ActionsSource)')" />
+    <Copy SourceFiles="$(M2FootballSource)" DestinationFiles="$(M2FootballStaged)"
+          SkipUnchangedFiles="true" Condition="Exists('$(M2FootballSource)')" />
+    <Copy SourceFiles="$(M2ActionsSource)" DestinationFiles="$(M2ActionsStaged)"
+          SkipUnchangedFiles="true" Condition="Exists('$(M2ActionsSource)')" />
+    <Delete Files="$(M2FootballStaged);$(M2FootballStaged).import" Condition="!Exists('$(M2FootballSource)')" />
+    <Delete Files="$(M2ActionsStaged);$(M2ActionsStaged).import" Condition="!Exists('$(M2ActionsSource)')" />
   </Target>
 </Project>

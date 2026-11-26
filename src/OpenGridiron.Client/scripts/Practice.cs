@@ -53,6 +53,20 @@ public partial class Practice : Node3D
             return;
         }
 
+        if (args.Contains("--passing", StringComparer.Ordinal) ||
+            args.Contains("--passing-check", StringComparer.Ordinal))
+        {
+            if (args.Contains("--content", StringComparer.Ordinal))
+            {
+                GD.PushError("Passing mode does not use --content; launch it without an authored movement pack.");
+                GetTree().Quit(2);
+                return;
+            }
+
+            AddChild(new PassingPractice());
+            return;
+        }
+
         if (!TryLoadContent(args))
         {
             GetTree().Quit(2);
