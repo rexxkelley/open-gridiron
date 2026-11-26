@@ -1,0 +1,668 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using Godot;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Contact;
+using OpenGridiron.Simulation.Kernel;
+using NumVector3 = System.Numerics.Vector3;
+
+namespace OpenGridiron.Client;
+
+/// <summary>
+/// Headless M3 client check. It drives the real ContactDrill authority through all four scenarios, verifies
+/// command rejection and deterministic replay, and exercises the committed-event animation selection.
+/// </summary>
+internal static class ContactChecks
+{
+    private const int MaximumTicks = 1600;
+
+    public static void Run(ContactPractice practice, ContactView view, ContactSetup setup, ContactOptions resolved,
+        IReadOnlyList<ContactBinding> bindings)
+    {
+        CheckInputs();
+        CheckOptions();
+        CheckProfiles();
+        CheckAnimationPlan();
+        CheckBindings();
+        CheckCommandRejections();
+
+        Require(view.HasContactAsset,
+            "The M3 contact GLB is not imported; run the Godot --import step after building the client.");
+        Require(view.ContactRigCount == view.Actors.Count,
+            "Every committed contact participant must resolve the M3 rig for --contact-check.");
+
+        Transcript? presentation = null;
+        int terminal = 0;
+        foreach (ContactDrillKind drill in Enum.GetValues<ContactDrillKind>())
+        {
+            ContactOptions options = ForCheck(setup.Options, drill, preserveCounts: drill == setup.Options.Drill);
+            Transcript transcript = Execute(options);
+            Require(transcript.Ended || transcript.Steps.Count >= MaximumTicks,
+                $"{drill} neither reached PracticeRepEnded nor the bounded tick count.");
+            terminal += transcript.Ended ? 1 : 0;
+            if (drill == setup.Options.Drill)
+            {
+                presentation = transcript;
+            }
+
+            GD.Print($"OPENGRIDIRON_CONTACT_DRILL drill={drill} players={transcript.Initial.Players.Count} " +
+                $"ticks={transcript.Steps.Count} ended={transcript.Ended} events={transcript.EventCount} " +
+                $"protects={transcript.ProtectsCarrier}");
+        }
+
+        Require(presentation is not null, "The selected drill produced a presentation transcript.");
+        ContactOptions again = ForCheck(setup.Options, setup.Options.Drill, preserveCounts: true);
+        CheckTranscript(presentation!, Execute(again));
+        PresentTranscript(resolved, view, bindings, presentation!);
+        CheckView(practice, view, presentation!);
+        CheckControls(practice, view);
+        GD.Print($"OPENGRIDIRON_CONTACT_VIEW players={view.Actors.Count} contact_rigs={view.ContactRigCount} " +
+            $"capsules={view.CapsuleCount} unbound={view.UnboundClipCount} drills_ended={terminal}/4 " +
+            $"ball_asset={view.HasBallAsset}");
+    }
+
+    private static void CheckInputs()
+    {
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.E, Pressed = true }) ==
+            ContactCommand.Tackle, "Keyboard tackle binding.");
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.Q, Pressed = true }) ==
+            ContactCommand.Block, "Keyboard block binding.");
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.F, Pressed = true }) ==
+            ContactCommand.Shed, "Keyboard shed binding.");
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.X, Pressed = true }) ==
+            ContactCommand.ProtectBall, "Keyboard protect-ball binding.");
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.G, Pressed = true }) ==
+            ContactCommand.Recover, "Keyboard recover binding.");
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.Space, Pressed = true }) ==
+            ContactCommand.PassBall, "Keyboard pass binding.");
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.Tab, Pressed = true }) ==
+            ContactCommand.SwitchController, "Keyboard controller-switch binding.");
+        Require(ContactControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.Z, Pressed = true }) ==
+            ContactCommand.CycleTarget, "Keyboard target binding.");
+        Require(ContactControls.CommandFor(new InputEventJoypadButton { ButtonIndex = JoyButton.A, Pressed = true }) ==
+            ContactCommand.Primary, "Gamepad primary action binding.");
+        Require(ContactControls.CommandFor(new InputEventJoypadButton { ButtonIndex = JoyButton.Y, Pressed = true }) ==
+            ContactCommand.Tackle, "Gamepad tackle binding.");
+        Require(ContactControls.CommandFor(new InputEventJoypadButton
+        {
+            ButtonIndex = JoyButton.DpadUp,
+            Pressed = true
+        }) == ContactCommand.SwitchController, "Gamepad controller-switch binding.");
+        Require(ContactControls.NextCamera(ContactCameraMode.Follow) == ContactCameraMode.Overhead &&
+            ContactControls.NextCamera(ContactCameraMode.Overhead) == ContactCameraMode.Ball &&
+            ContactControls.NextCamera(ContactCameraMode.Ball) == ContactCameraMode.Follow, "Camera cycle.");
+        Require(ContactOptionsParser.NextDebug(ContactDebug.Off) == ContactDebug.Contact &&
+            ContactOptionsParser.NextDebug(ContactDebug.All) == ContactDebug.Off, "Debug cycle.");
+    }
+
+    private static void CheckOptions()
+    {
+        ContactSetup open = ContactOptionsParser.Parse(["--contact"]);
+        Require(open.Options.Drill == ContactDrillKind.OpenFieldTackle, "Default contact drill is open-field tackle.");
+        Require(open.Options.Defenders == 1 && open.Options.Blockers == 0, "Default contact rosters.");
+        Require(open.Debug == ContactDebug.Off, "Debug defaults off.");
+
+        ContactSetup line = ContactOptionsParser.Parse(["--contact", "--drill", "line-battle"]);
+        Require(line.Options.Drill == ContactDrillKind.LineBattle && line.Options.Blockers == 1,
+            "Line battle supplies the one required blocker.");
+
+        ContactSetup contested = ContactOptionsParser.Parse(["--contact-check", "--drill", "contested", "--seed", "7",
+            "--defenders", "2", "--blockers", "1", "--angle", "15", "--carrier-speed", "0.5", "--debug", "all"]);
+        Require(contested.Options.Drill == ContactDrillKind.ContestedPassing &&
+            contested.Options.Seed == 7 && contested.Options.Defenders == 2 && contested.Options.Blockers == 1 &&
+            Near(contested.Options.ApproachAngleDegrees, 15) && Near(contested.Options.CarrierStartSpeedFactor, 0.5f) &&
+            contested.Debug == ContactDebug.All, "Contact option mapping.");
+
+        RequireThrows(() => ContactOptionsParser.Parse(["--contact", "--drill", "line-battle", "--blockers", "0"]),
+            "Line battle rejects zero blockers.");
+        RequireThrows(() => ContactOptionsParser.Parse(["--contact", "--defenders", "0"]),
+            "Defenders are bounded.");
+        RequireThrows(() => ContactOptionsParser.Parse(["--contact", "--angle", "91"]),
+            "Angle is bounded.");
+        RequireThrows(() => ContactOptionsParser.Parse(["--contact", "--carrier-speed", "1.5"]),
+            "Carrier start speed is bounded.");
+        RequireThrows(() => ContactOptionsParser.Parse(["--contact", "--drill", "carrier-contact",
+                "--defenders", "21", "--blockers", "3"]),
+            "Carrier contact caps the total participant count.");
+        RequireThrows(() => ContactOptionsParser.Parse(["--contact", "--unknown", "1"]),
+            "Unknown contact options are rejected.");
+    }
+
+    private static void CheckProfiles()
+    {
+        ContactOptions open = ContactDrill.Resolve(new ContactOptions(ContactDrillKind.OpenFieldTackle));
+        Require(Near(open.Carrier!.CollisionRadiusMeters, ContactRoles.RunningBackRadius),
+            "Running-back collision radius matches ContactProfiles.");
+        Require(Near(open.Defender!.CollisionRadiusMeters, ContactRoles.LinebackerRadius),
+            "Linebacker collision radius matches ContactProfiles.");
+
+        ContactOptions line = ContactDrill.Resolve(new ContactOptions(ContactDrillKind.LineBattle, Blockers: 2,
+            Defenders: 2));
+        Require(Near(line.Carrier!.CollisionRadiusMeters, ContactRoles.QuarterbackRadius),
+            "Line-battle quarterback radius matches ContactProfiles.");
+        Require(Near(line.Blocker!.CollisionRadiusMeters, ContactRoles.OffensiveLinemanRadius),
+            "Offensive-lineman radius matches ContactProfiles.");
+        Require(Near(line.Defender!.CollisionRadiusMeters, ContactRoles.DefensiveLinemanRadius),
+            "Defensive-lineman radius matches ContactProfiles.");
+
+        ContactOptions contested = ContactDrill.Resolve(new ContactOptions(ContactDrillKind.ContestedPassing));
+        Require(Near(contested.Carrier!.CollisionRadiusMeters, ContactRoles.QuarterbackRadius),
+            "Contested quarterback radius matches ContactProfiles.");
+        Require(Near(contested.Defender!.CollisionRadiusMeters, ContactRoles.LinebackerRadius),
+            "Contested defender radius matches ContactProfiles.");
+
+        ContactOptions carrier = ContactDrill.Resolve(new ContactOptions(ContactDrillKind.CarrierContact));
+        Require(Near(carrier.Carrier!.CollisionRadiusMeters, ContactRoles.RunningBackRadius),
+            "Carrier-contact radius matches ContactProfiles.");
+        Require(Near(carrier.Blocker!.CollisionRadiusMeters, ContactRoles.OffensiveLinemanRadius),
+            "Carrier-contact blocker radius matches ContactProfiles.");
+
+        Require(Near(ContactRoles.PinnedRadius("QB"), ContactRoles.QuarterbackRadius) &&
+            Near(ContactRoles.PinnedRadius("RB"), ContactRoles.RunningBackRadius) &&
+            Near(ContactRoles.PinnedRadius("WR"), ContactRoles.WideReceiverRadius) &&
+            Near(ContactRoles.PinnedRadius("LB"), ContactRoles.LinebackerRadius) &&
+            Near(ContactRoles.PinnedRadius("OL"), ContactRoles.OffensiveLinemanRadius) &&
+            Near(ContactRoles.PinnedRadius("DL"), ContactRoles.DefensiveLinemanRadius),
+            "Pinned client collision table stays in sync.");
+    }
+
+    private static void CheckAnimationPlan()
+    {
+        Require(ContactAnimationPlan.TackleClip(dive: false) == ContactAnimationPlan.TackleWrap &&
+            ContactAnimationPlan.TackleClip(dive: true) == ContactAnimationPlan.TackleDive,
+            "Tackle style selects the wrap or dive clip.");
+        Require(ContactAnimationPlan.ContestClip(SimulationEventKind.CatchCompleted) ==
+            ContactAnimationPlan.CatchElevated &&
+            ContactAnimationPlan.ContestClip(SimulationEventKind.Interception) == ContactAnimationPlan.CatchElevated &&
+            ContactAnimationPlan.ContestClip(SimulationEventKind.PassDefended) == ContactAnimationPlan.PassBreakup,
+            "Contest events select the elevated catch or pass-breakup clip.");
+        Require(ContactAnimationPlan.AllClips.Length == 16 &&
+            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 16,
+            "The priority clip set has sixteen distinct names.");
+
+        var carrier = Pose(1, 1, 1, 0, 0, 9);
+        var ahead = Pose(2, 2, 2, 2, 0, 0);
+        var behind = Pose(2, 2, 2, -2, 0, 0);
+        var side = Pose(2, 2, 2, 0, 2, 0);
+        Require(!ContactAnimationPlan.UseDiveTackle(Snapshot(carrier, ahead), ahead.PlayerId, carrier.PlayerId),
+            "A tackler ahead of the carrier selects the wrap.");
+        Require(ContactAnimationPlan.UseDiveTackle(Snapshot(carrier, behind), behind.PlayerId, carrier.PlayerId),
+            "A trailing tackler selects the dive.");
+        Require(ContactAnimationPlan.UseDiveTackle(Snapshot(carrier, side), side.PlayerId, carrier.PlayerId),
+            "A side approach selects the dive.");
+    }
+
+    private static MatchSnapshot Snapshot(PlayerSnapshot first, PlayerSnapshot second) =>
+        new(new MatchId(31), new SimulationTick(0), new[] { first, second });
+
+    private static PlayerSnapshot Pose(int entity, int player, int team, float x, float y, float velocityX) =>
+        new(new EntityId(entity), new PlayerId(player), new TeamId(team), new NumVector3(x, y, 0),
+            new NumVector3(velocityX, 0, 0), 0);
+
+    private static void CheckBindings()
+    {
+        using (var open = ContactDrill.Create(new ContactOptions(ContactDrillKind.OpenFieldTackle)))
+        {
+            IReadOnlyList<ContactBinding> bindings = ContactRoles.Bindings(
+                ContactDrill.Resolve(new ContactOptions(ContactDrillKind.OpenFieldTackle)), open.Snapshot);
+            Require(bindings.Count == 2 &&
+                bindings[0].Controller == ContactDrill.CarrierController &&
+                bindings[0].Player == ContactDrill.CarrierId &&
+                bindings[1].Controller == ContactDrill.SecondController &&
+                bindings[1].Player == new PlayerId(2), "Open-field controller bindings.");
+            CheckBindingAdmission(open, bindings);
+        }
+
+        var lineOptions = new ContactOptions(ContactDrillKind.LineBattle, Blockers: 2, Defenders: 2);
+        using (var line = ContactDrill.Create(lineOptions))
+        {
+            IReadOnlyList<ContactBinding> bindings = ContactRoles.Bindings(ContactDrill.Resolve(lineOptions), line.Snapshot);
+            Require(bindings.Count == 3 &&
+                bindings[1].Controller == ContactDrill.SecondController && bindings[1].Player == new PlayerId(2) &&
+                bindings[2].Controller == ContactDrill.ThirdController &&
+                bindings[2].Player == new PlayerId(lineOptions.Blockers + 2), "Line-battle controller bindings.");
+            CheckBindingAdmission(line, bindings);
+        }
+
+        using (var contested = ContactDrill.Create(new ContactOptions(ContactDrillKind.ContestedPassing)))
+        {
+            IReadOnlyList<ContactBinding> bindings = ContactRoles.Bindings(
+                ContactDrill.Resolve(new ContactOptions(ContactDrillKind.ContestedPassing)), contested.Snapshot);
+            Require(bindings.Count == 1 && bindings[0].Controller == ContactDrill.CarrierController,
+                "Contested passing binds only the quarterback controller.");
+            CheckBindingAdmission(contested, bindings);
+        }
+
+        using (var carrier = ContactDrill.Create(new ContactOptions(ContactDrillKind.CarrierContact)))
+        {
+            IReadOnlyList<ContactBinding> bindings = ContactRoles.Bindings(
+                ContactDrill.Resolve(new ContactOptions(ContactDrillKind.CarrierContact)), carrier.Snapshot);
+            Require(bindings.Count == 1 && bindings[0].Controller == ContactDrill.CarrierController,
+                "Carrier contact binds only the carrier controller.");
+            CheckBindingAdmission(carrier, bindings);
+        }
+    }
+
+    private static void CheckBindingAdmission(MatchRunner runner, IReadOnlyList<ContactBinding> bindings)
+    {
+        foreach (ContactBinding binding in bindings)
+        {
+            var command = new CommandEnvelope(ContractVersion.Current, runner.Snapshot.MatchId, binding.Controller, 1,
+                new SimulationTick(runner.Snapshot.Tick.Value + 1), binding.Player, new MoveIntent(0.5f, 0, false));
+            Require(runner.Submit(binding.Controller, command).IsScheduled,
+                $"Controller {binding.Controller.Value} must own {binding.Label}.");
+        }
+    }
+
+    private static void CheckCommandRejections()
+    {
+        using var runner = ContactDrill.Create(new ContactOptions(ContactDrillKind.OpenFieldTackle));
+        MatchSnapshot before = runner.Snapshot;
+        Require(ContactDrill.CarrierController == new ControllerId(1), "The carrier controller is controller 1.");
+
+        Require(Submit(runner, new ControllerId(2), new PlayerId(2), default,
+                new ContactIntent(ContactActionKind.Tackle, new PlayerId(1))).Rejection ==
+            CommandRejection.Malformed, "A tackle with an explicit target is malformed.");
+        Require(Submit(runner, new ControllerId(1), new PlayerId(2), default, default).Rejection ==
+            CommandRejection.UnauthorizedController, "Controller 1 cannot submit for player 2.");
+        Require(Submit(runner, new ControllerId(1), ContactDrill.CarrierId, default, ContactIntent.Tackle()).Rejection ==
+            CommandRejection.DisallowedPhase, "The carrier cannot tackle.");
+        Require(Submit(runner, new ControllerId(2), new PlayerId(2), default, ContactIntent.ProtectBall()).Rejection ==
+            CommandRejection.DisallowedPhase, "Only the carrier protects the ball.");
+        Require(Submit(runner, new ControllerId(2), new PlayerId(2), default,
+                ContactIntent.Block(new PlayerId(2))).Rejection == CommandRejection.DisallowedPhase,
+            "A player cannot block himself.");
+        Require(Submit(runner, new ControllerId(1), ContactDrill.CarrierId, default, ContactIntent.Recover()).Rejection ==
+            CommandRejection.DisallowedPhase, "Recover needs a loose ball.");
+        Require(Submit(runner, new ControllerId(2), new PlayerId(2), default, ContactIntent.Tackle(2)).Rejection ==
+            CommandRejection.Malformed, "Tackle aggressiveness is bounded.");
+        Require(ReferenceEquals(before, runner.Snapshot), "Rejected contact commands do not mutate the snapshot.");
+    }
+
+    private static CommandReceipt Submit(MatchRunner runner, ControllerId controller, PlayerId player,
+        MoveIntent move, ContactIntent contact)
+    {
+        var command = new CommandEnvelope(ContractVersion.Current, runner.Snapshot.MatchId, controller, 1,
+            new SimulationTick(runner.Snapshot.Tick.Value + 1), player, move, default, contact);
+        return runner.Submit(controller, command);
+    }
+
+    private static Transcript Execute(ContactOptions options)
+    {
+        using MatchRunner runner = ContactDrill.Create(options);
+        MatchSnapshot initial = runner.Snapshot;
+        CheckSnapshot(initial);
+        var steps = new List<StepResult>();
+        bool protects = false;
+        long sequence = 0;
+        while (steps.Count < MaximumTicks &&
+               runner.Snapshot.Contact?.Diagnostics?.RepState != ContactRepState.Ended)
+        {
+            BallSnapshot? ball = runner.Snapshot.Passing?.Ball;
+            bool protect = ball is { Owner: { } owner } && owner == ContactDrill.CarrierId;
+            MoveIntent move = options.Drill is ContactDrillKind.OpenFieldTackle or ContactDrillKind.CarrierContact
+                ? new MoveIntent(1, 0, true)
+                : default;
+            sequence++;
+            var command = new CommandEnvelope(ContractVersion.Current, runner.Snapshot.MatchId,
+                ContactDrill.CarrierController, sequence,
+                new SimulationTick(runner.Snapshot.Tick.Value + 1), ContactDrill.CarrierId, move, default,
+                protect ? ContactIntent.ProtectBall() : default);
+            Require(runner.Submit(ContactDrill.CarrierController, command).IsScheduled,
+                $"{options.Drill}: the driven controller command must be admitted.");
+            protects |= protect;
+            StepResult step = runner.AdvanceOneTick();
+            steps.Add(step);
+            CheckSnapshot(step.Snapshot);
+            if (step.Events.Any(simulationEvent => simulationEvent.Kind == SimulationEventKind.PracticeRepEnded))
+            {
+                break;
+            }
+        }
+
+        MatchSnapshot final = runner.Snapshot;
+        CheckSnapshot(final);
+        bool ended = final.Contact?.Diagnostics?.RepState == ContactRepState.Ended ||
+            steps.Any(step => step.Events.Any(simulationEvent =>
+                simulationEvent.Kind == SimulationEventKind.PracticeRepEnded));
+        int endEvents = steps.Sum(step => step.Events.Count(simulationEvent =>
+            simulationEvent.Kind == SimulationEventKind.PracticeRepEnded));
+        Require(endEvents <= 1, $"{options.Drill}: PracticeRepEnded must be emitted at most once.");
+        Require(!ended || endEvents == 1 || final.Contact?.Diagnostics?.RepState == ContactRepState.Ended,
+            $"{options.Drill}: an ended rep needs a committed terminal fact.");
+        return new Transcript(initial, steps, runner.ComputeStateHash(), ended, steps.Sum(step => step.Events.Count),
+            protects);
+    }
+
+    private static void CheckSnapshot(MatchSnapshot snapshot)
+    {
+        ContactSnapshot contact = snapshot.Contact ??
+            throw new InvalidOperationException("Every contact snapshot contains one contact projection.");
+        Require(contact.Players.Count == snapshot.Players.Count ||
+            snapshot.Tick.Value == 0 && contact.Players.Count == 0,
+            "The contact projection is empty only at tick zero or covers the committed roster.");
+        if (contact.Players.Count == snapshot.Players.Count)
+        {
+            for (int index = 0; index < contact.Players.Count; index++)
+            {
+                PlayerContactSnapshot player = contact.Players[index];
+                Require(player.Player == snapshot.Players[index].PlayerId && Enum.IsDefined(player.Status) &&
+                    player.Balance is >= 0 and <= 1, "Contact status and balance are valid and roster ordered.");
+            }
+        }
+
+        ContactDiagnostics diagnostics = contact.Diagnostics ??
+            throw new InvalidOperationException("Contact diagnostics are published.");
+        Require(Enum.IsDefined(diagnostics.RepState) && Enum.IsDefined(diagnostics.LastTackleOutcome) &&
+            Enum.IsDefined(diagnostics.LastTackleReason) && Enum.IsDefined(diagnostics.LastFumbleReason) &&
+            Enum.IsDefined(diagnostics.LastContestOutcome) && float.IsFinite(diagnostics.LastClosingSpeedMetersPerSecond) &&
+            diagnostics.LastClosingSpeedMetersPerSecond >= 0, "Contact diagnostics are defined and finite.");
+        if (contact.Players.Any(player => player.Status == ContactStatus.Downed))
+        {
+            Require(diagnostics.RepState == ContactRepState.Ended, "A downed player implies an ended contact rep.");
+        }
+
+        if (snapshot.Passing is null)
+        {
+            Require(snapshot.Tick.Value == 0,
+                "Only the contact factory's tick-zero state omits the football projection.");
+            return;
+        }
+
+        PassingSnapshot passing = snapshot.Passing;
+        BallSnapshot ball = passing.Ball;
+        Require(ball.Id == new FootballId(1) && Enum.IsDefined(ball.Phase) &&
+            PassingVisualMath.IsFinite(ball.PositionMeters) && PassingVisualMath.IsFinite(ball.VelocityMetersPerSecond) &&
+            PassingVisualMath.IsFinite(ball.AngularVelocityRadiansPerSecond) &&
+            PassingVisualMath.IsFinite(ball.Orientation), "The contact ball pose is finite and identified.");
+        Require(snapshot.Players.All(player => PassingVisualMath.IsFinite(player.PositionMeters) &&
+            PassingVisualMath.IsFinite(player.VelocityMetersPerSecond) && double.IsFinite(player.HeadingRadians)),
+            "Contact player poses are finite.");
+    }
+
+    private static void CheckTranscript(Transcript first, Transcript second)
+    {
+        Require(first.Initial.Tick == second.Initial.Tick &&
+            first.Initial.Players.SequenceEqual(second.Initial.Players) &&
+            ContactEquals(first.Initial.Contact, second.Initial.Contact) &&
+            Equals(first.Initial.Passing, second.Initial.Passing),
+            "The same contact options initialize the same state.");
+        Require(first.Steps.Count == second.Steps.Count,
+            "The same contact inputs produce the same number of committed ticks.");
+        for (int index = 0; index < first.Steps.Count; index++)
+        {
+            StepResult left = first.Steps[index];
+            StepResult right = second.Steps[index];
+            Require(left.Snapshot.Tick == right.Snapshot.Tick &&
+                left.Snapshot.Players.SequenceEqual(right.Snapshot.Players) &&
+                ContactEquals(left.Snapshot.Contact, right.Snapshot.Contact) &&
+                Equals(left.Snapshot.Passing, right.Snapshot.Passing) &&
+                left.Events.SequenceEqual(right.Events) &&
+                left.AppliedCommands.SequenceEqual(right.AppliedCommands),
+                $"The same contact inputs diverged at transcript tick {index}.");
+        }
+
+        Require(first.Hash == second.Hash, "The same contact inputs reach the same canonical checkpoint hash.");
+        Require(first.Ended == second.Ended && first.EventCount == second.EventCount,
+            "The same contact inputs produce the same terminal facts.");
+    }
+
+    private static bool ContactEquals(ContactSnapshot? left, ContactSnapshot? right) =>
+        left is null && right is null ||
+        left is not null && right is not null &&
+        left.Players.SequenceEqual(right.Players) &&
+        left.Engagements.SequenceEqual(right.Engagements) &&
+        Equals(left.Diagnostics, right.Diagnostics);
+
+    private static void PresentTranscript(ContactOptions resolved, ContactView view,
+        IReadOnlyList<ContactBinding> bindings, Transcript transcript)
+    {
+        view.SetDebug(ContactDebug.All);
+        view.Reset(transcript.Initial, resolved, bindings);
+        MatchSnapshot previous = transcript.Initial;
+        PlayerId? driver = bindings.Count > 0 ? bindings[0].Player : null;
+        var motions = new Dictionary<PlayerId, PracticeMotion>();
+        foreach (StepResult step in transcript.Steps)
+        {
+            motions.Clear();
+            for (int index = 0; index < step.Snapshot.Players.Count; index++)
+            {
+                PlayerSnapshot current = step.Snapshot.Players[index];
+                PlayerSnapshot prior = index < previous.Players.Count ? previous.Players[index] : current;
+                motions[current.PlayerId] = PracticeMotion.From(prior, current, 1.0 / 60.0,
+                    ContactRoles.PhysicalFor(resolved, current.PlayerId));
+            }
+
+            view.Commit(step, previous, motions, transcript.ProtectsCarrier ? driver : null);
+            CheckEventClips(view, step);
+            view.Present(previous, step.Snapshot, 1, motions, paused: false, driver, null,
+                transcript.ProtectsCarrier ? driver : null, CommandRejection.None, "check", default);
+            Require(view.Ball.Visible == (step.Snapshot.Passing is not null),
+                "The football visibility follows the contact snapshot.");
+            Require(view.Ball.Root.Position.IsFinite() &&
+                view.Ball.Root.Quaternion.LengthSquared() is > 0.99f and < 1.01f,
+                "Every presented football pose is finite and normalized.");
+            Require(view.Actors.Values.All(actor => actor.Root.Position.IsFinite()),
+                "Every presented contact actor has a finite position.");
+            foreach (SimulationEvent simulationEvent in step.Events)
+            {
+                if (simulationEvent.Kind == SimulationEventKind.CarrierDowned &&
+                    view.Actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? downed))
+                {
+                    Require(downed.PlayingClip is ContactAnimationPlan.FallForward or ContactAnimationPlan.Grounded,
+                        "A committed CarrierDowned selects the fall or grounded clip.");
+                }
+            }
+
+            previous = step.Snapshot;
+        }
+
+        Require(transcript.Steps.Count > 0 && view.Ball.Visible,
+            "The contact transcript leaves a visible football representation.");
+        Require(view.InteractionLog.Count > 0, "The contact transcript produces an ordered interaction log.");
+        Require(view.OverlayVisible, "The contact debug page draws committed circles or leverage.");
+    }
+
+    private static void CheckEventClips(ContactView view, StepResult step)
+    {
+        // A defender can shed a block and tackle on separate manifolds in one committed tick. The last
+        // committed event for that actor therefore owns the visible clip; compare once per actor.
+        var expected = new Dictionary<PlayerId, string>();
+        foreach (SimulationEvent simulationEvent in step.Events)
+        {
+            switch (simulationEvent.Kind)
+            {
+                case SimulationEventKind.TackleAttempted:
+                    if (view.Actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? tackler))
+                    {
+                        expected[simulationEvent.PlayerId] = ContactAnimationPlan.TackleClip(
+                            ContactAnimationPlan.UseDiveTackle(step.Snapshot, simulationEvent.PlayerId,
+                                step.Snapshot.Passing?.Ball.Owner));
+                    }
+
+                    break;
+                case SimulationEventKind.TackleBroken:
+                    expected[simulationEvent.PlayerId] = ContactAnimationPlan.BrokenTackle;
+                    break;
+                case SimulationEventKind.ContactEngaged:
+                    {
+                        EngagementSnapshot? engagement = step.Snapshot.Contact?.Engagements
+                            .FirstOrDefault(candidate => candidate.Blocker == simulationEvent.PlayerId);
+                        expected[simulationEvent.PlayerId] = ContactAnimationPlan.BlockEngage;
+                        if (engagement is { Blocker.Value: > 0 } blocked)
+                        {
+                            expected[blocked.Defender] = ContactAnimationPlan.BullRush;
+                        }
+
+                        break;
+                    }
+                case SimulationEventKind.BlockShed:
+                    expected[simulationEvent.PlayerId] = ContactAnimationPlan.BlockShed;
+                    break;
+                case SimulationEventKind.CatchCompleted:
+                case SimulationEventKind.Interception:
+                    expected[simulationEvent.PlayerId] = ContactAnimationPlan.CatchElevated;
+                    break;
+                case SimulationEventKind.PassDefended:
+                    expected[simulationEvent.PlayerId] = ContactAnimationPlan.PassBreakup;
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        foreach ((PlayerId player, string clip) in expected)
+        {
+            Require(view.Actors.TryGetValue(player, out ContactActor? actor) && actor.LastStartedClip == clip,
+                $"The last committed contact event for P{player.Value} selects {clip}.");
+        }
+    }
+
+    private static void CheckView(ContactPractice practice, ContactView view, Transcript transcript)
+    {
+        Require(view.Actors.Count == transcript.Initial.Players.Count,
+            "Every authoritative contact player has one visual actor.");
+        Require(view.ContactRigCount == view.Actors.Count, "Every contact actor uses the M3 rig.");
+        Require(view.UnboundClipCount == 0, "All contact and borrowed locomotion tracks bind on PracticeHumanoid.");
+        Require(view.Actors.Values.All(actor => ContactAnimationPlan.AllClips.All(clip => actor.Clips.Contains(clip))),
+            "Every actor exposes the sixteen priority contact clips.");
+        Require(view.Actors.Values.All(actor => Near(actor.CollisionRadius,
+            ContactRoles.CollisionRadius(practice.Resolved, actor.PlayerId))),
+            "Actor collision rings use the resolved contact profile radius.");
+        Require(view.Ball.Root is not null, "The football visual exists.");
+        Require(view.Actors.Values.All(actor => actor.DebugVisible),
+            "The contact debug page enables every status label and balance bar.");
+        Require(view.StatusText.Contains("Contact drill", StringComparison.Ordinal),
+            "The HUD identifies the contact drill.");
+        Require(view.DebugText.Contains("committed contact", StringComparison.OrdinalIgnoreCase),
+            "The contact debug page lists committed contact state.");
+
+        ContactCameraMode camera = view.CameraMode;
+        view.CycleCamera();
+        Require(view.CameraMode != camera, "Camera control changes the presentation camera.");
+        view.CycleCamera();
+        view.CycleCamera();
+        Require(view.CameraMode == camera, "Camera control cycles through all three modes.");
+
+        ContactDebug debug = view.DebugMode;
+        view.CycleDebug();
+        Require(view.DebugMode != debug, "Debug control changes the contact page.");
+        view.SetDebug(debug);
+
+        ContactActor? rigged = view.Actors.Values.FirstOrDefault(actor => actor.HasRig);
+        if (rigged is not null)
+        {
+            bool showing = rigged.ShowingRig;
+            view.ToggleModel();
+            Require(rigged.ShowingRig != showing, "Model toggle switches a contact rig to its capsule fallback.");
+            view.ToggleModel();
+            Require(rigged.ShowingRig == showing, "Model toggle restores the contact rig.");
+        }
+    }
+
+    private static void CheckControls(ContactPractice practice, ContactView view)
+    {
+        practice.ApplyForCheck(ContactCommand.Reset);
+        Require(practice.Current.Tick.Value == 0, "Contact reset rebuilds tick zero.");
+
+        if (practice.Bindings.Count > 1)
+        {
+            PlayerId before = practice.CurrentBinding!.Player;
+            practice.ApplyForCheck(ContactCommand.SwitchController);
+            Require(practice.CurrentBinding!.Player != before, "Controller switch changes the driven participant.");
+            practice.ApplyForCheck(ContactCommand.SwitchController);
+        }
+
+        if (ContactRoles.Opponents(practice.Current, practice.CurrentBinding!.Player).Count > 0)
+        {
+            practice.ApplyForCheck(ContactCommand.CycleTarget);
+            Require(practice.ExplicitTarget is not null, "Target cycling selects a cross-team opponent.");
+        }
+
+        ContactCameraMode camera = view.CameraMode;
+        practice.ApplyForCheck(ContactCommand.Camera);
+        Require(view.CameraMode != camera, "Contact camera control reaches the view.");
+        view.CycleCamera();
+        view.CycleCamera();
+
+        ContactDebug debug = view.DebugMode;
+        practice.ApplyForCheck(ContactCommand.Debug);
+        Require(view.DebugMode != debug, "Contact debug control reaches the view.");
+        view.CycleDebug();
+        view.CycleDebug();
+        view.CycleDebug();
+
+        bool paused = practice.Paused;
+        practice.ApplyForCheck(ContactCommand.Pause);
+        Require(practice.Paused != paused, "Contact pause control toggles the driver.");
+        if (practice.Paused)
+        {
+            long tick = practice.Current.Tick.Value;
+            practice.ApplyForCheck(ContactCommand.Step);
+            Require(practice.Current.Tick.Value == tick + 1, "Contact step advances exactly one committed tick.");
+            practice.ApplyForCheck(ContactCommand.Pause);
+        }
+
+        practice.ApplyForCheck(ContactCommand.Reset);
+        Require(practice.Current.Tick.Value == 0, "The final contact reset rebuilds tick zero.");
+    }
+
+    private static ContactOptions ForCheck(ContactOptions options, ContactDrillKind drill, bool preserveCounts)
+    {
+        if (preserveCounts)
+        {
+            return options with { Drill = drill, Blockers = drill == ContactDrillKind.LineBattle
+                ? Math.Max(1, options.Blockers)
+                : options.Blockers };
+        }
+
+        // The non-selected scenarios are a fixed regression sweep. Bound their rosters below the
+        // authority's initial-pose limits so an extreme user count for one drill cannot fail another.
+        int blockers = Math.Clamp(options.Blockers, 0, 3);
+        return drill switch
+        {
+            ContactDrillKind.LineBattle => options with
+            {
+                Drill = drill,
+                Blockers = Math.Max(1, blockers),
+                Defenders = 4
+            },
+            ContactDrillKind.ContestedPassing => options with { Drill = drill, Blockers = blockers, Defenders = 3 },
+            ContactDrillKind.CarrierContact => options with { Drill = drill, Blockers = blockers, Defenders = 4 },
+            _ => options with
+            {
+                Drill = drill,
+                Blockers = blockers,
+                Defenders = Math.Clamp(options.Defenders, 1, 21)
+            }
+        };
+    }
+
+    private static bool Near(float actual, float expected) => MathF.Abs(actual - expected) < 0.0001f;
+
+    private static void RequireThrows(Action action, string message)
+    {
+        try
+        {
+            action();
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(message);
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    private sealed record Transcript(
+        MatchSnapshot Initial, IReadOnlyList<StepResult> Steps, string Hash, bool Ended, int EventCount,
+        bool ProtectsCarrier);
+}
