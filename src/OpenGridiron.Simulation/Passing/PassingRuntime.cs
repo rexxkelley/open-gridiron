@@ -182,8 +182,11 @@ internal sealed class PassingRuntime(
         PlayerSnapshot? receiver = targetSlot < 0 ? null : players[targetSlot];
         Vector3 target = pending.TargetMeters ?? receiver!.PositionMeters +
             Vector3.UnitZ * (roster[targetSlot].PhysicalProperties.HeightMeters * 0.72f);
+        PlayerSnapshot? lead = receiver is not null && !pending.TargetMeters.HasValue
+            ? PredictRouteVelocity(receiver, targetSlot, state.Routes[targetSlot], origin, pending.Style)
+            : null;
         var rng = new SplitMix64(state.OutcomeRandomState);
-        ThrowPlan plan = Quarterback.Plan(qb, origin, pending.TargetMeters.HasValue ? null : receiver, target,
+        ThrowPlan plan = Quarterback.Plan(qb, origin, lead, target,
             pending.PlacementMeters, pending.Style, pending.VelocityPreference, _quarterback, _ball, bounds, _dt, ref rng);
         Quaternion orientation = FootballPhysics.Align(plan.Velocity);
         Vector3 spin = Vector3.Transform(Vector3.UnitX, orientation) * _ball.SpiralRadiansPerSecond;
@@ -205,6 +208,21 @@ internal sealed class PassingRuntime(
             }), ball, tick);
     }
 
+    private PlayerSnapshot PredictRouteVelocity(PlayerSnapshot receiver, int slot, int cursor, Vector3 origin, PassStyle style)
+    {
+        float horizontalRange = Vector2.Distance(new(origin.X, origin.Y),
+            new(receiver.PositionMeters.X, receiver.PositionMeters.Y));
+        float nominalHorizontalSpeed = style switch { PassStyle.Bullet => 24, PassStyle.Lob => 11, _ => 17 };
+        float horizon = Math.Clamp(horizontalRange / nominalHorizontalSpeed, 0.15f, 2f);
+        PlayerPhysicalProperties physical = roster[slot].PhysicalProperties;
+        Vector3 projected = ReceiverRoutes.Predict(RouteAt(slot), roster[slot].Pose.PositionMeters,
+            receiver, cursor, horizon, physical);
+        Vector3 velocity = Vector3.Lerp(receiver.VelocityMetersPerSecond,
+            (projected - receiver.PositionMeters) / horizon, 0.7f);
+        return new PlayerSnapshot(receiver.EntityId, receiver.PlayerId, receiver.TeamId, receiver.PositionMeters,
+            velocity, receiver.HeadingRadians);
+    }
+
     private PassingState AdvanceFree(PassingState state, MatchSnapshot previous, PlayerSnapshot[] players,
         SimulationTick tick, List<SimulationEvent> events)
     {
@@ -215,16 +233,19 @@ internal sealed class PassingRuntime(
         {
             diagnostics = diagnostics with
             {
-                FlightSeconds = (tick.Value - state.ReleasedTick) / (float)rate,
+                FlightSeconds = (tick.Value - state.ReleasedTick - 1) / (float)rate + step.SweepSeconds,
                 ThrowDistanceMeters = Vector2.Distance(new(diagnostics.ReleasePositionMeters.X, diagnostics.ReleasePositionMeters.Y),
                     new(step.SweepEnd.X, step.SweepEnd.Y))
             };
             int selected = -1;
             CatchOpportunity best = default;
+            float sweepFraction = Math.Clamp(step.SweepSeconds / _dt, 0, 1);
             for (int slot = FirstReceiver; slot <= MaximumReceiverSlot && slot < players.Length; slot++)
             {
+                PlayerSnapshot from = previous.Players[slot];
+                PlayerSnapshot to = sweepFraction < 0.9999f ? InterpolateReceiver(from, players[slot], sweepFraction) : players[slot];
                 CatchOpportunity chance = Catching.Check(step.SweepStart, step.SweepEnd, original.VelocityMetersPerSecond,
-                    previous.Players[slot], players[slot], roster[slot].PhysicalProperties, _catching);
+                    from, to, roster[slot].PhysicalProperties, _catching);
                 if (float.IsFinite(chance.Distance) &&
                     (diagnostics.ClosestApproachMeters < 0 || chance.Distance < diagnostics.ClosestApproachMeters))
                 {
@@ -261,10 +282,18 @@ internal sealed class PassingRuntime(
         if (step.OutOfBounds)
         {
             Add(events, tick, SimulationEventKind.BallOut, PassingDrill.QuarterbackId);
+            step = step with { Ball = step.Ball with { Phase = BallPhase.Dead } };
         }
         else if (step.GroundContact)
         {
             Add(events, tick, SimulationEventKind.BallGrounded, PassingDrill.QuarterbackId);
+            step = step with { Ball = step.Ball with { Phase = BallPhase.Loose } };
+        }
+
+        if (step.Ball.Phase == BallPhase.Loose && step.Ball.PositionMeters.Z <= _ball.RadiusMeters + 0.0001f &&
+            step.Ball.VelocityMetersPerSecond == Vector3.Zero)
+        {
+            step = step with { Ball = step.Ball with { Phase = BallPhase.Grounded } };
         }
 
         if (state.Projection.Diagnostics.Outcome == PassOutcome.None && diagnostics.Outcome != PassOutcome.None)
@@ -303,10 +332,18 @@ internal sealed class PassingRuntime(
             Outcome = caught ? PassOutcome.Caught : PassOutcome.Dropped,
             Reason = caught ? CatchReason.None : CatchReason.SkillError,
             CatchKind = chance.Kind,
+            FlightSeconds = diagnostics.FlightSeconds - step.SweepSeconds * (1 - chance.Fraction),
             ThrowDistanceMeters = Vector2.Distance(new(diagnostics.ReleasePositionMeters.X, diagnostics.ReleasePositionMeters.Y),
                 new(contact.X, contact.Y))
         }), ball, tick);
     }
+
+    private static PlayerSnapshot InterpolateReceiver(PlayerSnapshot from, PlayerSnapshot to, float ratio) =>
+        new(from.EntityId, from.PlayerId, from.TeamId,
+            Vector3.Lerp(from.PositionMeters, to.PositionMeters, ratio),
+            Vector3.Lerp(from.VelocityMetersPerSecond, to.VelocityMetersPerSecond, ratio),
+            FieldCoordinates.NormalizeHeadingRadians(from.HeadingRadians +
+                FieldCoordinates.NormalizeHeadingRadians(to.HeadingRadians - from.HeadingRadians) * ratio));
 
     private static CatchReason ExplainMiss(PassDiagnostics diagnostics, Vector3 endpoint, PlayerSnapshot[] players)
     {
@@ -349,7 +386,8 @@ internal sealed class PassingRuntime(
         Projection = state.Projection with
         {
             Ball = ball,
-            PhaseStartedTick = ball.Phase == state.Projection.Ball.Phase ? state.Projection.PhaseStartedTick : tick
+            PhaseStartedTick = ball.Phase == state.Projection.Ball.Phase ? state.Projection.PhaseStartedTick : tick,
+            ScheduledTransitionTick = ball.Phase is BallPhase.Snapping or BallPhase.Preparing ? new SimulationTick(state.Deadline) : null
         }
     };
 

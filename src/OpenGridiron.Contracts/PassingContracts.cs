@@ -64,9 +64,12 @@ public readonly record struct PassDiagnostics(
     float ThrowDistanceMeters, float ClosestApproachMeters, PassOutcome Outcome, CatchReason Reason,
     CatchKind CatchKind, bool AimReachable = false);
 
-public sealed record PassingSnapshot(BallSnapshot Ball, SimulationTick PhaseStartedTick, PassDiagnostics Diagnostics);
+public sealed record PassingSnapshot(BallSnapshot Ball, SimulationTick PhaseStartedTick, PassDiagnostics Diagnostics)
+{
+    public SimulationTick? ScheduledTransitionTick { get; init; }
+}
 
-/// <summary>SI parameters for the bounded football approximation. Drag coefficient multiplies speed times velocity.</summary>
+/// <summary>SI parameters for the bounded football approximation. Quadratic drag is normalized at the reference mass.</summary>
 public sealed record FootballProperties(
     float MassKilograms = 0.411f, float LengthMeters = 0.280f, float RadiusMeters = 0.086f,
     float GravityMetersPerSecondSquared = 9.80665f, float QuadraticDrag = 0.0075f,

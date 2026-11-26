@@ -41,6 +41,7 @@ public sealed class MatchSnapshot
         {
             passing.Ball.Validate();
             if (passing.PhaseStartedTick.Value > tick.Value ||
+                passing.ScheduledTransitionTick is { } transition && transition.Value <= tick.Value ||
                 passing.Ball.Owner is { } owner && !Players.Any(player => player.PlayerId == owner))
             {
                 throw new ArgumentException("The passing state must belong to this committed roster and tick.", nameof(passing));

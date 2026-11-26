@@ -86,6 +86,20 @@ public static class PassingDrill
     public static IReadOnlyList<Vector2> RouteWaypoints(RouteKind route) =>
         Array.AsReadOnly(ReceiverRoutes.Waypoints(route).ToArray());
 
+    public static IReadOnlyList<Vector2> RouteWaypoints(RouteKind route, float receiverLateralMeters)
+    {
+        Vector2[] offsets = ReceiverRoutes.Waypoints(route).ToArray();
+        if (receiverLateralMeters < 0)
+        {
+            for (int i = 0; i < offsets.Length; i++)
+            {
+                offsets[i].Y = -offsets[i].Y;
+            }
+        }
+
+        return Array.AsReadOnly(offsets);
+    }
+
     private static PlayerInitialization Player(int id, float x, float y,
         PlayerPhysicalProperties physical, ControllerId? controller) =>
         new(new PlayerSnapshot(new EntityId(id), new PlayerId(id), new TeamId(1), new Vector3(x, y, 0),

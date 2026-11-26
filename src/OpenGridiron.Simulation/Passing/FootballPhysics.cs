@@ -15,7 +15,8 @@ internal readonly record struct BallStep(
     Vector3 SweepStart,
     Vector3 SweepEnd,
     bool GroundContact,
-    bool OutOfBounds);
+    bool OutOfBounds,
+    float SweepSeconds = 0);
 
 /// <summary>
 /// Bounded deterministic football flight and contact approximation. Positions are simulation-space
@@ -220,7 +221,7 @@ internal static class FootballPhysics
             Orientation = orientation,
             AngularVelocityRadiansPerSecond = angularVelocity
         };
-        return new BallStep(next, sweepStart, position, groundContact, outOfBounds);
+        return new BallStep(next, sweepStart, position, groundContact, outOfBounds, elapsed);
     }
 
     /// <summary>
@@ -362,7 +363,7 @@ internal static class FootballPhysics
                 Orientation = orientation,
                 AngularVelocityRadiansPerSecond = Vector3.Zero
             };
-            return new BallStep(outBall, sweepStart, position, false, true);
+            return new BallStep(outBall, sweepStart, position, false, true, usedSeconds);
         }
 
         float nextSpeed = MathF.Max(0, speed - deceleration * usedSeconds);
@@ -379,7 +380,7 @@ internal static class FootballPhysics
             Orientation = orientation,
             AngularVelocityRadiansPerSecond = angularVelocity
         };
-        return new BallStep(rolling, sweepStart, position, false, false);
+        return new BallStep(rolling, sweepStart, position, false, false, usedSeconds);
     }
 
     private static float TravelSeconds(float speed, float deceleration, float distance)
@@ -459,16 +460,17 @@ internal static class FootballPhysics
         // point refinements, then use v_mid for the position. The scheme is exact for constant
         // acceleration (the vacuum analytical case) and stable for quadratic drag at the speed cap.
         var gravity = new Vector3(0, 0, -properties.GravityMetersPerSecondSquared);
+        float drag = properties.QuadraticDrag * (FootballProperties.Reference.MassKilograms / properties.MassKilograms);
         Vector3 midpoint = velocity + gravity * (0.5f * seconds);
         for (int iteration = 0; iteration < 2; iteration++)
         {
             float midpointSpeed = midpoint.Length();
-            Vector3 midpointDrag = -properties.QuadraticDrag * midpointSpeed * midpoint;
+            Vector3 midpointDrag = -drag * midpointSpeed * midpoint;
             midpoint = velocity + (gravity + midpointDrag) * (0.5f * seconds);
         }
 
         float finalMidpointSpeed = midpoint.Length();
-        Vector3 finalDrag = -properties.QuadraticDrag * finalMidpointSpeed * midpoint;
+        Vector3 finalDrag = -drag * finalMidpointSpeed * midpoint;
         acceleration = gravity + finalDrag;
         nextVelocity = velocity + acceleration * seconds;
         nextPosition = position + midpoint * seconds;
@@ -692,7 +694,8 @@ internal static class FootballPhysics
             throw new ArgumentOutOfRangeException(nameof(ball), "The ball angular velocity is invalid or too large.");
         }
 
-        if (!IsFinite(orientation) || orientation.LengthSquared() <= float.Epsilon)
+        float orientationLengthSquared = orientation.LengthSquared();
+        if (!IsFinite(orientation) || !float.IsFinite(orientationLengthSquared) || orientationLengthSquared <= float.Epsilon)
         {
             throw new ArgumentOutOfRangeException(nameof(ball), "The ball orientation is invalid.");
         }
