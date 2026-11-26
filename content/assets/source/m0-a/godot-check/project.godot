@@ -1,0 +1,7 @@
+config_version=5
+
+[application]
+config/name="M0-A Calibration Check"
+
+[rendering]
+renderer/rendering_method="forward_plus"
