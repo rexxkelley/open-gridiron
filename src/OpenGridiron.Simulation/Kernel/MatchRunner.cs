@@ -50,6 +50,10 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         if (_locomotion)
         {
             _practiceHalfExtents = new FieldLayout(Configuration.Field).PracticeHalfExtents(Configuration.PracticeRunoffMeters);
+            if (_practiceHalfExtents.X > 1024 || _practiceHalfExtents.Y > 1024)
+            {
+                throw new ArgumentException("Locomotion practice half extents cannot exceed 1024 meters.", nameof(metadata));
+            }
         }
         _randomState = randomState;
         _mode = mode;

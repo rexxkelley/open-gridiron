@@ -30,10 +30,16 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
             Mathf.Abs(lateralSpeed) > Mathf.Abs(forwardSpeed) ? (lateralSpeed > 0 ? "StrafeLeft" : "StrafeRight") :
             speed > sprintThreshold ? "Sprint" : speed < 2.5f ? "Walk" : speed < 4.6f ? "Jog" : "Run";
 
-        float lateralAcceleration = previousSpeed < 2f ? 0f :
-            previousVelocity.Normalized().Cross(velocity - previousVelocity).Y / (float)stepSeconds;
-        string? transition = previousSpeed > 2f && speedChange < -3.5f ? "Brake" :
-            Mathf.Abs(lateralAcceleration) > 5.5f ? (lateralAcceleration > 0 ? "CutLeft" : "CutRight") : null;
+        Vector3 acceleration = (velocity - previousVelocity) / (float)stepSeconds;
+        float lateralAcceleration = previousSpeed < 2f ? 0f : previousVelocity.Normalized().Cross(acceleration).Y;
+        float thrust = physical.AccelerationMetersPerSecondSquared * physical.GroundTraction;
+        float brake = physical.BrakingMetersPerSecondSquared * physical.GroundTraction;
+        // A near-right-angle plant is measurable even on slower athletes. Edge clipping can
+        // remove velocity in one tick and must not be mistaken for a voluntary cut.
+        bool cutting = Mathf.Abs(lateralAcceleration) > 0.18f * thrust &&
+            acceleration.Length() <= Mathf.Max(thrust, brake) + 0.05f;
+        string? transition = cutting ? (lateralAcceleration > 0 ? "CutLeft" : "CutRight") :
+            previousSpeed > 2f && speedChange < -0.65f * brake ? "Brake" : null;
         return new(speed, speedChange, gait, transition);
     }
 }
@@ -44,7 +50,7 @@ internal sealed class PracticeRig
     private static readonly Dictionary<string, float> Speeds = new(StringComparer.Ordinal)
     {
         ["Idle"] = 0, ["Walk"] = 1.6f, ["Jog"] = 3.4f, ["Run"] = 5.8f, ["Sprint"] = 8.5f,
-        ["StrafeLeft"] = 1.26f, ["StrafeRight"] = 1.26f, ["Backpedal"] = 2.7f,
+        ["StrafeLeft"] = 1.65f, ["StrafeRight"] = 1.65f, ["Backpedal"] = 2.7f,
         ["Brake"] = 4f, ["CutLeft"] = 4.5f, ["CutRight"] = 4.5f
     };
 

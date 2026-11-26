@@ -23,15 +23,21 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 | Reset and resume from tick zero | R | Back |
 | Switch follow and overhead cameras | C | X |
 | Switch the controlled player model | B | |
-| Show heading (gold) and velocity (cyan) | V | |
+| Toggle the movement overlay and vectors | V | |
 | Switch athlete profile and restart the drill | 1–5, or 0 for the authored pack | Y cycles profiles |
 
 Desktop practice uses the M1 locomotion backend and five meters of runoff. The base
 synthetic practice starts with the wide receiver. Keys 1–5 select wide receiver,
 running back, quarterback, linebacker or offensive lineman. A content pack starts
 with its authored profile and key 0 restores it. Reset preserves the selected profile.
-The left stick has a 20% radial deadzone and rescales the remaining travel. The HUD
-reports committed speed and the gait or transition inferred from authoritative motion.
+The left stick defaults to a 20% radial deadzone and rescales the remaining travel.
+The practice scene exposes `ControllerDeadzone`, `CameraDistanceMeters`,
+`CameraPitchDegrees`, and the two team uniform colors in the Godot inspector.
+The follow camera smooths position and adds up to 1.5 m of velocity-based lookahead.
+Both views keep consistent field-relative axes. The HUD reports the committed tick,
+speed and gait or transition. V shows the run and sprint caps, signed rate of speed
+change, facing, accepted desire, velocity direction, active clip and simulation
+profile. Arrows show facing (gold), accepted desire (magenta) and velocity (cyan).
 
 The driver commits at most four ticks per render frame and drops excess accumulated
 wall time after a stall. Position and shortest-path yaw interpolate between the last
@@ -47,7 +53,7 @@ The client build stages `content/assets/export/m1/player.glb` into
 `res://assets/m1/player.glb` when the canonical export exists. Run Godot's import
 step after building to register the staged scene. Staged files, import metadata
 and caches are generated locally. The controlled player uses the rig when the
-import provides a skeleton and the Idle, Walk, Jog and Sprint clips. The capsule
+import provides a skeleton and the Idle, Walk, Jog, Sprint and Brake clips. The capsule
 is available with B and is selected automatically when the rig is unavailable.
 Visual clips crossfade and scale playback from committed motion. The authored
 ground-root stays in place and the snapshot drives the outer player transform.

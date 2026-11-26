@@ -27,6 +27,8 @@ Place the player origin at ground under the pelvis. Gameplay colliders are indep
 
 ## M1-04: first player and animation spike
 
+The [M1 character handoff](milestones/M1-character.md) documents the implemented rig, authoring scripts, runtime export and the Blender and Godot probes. The client stages the canonical GLB at build time and the editor imports the staged copy.
+
 Deliver one original or verified-license stylized football player proxy: readable athletic silhouette, simple helmet and pads, removable equipment, deform rig, idle/walk/jog/sprint in-place clips. Prioritize natural stride, joint deformation and contact over realism of textures. Add a turn/cut pose only if the basic clips pass review. Do not make 22 distinct players, a stadium or elaborate tackle animations yet.
 
 Authoring checks: source opens; rest pose and bone names documented; consistent scale; skin weights sensible; no gross clipping or obvious loop seams; clip names and durations recorded; external textures embedded or documented and included with rights. Export and import test validates skeleton and clips, materials, bounds, origin and orientation.

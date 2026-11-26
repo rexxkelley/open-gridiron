@@ -215,7 +215,7 @@ internal sealed class PracticeView
         }
         else
         {
-            distance = float.IsFinite(distance) ? Mathf.Clamp(distance, 6, 25) : 13.5f;
+            distance = float.IsFinite(distance) ? Mathf.Clamp(distance, 6, 25) : 11.5f;
             pitchDegrees = float.IsFinite(pitchDegrees) ? Mathf.Clamp(pitchDegrees, 20, 75) : 39;
             Vector3 lead = paused ? Vector3.Zero : (_focusVelocity * 0.16f).LimitLength(1.5f);
             Vector3 target = _targetFocus + lead + Vector3.Up * 0.9f;

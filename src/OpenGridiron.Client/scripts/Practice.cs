@@ -13,7 +13,7 @@ public partial class Practice : Node3D
     public float ControllerDeadzone { get; set; } = PracticeInput.DefaultStickDeadzone;
 
     [Export(PropertyHint.Range, "6,25,0.1")]
-    public float CameraDistanceMeters { get; set; } = 13.5f;
+    public float CameraDistanceMeters { get; set; } = 11.5f;
 
     [Export(PropertyHint.Range, "20,75,0.5")]
     public float CameraPitchDegrees { get; set; } = 39f;

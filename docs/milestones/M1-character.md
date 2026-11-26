@@ -1,13 +1,13 @@
 # M1 practice player and locomotion assets
 
-M1-04 and M1-05 deliver the first practice character and in-place clip library under the [M1 movement contract](M1-movement-contract.md). The original uniform has a shell helmet with an open face, a facemask and chinstrap, shoulder pads, jersey and geometric numerals, padded pants, receiver gloves and studded cleats. Individual pieces are editable in the [Blender source](../../content/assets/source/m1/player.blend). The [runtime GLB](../../content/assets/export/m1/player.glb) combines them into one skinned mesh with eight material surfaces, 34,226 triangles and a self-contained 1,190,208-byte payload. Attribution and terms are in [provenance](../../LICENSES/PROVENANCE.md#repository-assets).
+M1-04 and M1-05 deliver the first practice character and in-place clip library under the [M1 movement contract](M1-movement-contract.md). The original uniform has a shell helmet with an open face, a facemask and chinstrap, shoulder pads, jersey and geometric numerals, padded pants, receiver gloves and studded cleats. Individual pieces are editable in the [Blender source](../../content/assets/source/m1/player.blend). The [runtime GLB](../../content/assets/export/m1/player.glb) combines them into one skinned mesh with eight material surfaces, 34,226 triangles and a self-contained 1,191,040-byte payload. Attribution and terms are in [provenance](../../LICENSES/PROVENANCE.md#repository-assets).
 
 ## Rig and staging
 
 - `PlayerRig` uses the 19-joint `PracticeHumanoid` rig. `Root` sits under the pelvis at ground level. Its chain is `Pelvis` → `Chest` → `Head`. Paired arms branch from `Chest` as `UpperArm` → `Forearm`. Paired legs branch from `Pelvis` as `Thigh` → `Shin` → `Foot`. Each paired joint has a `.L` or `.R` suffix.
 - The non-deforming joints are `HelmetSocket` on `Head`, `ShoulderSocket.L/R` on the upper arms and `HandSocket.L/R` on the forearms. Arms, knees and waist have blended weights. Cleats, equipment and decorations use rigid weights where appropriate. Source pieces can be edited separately. Runtime part swapping would need a separate export.
 - The neutral source pose is an A-pose and the saved action is `Idle`. Blender uses meters, −Y forward, +Z up and +X model-left. Godot rest bounds were approximately 1.041 m wide, 1.914 m high and 0.378 m deep. In Godot the model faces +Z and model-left is +X. For the field yaw mapping use [ADR-019](../adr/019-field-coordinates-and-time.md).
-- Stage the GLB at `res://assets/m1/player.glb`. `Jersey` and `Helmet` are the team-tint material names. Enable linear loops for the cycle clips listed below. Use the committed snapshot for position and heading and retain the capsule fallback. The export carries a stationary `Root` in every action. The `Pelvis` carries crouch and weight transfer.
+- Stage the GLB at `res://assets/m1/player.glb`. Godot tints the `Jersey` and `Helmet` material surfaces with the scene's team colors and scales the model uniformly to the selected athlete's height. Jersey number 27 is original geometry in the source. Runtime number swapping can later replace that patch with a team-and-number texture or mesh surface. The export carries a stationary `Root` in every action. The `Pelvis` carries crouch and weight transfer.
 
 ## Clips
 
@@ -20,12 +20,12 @@ Actions are sampled at 30 FPS. Durations exclude the duplicated end sample. In c
 | Jog | 0.800 | 3.4 | Yes | Stance 0–40%, short flight between contacts |
 | Run | 0.733 | 5.8 | Yes | Stance 0–30% |
 | Sprint | 0.667 | 8.5 | Yes | Stance 0–22%, higher recovery and longer flight |
-| StrafeLeft / StrafeRight | 0.800 | 3.0 | Yes | Stance 0–55%. The lateral ankle path covers 1.26 m/s at native playback to keep the feet from crossing |
+| StrafeLeft / StrafeRight | 0.800 | 3.0 | Yes | Stance 0–55%. The lateral ankle path covers 1.65 m/s at native playback and preserves at least 12 cm between ankles at authored samples |
 | Backpedal | 0.800 | 2.7 | Yes | Stance 0–55%, reversed travel with forward torso lean |
 | Brake | 0.700 | 4.0 | No | Left lead, reach to 27%, plant through 48%, recover to ready stance |
 | CutLeft / CutRight | 0.600 | 4.5 | No | Named side leads, lateral plant 27–48%, weight returns to ready stance |
 
-The strafe nominal is the movement contract's classification speed. Its shorter visual stride can slide when the presentation moves at 3 m/s and plays the clip at its native rate. Brake and cuts are one-shot pose sequences and their speeds are classification hints. Runtime blending, blended-contact tuning and the 22-player GPU cost belong to M1-06 or integration. This package contains no runtime foot IK or gameplay effects.
+The strafe nominal is the contract's classification speed. The client uses the authored 1.65 m/s contact speed for playback scaling and caps shuffle cadence at 2.4×. Slide can remain at the fastest lateral speeds and during crossfades. Brake and cuts are one-shot pose sequences with playback adjusted within a narrower range. Contact checks apply to authored ground samples. The runtime ships without foot IK.
 
 ## Verification
 

@@ -60,6 +60,7 @@ def main():
             ("sprint-flight", (3.9, -.9, 1.35), "Sprint", 9),
             ("brake-plant", (3.2, -2.1, 1.45), "Brake", 7),
             ("cut-left", (1.9, -4, 1.55), "CutLeft", 8),
+            ("strafe-left", (1.9, -4, 1.55), "StrafeLeft", 5),
         ])
     rig.data.pose_position = "REST"
     for name, position, clip, frame in shots:

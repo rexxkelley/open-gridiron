@@ -9,6 +9,26 @@ namespace OpenGridiron.Tests.Cli;
 public sealed class LocomotionRecordingTests
 {
     [Fact]
+    public void LocomotionScenario_RejectsFieldOutsidePositionPrecisionBudget()
+    {
+        JsonNode scenario = JsonNode.Parse(File.ReadAllText(CliTestSupport.ScenarioPath))!;
+        scenario["backendId"] = "m1-locomotion-v1";
+        scenario["configuration"]!["field"]!["widthMeters"] = 200_000_000;
+        string file = CliTestSupport.NewTemporaryPath();
+        try
+        {
+            File.WriteAllText(file, scenario.ToJsonString());
+            CliRun run = CliTestSupport.Run("simulate", "--scenario", file);
+            Assert.Equal(CliExitCodes.UsageError, run.ExitCode);
+            Assert.Contains("1024 meters", run.Stderr, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public void AuthoredMovement_RoundTripsFacingLockAndRunoff_AndRejectsAlteredLock()
     {
         string root = CliTestSupport.RepoRoot();

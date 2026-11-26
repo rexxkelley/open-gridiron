@@ -190,6 +190,13 @@ public sealed class M1FieldGeometryTests
     }
 
     [Fact]
+    public void PracticeHalfExtents_RepresentableEdgeClassifiesInside()
+    {
+        Vector2 edge = ReferenceLayout.PracticeHalfExtents(5);
+        Assert.Equal(FieldRegion.Runoff, ReferenceLayout.Classify(edge.X, edge.Y, 5));
+    }
+
+    [Fact]
     public void Layout_RejectsNullDimensionsAndExposesItsField()
     {
         Assert.Throws<ArgumentNullException>(() => new FieldLayout(null!));

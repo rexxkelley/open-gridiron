@@ -18,6 +18,7 @@ GAITS = {
     "Backpedal": (24, 2.7, .55, .15, .134, 15, 18),
 }
 TRANSITIONS = {"Brake": (21, 4.0), "CutLeft": (18, 4.5), "CutRight": (18, 4.5)}
+STRAFE_CONTACT_SPEED = 1.65
 
 
 def ease(value):
@@ -125,8 +126,8 @@ def cyclic(rig, boot_vertices, name, t):
             height = lift * sin(pi * recovery) ** 1.4
             roll = 26 * (1 - ease(recovery / .48)) - 13 * ease((recovery - .62) / .38)
         if lateral:
-            # Scale lateral reach so the feet open and close without crossing.
-            x = .34 * s + travel * stride * .42
+            # Place the feet wider for the lateral plant and preserve separation through the shuffle.
+            x = .41 * s + travel * stride * (STRAFE_CONTACT_SPEED / speed)
             feet.append(boot(boot_vertices, side, x, .075 * s, height, roll * .26))
         else:
             feet.append(boot(boot_vertices, side, .149 * s, travel * stride, height, travel * roll))
