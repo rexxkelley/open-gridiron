@@ -97,6 +97,26 @@ internal sealed class PlayRuntime
 
             if (slot == QuarterbackSlot)
             {
+                BallSnapshot ball = previous.Passing?.Ball ?? default;
+                bool owns = ball.Owner?.Value == QuarterbackSlot + 1 &&
+                    ball.Phase is BallPhase.Possessed or BallPhase.Preparing;
+                if (!owns)
+                {
+                    // Once the ball has left the quarterback, the committed read is frozen and the policy
+                    // stops issuing ball decisions.
+                    _moves[slot] = default;
+                    _contacts[slot] = default;
+                    continue;
+                }
+
+                if (ball.Phase == BallPhase.Preparing)
+                {
+                    // The release is already scheduled; hold the pocket without re-deciding.
+                    _moves[slot] = default;
+                    _contacts[slot] = default;
+                    continue;
+                }
+
                 PlayIntent plan = OffensePolicy.PlanQuarterback(_options, previous, (int)tick.Value, out decision);
                 _moves[slot] = plan.Move;
                 _contacts[slot] = plan.Contact;

@@ -76,10 +76,13 @@ internal static class DefensePolicy
 
 `OffensePolicy` implements: shot-gun dropback over the first 25 ticks (bounded backward movement), route running
 via `ReceiverRoutes` waypoints from the player's alignment, pass-protection mirroring the nearest rusher toward
-the quarterback (Block intent on contact), check-release for the back, and the QB read: after tick 45 (or when
-pressure distance < 2 m) evaluate eligible receivers; choose the highest utility with bounded spread
-`8 + depth/4 - pressure`; throw with the M2 `BallIntent.Pass` at the chosen receiver; if no target is above the
-floor, check down; under immediate pressure scramble. The decision trace is returned for diagnostics.
+the quarterback (Block intent on contact), check-release for the back, and the QB read: the progression times out
+with the routes — readiness begins at tick 45 plus four ticks per meter of the deepest primary route (bounded at
+140), or immediately when pressure distance < 2 m. At readiness the policy evaluates the eligible route runners
+(the check-release back is the documented checkdown fallback, not a primary read); choose the highest utility
+with bounded spread `separation + depth/4 - pressure`; throw with the M2 `BallIntent.Pass` at the chosen
+receiver; if no target is above the floor, check down; under immediate pressure scramble. The decision trace is
+returned for diagnostics and freezes at the committed release (the QB plans only while he possesses the ball).
 
 `DefensePolicy` implements: man coverage trailing the assigned target with outside leverage; Cover 2 deep halves
 and Cover 3 deep thirds with underneath zone drops anchored at the zone center and reacting to the nearest

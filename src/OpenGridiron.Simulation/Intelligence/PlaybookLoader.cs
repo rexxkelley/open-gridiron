@@ -13,7 +13,7 @@ namespace OpenGridiron.Simulation.Intelligence;
 /// Loads the versioned, data-only playbook schema. Loading validates the complete document up front,
 /// rejects unknown members and unknown enum names, and never evaluates scripts or performs hidden I/O.
 /// </summary>
-internal static class PlaybookLoader
+public static class PlaybookLoader
 {
     /// <summary>Schema and canonical-digest format version accepted by this loader.</summary>
     public const string DigestFormatId = "og-playbook-v1";

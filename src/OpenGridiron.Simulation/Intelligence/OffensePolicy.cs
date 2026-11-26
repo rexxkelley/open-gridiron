@@ -21,6 +21,8 @@ internal static class OffensePolicy
     private const float DropbackDepthMeters = 6f;
     private const float DropbackAxis = -0.7f;
     private const int ReadinessTick = 45;
+    private const int ReadinessTicksPerRouteMeter = 4;
+    private const int MaximumReadinessTick = 140;
     private const float ReadinessPressureMeters = 2f;
     private const float ScramblePressureMeters = 1.5f;
     private const float TargetSeparationMeters = 1.2f;
@@ -101,6 +103,25 @@ internal static class OffensePolicy
     }
 
     /// <summary>
+    /// The progression times out with the routes: readiness starts at the base tick plus four ticks per meter
+    /// of the deepest primary route, bounded. Immediate pressure still forces the read early.
+    /// </summary>
+    private static int ReadinessTickFor(PlayDefinition offense)
+    {
+        float deepest = 0;
+        foreach (PlayAssignment assignment in offense.Assignments)
+        {
+            if (assignment.Kind == AssignmentKind.PassRoute)
+            {
+                deepest = MathF.Max(deepest, assignment.DepthMeters);
+            }
+        }
+
+        return Math.Min(MaximumReadinessTick,
+            ReadinessTick + (int)MathF.Round(deepest * ReadinessTicksPerRouteMeter));
+    }
+
+    /// <summary>
     /// Plans the quarterback dropback, read and ball decision. The read utility is
     /// <c>nearest-defender separation + receiver depth / 4 - pressure distance</c>; eligibility and the
     /// separation floors bound the choice, and ties resolve by ascending roster slot.
@@ -129,7 +150,7 @@ internal static class OffensePolicy
         PlayerSnapshot? nearestRusher = NearestOpponent(
             previous, quarterback, quarterbackPosition, out float pressure);
 
-        bool ready = tick >= ReadinessTick || pressure < ReadinessPressureMeters;
+        bool ready = tick >= ReadinessTickFor(options.Offense) || pressure < ReadinessPressureMeters;
         if (!ready)
         {
             if (tick < DropbackTicks && quarterbackPosition.X > -DropbackDepthMeters)
@@ -147,7 +168,9 @@ internal static class OffensePolicy
         for (int slotIndex = 1; slotIndex <= 21; slotIndex++)
         {
             PlayAssignment? assignment = FindAssignment(options.Offense, slotIndex);
-            if (assignment is null || assignment.Kind is not (AssignmentKind.PassRoute or AssignmentKind.CheckRelease))
+            // The primary read is the route runners; the check-release back is the documented checkdown
+            // fallback below, never the first read (he is always "open" behind the line).
+            if (assignment is null || assignment.Kind != AssignmentKind.PassRoute)
             {
                 continue;
             }
