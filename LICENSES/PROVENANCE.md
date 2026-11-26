@@ -7,6 +7,8 @@ Every external or generated asset, package, and dataset must be recorded here pe
 | Asset ID | Path | Source / Author | License | Status / Notes |
 |---|---|---|---|---|
 | `bootstrap.godot.icon` | `src/OpenGridiron.Client/icon.svg` | Godot Engine default project template icon | MIT (Godot Engine) | Placeholder from initial Godot project creation; replace with original CC-BY-4.0 icon before public release. |
+| `m0a.calibration` | `content/assets/source/m0-a/m0-a.blend` (`calibration` collection), `content/assets/export/m0-a/calibration.glb` | OpenGridiron contributors, AI-assisted Blender Python authored for this project, 2026-11-25 | CC-BY-4.0 | Original Blender primitives, marker geometry and materials. No external inputs. Credit OpenGridiron contributors. Metric scale 1, local Blender −Y forward, +Z up, +X left, ground origin. |
+| `m0a.player` | `content/assets/source/m0-a/m0-a.blend` (`player` collection), `content/assets/export/m0-a/player.glb` | OpenGridiron contributors, AI-assisted Blender Python authored for this project, 2026-11-25 | CC-BY-4.0 | Original primitive meshes, materials, `CalibrationHumanoid` rig and two-second `Idle`. No external inputs. Credit OpenGridiron contributors. Same scale and axes as `m0a.calibration`, with origin below pelvis. |
 
 ## NuGet Dependencies (Pinned in `Directory.Packages.props` and `OpenGridiron.Client.csproj`)
 
