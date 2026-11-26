@@ -200,8 +200,8 @@ public sealed record ContactSnapshot(
         {
             if (player.Status == ContactStatus.Downed && Diagnostics?.RepState != ContactRepState.Ended)
             {
-                // A downed carrier is terminal within the practice-repetition policy; the integration owns the
-                // exact rep-end transition and sets Diagnostics before publication.
+                // Under the M3 practice policy the whistle blows when the carrier is downed; a fumble at the
+                // down moment is committed but cannot be returned within the same repetition.
                 throw new ArgumentException("A downed player requires an ended contact rep state.");
             }
         }
