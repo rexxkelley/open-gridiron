@@ -46,4 +46,19 @@ M1 uses `OGK2` with the same header layout and record order. It hashes practice 
 
 The M2 passing drill derives internal receiver movement from the prior immutable state before M1 locomotion runs. The same writer then advances snap, holding, release, free flight and catch resolution. Publication includes receiver poses, the single football and ordered events in one commit. Passing replay reconstructs a versioned tick-zero scenario, recomputes route intent and seeded execution, then compares each canonical state hash and ordered event list. [M2 passing contract](milestones/M2-passing-contract.md).
 
+The M3 contact drill (`m3-contact-v1`) follows the same two-stage pattern with an added contact stage between
+locomotion and ball advancement. Scripted scenario intents are planned for every participant without an
+admitted command this tick; locomotion proposes poses; `ContactGeometry.Detect` emits swept manifolds in
+canonical fraction/slot order; blocking engagements, tackle attempts and wraps resolve in that order with
+bounded, momentum-directed displacement; the passive solver separates every other overlapping pair; movement
+finalizes with bounds clamping and balance recovery. Ball advancement reuses the M2 possession and football
+physics helpers. Contested catches arbitrate by intersection fraction, catch distance then player ID; loose-ball
+recovery by sweep fraction then player ID; the football is never owned twice. A downed carrier ends the
+repetition (a fumble forced at the down moment is committed but cannot be returned within the repetition);
+escaped carriers end via the documented contact-point clearance; down-by-contact officiating belongs to M6.
+Seeded draws are consumed only at executed tackle attempts and sustains, contacts above the fumble evaluation
+threshold, and evaluated contest and recovery candidates. Contact replay reconstructs tick zero from the
+versioned `ContactOptions` and compares hashes and ordered events each tick. [M3 contact
+contract](milestones/M3-contact-contract.md).
+
 `GetDiagnostics()` exposes tick and elapsed simulated time, entity count, buffer occupancy and capacity, admission and execution rejection counts and last reasons, superseded and applied counts, committed system executions and snapshots, replay ticks, checkpoint captures and state validation failures. Checkpoint capture includes captures made by hash requests. Counters are per runner instance. Initialization or restoration accounts for the first published snapshot.
