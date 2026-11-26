@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opengridiron:schema:content:players:v1",
+  "title": "OpenGridiron players resource v1",
+  "description": "Immutable match-start player measurements and authored alignment spots in SI units.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "players"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "players": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["playerId", "displayName", "teamId", "position", "alignment", "physical"],
+        "properties": {
+          "playerId": {
+            "type": "string",
+            "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9._-]{2,63}$"
+          },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "teamId": {
+            "type": "string",
+            "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9._-]{2,63}$"
+          },
+          "position": { "enum": ["QB", "RB", "FB", "WR", "TE", "OL", "DL", "LB", "DB", "K", "P"] },
+          "alignment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["xMeters", "yMeters", "headingRadians"],
+            "properties": {
+              "xMeters": { "type": "number" },
+              "yMeters": { "type": "number" },
+              "headingRadians": { "type": "number", "minimum": -3.141592653589793, "exclusiveMaximum": 3.141592653589793 }
+            }
+          },
+          "physical": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "massKilograms",
+              "maxSpeedMetersPerSecond",
+              "maxSprintSpeedMetersPerSecond",
+              "accelerationMetersPerSecondSquared",
+              "brakingMetersPerSecondSquared",
+              "turnRateRadiansPerSecond"
+            ],
+            "properties": {
+              "massKilograms": { "type": "number", "minimum": 50, "maximum": 160 },
+              "maxSpeedMetersPerSecond": { "type": "number", "minimum": 3, "maximum": 11 },
+              "maxSprintSpeedMetersPerSecond": { "type": "number", "minimum": 3, "maximum": 12.5 },
+              "accelerationMetersPerSecondSquared": { "type": "number", "minimum": 1, "maximum": 15 },
+              "brakingMetersPerSecondSquared": { "type": "number", "minimum": 1, "maximum": 20 },
+              "turnRateRadiansPerSecond": { "type": "number", "minimum": 0.5, "maximum": 15 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

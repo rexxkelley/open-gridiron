@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:opengridiron:schema:content:manifest:v1",
+  "title": "OpenGridiron gameplay manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "packId", "revision", "rulesId", "tickRateHz", "units", "teams", "resources"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "packId": {
+      "type": "string",
+      "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9._-]{2,63}$"
+    },
+    "revision": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+    "rulesId": {
+      "type": "string",
+      "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9._-]{2,63}$"
+    },
+    "tickRateHz": { "type": "integer", "minimum": 30, "maximum": 120 },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "mass", "angle", "time"],
+      "properties": {
+        "length": { "const": "meter" },
+        "mass": { "const": "kilogram" },
+        "angle": { "const": "radian" },
+        "time": { "const": "second" }
+      }
+    },
+    "teams": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["teamId", "displayName"],
+        "properties": {
+          "teamId": {
+            "type": "string",
+            "pattern": "^(?!.*\\.\\.)[a-z0-9][a-z0-9._-]{2,63}$"
+          },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "path", "sha256"],
+        "properties": {
+          "kind": { "enum": ["field", "players"] },
+          "path": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*\\.json$"
+          },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    }
+  }
+}
