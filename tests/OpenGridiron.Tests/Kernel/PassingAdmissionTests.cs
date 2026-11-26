@@ -58,4 +58,29 @@ public sealed class PassingAdmissionTests
         runner.Submit(PassingDrill.Controller, new CommandEnvelope(ContractVersion.Current, runner.Snapshot.MatchId,
             PassingDrill.Controller, sequence, new SimulationTick(runner.Snapshot.Tick.Value + 1),
             PassingDrill.QuarterbackId, move, action));
+
+    [Fact]
+    public void UnreachablePassFinishesOnceAndTheBallSettlesOrLeavesPractice()
+    {
+        using MatchRunner runner = PassingDrill.Create(new PassingOptions(StartWithPossession: true));
+        var pass = new BallIntent(BallActionKind.Pass, Style: PassStyle.Bullet, TargetMeters: new Vector3(-45, 20, 1.2f));
+        Assert.True(Submit(runner, 1, default, pass).IsScheduled);
+        int ended = 0;
+        int outEvents = 0;
+        for (int i = 0; i < 840; i++)
+        {
+            foreach (SimulationEvent item in runner.AdvanceOneTick().Events)
+            {
+                ended += item.Kind == SimulationEventKind.PracticeRepEnded ? 1 : 0;
+                outEvents += item.Kind == SimulationEventKind.BallOut ? 1 : 0;
+            }
+        }
+
+        PassingSnapshot outcome = runner.Snapshot.Passing!;
+        Assert.Null(outcome.Ball.Owner);
+        Assert.Contains(outcome.Diagnostics.Outcome, new[] { PassOutcome.Incomplete, PassOutcome.OutOfBounds });
+        Assert.Contains(outcome.Ball.Phase, new[] { BallPhase.Grounded, BallPhase.Dead });
+        Assert.Equal(1, ended);
+        Assert.InRange(outEvents, 0, 1);
+    }
 }
