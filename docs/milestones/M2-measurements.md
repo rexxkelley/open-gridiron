@@ -24,6 +24,14 @@ frozen passing contract.
   actual values printed by the measurement and benchmark tests. Do not report this suite as passing
   until it has actually built and run against the complete kernel.
 
+## Status after integration
+
+- The M2-04 `Quarterback` landed (`3c69f90`, merged as `2c7e9f6`) and this suite merged as `81aba89`.
+- The full Release suite then passed **492/492** on `integration/m2-passing`, including all 53
+  passing-scenario tests and the merged M2-04 quarterback suites, with no stand-in present.
+- Every table below is filled from that executed run. The stand-in smoke figures that previously
+  occupied the benchmark section were superseded and removed; see the limitations note on tuning.
+
 ## Commands
 
 ```powershell
@@ -65,12 +73,12 @@ not claim numbers that were not executed.
 
 | Snap | Style | Snap ticks | Prep ticks | Flight ticks | Release m/s | Flight s | Throw m | Closest m | Outcome |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---|
-| Shotgun | Touch | pending | pending | pending | pending | pending | pending | pending | pending |
-| Shotgun | Bullet | pending | pending | pending | pending | pending | pending | pending | pending |
-| Shotgun | Lob | pending | pending | pending | pending | pending | pending | pending | pending |
-| UnderCenter | Touch | pending | pending | pending | pending | pending | pending | pending | pending |
-| UnderCenter | Bullet | pending | pending | pending | pending | pending | pending | pending | pending |
-| UnderCenter | Lob | pending | pending | pending | pending | pending | pending | pending | pending |
+| Shotgun | Touch | 40 | 15 | 43 | 11.876 | 0.717 | 7.700 | 2.236 | Caught |
+| Shotgun | Bullet | 40 | 15 | 36 | 29.886 | 0.595 | 16.693 | 1.320 | Incomplete |
+| Shotgun | Lob | 40 | 15 | 94 | 10.740 | 1.553 | 12.320 | 2.185 | Incomplete |
+| UnderCenter | Touch | 19 | 15 | 34 | 8.140 | 0.567 | 4.226 | 1.889 | Caught |
+| UnderCenter | Bullet | 19 | 15 | 31 | 29.343 | 0.502 | 13.965 | 1.295 | Incomplete |
+| UnderCenter | Lob | 19 | 15 | 44 | 7.219 | 0.733 | 4.025 | 2.432 | Caught |
 
 ### Seeded outcome distribution
 
@@ -78,28 +86,38 @@ not claim numbers that were not executed.
 
 | Style | Hands | Caught | Dropped | Incomplete | Out | Catch rate |
 |---|---|---:|---:|---:|---:|---:|
-| Touch | low 0.05 | pending | pending | pending | pending | pending |
-| Touch | reference 0.82 | pending | pending | pending | pending | pending |
-| Touch | high 0.99 | pending | pending | pending | pending | pending |
-| Bullet | low 0.05 | pending | pending | pending | pending | pending |
-| Bullet | reference 0.82 | pending | pending | pending | pending | pending |
-| Bullet | high 0.99 | pending | pending | pending | pending | pending |
-| Lob | low 0.05 | pending | pending | pending | pending | pending |
-| Lob | reference 0.82 | pending | pending | pending | pending | pending |
-| Lob | high 0.99 | pending | pending | pending | pending | pending |
+| Touch | low 0.05 | 1 | 19 | 0 | 0 | 5.0 % |
+| Touch | reference 0.82 | 7 | 13 | 0 | 0 | 35.0 % |
+| Touch | high 0.99 | 10 | 10 | 0 | 0 | 50.0 % |
+| Bullet | low 0.05 | 0 | 0 | 20 | 0 | 0.0 % |
+| Bullet | reference 0.82 | 0 | 0 | 20 | 0 | 0.0 % |
+| Bullet | high 0.99 | 0 | 0 | 20 | 0 | 0.0 % |
+| Lob | low 0.05 | 0 | 4 | 16 | 0 | 0.0 % |
+| Lob | reference 0.82 | 3 | 3 | 14 | 0 | 15.0 % |
+| Lob | high 0.99 | 4 | 4 | 12 | 0 | 20.0 % |
 
 The suite asserts structural integrity (every rep terminates in a defined outcome, owners match
 phases, skill failures carry `SkillError`) and a deliberately loose monotonic sanity check for hands
 and quarterback accuracy. The recorded rates, not a timing or rate threshold, are the calibration
 evidence.
 
+**Calibration finding recorded, not tuned:** bullet passes at 13-17 m land roughly 1.3 m from the
+receiver and every seeded bullet rep resolves `Incomplete`, independent of hands quality. Touch and
+lob respond to hands as expected. This is evidence that the provisional M2-04 bullet dispersion
+constants are miscalibrated, and it is reported rather than silently retuned; the M2-04 handoff
+declares its style and dispersion constants provisional tuning.
+
 ### Moving and unreachable throws
 
 | Scenario | Outcome | Release offset m | Displacement m | Release m/s | Flight s |
 |---|---|---:|---:|---:|---:|
-| Stationary touch | pending | pending | 0 | pending | pending |
-| Moving touch | pending | pending | pending | pending | pending |
-| Unreachable target | pending | pending | 0 | pending | pending |
+| Stationary touch | Caught | 0.256 | 0 | 12.010 | 0.733 |
+| Moving touch | Dropped | 0.256 | 1.623 | 11.384 | 0.750 |
+| Unreachable target | OutOfBounds | 0.256 | 0 | 28.462 | 2.773 |
+
+Release offset is the planar distance between the released ball and the quarterback's post-move
+position at the release tick. The unreachable target (-54, 24, 3.9) stays inside the release speed
+cap, flies 2.773 s and leaves the practice bounds without ever being caught.
 
 ## Advisory benchmark
 
@@ -117,24 +135,25 @@ with no debugger and fill a table here. A 60 Hz tick budget is 16.67 ms; the exi
 22-player movement ticks in the tens of microseconds on the authoring host, so passing should retain
 substantial real-time headroom, but that must be measured rather than assumed.
 
-### Harness smoke run, not acceptance evidence
+### Integrated baseline
 
-The benchmark harness was exercised on `c90dc90` with the integrated runtime, routes, catching and
-real football physics, but with the local uncommitted quarterback stand-in. Runtime 10.0.3, win-x64,
-Release, stopwatch 10 MHz:
+Recorded from a Release run with no debugger after the real M2-04 quarterback landed, on the
+integration tip. Runtime 10.0.3, win-x64, stopwatch 10 MHz. The prior stand-in smoke figures were
+superseded by this run and removed: the real quarterback plans throws with a bounded golden-section
+search, so full-repetition times rose from the smoke run's ~1.15 ms to ~7.4 ms per rep, which is
+still far inside a 16.67 ms tick budget spread over a ~100-145 tick rep.
 
 | Scenario | Ops | Wall ms | p50 us | p95 us | p99 us | Allocated bytes | Bytes/op |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 22 players, route and possession tick | 2,000 | 28.43 | 13.10 | 14.20 | 15.00 | 6,139,712 | 3,069.86 |
-| 22-player snapshot construction with ball | 2,000 | 10.73 | 5.20 | 5.90 | 6.30 | 5,344,000 | 2,672.00 |
-| 22-player full rep, snap-pass-resolve | 100 | 113.07 | 1,147.50 | 1,631.70 | 1,992.70 | 45,160,688 | 451,606.88 |
-| 5-player full rep, snap-pass-resolve | 100 | 37.98 | 363.20 | 386.30 | 1,033.60 | 15,911,152 | 159,111.52 |
+| 22 players, route and possession tick | 2,000 | 28.80 | 12.90 | 15.70 | 19.50 | 6,139,712 | 3,069.86 |
+| 22-player snapshot construction with ball | 2,000 | 11.04 | 5.30 | 6.50 | 8.30 | 5,344,000 | 2,672.00 |
+| 22-player full rep, snap-pass-resolve | 100 | 746.02 | 7,391.60 | 8,236.90 | 8,401.30 | 68,707,808 | 687,078.08 |
+| 5-player full rep, snap-pass-resolve | 100 | 696.99 | 6,956.90 | 6,986.20 | 7,614.40 | 25,001,128 | 250,011.28 |
 
-These figures are **not** acceptance evidence: the quarterback stand-in and therefore release
-timing, flight planning and repetition length differ from the real M2-04 helper. They only show that
-the benchmark, 22-player scenario and allocation accounting execute end to end. Wall time also
-varied materially between runs on the same host. Rerun after the real helper lands and replace this
-table with the frozen baseline.
+Across two consecutive runs the full-rep p50 stayed within a few percent (7,391-7,469 us); the
+22-player route/possession tick remained ~13 us p50. Allocation totals were stable run to run. No
+test fails on elapsed time or allocator noise; the 5-player rep is dominated by the fixed
+pass-planning cost rather than roster size.
 
 ## API assumptions checked by the suite
 
@@ -162,8 +181,10 @@ table with the frozen baseline.
 
 ## Limitations
 
-- No acceptance execution evidence yet. The M2-04 quarterback helper was not present in the
-  integration branch; the suite ran only with a local stand-in for harness validation.
+- Acceptance execution evidence now exists against the complete kernel (492/492 Release suite on
+  the integrated tip). The quarterback's style, dispersion and preparation constants remain
+  provisional tuning: the recorded bullet distribution (0 % catch at every hands level) is the
+  standing calibration finding, deliberately not retuned by this suite.
 - One authored test suite cannot validate presentation timing, animation selection, camera, audio or
   Godot attachment. Those remain client/M2-07 evidence.
 - Seeded distributions are sampled at 15-40 repetitions per cell and are not statistical

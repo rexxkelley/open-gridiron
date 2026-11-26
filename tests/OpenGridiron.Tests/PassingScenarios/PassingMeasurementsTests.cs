@@ -127,19 +127,39 @@ public sealed class PassingMeasurementsTests(ITestOutputHelper output)
         }
 
         PlayerSnapshot initial = PassingScenario.Player(still.Initial, PassingScenario.Quarterback);
-        PlayerSnapshot released = PassingScenario.Player(
+        PlayerSnapshot movingReleased = PassingScenario.Player(
             moving.ReleaseSnapshot!, PassingScenario.Quarterback);
-        float displacement = PassingScenario.PlanarDistance(initial.PositionMeters, released.PositionMeters);
+        PlayerSnapshot stillReleased = PassingScenario.Player(
+            still.ReleaseSnapshot!, PassingScenario.Quarterback);
+        float displacement = PassingScenario.PlanarDistance(initial.PositionMeters, movingReleased.PositionMeters);
+        float stillOffset = PassingScenario.PlanarDistance(
+            still.Final.Passing!.Diagnostics.ReleasePositionMeters, stillReleased.PositionMeters);
         float offset = PassingScenario.PlanarDistance(
-            moving.Final.Passing!.Diagnostics.ReleasePositionMeters, released.PositionMeters);
+            moving.Final.Passing!.Diagnostics.ReleasePositionMeters, movingReleased.PositionMeters);
 
+        foreach ((string name, PassingObservation observation, float releaseOffset) in new[]
+        {
+            ("Stationary touch", still, stillOffset),
+            ("Moving touch", moving, offset),
+        })
+        {
+            PassDiagnostics diagnostics = observation.Final.Passing!.Diagnostics;
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{name} | {observation.Outcome} | {releaseOffset:F3} | " +
+                $"{diagnostics.ReleaseVelocityMetersPerSecond.Length():F3} | " +
+                $"{diagnostics.FlightSeconds:F3}"));
+        }
+
+        PlayerSnapshot boundedReleased = PassingScenario.Player(
+            bounded.ReleaseSnapshot!, PassingScenario.Quarterback);
+        float boundedOffset = PassingScenario.PlanarDistance(
+            bounded.Final.Passing!.Diagnostics.ReleasePositionMeters, boundedReleased.PositionMeters);
         output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Stationary outcome {still.Outcome}; moving outcome {moving.Outcome}; " +
-            $"moving QB displacement {displacement:F3} m; release offset {offset:F3} m."));
+            $"Moving QB displacement {displacement:F3} m."));
         output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"Impossible target outcome {bounded.Outcome}; release speed " +
-            $"{bounded.Final.Passing!.Diagnostics.ReleaseVelocityMetersPerSecond.Length():F3} m/s; " +
-            $"flight {bounded.Final.Passing.Diagnostics.FlightSeconds:F3} s."));
+            $"Unreachable target | {bounded.Outcome} | {boundedOffset:F3} | " +
+            $"{bounded.Final.Passing!.Diagnostics.ReleaseVelocityMetersPerSecond.Length():F3} | " +
+            $"{bounded.Final.Passing.Diagnostics.FlightSeconds:F3}"));
 
         Assert.True(displacement > 0.4f, "Moving calibration did not move the quarterback.");
         Assert.InRange(offset, 0f, 1.5f);
