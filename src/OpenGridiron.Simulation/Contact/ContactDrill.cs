@@ -21,20 +21,37 @@ public static class ContactDrill
     {
         options ??= new ContactOptions();
         options.Validate();
-        return options.Drill switch
+        ValidateDrillBounds(options);
+        return options with
         {
-            ContactDrillKind.LineBattle when options.Blockers < 1 => throw new ArgumentOutOfRangeException(
-                nameof(options), "The line battle requires at least one blocker."),
-            ContactDrillKind.CarrierContact when checked(options.Defenders + options.Blockers) > 21 =>
-                throw new ArgumentOutOfRangeException(
-                    nameof(options), "Carrier contact accepts at most 22 total participants."),
-            _ => options with
-            {
-                Carrier = options.Carrier ?? DefaultCarrier(options.Drill),
-                Defender = options.Defender ?? DefaultDefender(options.Drill),
-                Blocker = options.Blocker ?? ContactProfiles.OffensiveLineman
-            }
+            Carrier = options.Carrier ?? DefaultCarrier(options.Drill),
+            Defender = options.Defender ?? DefaultDefender(options.Drill),
+            Blocker = options.Blocker ?? ContactProfiles.OffensiveLineman,
+            Receiver = options.Receiver ?? ContactProfiles.WideReceiver,
+            Catching = options.Catching ?? CatchAttributes.Reference
         };
+    }
+
+    private static void ValidateDrillBounds(ContactOptions options)
+    {
+        switch (options.Drill)
+        {
+            case ContactDrillKind.OpenFieldTackle when options.Defenders > 3:
+                throw new ArgumentOutOfRangeException(nameof(options),
+                    "The open-field drill accepts at most three defenders.");
+            case ContactDrillKind.LineBattle when options.Blockers < 1:
+                throw new ArgumentOutOfRangeException(nameof(options),
+                    "The line battle requires at least one blocker.");
+            case ContactDrillKind.LineBattle when options.Blockers + options.Defenders > 6:
+                throw new ArgumentOutOfRangeException(nameof(options),
+                    "The line battle accepts at most six linemen total.");
+            case ContactDrillKind.ContestedPassing when options.Defenders > 3:
+                throw new ArgumentOutOfRangeException(nameof(options),
+                    "The contested-passing drill accepts at most three defenders.");
+            case ContactDrillKind.CarrierContact when checked(options.Defenders + options.Blockers) > 21:
+                throw new ArgumentOutOfRangeException(nameof(options),
+                    "Carrier contact accepts at most 22 total participants.");
+        }
     }
 
     /// <summary>Creates the authoritative runner for one contact practice repetition.</summary>
@@ -57,6 +74,11 @@ public static class ContactDrill
         if (slot == 0)
         {
             return options.Carrier!;
+        }
+
+        if (options.Drill == ContactDrillKind.ContestedPassing && slot == 1)
+        {
+            return options.Receiver!;
         }
 
         int maximumBlocker = MaximumBlockerSlot(options);
@@ -103,22 +125,40 @@ public static class ContactDrill
 
     private static PlayerInitialization[] BuildOpenFieldTackle(ContactOptions options, float angle)
     {
-        // The carrier starts on the hash running +X. Approach angle 0 puts the defender directly ahead of
-        // the carrier's path; positive angles break to the carrier's right.
+        // Construct the contact bearing: the carrier runs +X at the configured speed and meets the
+        // defender at a common meeting point M. The defender starts on the ray at bearing `angle` from M,
+        // already moving toward it, so the approach angle measured at contact is the cell's angle for any
+        // carrier speed instead of degenerating into a foot race.
+        const float meetingSeconds = 1.2f;
         var roster = new PlayerInitialization[options.Defenders + 1];
-        float carrierSpeed = options.CarrierStartSpeedFactor * LocomotionProfiles.RunningBack.MaxSprintSpeedMetersPerSecond;
+        PlayerPhysicalProperties carrierPhysical = LocomotionProfiles.RunningBack;
+        PlayerPhysicalProperties defenderPhysical = LocomotionProfiles.Linebacker;
+        float carrierSpeed = options.CarrierStartSpeedFactor * carrierPhysical.MaxSprintSpeedMetersPerSecond;
+        var carrierStart = new Vector3(-9, 0, 0);
         roster[0] = new PlayerInitialization(
-            Pose(new PlayerId(1), new TeamId(1), new Vector3(-9, 0, 0), new Vector3(carrierSpeed, 0, 0), 0),
-            LocomotionProfiles.RunningBack, CarrierController);
+            Pose(new PlayerId(1), new TeamId(1), carrierStart, new Vector3(carrierSpeed, 0, 0), 0),
+            carrierPhysical, CarrierController);
+
+        float along = MathF.Max(1f, carrierSpeed * meetingSeconds);
+        Vector3 meeting = carrierStart + new Vector3(along, 0, 0);
+        float approach = MathF.Min(defenderPhysical.MaxSprintSpeedMetersPerSecond * 0.95f,
+            defenderPhysical.MaxSprintSpeedMetersPerSecond);
+        float distance = approach * meetingSeconds;
         for (int i = 1; i < roster.Length; i++)
         {
-            var offset = new Vector3(6 * MathF.Cos(angle), 6 * MathF.Sin(angle), 0);
-            var origin = new Vector3(-9, 0, 0);
-            Vector3 position = origin + offset;
+            // Extra defenders fan by a few degrees so they still converge on the same meeting point.
+            float bearing = angle + (i - 1) * 8f * MathF.PI / 180f;
+            var offset = new Vector3(distance * MathF.Cos(bearing), distance * MathF.Sin(bearing), 0);
+            Vector3 position = meeting + offset;
+            Vector2 towardMeeting = new(-offset.X, -offset.Y);
+            float length = towardMeeting.Length();
+            Vector3 velocity = length > 1e-3f
+                ? new Vector3(towardMeeting.X / length, towardMeeting.Y / length, 0) * approach
+                : Vector3.Zero;
             double facing = Math.Atan2(-offset.Y, -offset.X);
             roster[i] = new PlayerInitialization(
-                Pose(new PlayerId(i + 1), new TeamId(2), position, Vector3.Zero, facing),
-                LocomotionProfiles.Linebacker, i == 1 ? SecondController : null);
+                Pose(new PlayerId(i + 1), new TeamId(2), position, velocity, facing),
+                defenderPhysical, i == 1 ? SecondController : null);
         }
 
         return roster;

@@ -84,6 +84,29 @@ internal static class ContactCli
             throw new CliMalformedInputException("Invalid contact replay header or tick count.");
         }
 
+        // A verified contact tape must prove one complete repetition: exactly one terminal rep-end fact,
+        // on the final tick, with no post-whistle ticks recorded.
+        int endedTicks = 0;
+        for (int i = 0; i < tape.Ticks.Length; i++)
+        {
+            if (tape.Ticks[i] is { Events: { } events } &&
+                events.Any(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded))
+            {
+                endedTicks++;
+                if (i != tape.Ticks.Length - 1)
+                {
+                    stderr.WriteLine($"Contact replay records ticks after the whistle at tick {i + 1}.");
+                    return CliExitCodes.VerificationFailed;
+                }
+            }
+        }
+
+        if (endedTicks != 1)
+        {
+            stderr.WriteLine("Contact replay is not a complete repetition: expected exactly one terminal rep end.");
+            return CliExitCodes.VerificationFailed;
+        }
+
         try
         {
             using MatchRunner runner = ContactDrill.Create(tape.Options);
@@ -96,8 +119,8 @@ internal static class ContactCli
             for (int i = 0; i < tape.Ticks.Length; i++)
             {
                 ContactTapeTick tick = tape.Ticks[i];
-                if (tick is null || tick.Applied is not { Length: <= 2 } ||
-                    tick.Events is not { Length: <= 12 } || !IsHash(tick.Hash))
+                if (tick is null || tick.Applied is not { Length: <= 22 } ||
+                    tick.Events is not { Length: <= 64 } || !IsHash(tick.Hash))
                 {
                     throw new CliMalformedInputException($"Invalid contact replay tick {i + 1}.");
                 }

@@ -545,7 +545,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private bool AllowsAction(CommandEnvelope command, bool checkPhase) =>
         (_locomotion || !command.Intent.KeepFacing) &&
         (command.Ball.Kind == BallActionKind.None ||
-            _passing is not null && (!checkPhase || _passing.Allows(_passingState!, command, _snapshot.Players[0]))) &&
+            _passing is not null && (!checkPhase || _passing.Allows(_passingState!, command, _snapshot.Players[0])) ||
+            _contact is not null && (!checkPhase || _contact.AllowsBall(_contactState!, command))) &&
         (command.Contact.Kind == ContactActionKind.None ||
             _contact is not null && (!checkPhase || _contact.Allows(_contactState!, command)));
 

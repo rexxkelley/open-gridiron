@@ -46,14 +46,16 @@ contact-enabled drill, after command collection and execution validation:
 3. **Collision detection.** Build `ContactBody` values from roster physical properties, contact attributes and
    proposed poses. `ContactGeometry.Detect` fills manifolds ordered by ascending swept first-touch fraction, then
    ascending first slot, then second slot. Pre-existing overlap uses fraction 0.
-4. **Passive contact resolution.** `ContactSolver.Solve` applies mass-weighted, traction-limited inelastic
-   impulses and bounded positional correction for non-engaged overlaps. No kinetic energy gain, no unbounded
-   teleporting, no position locking.
-5. **Intentional contact.** In fixed order: blocking engagements (explicit `Block` intents and existing
-   engagements), then tackle attempts (`Tackle` intents against the ball carrier) resolved in manifold order.
-   Outputs are bounded per-tick adjustments; sustained wraps and engagements persist in contact runtime state.
-6. **Movement finalization.** Apply solver and intentional adjustments to produce the committed poses. Clamp to
-   practice bounds. Validate finite positions and bounded speeds before proceeding.
+4. **Contact resolution.** Manifolds resolve in canonical order. Existing engagements and wraps sustain first;
+   new blocking engagements and tackle attempts resolve next in the same order, reading live status,
+   balance and committed displacement as each manifold resolves. The passive solver then separates every
+   remaining overlapping pair. Intentional outcomes therefore see pre-solve proximity, and the solver
+   resolves the residual overlap of the same tick; both write bounded adjustments to the committed poses.
+   Downed status is monotonic within a tick: once any tackle completes, the carrier cannot be revived or
+   reclassified by a later simultaneous contact, and the down fact is published before ball-outcome facts.
+6. **Movement finalization.** Apply solver and intentional adjustments to produce the committed poses, clamp to
+   practice bounds, validate finiteness and cap speeds. The finalized poses are what the kernel publishes;
+   the ball stage then evaluates catches and recovery against those same-tick finalized bodies.
 7. **Ball advancement.** A possessed ball attaches to the finalized carrier pose. Snapping, flight and loose
    balls reuse the M2 `FootballPhysics.Step` sweep against the same practice bounds.
 8. **Catch opportunities.** An in-flight ball evaluates all eligible participants through
@@ -71,18 +73,29 @@ contact-enabled drill, after command collection and execution validation:
     facts, then rep end, with contiguous ordinals. Publish players, the ball projection and the contact
     projection in one atomic snapshot. `ComputeStateHash` covers the canonical contact state.
 
-Seeded draws are consumed only at: each executed tackle attempt, each contact whose intensity crosses the fumble
-evaluation threshold, each evaluated catch-contest candidate in arbitration order, and each evaluated recovery
-candidate in order. All from the versioned outcomes stream. Balance recovery, engagements and passive impulses
-are deterministic without draws.
+Seeded draws are consumed only at: each executed tackle attempt and each sustained wrap tick, each contact
+whose intensity crosses the fumble evaluation threshold (the single highest-intensity carrier contact per tick
+is evaluated), each evaluated catch-contest candidate in arbitration order, each evaluated recovery candidate in
+order, and each scripted quarterback throw plan (the M2 `Quarterback.Plan` dispersion search consumes the same
+outcomes stream). All from the versioned outcomes stream. Balance recovery, engagements, passive impulses and
+blocking are deterministic without draws.
+
+**Practice autopilot.** A controlled participant with no admitted command in a tick runs the scenario autopilot
+for that tick (pursuit, tackle, block, shed, recover or the carrier's configured run). An explicit idle command
+(zero axes, no contact action) is respected. This is practice-scenario behavior only; competitive simulation
+profiles require explicit intentions. After the whistle, contact intents are rejected and the contact projection
+freezes at the terminal snapshot; movement commands remain harmless.
 
 ## Tie-break and arbitration policy
 
 - Manifold processing order: ascending fraction, then first slot, then second slot. Never collection iteration
   or registration order.
-- Multiple simultaneous tacklers: each attempt resolves in manifold order. The first `Completed` down the
-  carrier; later valid wraps in the same tick resolve `Assisted`. A downed carrier stays down; the down event
-  fires once.
+- Multiple simultaneous tacklers: each attempt resolves in manifold order against the live committed state. The
+  first `Completed` down the carrier; later valid wraps in the same tick resolve `Assisted`. A downed carrier
+  stays down; the down event fires once, before any ball facts of the same tick.
+- Engagement lifecycle: a shed or disengaged pair enters a 30-tick re-engagement cooldown and does not re-engage
+  in the same tick; engagements and wraps whose committed pair separates beyond contact reach expire with an
+  `EngagementEnded` or `TackleBroken` fact even when no manifold exists.
 - Simultaneous catch eligibility: candidates are ordered by ascending intersection fraction, then ascending
   catch distance, then ascending player ID. Execution is attempted in that order; a failed offensive candidate
   drops, a failed defensive candidate may deflect (removing later candidates) or drop. The first success
@@ -128,12 +141,13 @@ riposte leverage; rush technique derives from aggressiveness (-1 bull rush ancho
 rip/swim approximation). `EngagementState(int BlockerSlot, int DefenderSlot, SimulationTick StartedTick, EngagementLeverage Leverage)`
 lives in contact runtime state. Both players remain independently simulated bodies.
 
-`ContestedCatching.Collect(Vector3 from, Vector3 to, Vector3 ballVelocity, ReadOnlySpan<ContactBody> participants, ReadOnlySpan<CatchAttributes> skills) : ReadOnlySpan<CatchCandidate>`
-reuses the M2 `Catching.Check` sweep per participant, flagging defenders.
-`ContestedCatching.Resolve(ReadOnlySpan<CatchCandidate> candidates, ref SplitMix64 random) : ContestResolution`
-applies the arbitration policy. `ContestResolution(ContestOutcome Outcome, PlayerId Winner, PlayerId? Deflector, Vector3 DeflectionVelocityMetersPerSecond, CatchReason Reason)`
-returns a bounded deflection velocity derived from the actual ball velocity and contact geometry; the ball never
-teleports.
+`ContestedCatching.Collect(Vector3 from, Vector3 to, Vector3 ballVelocity, ReadOnlySpan<ContactBody> participants, ReadOnlySpan<CatchAttributes> skills, ReadOnlySpan<bool> defenderFlags) : int`
+reuses the M2 `Catching.Check` sweep per participant, flagging defenders. The shipped `Resolve` takes the
+participants, per-participant catch skills, the ball and a parallel contact-impaired span in addition to the
+candidates, because catch execution needs team, skill and same-tick contact context; the approved policy is
+unchanged — one draw per evaluated candidate, impairment checked before the execution roll, exclusive winner.
+`ContestResolution(ContestOutcome Outcome, PlayerId Winner, PlayerId? Deflector, Vector3 DeflectionVelocityMetersPerSecond, CatchReason Reason)`
+returns a bounded deflection velocity derived from the actual ball sweep; the ball never teleports.
 
 `Fumbles.EvaluateContact(in ContactBody carrier, in ContactBody contact, float contactIntensity, bool carrierDowned, ref SplitMix64 random) : FumbleDecision`
 and
@@ -145,6 +159,21 @@ where `RecoveryResolution(bool Recovered, int WinnerSlot, PlayerId Recoverer)`.
 The integration owner (M3-10) owns `ContactDrill.Create(ContactOptions?) : MatchRunner`, the contact runtime that
 stages the tick order above, scenario rosters for the four drill kinds, CLI contact commands and the gate
 script. A reset replaces the runner, as in M2.
+
+### Practice scenario construction
+
+- Open-field approach bearings are constructed at a meeting point: the carrier runs at the configured speed to
+  the meeting point while the defender starts on the bearing ray from that point already moving toward it, so
+  the contact bearing equals the calibrated angle at any carrier speed. Extra defenders fan a few degrees and
+  converge on the same point.
+- Carrier contact spreads defenders laterally with spacing compressed for large rosters so every spawn stays
+  inside the practice runoff; defenders intercept the carrier's committed path with a closing-time lead, and the
+  imminent-reach intent keeps tackle attempts flowing at high closing speeds.
+- The contested drill scripts a route-aware quarterback throw after a 45-tick warmup; coverage mixes outside
+  leverage on the far shoulder with an aggressive undercut on every fourth seed; a 6-second settle window ends
+  deflected-ball repetitions.
+- The line battle ends by a tackle (a rusher reaching the quarterback) or the 1500-tick practice cap; a held
+  pocket is a successful protection repetition rather than an error.
 
 ## Numerical checks
 

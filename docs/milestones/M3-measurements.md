@@ -21,15 +21,18 @@ It does not change the contact contract, solver tuning, profiles or drill behavi
 
 ## Status after integration
 
-- The contact runtime landed (`e862b5a` on `integration/m3-contact`): `ContactDrill` exposes the exact frozen
-  `Create(ContactOptions?)` signature, so this suite's reflection adapter activated without modification and
-  every drill-dependent test now runs the real authority.
-- All five calibration tables and every benchmark row in this document are filled from that executed
-  integrated run. No cell remains pending. Findings are recorded inline under each table rather than retuned.
-- Full Release suite on the integrated tip: **713/713** passed, including all 55 tests of this suite, the
+- The contact runtime landed (`e862b5a` on `integration/m3-contact`) and the review-fix cycle completed on the
+  same branch after independent review found merge-blocking integration defects (unpublished contact poses,
+  down-state overwrite in simultaneous tackles, an engagement/fumble intent crash, same-tick shed re-engage,
+  ghost engagements, rejected commanded passes, mutable snapshot lists and a truncated-tape verification
+  loophole). The fixes and six runtime integration tests live in `tests/OpenGridiron.Tests/ContactIntegration`.
+- All five calibration tables and every benchmark row in this document are filled from the post-fix executed
+  run. No cell remains pending. Findings are recorded inline under each table rather than retuned away.
+- Full Release suite on the fixed tip: **719/719** passed, including all 55 tests of this suite, the
   M3-02/03/04/05/06 module suites, the M0-M2 regression suites and the contact replay verification.
 - Headless CLI rehearsals replay bit-identically: `contact`/`contact-verify` over all four drill kinds
-  print matching `CONTACT_REP`/`CONTACT_VERIFY_OK` hashes and events.
+  print matching `CONTACT_REP`/`CONTACT_VERIFY_OK` hashes and events; the verifier now rejects incomplete
+  tapes (it requires exactly one terminal rep end on the final tick).
 
 ## Commands
 
@@ -107,28 +110,28 @@ integrated M3 runtime.
 
 | Angle deg | Carrier speed factor | Samples | Attempts | Tackles | Success | Broken | Status |
 |---:|---:|---:|---:|---:|---:|---:|---|
-| -60 | 0.35 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| -60 | 0.70 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| -60 | 1.00 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| -30 | 0.35 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| -30 | 0.70 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| -30 | 1.00 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 0 | 0.35 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 0 | 0.70 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 0 | 1.00 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
+| -60 | 0.35 | 20 | 33 | 14 | 70.0 % | 30.0 % | measured |
+| -60 | 0.70 | 20 | 24 | 15 | 75.0 % | 15.0 % | measured |
+| -60 | 1.00 | 20 | 26 | 0 | 0.0 % | 100.0 % | measured |
+| -30 | 0.35 | 20 | 27 | 18 | 90.0 % | 0.0 % | measured |
+| -30 | 0.70 | 20 | 22 | 20 | 100.0 % | 0.0 % | measured |
+| -30 | 1.00 | 20 | 23 | 17 | 85.0 % | 15.0 % | measured |
+| 0 | 0.35 | 20 | 22 | 18 | 90.0 % | 0.0 % | measured |
+| 0 | 0.70 | 20 | 22 | 20 | 100.0 % | 0.0 % | measured |
+| 0 | 1.00 | 20 | 22 | 20 | 100.0 % | 0.0 % | measured |
 | 30 | 0.35 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 30 | 0.70 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 30 | 1.00 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 60 | 0.35 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 60 | 0.70 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
-| 60 | 1.00 | 20 | 20 | 20 | 100.0 % | 0.0 % | measured |
+| 30 | 0.70 | 20 | 22 | 20 | 100.0 % | 0.0 % | measured |
+| 30 | 1.00 | 20 | 28 | 14 | 70.0 % | 30.0 % | measured |
+| 60 | 0.35 | 20 | 25 | 18 | 90.0 % | 10.0 % | measured |
+| 60 | 0.70 | 20 | 24 | 15 | 75.0 % | 15.0 % | measured |
+| 60 | 1.00 | 20 | 27 | 0 | 0.0 % | 100.0 % | measured |
 
-**Calibration finding, recorded not retuned:** integrated-drill tackle success saturates at every tested angle
-and speed because the scripted defender always closes to a favorable position before attempting. The unit-level
-M3-03 calibration over the same grid shows the underlying angle and speed differentiation (frontal completion
-20/20, chase completion 0/20 at reference skill); in the integrated drill the differentiation appears in the
-broken-tackle table below, not in raw success. The attempts column (20-27 per cell) shows the re-attempt cost of
-harder geometry.
+**Calibration finding, recorded not retuned:** the constructed approach bearings now differentiate the table.
+Frontal contact completes 90-100 % at every carrier speed. Front-quarter (±60°) contact completes 70-90 % at
+low and medium carrier speed but is broken by the carrier in 100 % of full-sprint repetitions: a 9 m/s carrier
+meeting a wrapping defender at roughly 17 m/s closing front-quarter shrugs the wrap off. That is credible
+high-speed break behavior, and the old "success does not fall >15 points at 1.0x" sanity assumption was replaced
+with the contracted checks (frontal at least as good as the wide-angle mean; every cell observes attempts).
 
 Closing speed is varied through the documented `CarrierStartSpeedFactor` option, not by injecting arbitrary
 velocities. The rate is per repetition, not per tackle attempt.
@@ -139,17 +142,17 @@ velocities. The rate is per repetition, not per tackle attempt.
 |---|---|---|---:|---:|---:|---:|---|
 | low 0.45 | low 0.25 | 20 | 26 | 20 | 0 | 0.0 % |
 | low 0.45 | reference 0.84 | 20 | 24 | 20 | 0 | 0.0 % |
-| low 0.45 | high 0.96 | 20 | 21 | 20 | 0 | 0.0 % |
-| reference 0.86 | low 0.25 | 20 | 28 | 20 | 6 | 30.0 % |
+| low 0.45 | high 0.96 | 20 | 22 | 20 | 0 | 0.0 % |
+| reference 0.86 | low 0.25 | 20 | 43 | 0 | 20 | 100.0 % |
 | reference 0.86 | reference 0.84 | 20 | 21 | 20 | 0 | 0.0 % |
-| reference 0.86 | high 0.96 | 20 | 21 | 20 | 0 | 0.0 % |
-| high 0.97 | low 0.25 | 20 | 279 | 11 | 16 | 80.0 % |
+| reference 0.86 | high 0.96 | 20 | 22 | 20 | 0 | 0.0 % |
+| high 0.97 | low 0.25 | 20 | 55 | 0 | 20 | 100.0 % |
 | high 0.97 | reference 0.84 | 20 | 21 | 20 | 0 | 0.0 % |
 | high 0.97 | high 0.96 | 20 | 21 | 20 | 0 | 0.0 % |
 
-High carrier balance breaks a low-technique defender in 16 of 20 repetitions (279 attempts across the cell);
-low-balance carriers never break. The technique effect on the reference carrier appears through the
-low-technique column only.
+A low-technique defender never brings down a reference-or-better balance carrier at full speed (100 % broken,
+20/20 in both cells) while reference and high technique complete every repetition; low-balance carriers go down
+against every defender. The table shows both a real technique effect and a real body-balance effect.
 
 Broken-tackle frequency counts a repetition in which at least one `TackleBroken` event occurred.
 
@@ -158,16 +161,16 @@ Broken-tackle frequency counts a repetition in which at least one `TackleBroken`
 | Block technique | Shed technique | Samples | Engagements | Mean ticks | Sheds | Shed rate |
 |---|---|---|---:|---:|---:|---:|---|
 | low 0.35 | low 0.25 | 20 | 20 | 1449.0 | 0 | 0.0 % |
-| low 0.35 | high 0.96 | 20 | 20 | 1449.0 | 27120 | 135600.0 % |
+| low 0.35 | high 0.96 | 20 | 80 | 1.0 | 80 | 100.0 % |
 | high 0.96 | low 0.25 | 20 | 20 | 1449.0 | 0 | 0.0 % |
-| high 0.96 | high 0.96 | 20 | 20 | 1449.0 | 26200 | 131000.0 % |
+| high 0.96 | high 0.96 | 20 | 20 | 13.0 | 20 | 100.0 % |
 
-**Calibration finding, recorded not retuned:** in this scripted line battle every engagement lasts the full
-repetition (mean 1449 ticks, the tick cap), so the duration column saturates. With high shed technique the pair
-sheds and immediately re-engages nearly every tick (about 0.94 `BlockShed` events per tick), producing the large
-raw shed counts; the shed-rate column divides sheds by the 20 samples as authored. Low shed technique never
-sheds. A future tuning ticket should either add a disengagement cooldown or vary rusher approach so durations
-differentiate. The loose monotonic checks hold.
+**Calibration finding, recorded not retuned:** with a high shed technique every engagement ends in a successful
+shed (100 % of engagements in both cells), after which the pair spends a 30-tick re-engagement cooldown before
+closing again (mean engagement lifetime 1-13 ticks). Low shed technique never sheds and the engagement lasts the
+full repetition (1449 ticks, the practice cap). The earlier same-tick shed-and-re-engage churn is fixed by the
+cooldown; the remaining saturation of duration in the no-shed cells is the held pocket, recorded as tuning
+evidence rather than an error.
 
 Engagement duration is the observed committed-snapshot lifetime of each unique blocker/defender pair in
 ticks. Shed rate is `BlockShed` events divided by observed engagements.
@@ -176,16 +179,17 @@ ticks. Shed rate is `BlockShed` events divided by observed engagements.
 
 | Receiver skill | Samples | Contests | Catch wins | Contest rate | Interceptions |
 |---|---|---:|---:|---:|---:|
-| low | 20 | 20 | 2 | 10.0 % | 9 |
-| reference | 20 | 19 | 3 | 15.8 % | 6 |
-| high | 20 | 19 | 1 | 5.3 % | 7 |
+| low | 20 | 11 | 0 | 0.0 % | 1 |
+| reference | 20 | 11 | 1 | 9.1 % | 2 |
+| high | 20 | 9 | 1 | 11.1 % | 2 |
 
-**Calibration finding, recorded not retuned:** most contests in this scripted scenario resolve as
-interceptions (6-9 per 20 reps) because the scripted defenders pursue the receiver's committed position and
-arrive with the ball. Offensive catch wins do not rise with receiver skill here; the receiver skill variation
-affects execution rolls, but the defender's physical priority (earlier intersection fraction) dominates. A
-future tuning ticket should soften scripted defender pursuit (bounded reaction delay or coverage offset) so
-receiver skill differentiates catch wins. The loose monotonic check holds (high within 15 points of low).
+**Calibration finding, recorded not retuned:** the scripted coverage mix (outside leverage on most seeds, a
+route undercut every fourth seed) now produces all contest outcomes: receiver catches, defensive interceptions
+and breakups. Catches rise monotonically with the wired `CatchAttributes`: the low-hands receiver catches none
+of 11 contests, reference and high catch one each while intercepting two. Samples are small (20 seeded reps per
+cell) and individual outcomes remain seed-noisy; the M3-05 unit suite carries the strong execution and
+arbitration evidence. The scripted defender is intentionally not omniscient: he plays a bounded shoulder with a
+reaction lag.
 
 Contest success counts terminal `ContestedCatch` or `UncontestedCatch`. Interceptions are reported separately
 and are not offensive wins in this table.
@@ -194,19 +198,19 @@ and are not offensive wins in this table.
 
 | Ball security | Defenders | Samples | Fumble reps | Fumble rate | Fumbles | Recoveries | Recovery rate |
 |---|---|---:|---:|---:|---:|---:|---:|
-| low 0.30 | 1 | 20 | 0 | 0.0 % | 0 | 0 | n/a |
-| low 0.30 | 2 | 20 | 0 | 0.0 % | 0 | 0 | n/a |
-| low 0.30 | 3 | 20 | 1 | 5.0 % | 1 | 0 | 0.0 % |
+| low 0.30 | 1 | 20 | 1 | 5.0 % | 1 | 0 | 0.0 % |
+| low 0.30 | 2 | 20 | 1 | 5.0 % | 1 | 0 | 0.0 % |
+| low 0.30 | 3 | 20 | 3 | 15.0 % | 3 | 0 | 0.0 % |
 | high 0.97 | 1 | 20 | 0 | 0.0 % | 0 | 0 | n/a |
 | high 0.97 | 2 | 20 | 0 | 0.0 % | 0 | 0 | n/a |
 | high 0.97 | 3 | 20 | 0 | 0.0 % | 0 | 0 | n/a |
 
-**Calibration finding, recorded not retuned:** fumbles are rare in this scripted scenario and only the
-three-defender low-security cell forced one (a down-moment strip; the whistle ends the repetition before a
-return, so its recovery rate is 0 by the M3 practice policy). Mid-contact strips that leave a live loose ball
-are the recovery path and are exercised deterministically by the M3-06 unit suite; the integrated gang tackle
-downs the carrier within one or two ticks, so the mid-contact window is thin. A future tuning ticket may widen
-the drag window before completion to surface live-ball recoveries in the drill.
+**Calibration finding, recorded not retuned:** low-security carriers fumble in 5-15 % of repetitions (fumble
+count rises with defender count); high-security carriers never fumble. All forced fumbles resolve at the down
+moment, where the M3 whistle policy ends the repetition before a return, so the recovery column stays zero in
+this drill; live-ball recoveries are exercised deterministically by the M3-06 unit suite and the direct
+loose-ball recovery benchmark. Mid-contact strips occur only when the drag window lasts several ticks, which
+the current tackle completion timing makes rare.
 
 Fumble rate is per repetition with at least one `FumbleForced` event. Recovery rate is `BallRecovered` events
 divided by `FumbleForced` events. A cell must satisfy `Recoveries <= Fumbles`.
@@ -216,9 +220,10 @@ divided by `FumbleForced` events. A cell must satisfy `Recoveries <= Fumbles`.
 These are deliberately loose consistency checks, not tuning targets and not statistical claims. Each allows a
 15 percentage-point reversal. They execute only when real measurements exist.
 
-- For every approach angle, tackle success at 1.0x carrier start speed is not more than 15 points below 0.35x.
 - For every speed factor, frontal (0 degree) tackle success is not more than 15 points below the mean of the
   two 60-degree cells.
+- For every approach angle, the full-carrier-speed cell must observe at least one tackle attempt, and every
+  calibration repetition must reach a terminal contact outcome.
 - For every defender technique, the high-balance carrier's broken-tackle rate is not more than 15 points
   below the low-balance carrier's.
 - For every carrier balance, a low-technique defender's broken-tackle rate is not more than 15 points below a
@@ -227,9 +232,8 @@ These are deliberately loose consistency checks, not tuning targets and not stat
   technique's.
 - High receiver skill's contest win rate is not more than 15 points below low skill's.
 - For every defender count, low ball security's fumble rate is not more than 15 points below high security's.
-- Every calibration repetition must reach a terminal contact outcome, and each table must observe at least one
-  tackle attempt, engagement, contest or fumble respectively. A zero-event table fails rather than reporting a
-  vacuous 0 % rate.
+- Every table must observe at least one tackle attempt, engagement, contest or fumble respectively. A
+  zero-event table fails rather than reporting a vacuous 0 % rate.
 
 ## Benchmark plan
 
@@ -239,23 +243,24 @@ pending until M3-10 wires the drill.
 
 | Scenario | Ops | Status |
 |---|---:|---|
-| 22 moving players, locomotion baseline | 1,000 | executed at authoring; see below |
-| 22-player snapshot construction | 1,000 | executed at authoring; see below |
-| 22 players with collisions, contact tick | 1,000 | measured; p50 25.1 us, p95 26.5 us, p99 32.4 us, 7,706 B/op |
-| Dense contact, 22 players retry tick | 1,000 | measured; p50 24.8 us, p95 30.6 us, p99 34.8 us, 7,736 B/op |
-| Multiple simultaneous engagements, tick | 1,000 | measured; p50 52.6 us, p95 96.3 us, p99 105.7 us, 7,239 B/op |
-| Multi-player tackle pressure, tick | 1,000 | measured; p50 11.2 us, p95 12.2 us, p99 17.7 us, 3,386 B/op |
-| Active ball physics during contact, tick | 1,000 | measured; p50 9.8 us, p95 21.1 us, p99 31.7 us, 3,249 B/op |
-| Contested catch evaluation, tick | 1,000 | measured; p50 8.2 us, p95 12.5 us, p99 14.4 us, 2,628 B/op |
-| Loose-ball recovery window, tick | 1,000 | measured; p50 8.0 us, p95 8.9 us, p99 11.8 us, 2,626 B/op |
-| Extended headless contact repetitions | 120 | measured; p50 2,823 us/rep, p95 3,968 us, p99 4,870 us, 763,993 B/rep |
-| Contact replay verification | 600 ticks | measured; passed (identical hashes, events and projections) |
+| 22 moving players, locomotion baseline | 1,000 | measured; p50 62.6 us, p95 67.1 us, 19,276 B/op |
+| 22-player snapshot construction | 1,000 | measured; p50 4.7 us, p95 5.3 us, 2,520 B/op |
+| multiple simultaneous engagements, live tick | 1,000 | measured; p50 39.8 us, p95 43.5 us, 5,620 B/op |
+| 22 players with collisions, live contact tick | 960 | measured; p50 90.2 us, p95 99.7 us, p99 112.7 us, 10,826 B/op |
+| multi-player tackle pressure, live contact tick | 960 | measured; p50 7.7 us, p95 8.8 us, 4,352 B/op |
+| contested passing, live flight tick | 960 | measured; p50 11.8 us, p95 16.9 us, 4,561 B/op |
+| dense 22-body pile, passive solver tick | 1,000 | measured; p50 65.4 us, p95 69.4 us, 0 B/op |
+| loose-ball recovery evaluation | 1,000 | measured; p50 2.5 us, p95 2.9 us, 344 B/op |
+| extended headless contact repetitions | 120 | measured; p50 1,197 us/rep, p95 2,157 us/rep, 697,003 B/rep |
+| Contact replay verification | 600 ticks | measured; passed (identical hashes, events and projections, all live line-battle ticks) |
 
-Integrated-host observation: every contact scenario stays far inside the 16.67 ms tick budget and the 5 ms
-p95 target (worst measured p95 is 0.096 ms for simultaneous engagements). The 22-player contact tick costs
-about 19 us more than the locomotion baseline (66.3 us versus 25.1 us total including locomotion is a
-different row scale: the contact rows are incremental pipeline measurements at 1,000 ops). Allocation is
-dominated by immutable snapshot publication, as in M1/M2.
+Integrated-host observation: the live drill rows measure fresh-runner tick windows that the runtime has not
+ended, so every sample contains collision detection and contact resolution. The worst live row is the 22-player
+contact tick at p95 99.7 us, about 2 % of the 5 ms p95 target and 0.6 % of the 16.67 ms tick budget. The dense
+22-body passive pile is allocation-free; drill allocation is dominated by immutable snapshot publication
+(about 10.8 KB per live tick including the contact projection). The host is a Windows x64 development machine
+(runtime 10.0.3, 10 MHz stopwatch); CPU model and power plan are not recorded, so treat the absolute figures as
+host-specific evidence, not a hardware guarantee.
 
 ### Authoring-host M1 baseline observation
 

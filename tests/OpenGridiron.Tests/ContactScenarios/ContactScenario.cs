@@ -63,7 +63,9 @@ internal static class ContactScenario
         float carrierStartSpeedFactor = 1,
         ContactAttributes? carrier = null,
         ContactAttributes? defender = null,
-        ContactAttributes? blocker = null)
+        ContactAttributes? blocker = null,
+        ContactAttributes? receiver = null,
+        CatchAttributes? catching = null)
     {
         ContactFixture fixture = Fixture(drill);
         var options = new ContactOptions(
@@ -75,7 +77,9 @@ internal static class ContactScenario
             defender ?? fixture.Defender,
             blocker ?? fixture.Blocker,
             approachAngleDegrees,
-            carrierStartSpeedFactor);
+            carrierStartSpeedFactor,
+            receiver,
+            catching);
         options.Validate();
         return options;
     }

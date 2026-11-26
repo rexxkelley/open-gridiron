@@ -55,7 +55,7 @@ public readonly record struct ContactIntent(
         ContactActionKind.Tackle => Target is null && IsCanonicalEffort(),
         ContactActionKind.Block => Target is { Value: > 0 } && IsCanonicalEffort(),
         ContactActionKind.Shed => Target is null && IsCanonicalEffort(),
-        ContactActionKind.ProtectBall => Target is null && IsCanonicalEffort(),
+        ContactActionKind.ProtectBall => Target is null && Aggressiveness == 0,
         ContactActionKind.Recover => Target is null && Aggressiveness == 0,
         _ => false
     };
@@ -226,7 +226,9 @@ public sealed record ContactOptions(
     ContactAttributes? Defender = null,
     ContactAttributes? Blocker = null,
     float ApproachAngleDegrees = 0,
-    float CarrierStartSpeedFactor = 1)
+    float CarrierStartSpeedFactor = 1,
+    ContactAttributes? Receiver = null,
+    CatchAttributes? Catching = null)
 {
     public void Validate()
     {
@@ -239,5 +241,7 @@ public sealed record ContactOptions(
         Carrier?.Validate();
         Defender?.Validate();
         Blocker?.Validate();
+        Receiver?.Validate();
+        Catching?.Validate();
     }
 }
