@@ -92,6 +92,12 @@ public static class PlaybookLoader
         Append(canonical, "id=" + definition.Id);
         Append(canonical, "name=" + definition.Name);
         Append(canonical, "shotgun=" + FormatBoolean(definition.Shotgun));
+        if (definition.Kind != PlayKind.Pass)
+        {
+            // Pass is the schema default; only non-default play kinds participate in the digest so
+            // semantically equivalent documents hash identically.
+            Append(canonical, "kind=" + definition.Kind);
+        }
 
         foreach (PlaySlot slot in definition.Slots.OrderBy(static item => item.Slot))
         {
@@ -153,7 +159,7 @@ public static class PlaybookLoader
         EnsureMembers(
             root,
             DocumentLocation,
-            ["id", "schemaVersion", "name", "shotgun", "slots", "assignments"]);
+            ["id", "schemaVersion", "name", "shotgun", "kind", "slots", "assignments"]);
 
         string id = ReadString(RequiredMember(root, "id", DocumentLocation), DocumentLocation + ".id");
         ValidateId(id);
@@ -170,6 +176,18 @@ public static class PlaybookLoader
         ValidateName(name);
         bool shotgun = ReadBoolean(
             RequiredMember(root, "shotgun", DocumentLocation), DocumentLocation + ".shotgun");
+        PlayKind kind = PlayKind.Pass;
+        if (root.TryGetProperty("kind", out JsonElement kindElement))
+        {
+            string kindText = ReadString(kindElement, DocumentLocation + ".kind");
+            if (!Enum.GetNames<PlayKind>().Any(candidate =>
+                string.Equals(candidate, kindText, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw Error($"Playbook: unknown play kind '{kindText}'.");
+            }
+
+            kind = Enum.Parse<PlayKind>(kindText, ignoreCase: true);
+        }
 
         List<PlaySlot> slots = ParseSlots(
             RequiredMember(root, "slots", DocumentLocation), out HashSet<int> slotIndices);
@@ -182,7 +200,8 @@ public static class PlaybookLoader
             name,
             shotgun,
             Array.AsReadOnly(slots.ToArray()),
-            Array.AsReadOnly(assignments.ToArray()));
+            Array.AsReadOnly(assignments.ToArray()),
+            kind);
     }
 
     private static List<PlaySlot> ParseSlots(JsonElement element, out HashSet<int> slotIndices)

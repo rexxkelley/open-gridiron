@@ -21,6 +21,9 @@ public enum AssignmentKind
 /// <summary>Defensive shell call for the M4 baseline coverage families.</summary>
 public enum CoverageShell { Man, Cover2, Cover3 }
 
+/// <summary>Play family: a dropback pass concept or a designed quarterback run concept.</summary>
+public enum PlayKind { Pass, Run }
+
 /// <summary>One aligned participant slot in a play definition.</summary>
 public sealed record PlaySlot(
     int Slot, PositionRole Role, Vector2 AlignmentMeters, bool Eligible)
@@ -68,7 +71,8 @@ public sealed record PlayAssignment(
 /// </summary>
 public sealed record PlayDefinition(
     string Id, int SchemaVersion, string Name, bool Shotgun,
-    IReadOnlyList<PlaySlot> Slots, IReadOnlyList<PlayAssignment> Assignments)
+    IReadOnlyList<PlaySlot> Slots, IReadOnlyList<PlayAssignment> Assignments,
+    PlayKind Kind = PlayKind.Pass)
 {
     public const int CurrentSchemaVersion = 1;
 
@@ -79,6 +83,11 @@ public sealed record PlayDefinition(
         if (string.IsNullOrWhiteSpace(Id) || SchemaVersion != CurrentSchemaVersion || Slots.Count is not (> 0 and <= 11))
         {
             throw new ArgumentException("A play definition needs an id, the current schema version and 1-11 slots.");
+        }
+
+        if (!Enum.IsDefined(Kind))
+        {
+            throw new ArgumentException("The play definition kind must be defined.");
         }
 
         var seen = new HashSet<int>();

@@ -134,6 +134,26 @@ public sealed class PlayIntegrationTests
         Assert.Contains(step.Events, static fact => fact.Kind == SimulationEventKind.MovementIntentApplied);
     }
 
+    [Fact]
+    public void HumanQuarterbackCanThrowInPlayMode()
+    {
+        using MatchRunner runner = PlayDrill.Create(Options(CoverageShell.Man));
+        var controller = new ControllerId(1);
+        var pass = new BallIntent(BallActionKind.Pass, new PlayerId(2), PassStyle.Touch);
+        var command = new CommandEnvelope(ContractVersion.Current, runner.Metadata.MatchId, controller, 1,
+            new SimulationTick(1), new PlayerId(1), default, pass);
+        CommandReceipt receipt = runner.Submit(controller, command);
+        Assert.True(receipt.IsScheduled, $"Human pass was rejected: {receipt.Rejection}.");
+        bool released = false;
+        for (int tick = 0; tick < 40 && !released; tick++)
+        {
+            StepResult step = runner.AdvanceOneTick();
+            released = step.Events.Any(static fact => fact.Kind == SimulationEventKind.PassReleased);
+        }
+
+        Assert.True(released, "The human-commanded pass never released.");
+    }
+
     private static PlayOptions Options(CoverageShell shell)
     {
         string defenseId = shell switch

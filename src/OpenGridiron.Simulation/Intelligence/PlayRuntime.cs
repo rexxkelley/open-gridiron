@@ -77,6 +77,15 @@ internal sealed class PlayRuntime
 
     public PlayState Initialize() => new(_contact.Initialize(), DecisionTrace.None, default, 0);
 
+    /// <summary>Execution-time legality for a human ball action: the driven quarterback may throw a held ball.</summary>
+    public bool AllowsBall(PlayState state, CommandEnvelope command) =>
+        _contact.AllowsBall(state.Contact, command);
+
+    /// <summary>True when the driven quarterback currently owns the ball and the scripted policy is overridden.</summary>
+    public static bool QuarterbackControlled(PlayState state, PlayerId player) =>
+        player.Value == QuarterbackSlot + 1 && state.Contact.Ball.Owner == player &&
+        state.Contact.Ball.Phase is BallPhase.Possessed;
+
     /// <summary>
     /// Plans every participant for the tick. Returns the quarterback's ball action (a throw) when the read
     /// produces one; all movement and contact intents are written into the shared arrays for locomotion.

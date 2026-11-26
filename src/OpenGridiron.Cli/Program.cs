@@ -96,6 +96,7 @@ public static class CliApplication
             "contact-verify" => ContactCli.Verify(rest, stdout, stderr),
             "play" => PlayCli.Demo(rest, stdout),
             "play-verify" => PlayCli.Verify(rest, stdout, stderr),
+            "practice" => PracticeCli.Run(rest, stdout),
             _ when command.StartsWith("--", StringComparison.Ordinal) =>
                 throw new CliUsageException($"Unknown arguments: {string.Join(' ', args)}"),
             _ => throw new CliUsageException($"Unknown command '{args[0]}'.")
@@ -475,6 +476,7 @@ public static class CliApplication
         stdout.WriteLine("  OpenGridiron.Cli contact-verify FILE [--json]");
         stdout.WriteLine("  OpenGridiron.Cli play [--offense shotgun-slants|shotgun-verticals] [--defense cover1|cover2|cover3] [--shell man|cover2|cover3] [--seed N] [--plays-root DIR] [--output FILE] [--json]");
         stdout.WriteLine("  OpenGridiron.Cli play-verify FILE [--json]");
+        stdout.WriteLine("  OpenGridiron.Cli practice [--plays N] [--seed N] [--offense-pool a,b,c] [--defense-pool x,y,z] [--plays-root DIR]");
         stdout.WriteLine("  OpenGridiron.Cli --version | --help");
         stdout.WriteLine("Use --content <pack-directory> with a scenario or to verify a recording against an installed pack.");
         stdout.WriteLine("Replay commands accept --build-id and --environment-id for controlled fixture reproduction.");

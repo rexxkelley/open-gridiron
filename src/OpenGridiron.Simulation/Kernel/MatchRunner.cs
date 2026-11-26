@@ -488,8 +488,15 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             ContactState? stagedContact =
                 _contact?.PlanMovement(_contactState!, _snapshot, _intents, _contactIntents, _commanded);
             BallIntent playAction = action;
+            BallIntent policyAction = default;
             PlayState? stagedPlay =
-                _play?.Plan(_playState!, _snapshot, tick, _intents, _contactIntents, _commanded, out playAction);
+                _play?.Plan(_playState!, _snapshot, tick, _intents, _contactIntents, _commanded,
+                    out policyAction);
+            if (_play is not null && policyAction.Kind != BallActionKind.None)
+            {
+                // A policy read takes precedence unless the human committed a ball action this tick.
+                playAction = action.Kind != BallActionKind.None && _commanded[0] ? action : policyAction;
+            }
             // Validate staged poses through the shared projection constructors before publishing anything.
             float stepSeconds = (float)Configuration.StepSeconds;
             foreach (int slot in _entityOrder)
@@ -592,7 +599,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         (_locomotion || !command.Intent.KeepFacing) &&
         (command.Ball.Kind == BallActionKind.None ||
             _passing is not null && (!checkPhase || _passing.Allows(_passingState!, command, _snapshot.Players[0])) ||
-            _contact is not null && (!checkPhase || _contact.AllowsBall(_contactState!, command))) &&
+            _contact is not null && (!checkPhase || _contact.AllowsBall(_contactState!, command)) ||
+            _play is not null && (!checkPhase || _play.AllowsBall(_playState!, command))) &&
         (command.Contact.Kind == ContactActionKind.None ||
             _contact is not null && (!checkPhase || _contact.Allows(_contactState!, command)));
 

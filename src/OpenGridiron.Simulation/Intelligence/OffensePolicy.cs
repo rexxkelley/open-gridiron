@@ -121,6 +121,19 @@ internal static class OffensePolicy
             ReadinessTick + (int)MathF.Round(deepest * ReadinessTicksPerRouteMeter));
     }
 
+    /// <summary>Designed run: the quarterback cuts to the side away from his alignment and gets downhill.</summary>
+    private static MoveIntent CarryRun(PlayerSnapshot quarterback)
+    {
+        float lane = Math.Clamp(
+            quarterback.PositionMeters.Y + (quarterback.PositionMeters.Y <= 0 ? 2.5f : -2.5f), -8f, 8f);
+        var target = new Vector3(quarterback.PositionMeters.X + 14, lane, 0);
+        Vector2 delta = new(target.X - quarterback.PositionMeters.X, target.Y - quarterback.PositionMeters.Y);
+        float length = delta.Length();
+        return length < 0.5f
+            ? new MoveIntent(1, 0, Sprint: true)
+            : new MoveIntent(delta.X / length, delta.Y / length, Sprint: true);
+    }
+
     /// <summary>
     /// Plans the quarterback dropback, read and ball decision. The read utility is
     /// <c>nearest-defender separation + receiver depth / 4 - pressure distance</c>; eligibility and the
@@ -151,6 +164,14 @@ internal static class OffensePolicy
             previous, quarterback, quarterbackPosition, out float pressure);
 
         bool ready = tick >= ReadinessTickFor(options.Offense) || pressure < ReadinessPressureMeters;
+        if (options.Offense.Kind == PlayKind.Run)
+        {
+            // Designed run: the quarterback carries downhill immediately; the read and pass branches are
+            // unreachable and the trace commits to Carry.
+            decision = DecisionTrace.Carry;
+            return new PlayIntent(CarryRun(quarterback), default, default);
+        }
+
         if (!ready)
         {
             if (tick < DropbackTicks && quarterbackPosition.X > -DropbackDepthMeters)
