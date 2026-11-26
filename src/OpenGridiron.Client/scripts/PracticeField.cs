@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using Godot;
+using OpenGridiron.Contracts;
+
+namespace OpenGridiron.Client;
+
+internal static class PracticeField
+{
+    internal static readonly Color HomeColor = new("#4ebaff");
+    internal static readonly Color AwayColor = new("#ff9059");
+
+    public static Vector3 Point(double x, double lateral = 0, double height = 0) =>
+        Point(new System.Numerics.Vector3((float)x, (float)lateral, (float)height));
+
+    public static Vector3 Point(System.Numerics.Vector3 point)
+    {
+        var mapped = FieldCoordinates.ToGodot(point);
+        return new Vector3(mapped.X, mapped.Y, mapped.Z);
+    }
+
+    public static Node3D Create(FieldDimensions field)
+    {
+        var root = new Node3D { Name = "Field" };
+        double goal = field.GoalLineXMeters;
+        double end = field.EndLineXMeters;
+        double side = field.SidelineYMeters;
+        double width = field.WidthMeters;
+        double depth = field.EndZoneDepthMeters;
+        const double yard = FootballUnits.MetersPerYard;
+        const double stripe = 4 * FootballUnits.MetersPerInch;
+        const double hashLength = 2 * FootballUnits.MetersPerFoot;
+        const double hashInsideEdge = 70 * FootballUnits.MetersPerFoot + 9 * FootballUnits.MetersPerInch;
+        double hashCenter = side - hashInsideEdge + hashLength / 2;
+
+        AddPlane(root, "Turf", Point(0), goal * 2, width, new Color("#24634b"));
+        AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width, new Color("#244f69"));
+        AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width, new Color("#724936"));
+
+        var paint = Material(new Color("#e1ebe3"));
+        foreach (int sign in new[] { -1, 1 })
+        {
+            string suffix = sign < 0 ? "Negative" : "Positive";
+            AddPlane(root, "GoalLine" + suffix, Point(sign * goal, height: 0.015), stripe * 2, width, paint.AlbedoColor);
+            AddPlane(root, "EndLine" + suffix, Point(sign * end, height: 0.015), stripe * 2, width, paint.AlbedoColor);
+            AddPlane(root, "Sideline" + suffix, Point(0, sign * side, 0.017), end * 2, stripe * 2, paint.AlbedoColor);
+        }
+
+        var yards = new List<Vector3>();
+        var hashes = new List<Vector3>();
+        for (int i = 1; i * yard < field.GoalLineDistanceMeters - 0.0001; i++)
+        {
+            double x = -goal + i * yard;
+            if (i % 5 == 0)
+            {
+                yards.Add(Point(x, height: 0.015));
+            }
+            else if (hashCenter >= hashLength / 2)
+            {
+                hashes.Add(Point(x, hashCenter, 0.015));
+                hashes.Add(Point(x, -hashCenter, 0.015));
+            }
+        }
+
+        AddMarks(root, "YardLines", yards, stripe, width, paint);
+        AddMarks(root, "HashMarks", hashes, stripe, hashLength, paint);
+        return root;
+    }
+
+    internal static StandardMaterial3D Material(Color color) => new()
+    {
+        AlbedoColor = color,
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+    };
+
+    private static void AddPlane(Node3D root, string name, Vector3 position, double length, double width, Color color)
+    {
+        root.AddChild(new MeshInstance3D
+        {
+            Name = name, Position = position,
+            Mesh = new PlaneMesh { Size = new Vector2((float)length, (float)width), Material = Material(color) }
+        });
+    }
+
+    private static void AddMarks(Node3D root, string name, List<Vector3> positions, double length, double width,
+        Material paint)
+    {
+        var mesh = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            Mesh = new PlaneMesh { Size = new Vector2((float)length, (float)width), Material = paint },
+            InstanceCount = positions.Count
+        };
+        for (int i = 0; i < positions.Count; i++)
+        {
+            mesh.SetInstanceTransform(i, new Transform3D(Basis.Identity, positions[i]));
+        }
+
+        root.AddChild(new MultiMeshInstance3D { Name = name, Multimesh = mesh });
+    }
+}

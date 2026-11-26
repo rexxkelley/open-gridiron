@@ -11,12 +11,14 @@ config_version=5
 [application]
 
 config/name="OpenGridiron"
-run/main_scene="res://scenes/BootstrapSmoke.tscn"
+run/main_scene="res://scenes/Practice.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://icon.svg"
 
 [display]
 
+window/size/viewport_width=1280
+window/size/viewport_height=720
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 
@@ -30,4 +32,5 @@ project/assembly_name="OpenGridiron.Client"
 
 [rendering]
 
+environment/defaults/default_clear_color=Color(0.067, 0.09, 0.11, 1)
 rendering_device/driver.windows="d3d12"
