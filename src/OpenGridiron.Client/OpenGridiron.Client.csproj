@@ -12,6 +12,8 @@
     <M2FootballStaged>$(MSBuildProjectDirectory)/assets/m2/football.glb</M2FootballStaged>
     <M2ActionsSource>$(MSBuildProjectDirectory)/../../content/assets/export/m2/player-actions.glb</M2ActionsSource>
     <M2ActionsStaged>$(MSBuildProjectDirectory)/assets/m2/player-actions.glb</M2ActionsStaged>
+    <M3ContactSource>$(MSBuildProjectDirectory)/../../content/assets/export/m3/player-contact.glb</M3ContactSource>
+    <M3ContactStaged>$(MSBuildProjectDirectory)/assets/m3/player-contact.glb</M3ContactStaged>
   </PropertyGroup>
 
   <ItemGroup>
@@ -33,5 +35,12 @@
           SkipUnchangedFiles="true" Condition="Exists('$(M2ActionsSource)')" />
     <Delete Files="$(M2FootballStaged);$(M2FootballStaged).import" Condition="!Exists('$(M2FootballSource)')" />
     <Delete Files="$(M2ActionsStaged);$(M2ActionsStaged).import" Condition="!Exists('$(M2ActionsSource)')" />
+  </Target>
+
+  <Target Name="StageM3ContactAsset" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <MakeDir Directories="$(MSBuildProjectDirectory)/assets/m3" Condition="Exists('$(M3ContactSource)')" />
+    <Copy SourceFiles="$(M3ContactSource)" DestinationFiles="$(M3ContactStaged)"
+          SkipUnchangedFiles="true" Condition="Exists('$(M3ContactSource)')" />
+    <Delete Files="$(M3ContactStaged);$(M3ContactStaged).import" Condition="!Exists('$(M3ContactSource)')" />
   </Target>
 </Project>

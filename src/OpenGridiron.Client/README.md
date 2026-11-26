@@ -46,8 +46,144 @@ Field paint has no gameplay effects. The drill has no player collisions, ball or
 player policies.
 
 The default launch remains the M1 movement drill. `--passing` starts the M2 passing
-drill and `--passing-check` runs its headless check; both leave the M1 startup, content
-pack, `--practice-check` and `--m1-check` regression paths available.
+drill and `--passing-check` runs its headless check; `--contact` starts the M3 contact
+drills and `--contact-check` runs their headless check. All leave the M1 startup,
+content pack, `--practice-check` and `--m1-check` regression paths available.
+
+## M3 physical confrontation drills
+
+The contact drills consume the frozen `ContactDrill.Create(ContactOptions?)` authority and
+render only committed `MatchSnapshot.Players`, `MatchSnapshot.Contact`, `MatchSnapshot.Passing`
+and the ordered `SimulationEvent` stream. The client submits typed `MoveIntent`,
+`ContactIntent` and (in the contested drill) `BallIntent` through the validated
+`CommandEnvelope`; it never computes a tackle, block, catch, fumble or possession change.
+
+The build stages `content/assets/export/m3/player-contact.glb` to
+`res://assets/m3/player-contact.glb`, like the M1 and M2 copies. Run Godot's import step after
+building so the contact rig and its sixteen clips register.
+
+```powershell
+dotnet build OpenGridiron.sln -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --contact
+& $godot --path src/OpenGridiron.Client -- --contact --drill line-battle --blockers 2 --defenders 2
+& $godot --path src/OpenGridiron.Client -- --contact --drill contested --seed 7 --defenders 2
+& $godot --path src/OpenGridiron.Client -- --contact --drill carrier-contact --defenders 3 --blockers 2 --angle 20
+& $godot --headless --path src/OpenGridiron.Client -- --contact-check
+```
+
+`--drill open-field|line-battle|contested|carrier-contact` selects the scenario (default
+`open-field`). `--seed` maps to `ContactOptions.Seed`. `--defenders` (1–21) and `--blockers`
+(0–3) map to the roster counts; a line battle requires at least one blocker and defaults to
+one when the flag is omitted. `--angle` is the approach angle in degrees (−90 through 90) and
+`--carrier-speed` is the starting carrier speed factor (0 through 1). `--debug off|contact|log|all`
+sets the initial debug page.
+
+| Action | Keyboard | Controller |
+|---|---|---|
+| Move the driven controller relative to the camera | WASD or arrows | Left stick |
+| Request sprint | Shift | LB |
+| Strafe or backpedal while holding facing | Ctrl | L3 (hold stick click) |
+| Tackle the carrier | E | Y |
+| Block the nearest engaged or near opponent, or the explicit target | Q | A (when not passing) |
+| Shed while engaged | F | D-pad right |
+| Protect the ball as the carrier | X | D-pad left |
+| Recover a loose or grounded ball | G | D-pad down |
+| Pass in the contested drill | Space | A (contested QB with the ball) |
+| Switch which bound controller is driven | Tab | D-pad up |
+| Cycle the explicit block target | Z | — |
+| Reset and rebuild tick zero with a fresh runner | R | Back |
+| Cycle follow, overhead and ball cameras | C | X |
+| Cycle off, contact, log and all debug pages | V | R3 |
+| Toggle rig and capsule fallbacks | B | B |
+| Pause or resume | P | Start |
+| Advance one tick while paused | Period | RB |
+
+Gamepad `A` is the primary action: it passes when the driven contested quarterback has a
+possessed ball and blocks otherwise.
+
+| Drill | Roster and bindings | What it exercises |
+|---|---|---|
+| A open-field tackle | Carrier P1 (controller 1), first defender P2 (controller 2), further defenders scripted | A configurable carrier approach and closing defenders; tackle, wrap, miss, break and down. |
+| B line battle | QB P1 (controller 1), blockers P2… (controller 2 on the first), rushers after the blockers (controller 3 on the first) | The protected pocket, `Block`/`Shed`, leverage, and `BlockEngage`/`BlockDrive`/`BullRush`/`BlockShed`. |
+| C contested passing | QB P1 (controller 1), receiver P2 on a seeded scripted route, defenders scripted | A manual `Pass`, a scripted pass after a 45-tick warmup, catch contests, deflections and interceptions. The thrower cannot catch his own release. |
+| D carrier contact | Carrier P1 (controller 1) only, optional scripted blockers, converging scripted defenders | Carrying into contact, `ProtectBall`, fumbles, loose-ball recovery and the down whistle. |
+
+### Contact-aware animation
+
+Clips are selected only after the authority commits the matching fact. A hit on
+`TackleAttempted` starts `TackleWrap` or `TackleDive`; the cosmetic choice uses the committed
+tackler/carrier geometry (a tackler ahead of the carrier reads as a wrap, a side or trailing
+approach reads as a dive) and never feeds back into the simulation. Event clips seek to the
+authored contact marker: `TackleWrap` 0.25 s, `TackleDive` 0.483 s, `BlockEngage` 0.25 s,
+`BullRush` 0.317 s, `BlockShed` 0.483 s, `CatchElevated` 0.483 s and `PassBreakup` 0.45 s.
+Sustained engagement clips replay while the engagement holds; their playback slows to 0.92/0.85
+when the committed leverage is neutral or against the player, within the asset package's
+suggested range.
+
+| Committed fact | Clip |
+|---|---|
+| `TackleAttempted` | `TackleWrap` or `TackleDive` |
+| Carrier balance below 0.5 (no other event clip active) | `Stumble` |
+| `TackleBroken` | `BrokenTackle` |
+| `CarrierDowned` or `ContactStatus.Downed` | `FallForward`, then the `Grounded` loop; `GetUp` on a downed-to-standing transition |
+| Line-battle set, slow movement, no engagement | `OLStance` for blockers, `DLStance` for rushers |
+| `ContactEngaged` | `BlockEngage` for the blocker, `BullRush` for the defender |
+| Sustained engagement | `BlockDrive` for the blocker, `BullRush` for the defender |
+| `BlockShed` | `BlockShed` |
+| `CatchCompleted` or `Interception` | `CatchElevated` at the catch marker |
+| `PassDefended` | `PassBreakup` at the swat marker |
+| The client's own `ProtectBall` intent is active on the carrier | `CarryProtect` loop |
+
+The M3 GLB carries the sixteen priority clips but no locomotion; the client copies the staged
+M1 `Idle`, `Walk`, `Jog`, `Run`, `Sprint`, `StrafeLeft`, `StrafeRight`, `Backpedal`, `Brake`
+and cut clips onto the shared `PracticeHumanoid` skeleton. If the M3 or M1 rig is absent or
+invalid, the actor falls back to its capsule and `B` still switches every actor.
+
+### Contact debug pages
+
+`V` cycles Off → Contact → Log → All (or use `--debug`). The Contact page draws each player's
+committed collision-radius ring, a billboard status label and balance bar, active engagement
+lines with a leverage arrow toward the advantaged player, the explicit block-target ring, and
+a hint with the diagnostics' last tackle outcome, reason and closing speed. The HUD page lists
+the non-open committed statuses, the carrier, the radii table (QB 0.36, RB 0.35, WR 0.34, LB
+0.40, OL 0.44, DL 0.43 m, matching `ContactProfiles`), engagements, contest winner, fumble
+reason and recoverer. The Log page shows the latest eight ordered contact events, one per line
+with its tick. The overlay reads `MatchSnapshot.Contact`, `MatchSnapshot.Passing` and the
+ordered events; it never recomputes an outcome.
+
+### Contact check
+
+`--contact-check` runs all four drill kinds headless against the real `ContactDrill`, drives
+the bound carrier through movement and `ProtectBall`, verifies a terminal
+`PracticeRepEnded` or the bounded tick count, checks controller bindings and malformed contact
+command rejection, compares two identical transcripts tick by tick, and presents the selected
+drill's transcript through the production view. It verifies the sixteen clips, event-to-clip
+selection, collision-radius table, capsule toggle, cameras and debug pages. It prints
+`OPENGRIDIRON_CONTACT_CHECK_OK contact_rigs=<n> drills=4 asset=True` on success and exits
+nonzero on failure. The M3 GLB must be imported first; `<n>` is the number of M3 rigs in the
+selected drill.
+
+### Contact caveats
+
+- No foot IK. Crossfades can slide feet, especially between one-shot contact clips and
+  locomotion; the capsule remains the gameplay fallback.
+- Paired contact is cosmetic. The clips contain no opponent and no root motion; the partner is
+  placed by the committed snapshot and the event clip starts at its authored contact marker.
+- `TackleDive` returns to locomotion after its settle; it does not force a grounded tackler
+  state because the authority has no such committed status.
+- A downed carrier ends the practice repetition. `GetUp` is wired to a committed
+  downed-to-standing transition, which the M3 practice policy does not produce; `Grounded`
+  loops while the committed status is `Downed`.
+- The contested receiver uses the authority's resolved contact attributes (the rival defender
+  profile) even though its locomotion body is a wide receiver; rings and radii show the
+  authority's values, not a cosmetic estimate.
+- The contact factory's tick-zero snapshot omits the optional football projection. The football
+  appears on the first committed tick; the client does not invent a tick-zero ball pose.
+- The authority validates every initial pose against the practice bounds. Very large
+  `--defenders` counts can exceed the line-battle or contested seed layout's lateral spread; the
+  client reports the authority error and exits instead of starting a malformed roster.
 
 ## M2 passing drill
 
