@@ -1,0 +1,32 @@
+{
+  "id": "cover1",
+  "schemaVersion": 1,
+  "name": "Cover 1 Man Free",
+  "shotgun": false,
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 1, "y": -3 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 1, "y": -1 }, "eligible": false },
+    { "slot": 2, "role": "DefensiveTackle", "alignmentMeters": { "x": 1, "y": 1 }, "eligible": false },
+    { "slot": 3, "role": "End", "alignmentMeters": { "x": 1, "y": 3 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 3, "y": -2 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 3, "y": 2 }, "eligible": false },
+    { "slot": 6, "role": "Cornerback", "alignmentMeters": { "x": 6, "y": -18 }, "eligible": false },
+    { "slot": 7, "role": "Cornerback", "alignmentMeters": { "x": 6, "y": 18 }, "eligible": false },
+    { "slot": 8, "role": "Cornerback", "alignmentMeters": { "x": 6, "y": 9 }, "eligible": false },
+    { "slot": 9, "role": "Safety", "alignmentMeters": { "x": 16, "y": -8 }, "eligible": false },
+    { "slot": 10, "role": "Safety", "alignmentMeters": { "x": 16, "y": 8 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "Rush" },
+    { "slot": 4, "kind": "ManCover", "targetSlot": 4 },
+    { "slot": 5, "kind": "ManCover", "targetSlot": 1 },
+    { "slot": 6, "kind": "ManCover", "targetSlot": 2 },
+    { "slot": 7, "kind": "ManCover", "targetSlot": 3 },
+    { "slot": 8, "kind": "ManCover", "targetSlot": 5 },
+    { "slot": 9, "kind": "ZoneCover", "zoneCenter": { "x": 20, "y": -8 } },
+    { "slot": 10, "kind": "ZoneCover", "zoneCenter": { "x": 20, "y": 8 } }
+  ]
+}
