@@ -83,6 +83,26 @@ internal readonly record struct TackleResult(
         TackleOutcome.None, TackleReason.None, tacklerStatus, carrierStatus, 0, 0, Vector3.Zero, Vector3.Zero, false);
 }
 
+/// <summary>Tackle opportunity facts for one candidate defender this tick.</summary>
+internal readonly record struct TackleEligibility(
+    bool Eligible, TackleReason Reason, float ClosingSpeedMetersPerSecond, float ApproachAngleRadians);
+
+/// <summary>Established multi-tick wrap held in contact runtime state.</summary>
+internal readonly record struct WrapState(
+    int TacklerSlot, int CarrierSlot, SimulationTick StartedTick, float GripTension)
+{
+    public readonly bool Matches(int tacklerSlot, int carrierSlot) =>
+        TacklerSlot == tacklerSlot && CarrierSlot == carrierSlot;
+}
+
+/// <summary>Established blocking engagement held in contact runtime state.</summary>
+internal readonly record struct EngagementState(
+    int BlockerSlot, int DefenderSlot, SimulationTick StartedTick, EngagementLeverage Leverage)
+{
+    public readonly bool Matches(int blockerSlot, int defenderSlot) =>
+        BlockerSlot == blockerSlot && DefenderSlot == defenderSlot;
+}
+
 /// <summary>One blocking engagement transition resolved this tick.</summary>
 internal readonly record struct BlockResult(
     bool Engaged,
@@ -113,6 +133,28 @@ internal readonly record struct FumbleDecision(
 /// <summary>Loose-ball recovery evaluation for one candidate.</summary>
 internal readonly record struct RecoveryCandidate(
     int Slot, PlayerId Player, float Fraction, float ReachMeters, ContactStatus Status, float Balance);
+
+/// <summary>One catch-contest candidate, reusing the M2 catch sweep for that participant.</summary>
+internal readonly record struct CatchCandidate(
+    int Slot, PlayerId Player, OpenGridiron.Simulation.Passing.CatchOpportunity Opportunity, bool Defender);
+
+/// <summary>Resolved catch contest for an in-flight ball and its eligible participants.</summary>
+internal readonly record struct ContestResolution(
+    ContestOutcome Outcome,
+    PlayerId Winner,
+    PlayerId? Deflector,
+    Vector3 DeflectionVelocityMetersPerSecond,
+    CatchReason Reason)
+{
+    public static ContestResolution None => new(
+        ContestOutcome.None, default, null, Vector3.Zero, CatchReason.NoOpportunity);
+}
+
+/// <summary>Resolved loose-ball recovery attempt set for one tick.</summary>
+internal readonly record struct RecoveryResolution(bool Recovered, int WinnerSlot, PlayerId Recoverer)
+{
+    public static RecoveryResolution None => new(false, -1, default);
+}
 
 /// <summary>Provisional per-position contact capabilities aligned with the M1 locomotion athletes.</summary>
 internal static class ContactProfiles
