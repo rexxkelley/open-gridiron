@@ -23,6 +23,7 @@ try {
     dotnet restore OpenGridiron.sln --locked-mode
     if ($LASTEXITCODE -ne 0) { throw 'Locked restore failed.' }
     & ./scripts/test.ps1 -Configuration Release -NoRestore -GodotExe $GodotExe -ResultsDirectory $ResultsDirectory
+    if ($LASTEXITCODE -ne 0) { throw "Build, tests or bootstrap smoke failed with exit code $LASTEXITCODE." }
 
     $recording = Join-Path $stage 'base-pack.recording.json'
     $content = Join-Path $repo 'content/base'

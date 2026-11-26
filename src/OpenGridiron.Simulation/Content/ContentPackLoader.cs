@@ -623,7 +623,8 @@ public static class ContentPackLoader
         try
         {
             using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length > maximumBytes)
+            long length = stream.Length;
+            if (length > maximumBytes)
             {
                 diagnostics.Add(new ContentDiagnostic(
                     tooLargeCode,
@@ -632,7 +633,7 @@ public static class ContentPackLoader
                 return null;
             }
 
-            var bytes = new byte[(int)stream.Length];
+            var bytes = new byte[(int)length];
             int filled = 0;
             while (filled < bytes.Length)
             {
