@@ -150,13 +150,13 @@ Implemented at the integrated baseline:
 - Contracts v1 and the fixed-tick `MatchRunner` with seeded streams, typed admission, immutable snapshots, ordered events, checkpoints and canonical hashes.
 - A headless CLI for deterministic drill simulation, recording, replay verification, inspection and benchmark measurement.
 - A Godot practice client with a 22-capsule field, keyboard/gamepad input, camera, pause, single-step, reset and a parity check against the real kernel.
-- A validated versioned field/player content pack and gameplay digest.
+- An authored field/player pack that both hosts can load. `./scripts/test-foundation.ps1` verifies the content-backed CLI recording, replay and Godot parity.
 - M0-A asset-pipeline evidence and provenance.
 
 Not implemented or not yet accepted:
 
 - Football mechanics beyond the movement drill: no ball, pass, catch, contact, blocking, rules, downs, clock, scoring, AI, special teams, networking or franchise.
-- Content-loader composition into the CLI/client, content overrides, registries or runtime mods.
+- Content overrides, registries and runtime mods.
 - Production rig, locomotion clips or client-staged GLB assets.
 - Desktop export packaging. The Godot export-template directory is empty in the verified environment.
 - Hosted CI execution. Workflows are committed and were run locally; GitHub-hosted runners have not reported.
@@ -165,7 +165,7 @@ Not implemented or not yet accepted:
 
 ## 6. After the M0 gate
 
-The M0-09 independent review, final report and M1 handoff are separate, lead-owned deliverables. After the founder accepts M0:
+Review the [M0-09 evidence](milestones/M0-09-foundation.md) and [M1 handoff](milestones/M1-locomotion-handoff.md). After the founder accepts M0:
 
 1. Review the actual gate evidence rather than the plan.
 2. Split M1 using the master-plan gates: field geometry, movement model, typed input and camera, a reviewed rig/animation spike, headless scenarios and parity.

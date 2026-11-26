@@ -151,7 +151,7 @@ recording/scenario formats.
 | `core` | `windows-latest`, `ubuntu-latest` matrix | locked restore, `scripts/test.ps1 -Configuration Release -NoRestore -SkipGodotSmoke -ResultsDirectory TestResults` (build, full xUnit suite, CLI smoke marker) | `test-results-<os>`, `TestResults/OpenGridiron.Tests.trx`, 7 days |
 | `architecture` | `ubuntu-latest` | locked restore of the test project, `scripts/verify-architecture.ps1`, `ArchitectureBoundaryTests` filter, `scripts/check-licenses.ps1` | — |
 | `formatting` | `ubuntu-latest` | locked restore, `dotnet format OpenGridiron.sln --verify-no-changes --no-restore` | — |
-| `godot-smoke` | `windows-latest`, `workflow_dispatch` only, advisory (`continue-on-error`) | downloads pinned Godot 4.7.2 mono archive, locked restore, `scripts/test.ps1 -GodotExe <downloaded console exe>` | `godot-smoke-logs` (TRX), 7 days |
+| `godot-smoke` | `windows-latest`, `workflow_dispatch` only, advisory (`continue-on-error`) | downloads pinned Godot 4.7.2 mono archive, locked restore, `scripts/test-foundation.ps1 -GodotExe <downloaded console exe> -ResultsDirectory TestResults` | `godot-smoke-logs` (TRX), 7 days |
 
 `.github/workflows/benchmarks.yml` is manual (`workflow_dispatch`) and advisory:
 it builds Release, disables tiered compilation, runs the `KernelBenchmarks`
@@ -166,7 +166,7 @@ the advisory CI job, which downloads
 `https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_mono_win64.zip`
 (verified: 116,582,061 bytes on 2026-11-26) and uses
 `Godot_v4.7.2-stable_mono_win64_console.exe`. Success requires exit zero and the
-`OPENGRIDIRON_GODOT_SMOKE_OK:` marker. Linux and container runners have no
+`OPENGRIDIRON_GODOT_SMOKE_OK:` and `OPENGRIDIRON_FOUNDATION_OK:` markers for the combined run. Linux and container runners have no
 verified Godot editor; export templates remain unavailable. Do not describe the
 Godot job as a hosted-CI gate until it has actually run on GitHub.
 

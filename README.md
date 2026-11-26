@@ -2,7 +2,7 @@
 
 Open-source American football simulation platform built with an engine-independent .NET simulation core and a Godot 4 .NET desktop client.
 
-> **Status: M0 integration baseline.** The repository builds, tests and runs locally on the verified Windows toolchain. The integrated M0 slices are a fixed-tick authoritative drill kernel, a headless CLI with replay verification, a Godot practice client consuming the same authority, a validated base content pack, and the M0-A asset-pipeline evidence. Football mechanics remain limited to a single movement drill: no ball, contact, rules, AI, special teams, networking or franchise. M0 gate acceptance and ADR-018 through ADR-021 approval remain founder decisions. See [Current status](#current-status) and the [M0 implementation handoff](docs/milestones/M0-handoff.md).
+> **Status: M0-09 verified locally, pending founder acceptance.** The repository builds, tests and runs locally on the verified Windows toolchain. The integrated M0 slices are a fixed-tick authoritative drill kernel, a headless CLI with replay verification, a Godot practice client consuming the same authority, a validated base content pack, and the M0-A asset-pipeline evidence. Football mechanics remain limited to a single movement drill: no ball, contact, rules, AI, special teams, networking or franchise. M0 gate acceptance and ADR-018 through ADR-021 approval remain founder decisions. See [Current status](#current-status) and the [M0-09 verification report](docs/milestones/M0-09-foundation.md).
 
 ## Documentation
 
@@ -98,6 +98,8 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 
 Practice controls are WASD or arrows to move player 1, Shift to request sprint, P to pause, Period to advance one tick while paused, and R to reset. The [client README](src/OpenGridiron.Client/README.md) records the current capsule/field behavior and the M0-09 parity fixture.
 
+Run `./scripts/test-foundation.ps1` in PowerShell to verify the authored scenario through CLI record/replay and Godot parity.
+
 ## Current status
 
 | Slice | State at baseline `89acdfb` | Known limits |
@@ -106,7 +108,7 @@ Practice controls are WASD or arrows to move player 1, Shift to request sprint, 
 | Simulation kernel | `MatchRunner` implements a fixed-tick, seeded drill with up to 22 players, typed admission, immutable snapshots, ordered events, checkpoints and canonical hashes. | Movement is a 1 m/s drill with instant velocity and heading changes. No acceleration curve, boundaries, collision, ball, rules, AI or networking. |
 | Headless CLI | `simulate`, `record`, `replay`, `verify`, `inspect` and `benchmark` share the real kernel. Strict replay pins metadata and reports the first divergence. | No visual replay or film room. Exact hash equality assumes the same build, metadata and execution environment. |
 | Godot client | The practice scene renders the field and 22 capsule players from the same authority, with keyboard/gamepad input, camera, pause, single-step and reset. A headless parity check exercises the real driver. | Capsules only; no content-pack loading, ball, contact, rules, menus or production animation. |
-| Content | `ContentPackLoader` validates the versioned manifest, field and 22-player pack, resolves immutable inputs and computes a gameplay digest. | The loader is exercised by tests; it is not yet wired into CLI or client composition. No overrides, registries or runtime mods. |
+| Content | `ContentPackLoader` validates the versioned manifest, field and 22-player pack, resolves immutable inputs and computes a gameplay digest. | The CLI and Godot can compose a practice drill from the validated pack. Overrides, registries and runtime mods are deferred. |
 | Assets (M0-A) | Original calibration and player proxy sources, GLB exports, provenance and import evidence exist. | The proxy is not staged into the shipping client, has no locomotion clips and establishes no production rig. |
 | CI and quality gates | Workflows, scripts, architecture and license gates are checked in and were run locally. | The hosted GitHub workflows have not executed yet; Linux evidence is local WSL2 only. |
 | Licensing | Apache-2.0 / GPLv3 / CC BY 4.0 boundaries and provenance are documented. | Canonical license texts, GPLv3-only versus later, and external release policy remain founder decisions. |

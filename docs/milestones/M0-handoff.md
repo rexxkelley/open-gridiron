@@ -2,10 +2,9 @@
 
 M0-01 bootstrap is the starting point. Review ADR-018 through ADR-021 and [Contracts v1](../shared-contracts.md) before dispatch. A work package owns only its listed paths. Propose shared API changes to the contract owner and pause dependent integration if the contract changes. The M0-03 committed tick JSON is a read-only fixture for adapter and codec development. It is independent of the runtime replay fixture.
 
-## Status at documentation baseline
+## Status after M0-09 verification
 
-This table records the integrated state at `89acdfb`. It is not the M0-09
-acceptance report and does not replace founder approval.
+The [M0-09 report](M0-09-foundation.md) records the verified commits and founder decisions.
 
 | Ticket | State | Evidence and remaining gap |
 |---|---|---|
@@ -13,11 +12,11 @@ acceptance report and does not replace founder approval.
 | M0-02/03 | Implemented; ADRs proposed | Contracts v1, coordinate and time conventions, dependency tests and fixtures exist. ADR-018 through ADR-021 still need founder approval. |
 | M0-04 | Integrated | `MatchRunner`, seeded streams, checkpoints, hash fixtures and endurance/benchmark evidence are present. The drill remains a placeholder movement slice. |
 | M0-05 | Integrated | `simulate`, `record`, `replay`, `verify`, `inspect` and `benchmark` are implemented; the checked-in fixture records and verifies with the pinned hash. Replay has no visual UI. |
-| M0-06 | Integrated | The Godot practice scene renders the real authority, and `--practice-check` compares split frames with direct kernel advances. Capsules only; no content loading or production animation. |
+| M0-06 | Integrated | The Godot practice scene renders the real authority, and `--practice-check` compares split frames with direct kernel advances. Capsules render the synthetic drill or a validated pack. Production animation is deferred. |
 | M0-07 | Implemented locally | Workflows, scripts, locks, architecture and license gates exist. Hosted GitHub runners have not executed the workflows. |
-| M0-08 | Implemented as a library | The loader and base pack validate, resolve and hash content, and initialize the kernel in tests. The CLI/client composition is not wired yet. |
+| M0-08 | Integrated | Both hosts use the authored pack, and the CLI can verify against a supplied installed pack. |
 | M0-A | Evidence recorded | Original Blender sources, GLB exports, provenance and disposable Godot import checks exist. No production art or client staging. |
-| M0-09 | In progress | Documentation consistency and independent combined verification are being prepared. The final report, gate acceptance and M1 handoff are lead/founder-owned. |
+| M0-09 | Verified locally | Independent review and the combined suite are complete. Founder acceptance remains pending. |
 
 ## M0-04 · Simulation kernel
 
@@ -79,8 +78,7 @@ The original dispatch order was:
 4. M0-09 independently checks the integrated evidence for M0-04 through M0-08, reviews M0-A evidence and runs the combined gate. The founder approves the gate before M1.
 
 At `89acdfb`, steps 1 through 3 are integrated in one branch, but the founder
-review of ADR-018 through ADR-021 and the M0-09 independent gate remain open. Do
-not describe integration as founder acceptance.
+review of ADR-018 through ADR-021 remains open. M0-09 work is recorded separately on its integration branch.
 
 ## Confirmed integration entry points
 
@@ -99,16 +97,14 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --practice-check
 ```
 
-The CLI fixture commands and expected hash are in [cli.md](../cli.md). The
-content pack is covered by the xUnit content tests; the CLI and client do not
-load it yet. The M0-09 reviewer should still rerun the combined sequence
-independently and record the actual output.
+The CLI fixture commands and expected hash are in [cli.md](../cli.md). Run
+`./scripts/test-foundation.ps1` for the M0-09 authored pack, record/replay and Godot parity sequence.
 
 ## Deferred or unverified at this baseline
 
 - Founder approval of ADR-018 through ADR-021 and all licensing decisions.
 - Hosted CI on `ubuntu-latest`/`windows-latest`; only local Windows and WSL runs exist.
 - Linux Godot and desktop export packaging; the export-template directory is empty.
-- Content-loader composition into the CLI/client, content overrides and runtime mods.
+- Content overrides and runtime mods.
 - Football mechanics beyond the movement drill: ball, contact, rules, AI, special teams, networking and franchise.
 - Cross-platform bitwise replay. Compare normalized projections and event order when native identities differ.
