@@ -154,6 +154,30 @@ public sealed class PlayIntegrationTests
         Assert.True(released, "The human-commanded pass never released.");
     }
 
+    [Fact]
+    public void HumanQuarterbackMovementOverridesTheScriptedDropback()
+    {
+        using MatchRunner scripted = PlayDrill.Create(Options(CoverageShell.Man));
+        using MatchRunner human = PlayDrill.Create(Options(CoverageShell.Man));
+        var controller = new ControllerId(1);
+        for (int tick = 1; tick <= 8; tick++)
+        {
+            var command = new CommandEnvelope(ContractVersion.Current, human.Metadata.MatchId, controller,
+                tick, new SimulationTick(tick), new PlayerId(1), new MoveIntent(1, 0, false));
+            Assert.True(human.Submit(controller, command).IsScheduled);
+            scripted.AdvanceOneTick();
+            human.AdvanceOneTick();
+        }
+
+        // The scripted quarterback drops back (negative X velocity); the human drives forward.
+        Assert.True(human.Snapshot.Players[0].VelocityMetersPerSecond.X > 0.4f,
+            "The human movement did not drive the quarterback forward.");
+        Assert.True(scripted.Snapshot.Players[0].VelocityMetersPerSecond.X < -0.2f,
+            "The scripted dropback did not reverse the quarterback.");
+        Assert.True(human.Snapshot.Players[0].PositionMeters.X > scripted.Snapshot.Players[0].PositionMeters.X,
+            "The human movement intent was overwritten by the scripted policy.");
+    }
+
     private static PlayOptions Options(CoverageShell shell)
     {
         string defenseId = shell switch

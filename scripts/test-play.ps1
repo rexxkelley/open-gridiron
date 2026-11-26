@@ -38,6 +38,9 @@ try {
     & $GodotExe --headless --path src/OpenGridiron.Client -- --play --play-check
     if ($LASTEXITCODE -ne 0) { throw 'Godot play check failed.' }
 
+    & $GodotExe --headless --path src/OpenGridiron.Client -- --play --practice-check
+    if ($LASTEXITCODE -ne 0) { throw 'Godot practice session check failed.' }
+
     Write-Host 'OPENGRIDIRON_PLAY_OK'
     Write-Host "Play replay evidence: $stage"
 }

@@ -152,8 +152,18 @@ internal sealed class PlayRuntime
             }
         }
 
-        Array.Copy(_moves, moves, _roster.Length);
-        Array.Copy(_contacts, contacts, _roster.Length);
+        for (int slot = 0; slot < _roster.Length; slot++)
+        {
+            if (commanded[slot])
+            {
+                // A human-commanded participant keeps the admitted intents; the policy must not overwrite.
+                continue;
+            }
+
+            moves[slot] = _moves[slot];
+            contacts[slot] = _contacts[slot];
+        }
+
         return state with { Decision = decision, BallHandler = handler, DecisionTick = tick.Value };
     }
 
