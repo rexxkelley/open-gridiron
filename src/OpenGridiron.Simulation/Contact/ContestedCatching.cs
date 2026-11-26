@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Numerics;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Passing;
+
+namespace OpenGridiron.Simulation.Contact;
+
+/// <summary>
+/// Multi-player catch eligibility and arbitration for an in-flight ball. Each participant is checked by the
+/// M2 <see cref="OpenGridiron.Simulation.Passing.Catching.Check"/> sweep; this class only adds contest
+/// ordering, one-draw execution, deflection and interception. It never creates a second trajectory model.
+/// </summary>
+internal static class ContestedCatching
+{
+    /// <summary>Contact is an 11v11 game; the cap keeps stack and shared buffers bounded.</summary>
+    private const int MaximumParticipants = 64;
+
+    private const float MaximumPositionMagnitudeMeters = 10_000f;
+    private const float MaximumParticipantSpeedMetersPerSecond = 1_000f;
+    private const float PositionEpsilonMeters = 0.0001f;
+    private const float MinimumAxisLengthSquared = 1e-8f;
+    private const float MinimumDeflectionSpeedMetersPerSecond = 0.01f;
+
+    // A per-thread buffer keeps the contract-shaped span overload allocation-free. A returned span is valid
+    // until the next Collect call on the same thread; callers that must retain candidates use the buffer
+    // overload instead.
+    [ThreadStatic]
+    private static CatchCandidate[]? _sharedBuffer;
+
+    /// <summary>
+    /// Collects every participant with a physical catch opportunity this tick. Candidates are returned in
+    /// arbitration order: ascending intersection fraction, then ascending catch distance, then ascending
+    /// player ID. Participants without an opportunity (including downed players) are excluded. The frozen
+    /// <see cref="ContactBody"/> vocabulary carries no team identity, so this overload treats every participant
+    /// as a non-defender; contests containing defenders must use the overload taking defender flags.
+    /// </summary>
+    internal static ReadOnlySpan<CatchCandidate> Collect(
+        Vector3 from,
+        Vector3 to,
+        Vector3 ballVelocity,
+        ReadOnlySpan<ContactBody> participants,
+        ReadOnlySpan<CatchAttributes> skills)
+    {
+        if (participants.Length > MaximumParticipants)
+        {
+            throw new ArgumentException(
+                $"A catch contest supports at most {MaximumParticipants} participants.", nameof(participants));
+        }
+
+        CatchCandidate[] buffer = SharedBuffer(participants.Length);
+        int count = CollectCore(
+            from, to, ballVelocity, participants, skills, default, buffer, flagDefenders: false);
+        return buffer.AsSpan(0, count);
+    }
+
+    /// <summary>
+    /// Collects eligible candidates in arbitration order and flags defenders. <paramref name="defenderFlags"/>
+    /// is parallel to <paramref name="participants"/> and <paramref name="skills"/>.
+    /// </summary>
+    internal static ReadOnlySpan<CatchCandidate> Collect(
+        Vector3 from,
+        Vector3 to,
+        Vector3 ballVelocity,
+        ReadOnlySpan<ContactBody> participants,
+        ReadOnlySpan<CatchAttributes> skills,
+        ReadOnlySpan<bool> defenderFlags)
+    {
+        if (participants.Length > MaximumParticipants)
+        {
+            throw new ArgumentException(
+                $"A catch contest supports at most {MaximumParticipants} participants.", nameof(participants));
+        }
+
+        CatchCandidate[] buffer = SharedBuffer(participants.Length);
+        int count = CollectCore(
+            from, to, ballVelocity, participants, skills, defenderFlags, buffer, flagDefenders: true);
+        return buffer.AsSpan(0, count);
+    }
+
+    /// <summary>
+    /// Allocation-free Collect overload: fills <paramref name="buffer"/> in arbitration order and returns the
+    /// candidate count. <paramref name="defenderFlags"/> is parallel to the participant spans.
+    /// </summary>
+    internal static int Collect(
+        Vector3 from,
+        Vector3 to,
+        Vector3 ballVelocity,
+        ReadOnlySpan<ContactBody> participants,
+        ReadOnlySpan<CatchAttributes> skills,
+        ReadOnlySpan<bool> defenderFlags,
+        Span<CatchCandidate> buffer) =>
+        CollectCore(from, to, ballVelocity, participants, skills, defenderFlags, buffer, flagDefenders: true);
+
+    /// <summary>
+    /// Resolves a contest in arbitration order. Exactly one seeded draw is consumed for each candidate that
+    /// reaches skill execution; a contact-impaired candidate short-circuits to
+    /// <see cref="ContestOutcome.ContactIncompletion"/> without a draw. The first success owns the ball. A
+    /// failed defender consumes the same single draw for its catch attempt and deflection decision; a
+    /// deflection removes later candidates and returns a bounded velocity derived from the actual ball
+    /// velocity and contact geometry.
+    /// </summary>
+    /// <param name="contactImpaired">
+    /// Parallel to <paramref name="participants"/>: true when heavy same-tick contact prevents that participant
+    /// from executing a catch. The caller owns the contact premise; this method never recomputes contact.
+    /// </param>
+    /// <remarks>
+    /// A successful offensive candidate is <see cref="ContestOutcome.UncontestedCatch"/> with one candidate and
+    /// <see cref="ContestOutcome.ContestedCatch"/> with multiple; a successful defender is always
+    /// <see cref="ContestOutcome.Interception"/>. <see cref="ContestOutcome.PassDeflected"/> sets
+    /// <see cref="ContestResolution.Deflector"/> and leaves the winner default;
+    /// <see cref="ContestOutcome.DroppedContest"/> and <see cref="ContestOutcome.ContactIncompletion"/> also
+    /// leave the winner default. The deflection speed never exceeds the incoming ball speed.
+    /// </remarks>
+    internal static ContestResolution Resolve(
+        ReadOnlySpan<CatchCandidate> candidates,
+        ReadOnlySpan<ContactBody> participants,
+        ReadOnlySpan<CatchAttributes> skills,
+        in BallSnapshot ball,
+        ReadOnlySpan<bool> contactImpaired,
+        ref SplitMix64 random)
+    {
+        if (participants.Length != skills.Length)
+        {
+            throw new ArgumentException("Catch skills must be supplied for every participant.", nameof(skills));
+        }
+
+        if (contactImpaired.Length != participants.Length)
+        {
+            throw new ArgumentException(
+                "Contact impairment must be supplied for every participant.", nameof(contactImpaired));
+        }
+
+        if (participants.Length > MaximumParticipants)
+        {
+            throw new ArgumentException(
+                $"A catch contest supports at most {MaximumParticipants} participants.", nameof(participants));
+        }
+
+        ValidateParticipants(participants);
+        ValidateSkills(skills);
+        ValidateBall(ball);
+        if (candidates.Length == 0)
+        {
+            return ContestResolution.None;
+        }
+
+        if (candidates.Length > MaximumParticipants)
+        {
+            throw new ArgumentException(
+                $"A catch contest supports at most {MaximumParticipants} candidates.", nameof(candidates));
+        }
+
+        ValidateCandidates(candidates, participants);
+
+        Span<CatchCandidate> ordered = stackalloc CatchCandidate[candidates.Length];
+        candidates.CopyTo(ordered);
+        SortCandidates(ordered);
+
+        for (int i = 0; i < ordered.Length; i++)
+        {
+            CatchCandidate candidate = ordered[i];
+            int participantIndex = FindParticipantIndex(participants, candidate.Slot);
+            if (contactImpaired[participantIndex])
+            {
+                // No possession transition occurs. The caller supplied the contact premise and already knows
+                // which participant was impaired, so ContestResolution.Winner stays default.
+                return new ContestResolution(
+                    ContestOutcome.ContactIncompletion, default, null, Vector3.Zero, CatchReason.None);
+            }
+
+            CatchAttributes skill = skills[participantIndex];
+            float chance = ExecutionChance(candidate.Opportunity, skill);
+            double roll = random.NextUnitInterval();
+            if (roll < chance)
+            {
+                ContestOutcome outcome = candidate.Defender
+                    ? ContestOutcome.Interception
+                    : ordered.Length > 1
+                        ? ContestOutcome.ContestedCatch
+                        : ContestOutcome.UncontestedCatch;
+                return new ContestResolution(outcome, candidate.Player, null, Vector3.Zero, CatchReason.None);
+            }
+
+            if (!candidate.Defender)
+            {
+                // A failed offensive attempt drops the ball for the next ordered candidate; it never ends
+                // the contest by itself.
+                continue;
+            }
+
+            float residual = ResidualAfterFailure(roll, chance);
+            if (!ShouldDeflect(candidate, skill, participants[participantIndex], residual))
+            {
+                // The defender got a hand to the ball but could not control it; a non-deflecting failure
+                // leaves the ball live for later candidates in the same tick.
+                continue;
+            }
+
+            Vector3 deflection = DeflectionVelocity(
+                ball, participants[participantIndex], candidate.Opportunity, residual);
+            return new ContestResolution(
+                ContestOutcome.PassDeflected, default, candidate.Player, deflection, CatchReason.SkillError);
+        }
+
+        return new ContestResolution(
+            ContestOutcome.DroppedContest, default, null, Vector3.Zero, CatchReason.SkillError);
+    }
+
+    private static int CollectCore(
+        Vector3 from,
+        Vector3 to,
+        Vector3 ballVelocity,
+        ReadOnlySpan<ContactBody> participants,
+        ReadOnlySpan<CatchAttributes> skills,
+        ReadOnlySpan<bool> defenderFlags,
+        Span<CatchCandidate> buffer,
+        bool flagDefenders)
+    {
+        if (participants.Length != skills.Length)
+        {
+            throw new ArgumentException("Catch skills must be supplied for every participant.", nameof(skills));
+        }
+
+        if (participants.Length > MaximumParticipants)
+        {
+            throw new ArgumentException(
+                $"A catch contest supports at most {MaximumParticipants} participants.", nameof(participants));
+        }
+
+        if (buffer.Length < participants.Length)
+        {
+            throw new ArgumentException(
+                "The candidate buffer must have room for every participant.", nameof(buffer));
+        }
+
+        if (flagDefenders && defenderFlags.Length != participants.Length)
+        {
+            throw new ArgumentException(
+                "Defender flags must be supplied for every participant.", nameof(defenderFlags));
+        }
+
+        ValidateSegment(from, to, ballVelocity);
+        ValidateParticipants(participants);
+        ValidateSkills(skills);
+
+        int count = 0;
+        for (int i = 0; i < participants.Length; i++)
+        {
+            ContactBody participant = participants[i];
+            if (participant.Status == ContactStatus.Downed)
+            {
+                continue;
+            }
+
+            PlayerSnapshot pose = ToSnapshot(participant);
+            PlayerPhysicalProperties physical = ToPhysical(participant);
+            CatchOpportunity opportunity = Catching.Check(
+                from, to, ballVelocity, pose, pose, physical, skills[i]);
+            if (!opportunity.Eligible)
+            {
+                continue;
+            }
+
+            bool defender = flagDefenders && defenderFlags[i];
+            buffer[count++] = new CatchCandidate(
+                participant.Slot, participant.Player, opportunity, defender);
+        }
+
+        SortCandidates(buffer[..count]);
+        return count;
+    }
+
+    private static CatchCandidate[] SharedBuffer(int length)
+    {
+        CatchCandidate[]? buffer = _sharedBuffer;
+        if (buffer is null || buffer.Length < length)
+        {
+            buffer = new CatchCandidate[length];
+            _sharedBuffer = buffer;
+        }
+
+        return buffer;
+    }
+
+    /// <summary>
+    /// M2 execution roll. This mirrors <see cref="OpenGridiron.Simulation.Passing.Catching.Resolve"/> exactly;
+    /// the shared test suite asserts outcome and draw parity against the M2 helper.
+    /// </summary>
+    private static float ExecutionChance(in CatchOpportunity opportunity, CatchAttributes skill)
+    {
+        float hands = FiniteClamp(skill.Hands, 0f, 1f, 0f);
+        float tracking = FiniteClamp(skill.Tracking, 0f, 1f, 0.84f);
+        float quality = float.IsFinite(opportunity.Quality)
+            ? Math.Clamp(opportunity.Quality, 0f, 1f)
+            : 0f;
+        return Math.Clamp(hands * (0.15f + 0.85f * quality) * (0.7f + 0.3f * tracking), 0f, 1f);
+    }
+
+    private static float ResidualAfterFailure(double roll, float chance)
+    {
+        if (chance >= 1f)
+        {
+            return 1f;
+        }
+
+        double residual = (roll - chance) / (1.0 - chance);
+        return float.IsFinite((float)residual) ? Math.Clamp((float)residual, 0f, 1f) : 0f;
+    }
+
+    /// <summary>
+    /// Converts a failed catch roll into a deflection decision. The draw is shared with the failed execution
+    /// attempt, so a candidate consumes exactly one draw either way. Hands gate contact on the ball: a
+    /// defender with no ball skill can still fail without a deflection.
+    /// </summary>
+    private static bool ShouldDeflect(
+        in CatchCandidate candidate, CatchAttributes skill, in ContactBody defender, float residual)
+    {
+        float hands = FiniteClamp(skill.Hands, 0f, 1f, 0f);
+        float quality = FiniteClamp(candidate.Opportunity.Quality, 0f, 1f, 0f);
+        float anticipation = FiniteClamp(defender.Attributes.Anticipation, 0f, 1f, 0.7f);
+        float deflectionChance = Math.Clamp(hands * (0.4f + 0.4f * quality + 0.2f * anticipation), 0f, 0.95f);
+        return residual < deflectionChance;
+    }
+
+    /// <summary>
+    /// Produces a finite, bounded deflection velocity from the actual ball velocity and the defender/ball
+    /// contact geometry. The outgoing speed never exceeds the incoming speed, so the resolution cannot add
+    /// energy or move the ball; the integration applies this velocity at the committed ball position.
+    /// </summary>
+    private static Vector3 DeflectionVelocity(
+        in BallSnapshot ball, in ContactBody defender, in CatchOpportunity opportunity, float residual)
+    {
+        Vector3 incoming = ball.VelocityMetersPerSecond;
+        float speed = incoming.Length();
+        if (!float.IsFinite(speed) || speed <= MinimumDeflectionSpeedMetersPerSecond)
+        {
+            return Vector3.Zero;
+        }
+
+        Vector3 normal = ball.PositionMeters - defender.PositionMeters;
+        float distance = normal.Length();
+        if (distance > PositionEpsilonMeters)
+        {
+            normal /= distance;
+        }
+        else
+        {
+            normal = HeadingDirection(defender.HeadingRadians);
+        }
+
+        if (!IsFinite(normal) || normal.LengthSquared() <= MinimumAxisLengthSquared)
+        {
+            normal = Vector3.UnitX;
+        }
+
+        normal = Vector3.Normalize(normal);
+        float approach = Vector3.Dot(incoming, normal);
+        Vector3 direction = approach < 0f ? incoming - 2f * approach * normal : incoming;
+        float directionLength = direction.Length();
+        direction = directionLength > PositionEpsilonMeters ? direction / directionLength : normal;
+
+        Vector3 side = Vector3.Cross(normal, Vector3.UnitZ);
+        if (side.LengthSquared() <= MinimumAxisLengthSquared)
+        {
+            side = Vector3.Cross(normal, Vector3.UnitY);
+        }
+
+        if (side.LengthSquared() <= MinimumAxisLengthSquared)
+        {
+            side = Vector3.UnitY;
+        }
+
+        side = Vector3.Normalize(side);
+        float quality = FiniteClamp(opportunity.Quality, 0f, 1f, 0f);
+
+        // Continuous seeded scatter: residual 0.5 leaves the reflected path nearly intact, while the ends
+        // of the unit interval fan the ball toward either shoulder. Quality narrows the fan.
+        float scatter = (2f * residual - 1f) * (0.35f + 0.35f * (1f - quality));
+        direction += side * scatter;
+
+        // A ball meeting a body above its centre pops slightly upward; this remains a direction change, not
+        // a position teleport.
+        direction.Z += 0.05f + 0.15f * MathF.Max(0f, normal.Z);
+        float length = direction.Length();
+        direction = float.IsFinite(length) && length > PositionEpsilonMeters ? direction / length : normal;
+
+        float retention = Math.Clamp(0.45f + 0.25f * (1f - quality) + 0.1f * residual, 0.35f, 0.85f);
+        float outgoingSpeed = MathF.Min(speed, speed * retention);
+        Vector3 deflection = direction * outgoingSpeed;
+        return IsFinite(deflection) ? deflection : Vector3.Zero;
+    }
+
+    private static Vector3 HeadingDirection(double heading) =>
+        new((float)Math.Cos(heading), (float)Math.Sin(heading), 0f);
+
+    private static void ValidateSegment(Vector3 from, Vector3 to, Vector3 ballVelocity)
+    {
+        if (!IsBounded(from, MaximumPositionMagnitudeMeters) ||
+            !IsBounded(to, MaximumPositionMagnitudeMeters))
+        {
+            throw new ArgumentException("The catch sweep segment must be finite and bounded.", nameof(from));
+        }
+
+        if (!IsBoundedSpeed(ballVelocity, FootballPhysics.MaximumBallStepSpeedMetersPerSecond))
+        {
+            throw new ArgumentException("The ball velocity must be finite and bounded.", nameof(ballVelocity));
+        }
+    }
+
+    private static void ValidateParticipants(ReadOnlySpan<ContactBody> participants)
+    {
+        for (int i = 0; i < participants.Length; i++)
+        {
+            ContactBody body = participants[i];
+            if (body.Slot < 0 || body.Player.Value <= 0)
+            {
+                throw new ArgumentException(
+                    "Every participant needs a non-negative slot and a positive player ID.", nameof(participants));
+            }
+
+            if (!Enum.IsDefined(body.Status))
+            {
+                throw new ArgumentException("Every participant needs a defined contact status.", nameof(participants));
+            }
+
+            if (!IsBounded(body.PositionMeters, MaximumPositionMagnitudeMeters) ||
+                !IsBoundedSpeed(body.VelocityMetersPerSecond, MaximumParticipantSpeedMetersPerSecond) ||
+                !double.IsFinite(body.HeadingRadians) ||
+                body.HeadingRadians is < -Math.PI or >= Math.PI)
+            {
+                throw new ArgumentException(
+                    "Every participant needs a finite pose and bounded velocity.", nameof(participants));
+            }
+
+            if (!float.IsFinite(body.MassKilograms) || body.MassKilograms <= 0f ||
+                !float.IsFinite(body.CollisionRadiusMeters) || body.CollisionRadiusMeters <= 0f ||
+                !float.IsFinite(body.GroundTraction) || body.GroundTraction is < 0.2f or > 2f ||
+                !float.IsFinite(body.HeightMeters) || body.HeightMeters is < 1f or > 2.5f ||
+                !(body.Balance is >= 0f and <= 1f))
+            {
+                throw new ArgumentException(
+                    "Every participant needs valid physical properties and bounded balance.", nameof(participants));
+            }
+
+            if (body.Attributes is null)
+            {
+                throw new ArgumentException("Every participant needs contact attributes.", nameof(participants));
+            }
+
+            body.Attributes.Validate();
+
+            for (int j = 0; j < i; j++)
+            {
+                if (participants[j].Slot == body.Slot || participants[j].Player == body.Player)
+                {
+                    throw new ArgumentException(
+                        "Participant slots and player IDs must be unique.", nameof(participants));
+                }
+            }
+        }
+    }
+
+    private static void ValidateSkills(ReadOnlySpan<CatchAttributes> skills)
+    {
+        for (int i = 0; i < skills.Length; i++)
+        {
+            if (skills[i] is null)
+            {
+                throw new ArgumentException("Every participant needs catch attributes.", nameof(skills));
+            }
+
+            skills[i].Validate();
+        }
+    }
+
+    private static void ValidateCandidates(
+        ReadOnlySpan<CatchCandidate> candidates, ReadOnlySpan<ContactBody> participants)
+    {
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            CatchCandidate candidate = candidates[i];
+            if (candidate.Slot < 0 || candidate.Player.Value <= 0)
+            {
+                throw new ArgumentException(
+                    "Every candidate needs a non-negative slot and a positive player ID.", nameof(candidates));
+            }
+
+            int participantIndex = FindParticipantIndex(participants, candidate.Slot);
+            if (participantIndex < 0 || participants[participantIndex].Player != candidate.Player)
+            {
+                throw new ArgumentException(
+                    "Every candidate must match a participating slot and player.", nameof(candidates));
+            }
+
+            if (!candidate.Opportunity.Eligible)
+            {
+                throw new ArgumentException("Every candidate must carry an eligible opportunity.", nameof(candidates));
+            }
+
+            if (!Enum.IsDefined(candidate.Opportunity.Kind) ||
+                !Enum.IsDefined(candidate.Opportunity.Reason))
+            {
+                throw new ArgumentException(
+                    "Every candidate needs a defined catch kind and reason.", nameof(candidates));
+            }
+
+            if (candidate.Opportunity.Kind == CatchKind.None ||
+                candidate.Opportunity.Reason != CatchReason.None)
+            {
+                throw new ArgumentException(
+                    "An eligible candidate needs a catch kind and no failure reason.", nameof(candidates));
+            }
+
+            if (!float.IsFinite(candidate.Opportunity.Fraction) ||
+                candidate.Opportunity.Fraction is < 0f or > 1f ||
+                !float.IsFinite(candidate.Opportunity.Quality) ||
+                candidate.Opportunity.Quality is < 0f or > 1f ||
+                !float.IsFinite(candidate.Opportunity.Distance) || candidate.Opportunity.Distance < 0f)
+            {
+                throw new ArgumentException(
+                    "Every candidate needs finite, bounded opportunity diagnostics.", nameof(candidates));
+            }
+
+            for (int j = 0; j < i; j++)
+            {
+                if (candidates[j].Slot == candidate.Slot || candidates[j].Player == candidate.Player)
+                {
+                    throw new ArgumentException(
+                        "A player may appear in only one catch candidate.", nameof(candidates));
+                }
+            }
+        }
+    }
+
+    private static void ValidateBall(in BallSnapshot ball)
+    {
+        if (ball.Id.Value <= 0 || !Enum.IsDefined(ball.Phase))
+        {
+            throw new ArgumentException("The ball needs a positive ID and a defined phase.", nameof(ball));
+        }
+
+        if (ball.Phase is not (BallPhase.InFlight or BallPhase.Loose) || ball.Owner.HasValue)
+        {
+            throw new ArgumentException("A catch contest requires a live, unowned ball.", nameof(ball));
+        }
+
+        if (!IsBounded(ball.PositionMeters, MaximumPositionMagnitudeMeters) ||
+            !IsBoundedSpeed(
+                ball.VelocityMetersPerSecond, FootballPhysics.MaximumBallStepSpeedMetersPerSecond) ||
+            !IsBoundedSpeed(
+                ball.AngularVelocityRadiansPerSecond, FootballPhysics.MaximumAngularSpeedRadiansPerSecond))
+        {
+            throw new ArgumentException("The ball pose and velocities must be finite and bounded.", nameof(ball));
+        }
+
+        float orientationLengthSquared = ball.Orientation.LengthSquared();
+        if (!IsFinite(ball.Orientation) ||
+            !float.IsFinite(orientationLengthSquared) ||
+            orientationLengthSquared is < 0.998f or > 1.002f)
+        {
+            throw new ArgumentException("The ball orientation must be finite and unit length.", nameof(ball));
+        }
+    }
+
+    private static void SortCandidates(Span<CatchCandidate> candidates)
+    {
+        for (int i = 1; i < candidates.Length; i++)
+        {
+            CatchCandidate candidate = candidates[i];
+            int j = i - 1;
+            while (j >= 0 && Compare(candidate, candidates[j]) < 0)
+            {
+                candidates[j + 1] = candidates[j];
+                j--;
+            }
+
+            candidates[j + 1] = candidate;
+        }
+    }
+
+    private static int Compare(in CatchCandidate first, in CatchCandidate second)
+    {
+        int fraction = first.Opportunity.Fraction.CompareTo(second.Opportunity.Fraction);
+        if (fraction != 0)
+        {
+            return fraction;
+        }
+
+        int distance = first.Opportunity.Distance.CompareTo(second.Opportunity.Distance);
+        return distance != 0 ? distance : first.Player.Value.CompareTo(second.Player.Value);
+    }
+
+    private static int FindParticipantIndex(ReadOnlySpan<ContactBody> participants, int slot)
+    {
+        for (int i = 0; i < participants.Length; i++)
+        {
+            if (participants[i].Slot == slot)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static PlayerSnapshot ToSnapshot(in ContactBody body) =>
+        new(
+            new EntityId(1),
+            body.Player,
+            new TeamId(1),
+            body.PositionMeters,
+            body.VelocityMetersPerSecond,
+            body.HeadingRadians);
+
+    // Catching.Check consumes height, posed position/velocity/facing and catch attributes only. The other
+    // locomotion properties are retained as valid placeholders so the M2 pose type does not need a wider
+    // contract for this sweep.
+    private static PlayerPhysicalProperties ToPhysical(in ContactBody body) =>
+        new(
+            body.MassKilograms,
+            8f,
+            9f,
+            10f,
+            20f,
+            6f,
+            body.HeightMeters,
+            body.GroundTraction);
+
+    private static float FiniteClamp(float value, float minimum, float maximum, float fallback) =>
+        float.IsFinite(value) ? Math.Clamp(value, minimum, maximum) : fallback;
+
+    private static bool IsBounded(Vector3 value, float maximumMagnitude) =>
+        float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z) &&
+        MathF.Abs(value.X) <= maximumMagnitude &&
+        MathF.Abs(value.Y) <= maximumMagnitude &&
+        MathF.Abs(value.Z) <= maximumMagnitude;
+
+    private static bool IsBoundedSpeed(Vector3 value, float maximumMagnitude) =>
+        IsFinite(value) && value.Length() <= maximumMagnitude;
+
+    private static bool IsFinite(Vector3 value) =>
+        float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+
+    private static bool IsFinite(Quaternion value) =>
+        float.IsFinite(value.X) && float.IsFinite(value.Y) &&
+        float.IsFinite(value.Z) && float.IsFinite(value.W);
+}
