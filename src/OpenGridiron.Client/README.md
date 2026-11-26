@@ -45,6 +45,90 @@ two commits with one tick of render delay. Pause and reset show the committed po
 Field paint has no gameplay effects. The drill has no player collisions, ball or other
 player policies.
 
+The default launch remains the M1 movement drill. `--passing` starts the M2 passing
+drill and `--passing-check` runs its headless check; both leave the M1 startup, content
+pack, `--practice-check` and `--m1-check` regression paths available.
+
+## M2 passing drill
+
+Build and import before launching. The passing drill uses the frozen
+`PassingDrill.Create(PassingOptions?)`, `RouteFor` and `RouteWaypoints` authority API and
+renders only committed `MatchSnapshot.Passing` facts.
+
+```powershell
+dotnet build OpenGridiron.sln -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --passing
+& $godot --headless --path src/OpenGridiron.Client -- --passing-check
+& $godot --path src/OpenGridiron.Client -- --passing --seed 42 --route curl --snap under-center --players 5
+```
+
+| Action | Keyboard | Controller |
+|---|---|---|
+| Snap when ready, throw to the selected receiver when holding | Space | A |
+| Select receivers 3–7 (slots 1–5) | 1–5 or Q/E | D-pad left/right |
+| Cycle pass style Touch, Bullet, Lob | F | Y |
+| Adjust placement offset (4 m bound) | I/J/K/L | Right stick |
+| Clear placement | N | |
+| Cycle the primary route and rebuild tick zero | T | D-pad up |
+| Toggle shotgun/under-center and rebuild tick zero | G | D-pad down |
+| Reset the passing drill | R | Back |
+| Cycle follow, overhead and ball cameras | C | X |
+| Cycle off, route, ball, reach and all debug overlays | V | R3 |
+| Toggle rig and capsule fallbacks | B | B |
+| Pause or resume | P | Start |
+| Advance one tick while paused | Period | RB |
+| Move the QB relative to the camera | WASD or arrows | Left stick |
+| Request sprint | Shift | LB |
+| Strafe or backpedal while holding facing | Ctrl | L3 |
+
+The drill binds controller 1 to player 1, the QB, exactly as the authority contract
+specifies. Receivers are player 3 through at most player 7. No receiver is bound to
+human input and no defender is active. Placement is a field-relative offset submitted
+as `BallIntent.PlacementMeters`; style is submitted as `BallIntent.Style`. The HUD shows
+the committed phase, owner, style, placement, selected route, camera/debug mode,
+rejection or queued-action message, and the latest pass diagnostics, including the
+optional scheduled transition tick. Debug groups draw every receiver's reach envelope,
+all route polylines mirrored by the receiver's lateral alignment, the committed ball
+trail, and the authority's predicted landing and flight line. The client never computes
+a catch, tackle, score or possession change.
+
+`--passing-check` drives the real authority through a default snap and pass, verifies
+malformed command rejection and immutable snapshots, compares two identical transcripts
+tick by tick, validates route/waypoint and lateral-mirror APIs, and checks the ADR-019
+ball quaternion, GLB local +Z correction, camera/debug/receiver/style/placement controls,
+actor poses, animation track binding and fallbacks. It requires an integrated
+`PassingDrill` and the rest of the M2 authority; the client itself adds no second
+authority or placeholder outcomes. Add `--require-rig` to require an imported player rig,
+or `--require-m2-assets` to require both the M2 actions rig and football GLB.
+
+Animation selection is event driven. `SnapStarted` and `PassPreparing` use the
+authority's `PassingSnapshot.ScheduledTransitionTick` to scale `ReceiveSnap` and `Throw`
+so their secure/release poses land on the committed transition. `CatchOpportunity`
+seeks `CatchRun`, `CatchHigh` or `CatchLow` to the authored catch-contact frame. The
+client never starts or resolves a catch from wall clock or its own prediction.
+
+## M2 asset staging and fallbacks
+
+The build stages `content/assets/export/m2/football.glb` to
+`res://assets/m2/football.glb` and `content/assets/export/m2/player-actions.glb` to
+`res://assets/m2/player-actions.glb` when those canonical exports exist. Run Godot's
+import step after building. The M2 actions rig is preferred when it provides the same
+`PracticeHumanoid` skeleton names and the `ReceiveSnap`, `Throw` and `CatchRun` clips;
+the optional `PreSnap`, `Dropback`, `Carry`, `CatchHigh` and `CatchLow` clips are used
+when available. The shipped action library has eight action clips but no locomotion
+clips, so the client copies the staged M1 `Idle`, `Walk`, `Jog`, `Run`, `Sprint`,
+`StrafeLeft`, `StrafeRight`, `Backpedal`, `Brake` and cut clips into the M2 player's
+default animation library when their track paths resolve on the shared rig. If the M2
+rig is absent or invalid, the client falls back to the staged M1 `player.glb` and its
+locomotion clips, then to capsules. The football GLB is rendered from authoritative
+position and quaternion; if it is absent, an original procedural ball is shown. The
+canonical ball asset has its origin at the geometric center and its long axis on local
++Z; the client applies the ADR-019 proper basis change and a local +Z to simulation +X
+correction. Staged assets, import metadata and caches stay local and ignored.
+
+
 The field dimensions follow ADR-019. Five-yard lines and professional inbounds hashes at intervening one-yard intervals use the [field markings reference](https://operations.nfl.com/the-rules/nfl-rulebook). The scene uses procedural meshes and local materials.
 
 ## M1 rig staging and check
@@ -99,10 +183,10 @@ Submit each command for its intended tick immediately before advancing. The foll
 
 | Tick | Whole checkpoint SHA-256 | OGK1 payload SHA-256 |
 |---|---|---|
-| 0 | `631d13f0b09324406dfd654f1f4038c8bd98eab9b1c172ffefd27d558e9ddb4f` | `e51b39179d1a1e01be86747e7f1018c8cb63c6a34ebb2bad15613b5ddc8cb02d` |
-| 1 | `0ce657e1366a0edcdf1298b76e396fd5635948aa164ba365e1866cf4d5525266` | `bfc1669b51e07cbfa7bf5b961805bc35d7d0de5a5c868078b17c3c352217bc30` |
-| 2 | `5841603986a038f9e2ac052502e031dae5e8d0b2b75ad962d9c324b35601fa5c` | `6b2c77ce12e40e97ef14bad870846d05b6e5b199512612c9b2c99200b51dc19d` |
-| 3 | `319f677b47e9a53813d60ea59b6fb4783d3fbc6746d2bcb099abf91719fcdd78` | `a8dd064785efff66163e14c1c70985230cdea85f8f9f0de06df3ad712cf0531b` |
+| 0 | `7bbe1ea447d0d6bd15b0e1b15677ef31762166534442947eb917a326850212bd` | `22688c04ad5297064cd6489737291eb83ac6ddda0ecc5ffa0f5ddc79b461caa9` |
+| 1 | `92c540625df8a9f4bd10abbfd46faaa4e46224dd34d12c89e124050c625b5773` | `18f04a8eb2758d918f570c815533379582aae6fc46b511d13b7ae33f37ff9314` |
+| 2 | `46ea16fdcf1cd33812a5734c4046f8a304368b722827c720850589108406059c` | `b65aff886f2d036ae1f983e6803b35d15d47f2bb2e294f9ee590c1e970c4a29f` |
+| 3 | `10315604866f75d45d8b892ab56bd847c124ef3affef636f937bd7858a90c14f` | `8c05183bdfe92f51e3897ff614f08a7bcf1111f3e7ae914da153b1234f1e2c1e` |
 
 ## M0-A import staging
 
