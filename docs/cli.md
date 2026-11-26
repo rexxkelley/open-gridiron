@@ -1,0 +1,243 @@
+# Headless CLI, scenario and replay format (M0-05)
+
+The M0-05 CLI composes the M0-04 authoritative drill in a headless process. It runs a
+bounded JSON scenario, records every committed tick, re-executes recorded winners through
+`AdvanceReplayTick`, and compares ordered applied commands, ordered events, the complete
+final player projection and the canonical state hash at every tick. It does not add a
+second simulation path: live and replay both use `OpenGridiron.Simulation.Kernel.MatchRunner`.
+
+The bootstrap smoke entry (`--smoke`, `smoke`) is unchanged. The recording format is not an
+M0-08 content pack; it is a separately versioned CLI artifact. The scenario declares a
+built-in drill content descriptor so replay metadata has a stable content digest without a
+content loader.
+
+## Commands
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- --smoke
+dotnet run --project src/OpenGridiron.Cli -c Release -- simulate --players 22 --ticks 120 --seed 42 --json
+dotnet run --project src/OpenGridiron.Cli -c Release -- record --scenario <scenario.json> --output <recording.json>
+dotnet run --project src/OpenGridiron.Cli -c Release -- replay <recording.json>
+dotnet run --project src/OpenGridiron.Cli -c Release -- verify <recording.json> --expected-hash <sha256>
+dotnet run --project src/OpenGridiron.Cli -c Release -- inspect <recording.json> --json
+dotnet run --project src/OpenGridiron.Cli -c Release -- benchmark --players 22 --ticks 10000 --seed 42
+```
+
+`simulate` without `--scenario` runs an idle `CreateDrill` roster. `--players`, `--ticks`,
+`--match-id`, `--seed`, `--outcomes-seed`, `--intelligence-seed`,
+`--world-generation-seed` and `--tick-rate` configure that case. `--output` writes the JSON
+result, and `--json` prints it. `record` requires a scenario and writes only the recording;
+`--json` prints the same summary shape.
+
+`replay` and `verify` are the same strict operation; `verify --expected-hash` additionally
+checks an externally supplied final hash. Both stop at the first divergence. `inspect`
+reads a recording and reports whether it is compatible with the current process without
+requiring compatibility. All replay commands accept `--build-id` and `--environment-id`
+for controlled fixture reproduction. Those options state the identity the caller claims;
+they do not prove the actual process environment.
+
+### Exit codes
+
+| Code | Meaning |
+|---:|---|
+| 0 | Success |
+| 1 | Verification failure (expected hash, event, projection or state hash) |
+| 2 | Usage error or semantically invalid scenario argument |
+| 3 | Unreadable, malformed, oversized or corrupt input |
+| 4 | Unsupported format/contract/build/environment identity |
+| 5 | Unexpected internal failure |
+
+Diagnostics go to stderr. Successful `--json` commands write one JSON object to stdout.
+A failed `verify --json` writes the failure object to stdout and the first-divergence
+message to stderr.
+
+## Scenario format v1
+
+```json
+{
+  "format": "opengridiron.scenario",
+  "formatVersion": 1,
+  "name": "seed-42-drill-22",
+  "playerCount": 22,
+  "ticks": 3,
+  "matchId": 17,
+  "seeds": { "outcomes": 11, "intelligence": 13, "worldGeneration": 42 },
+  "configuration": {
+    "schemaVersion": 1,
+    "tickRateHz": 60,
+    "field": {
+      "goalLineDistanceMeters": 91.44,
+      "endZoneDepthMeters": 9.144,
+      "widthMeters": 48.768
+    }
+  },
+  "contentSha256": "c862819441e507ae20bf213f4f48386e3de64fcf6bcb278499e0b862bff7444b",
+  "contentPackId": "opengridiron-drill-pack-v1",
+  "inputs": [
+    { "tick": 1, "player": 1, "controller": 1, "sequence": 1,
+      "longitudinal": 1.0, "lateral": 0.0, "sprint": false },
+    { "tick": 3, "player": 1, "controller": 1, "sequence": 2,
+      "longitudinal": 0.0, "lateral": 1.0, "sprint": false }
+  ]
+}
+```
+
+Bounds: at most 22 players, 10,000 ticks, 100,000 scheduled inputs and 1 MiB of scenario
+JSON. Tick rate is 1–240 Hz. The scenario target is `CreateDrill`, so each input controller
+must equal its player. Inputs are sorted by tick and player; one input per player per tick
+is allowed, and controller sequences must increase in that order. Finite axes are accepted
+and are normalized by admission, so an out-of-range axis is recorded after clamping. Tick 2
+has no input and is a normal idle commit.
+
+The `contentSha256` value above is SHA-256 of the UTF-8 built-in descriptor
+`opengridiron-drill-pack-v1@m0-05`. This is a supported drill-content identity, independent
+of the M0-08 content manifest work.
+
+## Recording format v1
+
+A recording is bounded to 64 MiB and 10,000 tick records. It is JSON with strict member
+validation; unknown members, missing required members, non-finite numbers and out-of-range
+values are rejected.
+
+| Field | Meaning |
+|---|---|
+| `format`, `formatVersion` | `opengridiron.replay`, `1` |
+| `scenario` | Scenario name for provenance |
+| `metadata` | Contract version, match ID, resolved configuration, content digest, rules/backend/build/environment/PRNG IDs and all three seeds |
+| `initialization` | `kind: "drill"`, player count, content pack ID and base64 `OGK1` tick-zero checkpoint |
+| `initialHash` | SHA-256 of the decoded checkpoint bytes |
+| `initialSnapshot` | Full tick-zero player projection |
+| `ticks` | One record per committed tick: tick number, applied commands in player order, ordered events, canonical state hash |
+| `finalHash` | Hash after the last tick (the initial hash when there are no ticks) |
+| `finalSnapshot` | Full final player projection |
+
+Each applied command stores the schema version, match/controller/sequence/intended tick,
+player and normalized intent. Each event stores tick, ordinal, kind and player. The only
+event kind in format v1 is `MovementIntentApplied`. Recording v1 has no compression,
+authentication or encryption and must not be treated as a trusted input from an untrusted
+peer.
+
+Live recording captures the tick-zero checkpoint and initial projection, then captures a
+canonical hash before the next advance for every tick. A verifier restores the checkpoint,
+checks the initial projection, feeds each recorded command list to `AdvanceReplayTick`, and
+compares commands, events, the final projection at the last tick and hashes. The first
+difference is reported with its tick and category. A checkpoint/hash inconsistency or a
+malformed recorded command is corruption (exit 3); a valid replay that produces different
+state is divergence (exit 1).
+
+Exact hash comparison requires identical full `ReplayMetadata`. That includes the build and
+environment IDs, so a recording made with different native identities can be structurally
+valid and still return exit 4. Use `inspect` and projection/event comparison, not hash
+equality, when the identities differ.
+
+## Seed-42 drill fixture and cross-driver parity
+
+The checked-in fixture is
+[tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.scenario.json](../tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.scenario.json)
+with its recorded form
+[seed42-drill-22.recording.json](../tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.recording.json).
+
+It uses `CreateDrill` with 22 players, the reference field, 60 Hz, match 17 and seeds
+`(11, 13, 42)`. Player/controller 1 receives sequence 1 on tick 1 with
+`MoveIntent(1, 0, false)`, has an idle tick 2, then receives sequence 2 on tick 3 with
+`MoveIntent(0, 1, false)`. Every other player is idle. The fixture deliberately uses fixed
+identities so its hashes can be pinned:
+
+```text
+buildId        m0-05-fixture-build-v1
+environmentId  m0-05-fixture-environment-v1
+```
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- record `
+  --scenario tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.scenario.json `
+  --output tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.recording.json `
+  --build-id m0-05-fixture-build-v1 --environment-id m0-05-fixture-environment-v1
+
+dotnet run --project src/OpenGridiron.Cli -c Release -- verify `
+  tests/OpenGridiron.Tests/Cli/Fixtures/seed42-drill-22.recording.json `
+  --expected-hash edabefac633e57e3347e9c3d6c9ae97f52ab5138dccaf58d274890a4031cf1b6 `
+  --build-id m0-05-fixture-build-v1 --environment-id m0-05-fixture-environment-v1 --json
+```
+
+Pinned results:
+
+| Tick | Applied sequence | Events | Canonical SHA-256 |
+|---:|---:|---:|---|
+| 0 | — | — | `d1d59c5a82d6699328da01433536605437ebe2ed19c07f575d47e58ac1dda065` |
+| 1 | 1 | 1 | `df2cced16b0945b7385d487fbf576b25b5dcc73e73d78c21416ed90e82001f2d` |
+| 2 | idle | 0 | `f95100e3627b609b1b45ec4810aca22017382c58df1d88a4e493b659a3c5ea5d` |
+| 3 | 2 | 1 | `edabefac633e57e3347e9c3d6c9ae97f52ab5138dccaf58d274890a4031cf1b6` |
+
+Player 1 starts at `(-6.267217, -18.13203, 0)` with heading 0. At tick 3 it is at
+`(-6.2505503, -18.115364, 0)` with velocity `(0, 1, 0)` and heading `pi/2`. The two events
+are ordinal 0 `MovementIntentApplied` for player 1 at ticks 1 and 3. The tick-2 record has no
+commands and no events. The comparable commit sequence for another driver is therefore:
+tick 0 checkpoint, tick 1 sequence 1, tick 2 idle, tick 3 sequence 2.
+
+For M0-09 and later driver parity:
+
+1. Run the same scenario and full `ReplayMetadata` on both drivers. Compare tick-zero hash,
+   every per-tick hash and the final hash.
+2. If native build/environment IDs differ, do not expect hash equality. Compare
+   `initialSnapshot`, `finalSnapshot` (every player's entity/player/team IDs, position,
+   velocity and heading) and the ordered event lists from `simulate --json` or
+   `verify --json`.
+3. Record the actual identity pair used for a hash comparison. The fixture's fixed IDs are
+   a controlled reproduction label, not evidence that a process ran in that environment.
+
+## Measured benchmark
+
+Release, Windows 11 Home x64 build 26200, AMD Ryzen 7 5800H (8 cores/16 logical),
+.NET SDK 10.0.103/runtime 10.0.3, tiered compilation disabled. The 22-player rolling-input
+benchmark runs 2,000 warmup ticks and then measures 10,000 consecutive round trips, each
+submitting one command for the next tick from a rotating controller before committing it.
+
+```powershell
+$env:DOTNET_TieredCompilation = '0'
+dotnet run --project src/OpenGridiron.Cli -c Release -- benchmark --players 22 --ticks 10000 --warmup 2000 --seed 42
+Remove-Item Env:DOTNET_TieredCompilation
+```
+
+| Players | Ticks | Wall ms | Ticks/s | p50 µs | p95 µs | p99 µs | Allocated bytes | Bytes/tick |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 22 | 10,000 | 45.66 | 218,992 | 4.10 | 5.00 | 7.30 | 34,000,960 | 3,400.10 |
+
+The benchmark final hash in that run was
+`99380b849c508bfa20c81d5484efd061e800cc3eb0e16361c81007ee97fba296` at tick 12,000. It uses
+the normal process build/environment identity and seeds `(42, 42, 42)`, so it is a
+measurement artifact, not a portable fixture. Wall-clock numbers are informational and not
+a CI threshold.
+
+## Verification actually run
+
+```powershell
+dotnet build OpenGridiron.sln -c Release
+dotnet test tests/OpenGridiron.Tests/OpenGridiron.Tests.csproj -c Release --no-build
+dotnet test tests/OpenGridiron.Tests/OpenGridiron.Tests.csproj -c Debug --no-build `
+  --filter "FullyQualifiedName~OpenGridiron.Tests.Cli"
+```
+
+The Debug and Release full suites passed 126 tests, including 21 CLI cases covering
+recording/verification, live-run equivalence, checked-in fixture hashes, altered expected
+hash, incompatible build/environment/format headers, malformed recording, corrupt
+checkpoint, state and event divergence, invalid arguments and repeatable benchmark output.
+
+## Limitations and integration needs
+
+- The scenario target is the M0-04 seeded drill. Explicit rosters, formations and football
+  actions require later contracts and content work.
+- The content digest identifies a built-in drill descriptor; it is not an M0-08 manifest
+  digest. M0-08 integration must pass its resolved digest and configuration through the same
+  metadata path.
+- Format v1 stores no per-tick snapshots. Projection comparison is exact at tick zero and
+  the final tick; intermediate ticks compare commands, events and hashes. A future visual
+  replay or film room can add a versioned snapshot cadence.
+- Exact replay assumes the same build, runtime, architecture and environment. Cross-platform
+  bitwise equality is not promised; use normalized projections and tolerances if M0-09
+  observes native differences.
+- The CLI performs no authentication, compression, encryption or untrusted-input sandboxing.
+  Bound checks protect the process but are not a substitute for a secure transport or pack
+  loader.
+- `--build-id` and `--environment-id` are controlled-reproduction labels. Do not claim an
+  environment was validated merely because a caller supplied matching strings.
