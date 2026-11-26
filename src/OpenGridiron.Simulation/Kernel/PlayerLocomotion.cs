@@ -17,10 +17,6 @@ internal static class PlayerLocomotion
     private const float SpeedEpsilon = 0.00001f;
     private const float SpeedLimitTolerance = 0.00001f;
 
-    internal static Vector2 PracticeHalfExtents(SimulationConfiguration configuration) =>
-        new((float)(configuration.Field.EndLineXMeters + configuration.PracticeRunoffMeters),
-            (float)(configuration.Field.SidelineYMeters + configuration.PracticeRunoffMeters));
-
     internal static void ValidateInitialPlayer(PlayerInitialization player, Vector2 halfExtents)
     {
         PlayerPhysicalProperties physical = player.PhysicalProperties;
@@ -31,7 +27,7 @@ internal static class PlayerLocomotion
             physical.BrakingMetersPerSecondSquared is < 0.1f or > 40 ||
             physical.TurnRateRadiansPerSecond is < 0.1f or > 30)
         {
-            throw new ArgumentException("The athlete exceeds the supported locomotion capability range.", nameof(player));
+            throw new ArgumentException("The athlete is outside the supported locomotion capability range.", nameof(player));
         }
 
         Vector3 position = player.Pose.PositionMeters;

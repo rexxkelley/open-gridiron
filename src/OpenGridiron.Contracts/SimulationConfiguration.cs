@@ -18,6 +18,12 @@ public sealed record SimulationConfiguration
     public const double DefaultPracticeRunoffMeters = 5;
     public const double MaximumPracticeRunoffMeters = 20;
 
+    public SimulationConfiguration(int schemaVersion, int tickRateHz, FieldDimensions field)
+        : this(schemaVersion, tickRateHz, field, 0)
+    {
+    }
+
+    [JsonConstructor]
     public SimulationConfiguration(int schemaVersion, int tickRateHz, FieldDimensions field,
         double practiceRunoffMeters = 0)
     {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Numerics;
+using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
 
@@ -10,6 +11,16 @@ public sealed record PlayerPhysicalProperties
     public const float DefaultHeightMeters = 1.85f;
     public const float DefaultGroundTraction = 1;
 
+    public PlayerPhysicalProperties(
+        float massKilograms, float maxSpeedMetersPerSecond, float maxSprintSpeedMetersPerSecond,
+        float accelerationMetersPerSecondSquared, float brakingMetersPerSecondSquared, float turnRateRadiansPerSecond)
+        : this(massKilograms, maxSpeedMetersPerSecond, maxSprintSpeedMetersPerSecond,
+            accelerationMetersPerSecondSquared, brakingMetersPerSecondSquared, turnRateRadiansPerSecond,
+            DefaultHeightMeters, DefaultGroundTraction)
+    {
+    }
+
+    [JsonConstructor]
     public PlayerPhysicalProperties(
         float massKilograms,
         float maxSpeedMetersPerSecond,

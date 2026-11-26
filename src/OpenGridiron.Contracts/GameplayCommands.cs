@@ -10,6 +10,10 @@ public readonly record struct MoveIntent(
     float Longitudinal, float Lateral, bool Sprint,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool KeepFacing = false)
 {
+    public MoveIntent(float Longitudinal, float Lateral, bool Sprint) : this(Longitudinal, Lateral, Sprint, false)
+    {
+    }
+
     public void Deconstruct(out float longitudinal, out float lateral, out bool sprint) =>
         (longitudinal, lateral, sprint) = (Longitudinal, Lateral, Sprint);
 }

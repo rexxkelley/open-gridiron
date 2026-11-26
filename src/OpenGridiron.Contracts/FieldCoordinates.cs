@@ -147,16 +147,17 @@ public sealed class FieldLayout
     /// </summary>
     public double? HashMarkCenterYMeters { get; }
 
-    /// <summary>Longitudinal position of a yard line measured from the goal line being attacked.</summary>
+    /// <summary>Longitudinal position in yards from the starting goal line toward the goal being attacked.</summary>
     public double YardLineXMeters(double yardsFromGoalLine, int attackSign)
     {
         ValidateAttackSign(attackSign);
         ValidateYardsFromGoalLine(yardsFromGoalLine);
 
-        return attackSign * (yardsFromGoalLine * FootballUnits.MetersPerYard - Field.GoalLineXMeters);
+        double meters = yardsFromGoalLine * FootballUnits.MetersPerYard;
+        return attackSign * Math.Min(meters - Field.GoalLineXMeters, Field.GoalLineXMeters);
     }
 
-    /// <summary>Yards from the goal line being attacked for a point between the goal lines.</summary>
+    /// <summary>Yards from the starting goal line toward the goal being attacked.</summary>
     public double YardsFromGoalLine(double xMeters, int attackSign)
     {
         ValidateAttackSign(attackSign);
@@ -204,8 +205,15 @@ public sealed class FieldLayout
     {
         ValidatePracticeRunoff(practiceRunoffMeters);
         return new Vector2(
-            (float)(Field.EndLineXMeters + practiceRunoffMeters),
-            (float)(Field.SidelineYMeters + practiceRunoffMeters));
+            RoundInside(Field.EndLineXMeters + practiceRunoffMeters),
+            RoundInside(Field.SidelineYMeters + practiceRunoffMeters));
+    }
+
+    // A committed float pose on the limit must still be inside the double-precision geometry.
+    private static float RoundInside(double extent)
+    {
+        float rounded = (float)extent;
+        return rounded > extent ? MathF.BitDecrement(rounded) : rounded;
     }
 
     private void ValidateYardsFromGoalLine(double yardsFromGoalLine)
@@ -237,7 +245,7 @@ public sealed class FieldLayout
     {
         if (!double.IsFinite(practiceRunoffMeters)
             || practiceRunoffMeters < 0
-            || practiceRunoffMeters > 20)
+            || practiceRunoffMeters > SimulationConfiguration.MaximumPracticeRunoffMeters)
         {
             throw new ArgumentOutOfRangeException(nameof(practiceRunoffMeters));
         }

@@ -1,0 +1,31 @@
+{
+  "format": "opengridiron.scenario",
+  "formatVersion": 1,
+  "name": "m1-practice-movement",
+  "backendId": "m1-locomotion-v1",
+  "playerCount": 22,
+  "ticks": 12,
+  "matchId": 17,
+  "seeds": { "outcomes": 11, "intelligence": 13, "worldGeneration": 42 },
+  "configuration": {
+    "schemaVersion": 1,
+    "tickRateHz": 60,
+    "field": {
+      "goalLineDistanceMeters": 91.44,
+      "endZoneDepthMeters": 9.144,
+      "widthMeters": 48.768
+    },
+    "practiceRunoffMeters": 5
+  },
+  "contentSha256": "375e1c3c8fcfec796418af41c8ddfbd0baf6b69eba4a30a67d33e2db873f7dc6",
+  "contentPackId": "og.base.m0",
+  "inputs": [
+    { "tick": 1, "player": 9, "controller": 9, "sequence": 1, "longitudinal": 1, "lateral": 0, "sprint": true },
+    { "tick": 2, "player": 9, "controller": 9, "sequence": 2, "longitudinal": 1, "lateral": 0, "sprint": true },
+    { "tick": 3, "player": 9, "controller": 9, "sequence": 3, "longitudinal": 0, "lateral": 0.5, "sprint": false, "keepFacing": true },
+    { "tick": 4, "player": 9, "controller": 9, "sequence": 4, "longitudinal": 0, "lateral": 0.5, "sprint": false, "keepFacing": true },
+    { "tick": 5, "player": 9, "controller": 9, "sequence": 5, "longitudinal": -0.4, "lateral": 0, "sprint": false, "keepFacing": true },
+    { "tick": 5, "player": 19, "controller": 19, "sequence": 1, "longitudinal": -1, "lateral": 0, "sprint": true },
+    { "tick": 6, "player": 9, "controller": 9, "sequence": 6, "longitudinal": -0.4, "lateral": 0, "sprint": false, "keepFacing": true }
+  ]
+}

@@ -9,6 +9,10 @@ namespace OpenGridiron.Simulation.Content;
 public static class ContentDrill
 {
     public static MatchRunner Create(ResolvedContentPack pack, MatchId matchId, DeterministicSeeds seeds,
+        string buildId, string environmentId) =>
+        Create(pack, matchId, seeds, buildId, environmentId, MatchRunner.BackendId);
+
+    public static MatchRunner Create(ResolvedContentPack pack, MatchId matchId, DeterministicSeeds seeds,
         string buildId, string environmentId, string backendId = MatchRunner.BackendId, double practiceRunoffMeters = 0)
     {
         ArgumentNullException.ThrowIfNull(pack);

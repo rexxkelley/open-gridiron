@@ -47,7 +47,10 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         ArgumentNullException.ThrowIfNull(players);
         Metadata = metadata;
         _locomotion = metadata.BackendId == LocomotionBackendId;
-        _practiceHalfExtents = PlayerLocomotion.PracticeHalfExtents(metadata.Configuration);
+        if (_locomotion)
+        {
+            _practiceHalfExtents = new FieldLayout(Configuration.Field).PracticeHalfExtents(Configuration.PracticeRunoffMeters);
+        }
         _randomState = randomState;
         _mode = mode;
         _roster = players.ToArray();
