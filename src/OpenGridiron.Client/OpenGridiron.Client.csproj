@@ -6,10 +6,18 @@
     <!-- Godot.NET.Sdk implicitly pins GodotSharp/Godot.SourceGenerators versions -->
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
     <TargetFramework>net10.0</TargetFramework>
+    <M1PlayerSource>$(MSBuildProjectDirectory)/../../content/assets/export/m1/player.glb</M1PlayerSource>
+    <M1PlayerStaged>$(MSBuildProjectDirectory)/assets/m1/player.glb</M1PlayerStaged>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\OpenGridiron.Contracts\OpenGridiron.Contracts.csproj" />
     <ProjectReference Include="..\OpenGridiron.Simulation\OpenGridiron.Simulation.csproj" />
   </ItemGroup>
+
+  <Target Name="StageM1Player" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Copy SourceFiles="$(M1PlayerSource)" DestinationFiles="$(M1PlayerStaged)"
+          SkipUnchangedFiles="true" Condition="Exists('$(M1PlayerSource)')" />
+    <Delete Files="$(M1PlayerStaged);$(M1PlayerStaged).import" Condition="!Exists('$(M1PlayerSource)')" />
+  </Target>
 </Project>

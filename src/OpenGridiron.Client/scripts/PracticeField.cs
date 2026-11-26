@@ -19,20 +19,24 @@ internal static class PracticeField
         return new Vector3(mapped.X, mapped.Y, mapped.Z);
     }
 
-    public static Node3D Create(FieldDimensions field)
+    public static Node3D Create(FieldDimensions field, double runoffMeters)
     {
         var root = new Node3D { Name = "Field" };
+        var layout = new FieldLayout(field);
         double goal = field.GoalLineXMeters;
         double end = field.EndLineXMeters;
         double side = field.SidelineYMeters;
         double width = field.WidthMeters;
         double depth = field.EndZoneDepthMeters;
         const double yard = FootballUnits.MetersPerYard;
-        const double stripe = 4 * FootballUnits.MetersPerInch;
-        const double hashLength = 2 * FootballUnits.MetersPerFoot;
-        const double hashInsideEdge = 70 * FootballUnits.MetersPerFoot + 9 * FootballUnits.MetersPerInch;
-        double hashCenter = side - hashInsideEdge + hashLength / 2;
+        const double stripe = FieldLayout.YardLineWidthMeters;
+        const double hashLength = FieldLayout.HashMarkLengthMeters;
 
+        if (runoffMeters > 0)
+        {
+            var bounds = layout.PracticeHalfExtents(runoffMeters);
+            AddPlane(root, "Runoff", Point(0, height: -0.025), bounds.X * 2, bounds.Y * 2, new Color("#2b4840"));
+        }
         AddPlane(root, "Turf", Point(0), goal * 2, width, new Color("#24634b"));
         AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width, new Color("#244f69"));
         AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width, new Color("#724936"));
@@ -50,12 +54,12 @@ internal static class PracticeField
         var hashes = new List<Vector3>();
         for (int i = 1; i * yard < field.GoalLineDistanceMeters - 0.0001; i++)
         {
-            double x = -goal + i * yard;
+            double x = layout.YardLineXMeters(i, 1);
             if (i % 5 == 0)
             {
                 yards.Add(Point(x, height: 0.015));
             }
-            else if (hashCenter >= hashLength / 2)
+            else if (layout.HashMarkCenterYMeters is { } hashCenter)
             {
                 hashes.Add(Point(x, hashCenter, 0.015));
                 hashes.Add(Point(x, -hashCenter, 0.015));
