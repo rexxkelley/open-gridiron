@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Security.Cryptography;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Simulation.Kernel;
@@ -33,6 +34,9 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private readonly Vector2 _practiceHalfExtents;
     private readonly PassingRuntime? _passing;
     private readonly ContactRuntime? _contact;
+    private PlayRuntime? _play;
+    private PlayState? _playState;
+    private PlayState? _nextPlay;
     private PassingState? _passingState;
     private PassingState? _nextPassing;
     private ContactState? _contactState;
@@ -59,12 +63,17 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     {
     }
 
+    internal MatchRunner(ReplayMetadata metadata, IReadOnlyList<PlayerInitialization> players, PlayOptions play)
+        : this(metadata, players, default, GetInitialStreams(metadata), RunMode.Initialized, play: play)
+    {
+    }
+
     private MatchRunner(
         ReplayMetadata metadata, IReadOnlyList<PlayerInitialization> players,
         SimulationTick tick, RandomStreamState randomState, RunMode mode, PassingOptions? passing = null,
-        ContactOptions? contact = null)
+        ContactOptions? contact = null, PlayOptions? play = null)
     {
-        ValidateMetadata(metadata, passing is not null, contact is not null);
+        ValidateMetadata(metadata, passing is not null, contact is not null, play is not null);
         ArgumentNullException.ThrowIfNull(players);
         Metadata = metadata;
         _locomotion = metadata.BackendId != BackendId;
@@ -108,8 +117,16 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             _contactState = _contact.Initialize();
         }
 
+        if (play is not null)
+        {
+            _play = new PlayRuntime(play, _roster, _practiceHalfExtents, Configuration.TickRateHz);
+            _playState = _play.Initialize();
+        }
+
         _snapshot = new MatchSnapshot(metadata.MatchId, tick, Array.ConvertAll(_roster, static player => player.Pose),
-            _passingState?.Projection, _contactState?.Projection);
+            _playState is null ? _passingState?.Projection : ContactRuntime.BallProjection(_playState.Contact),
+            _playState?.Contact.Projection ?? _contactState?.Projection,
+            _playState is null ? null : _play!.Projection(_playState));
         for (int i = 0; i < _roster.Length; i++)
         {
             _playerSlots.Add(_roster[i].Pose.PlayerId, i);
@@ -314,9 +331,9 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         try
         {
             RequireUsable();
-            if (requireRestorable && (_passing is not null || _contact is not null))
+            if (requireRestorable && (_passing is not null || _contact is not null || _play is not null))
             {
-                throw new NotSupportedException("Passing and contact replays reconstruct tick zero from their versioned scenario.");
+                throw new NotSupportedException("Practice replays reconstruct tick zero from their versioned scenario.");
             }
 
             byte[] bytes = KernelCheckpoint.Encode(Metadata, _snapshot, _roster, _randomState);
@@ -328,6 +345,11 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             if (_contact is not null)
             {
                 bytes = _contact.EncodeForHash(_contactState!, bytes);
+            }
+
+            if (_play is not null)
+            {
+                bytes = _play.EncodeForHash(_playState!, bytes);
             }
 
             _diagnostics = _diagnostics with { CheckpointsCaptured = _diagnostics.CheckpointsCaptured + 1 };
@@ -465,6 +487,9 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             PassingState? staged = _passing?.PlanMovement(_passingState!, _snapshot, action, _intents);
             ContactState? stagedContact =
                 _contact?.PlanMovement(_contactState!, _snapshot, _intents, _contactIntents, _commanded);
+            BallIntent playAction = action;
+            PlayState? stagedPlay =
+                _play?.Plan(_playState!, _snapshot, tick, _intents, _contactIntents, _commanded, out playAction);
             // Validate staged poses through the shared projection constructors before publishing anything.
             float stepSeconds = (float)Configuration.StepSeconds;
             foreach (int slot in _entityOrder)
@@ -473,6 +498,26 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
                     ? PlayerLocomotion.Advance(_snapshot.Players[slot], _intents[slot],
                         _roster[slot].PhysicalProperties, stepSeconds, _practiceHalfExtents)
                     : DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
+            }
+
+            if (_play is not null)
+            {
+                var facts = new List<SimulationEvent>();
+                foreach (CommandEnvelope command in applied)
+                {
+                    if (command.Intent != default ||
+                        (command.Ball.Kind == BallActionKind.None && command.Contact.Kind == ContactActionKind.None))
+                    {
+                        facts.Add(new SimulationEvent(tick, facts.Count, SimulationEventKind.MovementIntentApplied, command.PlayerId));
+                    }
+                }
+
+                _nextPlay = _play.Advance(stagedPlay!, _snapshot, _nextPlayers, tick, playAction,
+                    _contactIntents, facts);
+                var playSnapshot = new MatchSnapshot(Metadata.MatchId, tick, _nextPlayers,
+                    ContactRuntime.BallProjection(_nextPlay.Contact), _nextPlay.Contact.Projection,
+                    _play.Projection(_nextPlay));
+                return new StepResult(playSnapshot, facts, applied);
             }
 
             if (_contact is not null)
@@ -539,6 +584,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         };
         _passingState = _nextPassing;
         _contactState = _nextContact;
+        _playState = _nextPlay;
         Volatile.Write(ref _snapshot, step.Snapshot);
     }
 
@@ -590,10 +636,12 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         return new RandomStreamState(metadata.Seeds);
     }
 
-    private static void ValidateMetadata(ReplayMetadata metadata, bool passing = false, bool contact = false)
+    private static void ValidateMetadata(ReplayMetadata metadata, bool passing = false, bool contact = false,
+        bool play = false)
     {
         ArgumentNullException.ThrowIfNull(metadata);
-        bool validBackend = passing ? metadata.BackendId == PassingDrill.BackendId
+        bool validBackend = play ? metadata.BackendId == PlayDrill.BackendId
+            : passing ? metadata.BackendId == PassingDrill.BackendId
             : contact ? metadata.BackendId == ContactDrill.BackendId
             : IsSupportedBackend(metadata.BackendId);
         if (metadata.RulesId != RulesId || !validBackend ||

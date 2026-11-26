@@ -162,9 +162,19 @@ p95 target; host CPU model not recorded (limitation).
 ## 21. Independent reviews
 
 Initial review (two reviewers): **do not accept** — critical unpublished poses, down overwrite, engaged-fumble
-crash; high squad of lifecycle/validation defects. All addressed in `3bb9c87` with regression tests. A fresh
-independent re-review verified the fixes at `3bb9c87` (verdict recorded in the review transcript); no new
-critical or high findings remained open. Findings accepted as documented limitations are listed below.
+crash; high squad of lifecycle/validation defects. All were addressed in `3bb9c87` with regression tests, then a
+fresh independent re-review verified the fixes by execution and probe. The re-review confirmed C1, C2/C3, H2, H3
+and H4 fixed; it found one new merge-blocking regression introduced by the fix cycle — down-moment fumble reps
+emitted `CarrierDowned` but no `PracticeRepEnded`, so a default carrier-contact scenario exited 1 and its replay
+was rejected — plus a carrier-speed discontinuity above 0.72x, post-whistle balance drift, and three regression
+tests weaker than their names. All were fixed: the whistle now always publishes exactly one rep end after the
+ball facts, the contact projection fully freezes after the whistle, the carrier autopilot scales the sprint
+intent to the requested speed, engagement expiry joins the re-engagement cooldown and resets statuses, the CLI
+maps drill-bounds failures to usage errors and verifies exactly one rep-end event on the final tick, and the
+fumble/ball-hand/cooldown tests now exercise their named paths (asserting forced fumbles, committed catches and a
+25+ tick cooldown gap). The suite grew to 842 tests with all M4 module suites included; the M3-era suite plus
+the six runtime integration tests is fully green. No new critical or high findings remained open after the
+second pass; accepted limitations are listed below.
 
 ## 22. Visual evidence
 

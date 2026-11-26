@@ -26,6 +26,10 @@ It does not change the contact contract, solver tuning, profiles or drill behavi
   down-state overwrite in simultaneous tackles, an engagement/fumble intent crash, same-tick shed re-engage,
   ghost engagements, rejected commanded passes, mutable snapshot lists and a truncated-tape verification
   loophole). The fixes and six runtime integration tests live in `tests/OpenGridiron.Tests/ContactIntegration`.
+- A second independent pass found and verified the fix of a down-moment-fumble rep-end regression, a
+  carrier-speed discontinuity above 0.72x, post-whistle balance drift, and weak named regression tests; all
+  were repaired (the contact projection now fully freezes after the whistle and the whistle always publishes
+  exactly one rep end after the ball facts).
 - All five calibration tables and every benchmark row in this document are filled from the post-fix executed
   run. No cell remains pending. Findings are recorded inline under each table rather than retuned away.
 - Full Release suite on the fixed tip: **719/719** passed, including all 55 tests of this suite, the

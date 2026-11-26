@@ -50,7 +50,8 @@ internal sealed record ContactState(
 /// points only.
 /// </summary>
 internal sealed class ContactRuntime(
-    ContactOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate)
+    ContactOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate,
+    ContactAttributes[]? attributes = null)
 {
     private static readonly JsonSerializerOptions HashOptions = new() { IncludeFields = true };
     private const int QuarterbackSlot = 0;
@@ -91,7 +92,9 @@ internal sealed class ContactRuntime(
     {
         for (int slot = 0; slot < roster.Length; slot++)
         {
-            _attributes[slot] = ContactDrill.AttributesFor(options, slot);
+            _attributes[slot] = attributes is null
+                ? ContactDrill.AttributesFor(options, slot)
+                : attributes[slot];
             _defenderFlags[slot] = roster[slot].Pose.TeamId.Value == 2;
             _scripted[slot] = roster[slot].ControllerId is null;
             // Only the contested receiver carries the configured catching skill; everyone else uses the
@@ -381,6 +384,13 @@ internal sealed class ContactRuntime(
         ContactState state, MatchSnapshot previous, PlayerSnapshot[] players, SimulationTick tick,
         BallIntent ballAction, ReadOnlySpan<ContactIntent> contactIntents, List<SimulationEvent> events)
     {
+        if (state.RepEndTick >= 0)
+        {
+            // The whistle freezes the contact projection at the terminal snapshot: no recovery, no balance
+            // drift, no engagement expiry and no ball-outcome mutation may follow.
+            return state;
+        }
+
         var rng = new SplitMix64(state.OutcomeRandomState);
         ContactStatus[] statuses = [.. state.Statuses];
         float[] balances = [.. state.Balances];
@@ -453,7 +463,7 @@ internal sealed class ContactRuntime(
             _solver.Solve(_bodies, CollectionsMarshal.AsSpan(passive), _adjustments, _dt);
         }
 
-        ExpireSeparated(engagements, wraps, players, events, tick);
+        ExpireSeparated(engagements, wraps, players, statuses, events, tick);
         FinalizeMovement(players, statuses, balances);
 
         // The ball stage sees contact-finalized bodies: same-tick balance damage impairs catches and
@@ -504,8 +514,10 @@ internal sealed class ContactRuntime(
             carrierIntensity, carrierContactExists ? carrierContact : null, ref rng, ref diagnostics,
             endedBeforeBall);
 
-        if (downedNow && advance.Ball.Phase is BallPhase.Possessed or BallPhase.Preparing)
+        if (downedNow && !events.Any(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded))
         {
+            // The whistle blows on the down whether or not the down-moment strip left the ball loose. The ball
+            // stage may already have emitted the single rep end (same-tick recovery or boundary).
             Add(events, tick, SimulationEventKind.PracticeRepEnded, state.Ball.Owner ?? ContactDrill.CarrierId);
         }
 
@@ -552,10 +564,11 @@ internal sealed class ContactRuntime(
 
     /// <summary>
     /// Expires engagements and wraps whose committed pair has separated beyond contact reach, emitting the
-    /// matching end fact. This runs independently of manifold detection so no ghost engagement survives.
+    /// matching end fact and opening both statuses. Expired pairs enter the same re-engagement cooldown as shed
+    /// pairs, so a separation cannot churn back into contact on the next manifold.
     /// </summary>
     private void ExpireSeparated(List<EngagementState> engagements, List<WrapState> wraps,
-        PlayerSnapshot[] players, List<SimulationEvent> events, SimulationTick tick)
+        PlayerSnapshot[] players, ContactStatus[] statuses, List<SimulationEvent> events, SimulationTick tick)
     {
         int write = 0;
         for (int i = 0; i < engagements.Count; i++)
@@ -566,6 +579,17 @@ internal sealed class ContactRuntime(
             if (Vector3.Distance(players[engagement.BlockerSlot].PositionMeters,
                     players[engagement.DefenderSlot].PositionMeters) > reach)
             {
+                _reengageAt[(engagement.BlockerSlot, engagement.DefenderSlot)] = tick.Value + ReEngageCooldownTicks;
+                if (statuses[engagement.BlockerSlot] != ContactStatus.Downed)
+                {
+                    statuses[engagement.BlockerSlot] = ContactStatus.Open;
+                }
+
+                if (statuses[engagement.DefenderSlot] != ContactStatus.Downed)
+                {
+                    statuses[engagement.DefenderSlot] = ContactStatus.Open;
+                }
+
                 Add(events, tick, SimulationEventKind.EngagementEnded,
                     roster[engagement.DefenderSlot].Pose.PlayerId);
                 continue;
@@ -586,6 +610,16 @@ internal sealed class ContactRuntime(
             if (Vector3.Distance(players[wrap.TacklerSlot].PositionMeters,
                     players[wrap.CarrierSlot].PositionMeters) > reach)
             {
+                if (statuses[wrap.TacklerSlot] != ContactStatus.Downed)
+                {
+                    statuses[wrap.TacklerSlot] = ContactStatus.Open;
+                }
+
+                if (statuses[wrap.CarrierSlot] != ContactStatus.Downed)
+                {
+                    statuses[wrap.CarrierSlot] = ContactStatus.Open;
+                }
+
                 Add(events, tick, SimulationEventKind.TackleBroken, roster[wrap.CarrierSlot].Pose.PlayerId);
                 continue;
             }
@@ -1418,12 +1452,9 @@ internal sealed class ContactRuntime(
     private MoveIntent CarrierAutopilot(PlayerPhysicalProperties physical)
     {
         float target = options.CarrierStartSpeedFactor * physical.MaxSprintSpeedMetersPerSecond;
-        if (target > physical.MaxSpeedMetersPerSecond)
-        {
-            return new MoveIntent(1, 0, true);
-        }
-
-        return new MoveIntent(Math.Clamp(target / physical.MaxSpeedMetersPerSecond, 0, 1), 0, false);
+        bool sprint = target > physical.MaxSpeedMetersPerSecond;
+        float cap = sprint ? physical.MaxSprintSpeedMetersPerSecond : physical.MaxSpeedMetersPerSecond;
+        return new MoveIntent(Math.Clamp(target / cap, 0, 1), 0, sprint);
     }
 
     private static RouteKind RouteAt(ulong seed)

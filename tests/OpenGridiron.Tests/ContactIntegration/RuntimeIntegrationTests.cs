@@ -117,22 +117,30 @@ public sealed class RuntimeIntegrationTests
     [Fact]
     public void FumbleWhileEngagedDoesNotRetireTheRunner()
     {
-        // A scripted low-security fumble while a blocker is engaged must not throw out of the tick.
-        for (ulong seed = 1; seed <= 6; seed++)
+        // Full-speed low-security reps force mid-contact strips while blockers are engaged. The batch must
+        // actually produce fumbles and every rep must survive them without retiring the runner.
+        int fumbles = 0;
+        int repEnds = 0;
+        for (ulong seed = 1; seed <= 40; seed++)
         {
             using MatchRunner runner = ContactDrill.Create(new ContactOptions(
                 ContactDrillKind.CarrierContact, Seed: seed, Defenders: 3, Blockers: 1,
-                CarrierStartSpeedFactor: 0.1f,
+                CarrierStartSpeedFactor: 1f,
                 Carrier: ContactProfiles.RunningBack with { BallSecurity = 0f }));
             for (int tick = 0; tick < 400; tick++)
             {
                 StepResult step = runner.AdvanceOneTick();
+                fumbles += step.Events.Count(static fact => fact.Kind == SimulationEventKind.FumbleForced);
+                repEnds += step.Events.Count(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded);
                 if (step.Snapshot.Contact!.Diagnostics!.Value.RepState == ContactRepState.Ended)
                 {
                     break;
                 }
             }
         }
+
+        Assert.True(fumbles > 0, "The engaged-fumble probe forced no fumbles; the crash path was not exercised.");
+        Assert.Equal(40, repEnds);
     }
 
     [Fact]
@@ -143,24 +151,32 @@ public sealed class RuntimeIntegrationTests
             Blocker: ContactProfiles.OffensiveLineman with { BlockTechnique = 0.35f, Strength = 0.45f },
             Defender: ContactProfiles.DefensiveLineman with { ShedTechnique = 0.96f }));
         int sheds = 0;
-        int sameTickReengages = 0;
-        for (int tick = 0; tick < 600; tick++)
+        long lastShedTick = -1000;
+        int minimumGap = int.MaxValue;
+        int engagementEvents = 0;
+        for (int tick = 1; tick <= 600; tick++)
         {
             StepResult step = runner.AdvanceOneTick();
-            bool shed = step.Events.Any(static fact => fact.Kind == SimulationEventKind.BlockShed);
-            bool engaged = step.Events.Any(static fact => fact.Kind == SimulationEventKind.ContactEngaged);
-            if (shed)
+            if (step.Events.Any(static fact => fact.Kind == SimulationEventKind.BlockShed))
             {
                 sheds++;
-                if (engaged)
+                lastShedTick = tick;
+            }
+
+            if (step.Events.Any(static fact => fact.Kind == SimulationEventKind.ContactEngaged))
+            {
+                engagementEvents++;
+                if (lastShedTick >= 0 && tick - lastShedTick < minimumGap)
                 {
-                    sameTickReengages++;
+                    minimumGap = (int)(tick - lastShedTick);
                 }
             }
         }
 
         Assert.True(sheds > 0, "The line battle never produced a shed.");
-        Assert.Equal(0, sameTickReengages);
+        Assert.True(engagementEvents > 0, "The line battle never re-engaged after a shed.");
+        Assert.True(minimumGap >= 25,
+            $"A shed pair re-engaged after {minimumGap} ticks, inside the 30-tick cooldown window.");
     }
 
     [Fact]
@@ -185,26 +201,39 @@ public sealed class RuntimeIntegrationTests
     [Fact]
     public void CommittedBallMatchesTheOwnerHandAfterACatch()
     {
-        using MatchRunner runner = ContactDrill.Create(new ContactOptions(
-            ContactDrillKind.ContestedPassing, Seed: 7, Defenders: 1));
-        for (int tick = 0; tick < 400; tick++)
+        // Scan seeds until a receiver catch or interception commits, then verify the published ball sits at
+        // the owner's hand rather than a discarded pre-contact pose.
+        for (ulong seed = 1; seed <= 160; seed++)
         {
-            StepResult step = runner.AdvanceOneTick();
-            BallSnapshot ball = step.Snapshot.Passing!.Ball;
-            if (ball.Phase == BallPhase.Possessed && ball.Owner is { } owner)
+            using MatchRunner runner = ContactDrill.Create(new ContactOptions(
+                ContactDrillKind.ContestedPassing, Seed: seed, Defenders: 1));
+            bool caught = false;
+            for (int tick = 0; tick < 400; tick++)
             {
-                PlayerSnapshot holder = step.Snapshot.Players[owner.Value - 1];
-                float height = 1.85f;
-                float gap = Vector3.Distance(ball.PositionMeters, Possession.Hand(holder, height));
-                Assert.True(gap < 0.45f, $"Committed ball is {gap:F2} m away from the owner's hand.");
-                return;
-            }
+                StepResult step = runner.AdvanceOneTick();
+                if (step.Events.Any(static fact =>
+                    fact.Kind is SimulationEventKind.CatchCompleted or SimulationEventKind.Interception))
+                {
+                    caught = true;
+                }
 
-            if (step.Snapshot.Contact!.Diagnostics!.Value.RepState == ContactRepState.Ended)
-            {
-                break;
+                BallSnapshot ball = step.Snapshot.Passing!.Ball;
+                if (caught && ball.Phase == BallPhase.Possessed && ball.Owner is { } owner)
+                {
+                    PlayerSnapshot holder = step.Snapshot.Players[owner.Value - 1];
+                    float gap = Vector3.Distance(ball.PositionMeters, Possession.Hand(holder, 1.85f));
+                    Assert.True(gap < 0.45f, $"Committed ball is {gap:F2} m away from the owner's hand.");
+                    return;
+                }
+
+                if (step.Snapshot.Contact!.Diagnostics!.Value.RepState == ContactRepState.Ended)
+                {
+                    break;
+                }
             }
         }
+
+        Assert.Fail("No seeded contested repetition produced a committed catch or interception.");
     }
 
     private static PlayerInitialization Player(int id, Vector3 position, TeamId team,

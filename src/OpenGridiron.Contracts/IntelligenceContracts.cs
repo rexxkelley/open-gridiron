@@ -102,9 +102,9 @@ public sealed record PlayDefinition(
                 throw new ArgumentException("Every slot needs exactly one assignment and assignments must be unique.");
             }
 
-            if (assignment.TargetSlot >= 0 && !seen.Contains(assignment.TargetSlot))
+            if (assignment.TargetSlot > 21)
             {
-                throw new ArgumentException("Assignment target slots must reference a defined slot.");
+                throw new ArgumentException("Assignment target slots must stay within the 22-player roster bounds.");
             }
         }
 
@@ -180,6 +180,26 @@ public sealed record PlayOptions(
         if (Offense.Slots.Count != Defense.Slots.Count)
         {
             throw new ArgumentException("The M4 baseline play requires matching 11v11 slot counts.");
+        }
+
+        // Man coverage targets are authored in the opposing offense's local slot space (0..offense count-1);
+        // the runtime maps them onto roster slots when it builds the play.
+        foreach (PlayAssignment assignment in Defense.Assignments)
+        {
+            if (assignment.TargetSlot >= Offense.Slots.Count)
+            {
+                throw new ArgumentException(
+                    "Defensive man-coverage targets must reference an offensive slot in the opposing definition.");
+            }
+        }
+
+        foreach (PlayAssignment assignment in Offense.Assignments)
+        {
+            if (assignment.TargetSlot >= Offense.Slots.Count)
+            {
+                throw new ArgumentException(
+                    "Offensive assignments may only reference their own definition's slots.");
+            }
         }
     }
 }

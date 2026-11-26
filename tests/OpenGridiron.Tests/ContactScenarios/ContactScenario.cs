@@ -540,6 +540,9 @@ internal sealed class ContactObservation
         {
             Ended = true;
             EndTick = (int)step.Snapshot.Tick.Value;
+            // Once a rep reports terminal it must also have published exactly one rep-end fact; a missing
+            // event means the whistle was lost and replay verification would reject the tape.
+            Assert.Equal(1, _events.Count(item => item.Kind == SimulationEventKind.PracticeRepEnded));
         }
     }
 

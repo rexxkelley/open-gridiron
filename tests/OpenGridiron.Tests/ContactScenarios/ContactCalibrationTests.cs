@@ -103,6 +103,8 @@ public sealed class ContactCalibrationTests(ITestOutputHelper output)
         AssertCalibrationRunsEnded(tallies);
         Assert.True(tallies.Sum(tally => tally.TackleAttempts) > 0,
             "The open-field drill produced no tackle attempts; connect scripted tackle execution before calibration.");
+        Assert.True(tallies.All(tally => tally.TackleAttempts > 0),
+            "Every approach/speed cell must observe at least one tackle attempt.");
         foreach (float angle in ApproachAngles)
         {
             // Approach bearings are constructed at a common meeting point, so the base tackle rates must

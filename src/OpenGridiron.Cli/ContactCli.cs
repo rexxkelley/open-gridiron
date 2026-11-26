@@ -31,7 +31,7 @@ internal static class ContactCli
             args.Int("--defenders", 1, 1, 21), args.Int("--blockers", 0, 0, 3),
             Carrier: null, Defender: null, Blocker: null,
             args.Int("--angle", 0, -90, 90), args.Int("--carrier-speed", 100, 0, 100) / 100f);
-        using MatchRunner match = ContactDrill.Create(options);
+        using MatchRunner match = CreateContactRunner(options);
         string initial = match.ComputeStateHash();
         var ticks = new List<ContactTapeTick>();
         for (int tick = 1; tick <= MaximumTicks; tick++)
@@ -84,26 +84,26 @@ internal static class ContactCli
             throw new CliMalformedInputException("Invalid contact replay header or tick count.");
         }
 
-        // A verified contact tape must prove one complete repetition: exactly one terminal rep-end fact,
+        // A verified contact tape must prove one complete repetition: exactly one PracticeRepEnded event,
         // on the final tick, with no post-whistle ticks recorded.
-        int endedTicks = 0;
+        int endedEvents = 0;
+        int endedTick = -1;
         for (int i = 0; i < tape.Ticks.Length; i++)
         {
-            if (tape.Ticks[i] is { Events: { } events } &&
-                events.Any(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded))
+            if (tape.Ticks[i] is { Events: { } events })
             {
-                endedTicks++;
-                if (i != tape.Ticks.Length - 1)
+                int count = events.Count(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded);
+                if (count > 0)
                 {
-                    stderr.WriteLine($"Contact replay records ticks after the whistle at tick {i + 1}.");
-                    return CliExitCodes.VerificationFailed;
+                    endedEvents += count;
+                    endedTick = i;
                 }
             }
         }
 
-        if (endedTicks != 1)
+        if (endedEvents != 1 || endedTick != tape.Ticks.Length - 1)
         {
-            stderr.WriteLine("Contact replay is not a complete repetition: expected exactly one terminal rep end.");
+            stderr.WriteLine("Contact replay is not a complete repetition: expected exactly one terminal rep end on the final tick.");
             return CliExitCodes.VerificationFailed;
         }
 
@@ -144,6 +144,19 @@ internal static class ContactCli
 
     private static bool LastTickEnded(ContactTape tape) => tape.Ticks[^1].Events.Any(static fact =>
         fact.Kind == SimulationEventKind.PracticeRepEnded);
+
+    private static MatchRunner CreateContactRunner(ContactOptions options)
+    {
+        try
+        {
+            return ContactDrill.Create(options);
+        }
+        catch (ArgumentException error)
+        {
+            // Drill-specific bounds are usage errors, not internal failures.
+            throw new CliUsageException($"Invalid contact drill options: {error.Message}");
+        }
+    }
 
     private static bool IsHash(string? hash) => hash is { Length: 64 } && hash.All(char.IsAsciiHexDigitLower);
 
