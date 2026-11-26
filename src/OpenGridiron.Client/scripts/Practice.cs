@@ -144,20 +144,29 @@ public partial class Practice : Node3D
     {
         var camera = new Camera3D
         {
-            Name = "FieldCamera", Projection = Camera3D.ProjectionType.Orthogonal,
+            Name = "FieldCamera",
+            Projection = Camera3D.ProjectionType.Orthogonal,
             KeepAspect = Camera3D.KeepAspectEnum.Width,
             Size = (float)(Host.Configuration.Field.EndLineXMeters * 2 + 12),
-            Position = new Vector3(0, 66, 52), Current = true
+            Position = new Vector3(0, 66, 52),
+            Current = true
         };
         AddChild(camera);
         camera.LookAt(Vector3.Zero, Vector3.Up);
 
-        var home = new CapsuleMesh { Radius = 0.36f, Height = 1.85f,
-            Material = PracticeField.Material(PracticeField.HomeColor) };
+        var home = new CapsuleMesh
+        {
+            Radius = 0.36f,
+            Height = 1.85f,
+            Material = PracticeField.Material(PracticeField.HomeColor)
+        };
         var away = (CapsuleMesh)home.Duplicate();
         away.Material = PracticeField.Material(PracticeField.AwayColor);
-        var front = new BoxMesh { Size = new Vector3(0.22f, 0.15f, 0.24f),
-            Material = PracticeField.Material(Colors.White) };
+        var front = new BoxMesh
+        {
+            Size = new Vector3(0.22f, 0.15f, 0.24f),
+            Material = PracticeField.Material(Colors.White)
+        };
 
         foreach (PlayerSnapshot pose in Host.Snapshot.Players)
         {
@@ -166,15 +175,19 @@ public partial class Practice : Node3D
             _players.Add(pose.PlayerId, root);
             root.AddChild(new MeshInstance3D
             {
-                Mesh = pose.TeamId.Value == 1 ? home : away, Position = new Vector3(0, 0.925f, 0)
+                Mesh = pose.TeamId.Value == 1 ? home : away,
+                Position = new Vector3(0, 0.925f, 0)
             });
             root.AddChild(new MeshInstance3D { Mesh = front, Position = new Vector3(0, 1.35f, 0.36f) });
             bool controlled = pose.PlayerId == PracticeDrill.Player;
             root.AddChild(new Label3D
             {
                 Text = controlled ? $"▶ {pose.PlayerId.Value}" : $"{pose.PlayerId.Value}",
-                Position = new Vector3(0, 2.16f, 0), Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-                PixelSize = 0.028f, FontSize = 42, OutlineSize = 9,
+                Position = new Vector3(0, 2.16f, 0),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                PixelSize = 0.028f,
+                FontSize = 42,
+                OutlineSize = 9,
                 Modulate = controlled ? new Color("#fff396") : Colors.White
             });
         }
@@ -186,8 +199,11 @@ public partial class Practice : Node3D
         hud.AddChild(_status);
         var help = new Label
         {
-            OffsetLeft = 26, OffsetBottom = -22, OffsetTop = -76,
-            AnchorTop = 1, AnchorBottom = 1,
+            OffsetLeft = 26,
+            OffsetBottom = -22,
+            OffsetTop = -76,
+            AnchorTop = 1,
+            AnchorBottom = 1,
             Text = "WASD / Arrows  Move     Shift  Sprint intent     P  Pause     .  Step     R  Reset\n" +
                 "Left stick  Move     LB  Sprint intent     Start  Pause     RB  Step     Back  Reset"
         };

@@ -77,7 +77,8 @@ internal static class PracticeField
     {
         root.AddChild(new MeshInstance3D
         {
-            Name = name, Position = position,
+            Name = name,
+            Position = position,
             Mesh = new PlaneMesh { Size = new Vector2((float)length, (float)width), Material = Material(color) }
         });
     }
