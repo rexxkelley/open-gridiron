@@ -242,13 +242,22 @@ recording/verification, live-run equivalence, checked-in fixture hashes, altered
 hash, incompatible build/environment/format headers, malformed recording, corrupt
 checkpoint, state and event divergence, invalid arguments and repeatable benchmark output.
 
+## M1 locomotion scenario and replay
+
+The [authored locomotion scenario](../content/scenarios/m1-practice.json) drives the same fixed-step backend as normal Godot practice. Its inputs exercise initial acceleration, facing lock, analog axes, braking and one tick with two controlled players.
+
+```powershell
+$tape = Join-Path ([IO.Path]::GetTempPath()) 'opengridiron-m1-practice.json'
+dotnet run --project src/OpenGridiron.Cli -c Release -- record --scenario content/scenarios/m1-practice.json --content content/base --output $tape
+dotnet run --project src/OpenGridiron.Cli -c Release -- verify $tape --content content/base
+```
+
+Scenario v1 accepts optional `backendId` (`m0-04-drill-v1` by default or `m1-locomotion-v1`), optional `configuration.practiceRunoffMeters` (default 0, maximum 20 m) and optional per-command `keepFacing` (default false). Set `m1-locomotion-v1` to use facing lock and practice runoff. Installed packs supply geometry, tick rate and the roster. Runoff belongs to the scenario or recording configuration. Recording format v1 accepts the same optional fields and chooses the matching checkpoint decoder by backend ID. Existing M0 flag-driven commands and pinned recordings keep their original semantics.
+
 ## Limitations and integration needs
 
-- The scenario target is the M0-04 seeded drill. Explicit rosters, formations and football
-  actions require later contracts and content work.
-- The content digest identifies a built-in drill descriptor; it is not an M0-08 manifest
-  digest. M0-08 integration must pass its resolved digest and configuration through the same
-  metadata path.
+- The scenario can use the seeded drill or an installed authored roster. Formation changes and other football actions are future work.
+- Synthetic scenarios use the built-in drill digest. Authored scenarios use the installed pack's gameplay digest.
 - Format v1 stores no per-tick snapshots. Projection comparison is exact at tick zero and
   the final tick; intermediate ticks compare commands, events and hashes. A future visual
   replay or film room can add a versioned snapshot cadence.

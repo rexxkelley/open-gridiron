@@ -21,6 +21,24 @@ Preserve the M0 backend, rules ID, tests and checkpoint bytes. The new backend i
 
 Use grounded planar semi-implicit Euler. Compute facing step toward desired direction at the configured angular rate, reduced by measured speed. Build the target velocity from analog intensity and forward/lateral/reverse caps relative to the resulting heading. Limit velocity change by acceleration and braking budgets in m/s², with lateral change limited by traction and speed-dependent agility. A cut over 90° first brakes along current travel, then accelerates into the new direction. Apply the new velocity for one fixed step. At practice bounds remove outward velocity along the clamped axis and preserve the tangential component. Mass and height describe the athlete; supplied acceleration and braking already express performance per unit mass. Ground traction is a dimensionless capability. Endurance is deferred, so sustained sprint is permitted. A coherent fixed set of tuning constants defines the versioned Simulation profile. Changes affecting playback require a new backend identity.
 
+### Implemented tuning and numerical limits
+
+- Full-stick speed is the running cap times a piecewise-linear facing factor. Pure lateral is 63% and pure reverse is 48%. Sprint may substitute the sprint cap when the intent is within about 37° of facing (dot product at least 0.8).
+- The steering multiplier falls linearly from 1 at rest to 0.38 at sprint speed. This scales heading rate and lateral acceleration. Lateral acceleration also uses the ratio of agility to 7 rad/s, capped at 1.25.
+- Each tick projects the target velocity delta into along-travel and cross-travel components. The forward budget selects the acceleration or braking rate by sign. Both budgets include ground traction. An elliptical budget reduces simultaneous braking and sideways effort when the combined normalized demand exceeds one.
+- A direction more than about 93° from travel (dot product below −0.05) brakes straight down to the 0.75 m/s pivot band. The few degrees beyond 90° keep near-perpendicular input stable. Full release brakes to exactly zero without crossing it. The 0.00001 m/s threshold protects normalization near zero. A final sprint-cap projection catches overshoot. Hardened initial speed, acceleration and braking ranges are 0.1–30 m/s and 0.1–40 m/s² respectively, with turning 0.1–30 rad/s. Height range is 1–2.5 m and traction range is 0.2–2.
+- The integrator uses float positions and planar velocities, double heading and a fixed step, typically 1/60 second. Bounds are rounded inward to a representable pose. Boundary clipping can remove normal momentum in one tick. Within the practice area, sprint cancellation and target changes respect the same velocity budget.
+
+| Fictional athlete | Height (m) | Mass (kg) | Run / sprint (m/s) | Accel / brake (m/s²) | Turn (rad/s) | Traction |
+|---|---:|---:|---:|---:|---:|---:|
+| Wide receiver | 1.86 | 86 | 6.8 / 9.5 | 6.2 / 7.5 | 7.2 | 1.00 |
+| Running back | 1.78 | 96 | 6.5 / 9.0 | 7.0 / 8.5 | 8.2 | 1.08 |
+| Quarterback | 1.91 | 101 | 6.0 / 8.1 | 5.4 / 6.8 | 6.7 | 1.00 |
+| Linebacker | 1.88 | 111 | 6.2 / 8.4 | 5.9 / 7.5 | 7.1 | 1.04 |
+| Offensive lineman | 1.96 | 145 | 4.8 / 6.4 | 4.0 / 5.8 | 4.8 | 0.94 |
+
+The five profiles are tuning values for this drill. Authored v1 rosters still resolve their own available capability values and receive the v1-compatible scale and traction defaults of 1.85 m and 1.0. The same integrator serves all five football positions.
+
 The player snapshot remains position (m), velocity (m/s) and facing angle (rad). Presentation independently classifies idle, walk, jog, run, sprint, strafe, backpedal, brake and cuts from committed heading, velocity and changes across ticks. Animation gait changes use actual speed and safe crossfades. Keep recent committed poses and interpolate position and shortest-path yaw with one-tick render delay. Reset interpolation on reset and snap to the committed pose when paused. Camera and visual state never reach back into the authority.
 
 ## Field and asset handoff

@@ -279,6 +279,8 @@ The [M0 implementation handoff](milestones/M0-handoff.md) gives the exact owned 
 
 ### M1 — Locomotion and playable field
 
+The implementation breakdown, ownership and mapping to these roadmap IDs are in the [M1 movement contract](milestones/M1-movement-contract.md).
+
 - M1-01 Field geometry from reference configuration, boundaries, conversion and spawn fixture.
 - M1-02 Player model v0 and movement integrator: accelerate, brake, turn, sprint, stamina; zero-vector and maximum-speed invariants.
 - M1-03 Typed move/sprint input, controller ownership, keyboard/gamepad mapping, camera follow and HUD speed.

@@ -57,6 +57,7 @@ internal static class PlayerLocomotion
         float steering = 1 - (1 - SteeringAtFullSpeed) * speedFraction;
         double heading = previous.HeadingRadians;
         Vector2 target = Vector2.Zero;
+        float forwardCap = physical.MaxSpeedMetersPerSecond;
         if (inputLength > SpeedEpsilon)
         {
             Vector2 desired = input / inputLength;
@@ -69,9 +70,11 @@ internal static class PlayerLocomotion
 
             var facing = new Vector2((float)Math.Cos(heading), (float)Math.Sin(heading));
             float alignment = Math.Clamp(Vector2.Dot(facing, desired), -1, 1);
-            float forwardCap = intent.Sprint && alignment >= SprintForwardAlignment
-                ? physical.MaxSprintSpeedMetersPerSecond
-                : physical.MaxSpeedMetersPerSecond;
+            if (intent.Sprint && alignment >= SprintForwardAlignment)
+            {
+                forwardCap = physical.MaxSprintSpeedMetersPerSecond;
+            }
+
             float directionalCap = alignment >= 0
                 ? forwardCap * (SideSpeedRatio + (1 - SideSpeedRatio) * alignment)
                 : forwardCap * (SideSpeedRatio + (SideSpeedRatio - ReverseSpeedRatio) * alignment);
@@ -79,7 +82,8 @@ internal static class PlayerLocomotion
         }
 
         velocity += VelocityChange(velocity, speed, target, physical, stepSeconds, steering);
-        float maximumSpeed = physical.MaxSprintSpeedMetersPerSecond;
+        // Existing sprint momentum survives a reduced cap. Steering cannot add speed above it.
+        float maximumSpeed = MathF.Min(physical.MaxSprintSpeedMetersPerSecond, MathF.Max(speed, forwardCap));
         float nextSpeed = velocity.Length();
         if (nextSpeed > maximumSpeed)
         {

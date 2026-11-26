@@ -21,9 +21,9 @@ flowchart LR
 | Module | Responsibility and ownership |
 |---|---|
 | `OpenGridiron.Contracts` | Contract owner. BCL-only typed values, shared input validation, read models and host capabilities. The project has no project or NuGet dependencies. Version 1 is implemented. |
-| `OpenGridiron.Simulation` | Simulation owner directs the single writer. `Kernel.MatchRunner` implements the fixed-tick authority, typed admission, ordered commits, seeded streams, checkpoints and hashes. `Content.ContentPackLoader` validates versioned content and resolves immutable match inputs. The reference movement drill is `Kernel.DrillMovement`; ball, contact, rules and intelligence remain future internal namespaces. |
+| `OpenGridiron.Simulation` | Simulation owner directs the single writer. `Kernel.MatchRunner` implements the fixed-tick authority, typed admission, ordered commits, seeded streams, checkpoints and hashes. `Content.ContentPackLoader` validates versioned content and resolves immutable match inputs. `Kernel.PlayerLocomotion` implements the M1 backend and `Kernel.DrillMovement` preserves the M0 fixture. Ball, contact, rules and intelligence remain future modules. |
 | `OpenGridiron.Cli` | CLI owner composes and drives the same authority in a headless process. It currently offers `simulate`, `record`, `replay`, `verify`, `inspect` and `benchmark`, handles file I/O, diagnostics and exit codes, and keeps replay on the live kernel path. |
-| `OpenGridiron.Client` | Presentation owner composes a local authority at the application entry point. The M0 practice scene consumes snapshots, maps keyboard/gamepad intent to typed commands, owns the camera and field visuals, and keeps the capsule fallback. |
+| `OpenGridiron.Client` | Presentation owner composes a local authority at the application entry point. The practice scene consumes snapshots, maps keyboard/gamepad intent to typed commands, owns interpolation, animation, the camera and field visuals, and keeps the capsule fallback. |
 | `OpenGridiron.Tests` | Ticket owners add scoped tests. The suite covers contracts, kernel, CLI, content and architecture boundaries. Infrastructure owns shared tooling and the CI matrix. Independent reviewers verify gate evidence. |
 | `content/` and loader | Content owner validates versioned data before creating match inputs. The M0-08 loader is implemented under `Simulation/Content/`; `content/base/` is a validated field/player/manifest pack. The artist owns Blender source and exported art under `content/assets/`. |
 
@@ -53,6 +53,10 @@ The M0 vertical slice is intentionally narrow:
 - **Verification.** Local Windows build, tests, CLI smoke, Godot smoke, practice parity, architecture and license gates pass at the documented baseline. Hosted CI, Linux Godot, desktop export packaging and cross-platform bitwise replay remain unverified.
 
 These implemented pieces do not approve ADR-018 through ADR-021, resolve licensing decisions or accept the M0 gate; those remain founder decisions.
+
+## M1 locomotion and character presentation
+
+The Godot practice driver and CLI can select `m1-locomotion-v1` in the same `MatchRunner`. The backend uses validated player capabilities, field layout and fixed delta to integrate ground-plane movement. Its checkpoint format pins practice runoff and the new physical inputs. The client observes immutable committed pose pairs and chooses visual gait, playback and camera state outside the tick. [Movement contract and ownership](milestones/M1-movement-contract.md).
 
 ## Internal extension boundaries
 
