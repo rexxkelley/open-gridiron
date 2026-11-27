@@ -17,21 +17,16 @@ public sealed class ExhibitionGameProgression : IGameProgression
     private const float ChainLengthYards = 10f;
     private const float GoalLineYards = 100f;
 
-    private readonly RulesetDefinition _ruleset;
-    private readonly int _tickRateHz;
+    private readonly ClockPolicy _clockPolicy;
 
     public ExhibitionGameProgression(RulesetDefinition ruleset, int tickRateHz = 60)
     {
-        ArgumentNullException.ThrowIfNull(ruleset);
-        ruleset.Validate();
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tickRateHz);
-        _ruleset = ruleset;
-        _tickRateHz = tickRateHz;
+        _clockPolicy = new ClockPolicy(ruleset, tickRateHz);
     }
 
-    public RulesetDefinition Ruleset => _ruleset;
+    public RulesetDefinition Ruleset => _clockPolicy.Ruleset;
 
-    public int TickRateHz => _tickRateHz;
+    public int TickRateHz => _clockPolicy.TickRateHz;
 
     /// <summary>The result of one clock tick and whether this tick first crossed the warning boundary.</summary>
     public readonly record struct ClockTick(GameClockState Clock, bool TwoMinuteWarningStarted);
@@ -45,12 +40,7 @@ public sealed class ExhibitionGameProgression : IGameProgression
         }
 
         int next = clock.RemainingTicks - 1;
-        int warningTicks = _ruleset.TwoMinuteWarningSeconds * _tickRateHz;
-        bool warningStarts = !clock.TwoMinuteWarningTriggered &&
-            clock.QuarterLengthTicks > warningTicks &&
-            IsWarningQuarter(clock) &&
-            clock.RemainingTicks > warningTicks &&
-            next <= warningTicks;
+        bool warningStarts = _clockPolicy.CrossedTwoMinuteWarning(clock, next);
         return new(clock with
         {
             RemainingTicks = next,
@@ -89,7 +79,7 @@ public sealed class ExhibitionGameProgression : IGameProgression
         if (safety)
         {
             int kickoffDirection = -previous.AttackSign;
-            return StartSeries(_ruleset.FlyTouchbackYards, kickoffDirection) with { IsKickoff = true };
+            return StartSeries(Ruleset.FlyTouchbackYards, kickoffDirection) with { IsKickoff = true };
         }
 
         bool possessionChanged = ruling.PossessionChanged ||
@@ -98,7 +88,7 @@ public sealed class ExhibitionGameProgression : IGameProgression
 
         if (ruling.OutcomeKind == PlayOutcomeKind.Touchback && !previous.IsKickoff)
         {
-            return StartSeries(_ruleset.ScrimmageTouchbackYards, direction);
+            return StartSeries(Ruleset.ScrimmageTouchbackYards, direction);
         }
 
         if (previous.IsKickoff || previous.IsTryAttempt)
@@ -132,9 +122,6 @@ public sealed class ExhibitionGameProgression : IGameProgression
 
         return AtSpot(previous.Down + 1, spot, previous.LineToGainYardsFromOwnGoal, previous.AttackSign);
     }
-
-    private static bool IsWarningQuarter(GameClockState clock) =>
-        clock.IsOvertime || clock.Quarter is 2 or >= 4;
 
     private static void ValidateAttackSign(int attackSign)
     {

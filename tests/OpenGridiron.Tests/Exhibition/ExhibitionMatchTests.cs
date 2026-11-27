@@ -69,7 +69,7 @@ public sealed class ExhibitionMatchTests(ITestOutputHelper output)
         }
 
         Assert.Equal(4, first.Events.Count(fact => fact.Kind == ExhibitionEventKind.QuarterEnded));
-        Assert.Equal(2, first.Events.Count(fact => fact.Kind == ExhibitionEventKind.TwoMinuteWarning));
+        Assert.DoesNotContain(first.Events, fact => fact.Kind == ExhibitionEventKind.TwoMinuteWarning);
         Assert.Single(first.Events, fact => fact.Kind == ExhibitionEventKind.GameFinal);
         Assert.Contains(first.Events, fact => fact.Kind == ExhibitionEventKind.PenaltyEnforced && fact.Penalty?.Kind == PenaltyKind.Offside);
         Assert.Equal(first.Snapshot.Score.HomeScore, first.Snapshot.Score.HomeQuarterScores.Sum());

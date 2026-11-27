@@ -28,6 +28,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private readonly ImmutableArray<string> _defenseIds;
     private readonly string _catalogHash;
     private readonly IGameProgression _progression;
+    private readonly ClockPolicy _clockPolicy;
     private readonly ISpecialTeamsResolver? _specialTeams;
     private readonly ISituationalAiCoach? _coach;
     private readonly IExhibitionStatsRecorder? _stats;
@@ -107,6 +108,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _catalogHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(
             _offense.Values.Concat(_defense.Values).Select(PlaybookLoader.ComputeDigest)))));
         _progression = progression ?? new BaselineGameProgression();
+        _clockPolicy = new ClockPolicy(config.Ruleset, TickRateHz);
         _specialTeams = specialTeams;
         _coach = coach;
         _stats = stats;
@@ -192,8 +194,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                     }
                     else
                     {
-                        TickClocks();
-                        if (_phase == before.Phase)
+                        if (!TickClocks() && _phase == before.Phase)
                         {
                             AdvancePhase();
                         }
@@ -359,74 +360,70 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
     }
 
-    private void TickClocks()
+    private bool TickClocks()
     {
-        if (_phase is ExhibitionPhase.LivePlay or ExhibitionPhase.BetweenPlays or
+        if (_phase is ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall or ExhibitionPhase.BetweenPlays or
             ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
         {
-            bool warningWasTriggered = _gameClock.TwoMinuteWarningTriggered;
-            _gameClock = _progression.TickClock(_gameClock);
-            bool crossedWarning = !warningWasTriggered && _gameClock.TwoMinuteWarningTriggered;
-            if (crossedWarning)
+            GameClockState before = _gameClock;
+            _gameClock = _progression.TickClock(before) with { TwoMinuteWarningTriggered = before.TwoMinuteWarningTriggered };
+            if (_clockPolicy.CrossedTwoMinuteWarning(before, _gameClock.RemainingTicks))
             {
-                // Restore flag so CheckWarning handles both live-play deferral and dead-ball immediate emission.
-                _gameClock = _gameClock with { TwoMinuteWarningTriggered = false };
-            }
-
-            if (_phase != ExhibitionPhase.LivePlay && CheckWarning())
-            {
-                return;
+                if (_phase == ExhibitionPhase.LivePlay)
+                {
+                    _warningAtWhistle = true;
+                }
+                else
+                {
+                    _warningAtWhistle = _phase == ExhibitionPhase.DeadBall;
+                    AdministerTwoMinuteWarning(resetPlayClock: !_warningAtWhistle);
+                    return true;
+                }
             }
         }
 
         if (_phase is not (ExhibitionPhase.BetweenPlays or ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap))
         {
-            return;
+            return false;
         }
 
         if (_gameClock.RemainingTicks == 0 && !_down.IsTryAttempt && !_untimed)
         {
             EndPeriod();
-            return;
+            return false;
         }
 
         if (!_playClock.Running)
         {
-            return;
+            return false;
         }
 
         _playClock = _playClock with { RemainingTicks = Math.Max(0, _playClock.RemainingTicks - 1) };
         if (_down.IsKickoff)
         {
-            return;
+            return false;
         }
 
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
         PenaltyFlag? delay = PenaltyDetector.CheckDelayOfGame(_playClock, new SimulationTick(_tick), _possession, los);
         if (delay is not null)
         {
-            SetPendingRuling(PlayOfficiating.NoPlay(_down, _possession, _config.Ruleset, delay));
+            SetPendingRuling(PlayOfficiating.NoPlay(_down, _possession, _config.Ruleset, delay, _gameClock.Running));
         }
+
+        return false;
     }
 
-    private bool CheckWarning()
+    private void AdministerTwoMinuteWarning(bool resetPlayClock)
     {
-        if ((_gameClock.Quarter != 2 && _gameClock.Quarter < 4) ||
-            _gameClock.TwoMinuteWarningTriggered || _gameClock.RemainingTicks > _config.Ruleset.TwoMinuteWarningSeconds * TickRateHz ||
-            _down.IsKickoff || _down.IsTryAttempt)
-        {
-            return false;
-        }
-
-        _gameClock = _gameClock with { Running = false, TwoMinuteWarningTriggered = true };
+        _gameClock = ClockPolicy.TriggerTwoMinuteWarning(_gameClock);
         _restartOnReady = false;
-        if (_phase != ExhibitionPhase.LivePlay)
+        if (resetPlayClock)
         {
-            _playClock = NewPlayClock(_config.Ruleset.AdministrativePlayClockSeconds);
+            _playClock = _clockPolicy.ResetPlayClock(ClockStopReason.TwoMinuteWarning);
         }
 
         Emit(ExhibitionEventKind.TwoMinuteWarning);
-        return true;
     }
 
     private void SelectAiPlays()
@@ -575,7 +572,6 @@ public sealed partial class ExhibitionMatch : IDisposable
             return;
         }
 
-        _warningAtWhistle = CheckWarning();
         ImmutableArray<PenaltyFlag> live = PenaltyDetector.InspectLivePlay(_history, _simulationEvents,
             _offense[_offenseId!], _down, _possession, _playTickOffset);
         SetPendingRuling(PlayOfficiating.Rule(_history, _simulationEvents, _config.Ruleset,
@@ -634,7 +630,6 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         if (string.Equals(_offenseId, "qb-spike", StringComparison.Ordinal) && current.Tick.Value >= 18)
         {
-            _warningAtWhistle = CheckWarning();
             float losX = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
             bool turnoverOnDowns = _down.Down >= 4 && !_down.IsTryAttempt;
             TeamSide nextTeam = turnoverOnDowns ? ScrimmageSpots.Other(_possession) : _possession;
@@ -653,7 +648,6 @@ public sealed partial class ExhibitionMatch : IDisposable
 
         if (string.Equals(_offenseId, "qb-kneel", StringComparison.Ordinal) && current.Tick.Value >= 45)
         {
-            _warningAtWhistle = CheckWarning();
             float nextYards = Math.Clamp(_down.LineOfScrimmageYardsFromOwnGoal - 1.5f, 0.5f, 99.5f);
             float spotX = ScrimmageSpots.WorldX(nextYards, _down.AttackSign);
             float yardsGained = nextYards - _down.LineOfScrimmageYardsFromOwnGoal;
@@ -686,7 +680,11 @@ public sealed partial class ExhibitionMatch : IDisposable
         _pendingRuling = ruling;
         _phase = ExhibitionPhase.DeadBall;
         _playClock = _playClock with { RemainingTicks = Math.Max(0, _playClock.RemainingTicks), Running = false };
-        if (ruling.ClockStops || !ruling.Penalties.IsEmpty || _warningAtWhistle)
+        if (_warningAtWhistle)
+        {
+            AdministerTwoMinuteWarning(resetPlayClock: false);
+        }
+        else if (ruling.ClockStops || !ruling.Penalties.IsEmpty)
         {
             _gameClock = _gameClock with { Running = false };
         }
@@ -700,11 +698,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         PenaltyDecisionKind decision = !accept ? PenaltyDecisionKind.Decline :
             PenaltyEnforcer.HasOpposingLiveFouls(ruling) && !ruling.Penalties.Any(static flag => flag.DeadBallFoul)
                 ? PenaltyDecisionKind.Offsetting : PenaltyDecisionKind.Accept;
-        GameClockState clock = _gameClock with
-        {
-            Running = !_warningAtWhistle && !ruling.ClockStops && _gameClock.RemainingTicks > 0
-        };
-        PlayRuling adjudicated = PenaltyEnforcer.Resolve(ruling, decision, _down, _possession, clock, _config.Ruleset);
+        PlayRuling adjudicated = PenaltyEnforcer.Resolve(ruling, decision, _down, _possession, _gameClock, _config.Ruleset);
         if (decision == PenaltyDecisionKind.Decline || decision == PenaltyDecisionKind.Offsetting)
         {
             foreach (PenaltyFlag flag in ruling.Penalties)

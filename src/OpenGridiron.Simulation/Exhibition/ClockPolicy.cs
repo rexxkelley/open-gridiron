@@ -93,17 +93,26 @@ public sealed class ClockPolicy
         !clock.TwoMinuteWarningTriggered && TwoMinuteWarningApplies(clock) &&
         clock.RemainingTicks > 0 && clock.RemainingTicks <= TwoMinuteWarningTicks;
 
-    public int OutOfBoundsWindowSeconds(GameClockState clock) =>
-        clock.IsOvertime ? _ruleset.SecondHalfOutOfBoundsSeconds
-        : clock.Quarter == 2 ? _ruleset.FirstHalfOutOfBoundsSeconds
-        : clock.Quarter >= 4 ? _ruleset.SecondHalfOutOfBoundsSeconds
+    internal bool CrossedTwoMinuteWarning(GameClockState before, int remainingTicks) =>
+        !before.TwoMinuteWarningTriggered && TwoMinuteWarningApplies(before) &&
+        before.RemainingTicks > TwoMinuteWarningTicks && remainingTicks <= TwoMinuteWarningTicks;
+
+    public int OutOfBoundsWindowSeconds(GameClockState clock) => OutOfBoundsWindowSeconds(_ruleset, clock);
+
+    private static int OutOfBoundsWindowSeconds(RulesetDefinition rules, GameClockState clock) =>
+        clock.IsOvertime ? rules.SecondHalfOutOfBoundsSeconds
+        : clock.Quarter == 2 ? rules.FirstHalfOutOfBoundsSeconds
+        : clock.Quarter >= 4 ? rules.SecondHalfOutOfBoundsSeconds
         : 0;
 
     /// <summary>The final two minutes of the second quarter and final five minutes of the fourth or overtime.</summary>
-    public bool IsOutOfBoundsStoppageWindow(GameClockState clock)
+    public bool IsOutOfBoundsStoppageWindow(GameClockState clock) =>
+        IsOutOfBoundsStoppageWindow(_ruleset, clock, _tickRateHz);
+
+    internal static bool IsOutOfBoundsStoppageWindow(RulesetDefinition rules, GameClockState clock, int tickRateHz)
     {
-        int seconds = OutOfBoundsWindowSeconds(clock);
-        return seconds > 0 && clock.RemainingTicks <= seconds * _tickRateHz;
+        int seconds = OutOfBoundsWindowSeconds(rules, clock);
+        return seconds > 0 && clock.RemainingTicks <= seconds * tickRateHz;
     }
 
     /// <summary>Resolves a general administrative reason into clock instructions.</summary>
@@ -133,9 +142,9 @@ public sealed class ClockPolicy
     {
         ArgumentNullException.ThrowIfNull(ruling);
         ClockStopReason reason =
-            !ruling.Penalties.IsDefaultOrEmpty ? ClockStopReason.Penalty :
             ruling.ScoringKind != ScoringKind.None || ruling.PointsAwarded > 0 ? ClockStopReason.ScoringPlay :
             ruling.PossessionChanged ? ClockStopReason.ChangeOfPossession :
+            ruling.DeadBallReason == DeadBallReason.DeadBallPenalty ? ClockStopReason.Penalty :
             ruling.OutcomeKind == PlayOutcomeKind.IncompletePass ? ClockStopReason.IncompletePass :
             ruling.DeadBallReason == DeadBallReason.OutOfBounds ? ClockStopReason.OutOfBounds :
             ClockStopReason.None;
@@ -147,6 +156,16 @@ public sealed class ClockPolicy
                     _ruleset.StandardPlayClockSeconds),
                 ruling.PlayClockResetSeconds == _ruleset.AdministrativePlayClockSeconds, false, ruling.UntimedDown)
             : Describe(reason, clock);
+        if (reason == ClockStopReason.Penalty || !ruling.Penalties.IsDefaultOrEmpty)
+        {
+            stoppage = stoppage with
+            {
+                StopsGameClock = ruling.ClockStops,
+                RestartsOnReady = ruling.ClockRestartsOnReady,
+                RestartsOnSnap = ruling.ClockRestartsOnSnap
+            };
+        }
+
         return ruling.UntimedDown
             ? stoppage with { UntimedDown = true, RestartsOnReady = false, RestartsOnSnap = false }
             : stoppage;
@@ -210,7 +229,7 @@ public sealed class ClockPolicy
             throw new ArgumentOutOfRangeException(nameof(offense));
         }
 
-        return accepted && clock.RemainingTicks <= 0 && flag.OffendingTeam != offense;
+        return accepted && clock.RemainingTicks <= 0 && flag.OffendingTeam != offense && !flag.DeadBallFoul;
     }
 
     public static bool FlipsAttackDirection(int completedQuarter) => completedQuarter is 1 or 3;

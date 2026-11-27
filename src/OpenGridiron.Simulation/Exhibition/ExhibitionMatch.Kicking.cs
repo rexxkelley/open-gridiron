@@ -51,18 +51,9 @@ public sealed partial class ExhibitionMatch
                 ? MathF.Max(1.8f, MathF.Abs(kick.ReturnYards) / 7.5f)
                 : 0.8f;
             int elapsedTicks = Math.Clamp((int)MathF.Round((kick.HangTimeSeconds + returnSeconds) * TickRateHz), 30, 900);
-            bool warningWasTriggered = _gameClock.TwoMinuteWarningTriggered;
-            int warningTicks = _config.Ruleset.TwoMinuteWarningSeconds * TickRateHz;
-            bool eligibleWarning = !warningWasTriggered &&
-                (_gameClock.Quarter == 2 || _gameClock.Quarter >= 4) &&
-                _gameClock.QuarterLengthTicks > warningTicks &&
-                _gameClock.RemainingTicks > warningTicks;
             int remaining = Math.Max(0, _gameClock.RemainingTicks - elapsedTicks);
+            _warningAtWhistle = _clockPolicy.CrossedTwoMinuteWarning(_gameClock, remaining);
             _gameClock = _gameClock with { RemainingTicks = remaining, Running = false };
-            if (eligibleWarning && remaining <= warningTicks)
-            {
-                _warningAtWhistle = CheckWarning();
-            }
         }
 
         ClearPlay();
@@ -121,7 +112,8 @@ public sealed partial class ExhibitionMatch
         return new PlayRuling(outcome, scoring, scorer, points,
             touchback ? DeadBallReason.Touchback : scoring == ScoringKind.Touchdown ? DeadBallReason.GoalLine : DeadBallReason.KickEnded,
             new Vector3(x, 0, 0), x, 0, next != _possession, next, false, true, false, true,
-            rules.StandardPlayClockSeconds, false, flags, kick.ResultKind.ToString());
+            next != _possession ? rules.AdministrativePlayClockSeconds : rules.StandardPlayClockSeconds,
+            false, flags, kick.ResultKind.ToString());
     }
 
     private static void ValidateKick(KickOutcomeSnapshot kick, KickKind kind)

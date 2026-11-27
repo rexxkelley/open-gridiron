@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
 
 namespace OpenGridiron.Simulation.Rules;
 
@@ -18,13 +19,24 @@ public static class PenaltyEnforcer
             throw new ArgumentOutOfRangeException(nameof(decision));
         }
 
-        if (ruling.Penalties.IsDefaultOrEmpty || decision == PenaltyDecisionKind.Decline)
+        if (ruling.Penalties.IsDefaultOrEmpty)
         {
             return ruling;
         }
 
+        bool wouldRunBeforeSnap = !ruling.ClockStops || ruling.ClockRestartsOnReady;
+        bool mustRestartOnSnap = RestartsOnSnapAfterFoul(ruling, offense, clock, rules);
+        if (decision == PenaltyDecisionKind.Decline)
+        {
+            return mustRestartOnSnap && wouldRunBeforeSnap
+                ? ruling with { ClockStops = true, ClockRestartsOnReady = false, ClockRestartsOnSnap = true }
+                : ruling;
+        }
+
         float previous = ScrimmageSpots.WorldX(down.LineOfScrimmageYardsFromOwnGoal, down.AttackSign);
         bool deadBall = ruling.Penalties.Any(static flag => flag.DeadBallFoul);
+        bool onReady = wouldRunBeforeSnap && !mustRestartOnSnap &&
+            clock.RemainingTicks > 0 && !down.IsTryAttempt && !down.IsKickoff;
         if (decision == PenaltyDecisionKind.Offsetting)
         {
             if (deadBall || !HasOpposingLiveFouls(ruling))
@@ -33,7 +45,7 @@ public static class PenaltyEnforcer
             }
 
             return Administration(ruling, down, offense, rules, previous, false, false,
-                HalfExpired(clock), "Live-ball fouls offset. Replay the down.", clock);
+                HalfExpired(clock), "Live-ball fouls offset. Replay the down.", onReady);
         }
 
         PenaltyFlag flag = ruling.Penalties.First(flag => flag.DeadBallFoul == deadBall);
@@ -53,7 +65,7 @@ public static class PenaltyEnforcer
             };
         }
 
-        bool untimed = defensive && !flag.DeadBallFoul && clock.RemainingTicks == 0;
+        bool untimed = ClockPolicy.IsUntimedDown(clock, offense, flag, accepted: true);
         if (flag.Kind == PenaltyKind.DefensivePassInterference)
         {
             float previousOriented = previous * down.AttackSign;
@@ -65,7 +77,7 @@ public static class PenaltyEnforcer
                     : ScrimmageSpots.WorldX(99, 1)
                 : MathF.Max(foulOriented, previousOriented);
             PlayRuling enforced = Administration(ruling, down, offense, rules, enforcedOriented * down.AttackSign,
-                !down.IsTryAttempt, false, untimed, flag.Kind + " accepted.", clock);
+                !down.IsTryAttempt, false, untimed, flag.Kind + " accepted.", onReady);
             return enforced with
             {
                 Penalties = ruling.Penalties.SetItem(ruling.Penalties.IndexOf(flag),
@@ -118,7 +130,7 @@ public static class PenaltyEnforcer
         bool firstDown = !down.IsTryAttempt && (flag.AutomaticFirstDown ||
             orientedSpot >= ScrimmageSpots.WorldX(down.LineToGainYardsFromOwnGoal, 1));
         return Administration(ruling, down, offense, rules, orientedSpot * down.AttackSign, firstDown, flag.LossOfDown,
-            untimed, flag.Kind + " accepted.", clock);
+            untimed, flag.Kind + " accepted.", onReady);
     }
 
     public static bool HasOpposingLiveFouls(PlayRuling ruling) =>
@@ -128,13 +140,19 @@ public static class PenaltyEnforcer
     private static bool HalfExpired(GameClockState clock) =>
         clock.RemainingTicks == 0 && (clock.IsOvertime || clock.Quarter is 2 or 4);
 
+    private static bool RestartsOnSnapAfterFoul(PlayRuling ruling, TeamSide offense, GameClockState clock,
+        RulesetDefinition rules) =>
+        clock.Quarter == 2 && clock.TwoMinuteWarningTriggered ||
+        (clock.IsOvertime || clock.Quarter >= 4) &&
+        (ClockPolicy.IsOutOfBoundsStoppageWindow(rules, clock, ExhibitionMatch.TickRateHz) ||
+            ruling.Penalties.Any(flag => flag.DeadBallFoul && flag.OffendingTeam == offense));
+
     private static PlayRuling Administration(PlayRuling ruling, DownDistanceState down, TeamSide offense,
         RulesetDefinition rules, float spot, bool firstDown, bool lossOfDown, bool untimed, string summary,
-        GameClockState clock)
+        bool onReady)
     {
         bool turnover = !down.IsTryAttempt && lossOfDown && !firstDown && down.Down == 4;
-        bool onReady = clock.RemainingTicks > 0 && !down.IsTryAttempt && !turnover &&
-            (clock.Running || ruling.ClockRestartsOnReady) && !ruling.ClockRestartsOnSnap;
+        onReady &= !turnover;
         float previous = ScrimmageSpots.WorldX(down.LineOfScrimmageYardsFromOwnGoal, down.AttackSign);
         return ruling with
         {
@@ -151,7 +169,7 @@ public static class PenaltyEnforcer
             FirstDownEarned = firstDown,
             ClockStops = true,
             ClockRestartsOnReady = onReady,
-            ClockRestartsOnSnap = !onReady,
+            ClockRestartsOnSnap = !onReady && !untimed,
             PlayClockResetSeconds = rules.AdministrativePlayClockSeconds,
             UntimedDown = untimed,
             ReplayDown = !lossOfDown && !firstDown,

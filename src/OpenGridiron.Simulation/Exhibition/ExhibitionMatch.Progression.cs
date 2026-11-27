@@ -148,6 +148,17 @@ public sealed partial class ExhibitionMatch
     {
         TeamSide offense = _possession;
         DownDistanceState start = _down;
+        if (_warningAtWhistle)
+        {
+            ruling = ruling with
+            {
+                ClockStops = true,
+                ClockRestartsOnReady = false,
+                ClockRestartsOnSnap = !ruling.UntimedDown && _gameClock.RemainingTicks > 0,
+                PlayClockResetSeconds = _config.Ruleset.AdministrativePlayClockSeconds
+            };
+        }
+
         _lastRuling = ruling;
         _lastKick = _pendingKick;
         _playCommit = new ExhibitionPlayCommit(offense, start, ruling,
@@ -162,9 +173,9 @@ public sealed partial class ExhibitionMatch
         _untimed = ruling.UntimedDown;
         _gameClock = _gameClock with
         {
-            Running = !ruling.ClockStops && !_warningAtWhistle && _gameClock.RemainingTicks > 0 && !start.IsTryAttempt
+            Running = !ruling.ClockStops && _gameClock.RemainingTicks > 0 && !start.IsTryAttempt
         };
-        _restartOnReady = ruling.ClockRestartsOnReady && !_warningAtWhistle;
+        _restartOnReady = ruling.ClockRestartsOnReady;
         _warningAtWhistle = false;
 
         if (ruling.ScoringKind == ScoringKind.Touchdown)
@@ -353,19 +364,11 @@ public sealed partial class ExhibitionMatch
                 : (int)MathF.Round((37f - 8f * tempo) * quarterScale);
         int runoffTicks = Math.Clamp(huddleSeconds * TickRateHz, 3 * TickRateHz, 38 * TickRateHz);
 
-        int warningTicks = _config.Ruleset.TwoMinuteWarningSeconds * TickRateHz;
-        bool warningEligible = !_gameClock.TwoMinuteWarningTriggered &&
-            (_gameClock.Quarter == 2 || _gameClock.Quarter >= 4) &&
-            _gameClock.QuarterLengthTicks > warningTicks &&
-            _gameClock.RemainingTicks > warningTicks;
-
         int nextRemaining = Math.Max(0, _gameClock.RemainingTicks - runoffTicks);
-        if (warningEligible && nextRemaining <= warningTicks)
+        if (_clockPolicy.CrossedTwoMinuteWarning(_gameClock, nextRemaining))
         {
-            _gameClock = _gameClock with { RemainingTicks = warningTicks, Running = false, TwoMinuteWarningTriggered = true };
-            _restartOnReady = false;
-            _playClock = NewPlayClock(_config.Ruleset.AdministrativePlayClockSeconds);
-            Emit(ExhibitionEventKind.TwoMinuteWarning);
+            _gameClock = _gameClock with { RemainingTicks = _clockPolicy.TwoMinuteWarningTicks };
+            AdministerTwoMinuteWarning(resetPlayClock: true);
             EnterSelection();
             return true;
         }

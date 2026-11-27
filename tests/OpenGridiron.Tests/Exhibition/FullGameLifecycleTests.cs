@@ -410,7 +410,7 @@ public sealed class FullGameLifecycleTests
     }
 
     [Fact]
-    public void TwoMinuteWarningIsAdministeredAtTheWhistle()
+    public void LongerRegulationGameReachesOneWarningPerHalf()
     {
         var config = new ExhibitionConfig("home", "away", ControlMode.Ai, ControlMode.Ai,
             RulesetCatalog.Pro2025, Seed: 707, QuarterLengthSeconds: 180, OvertimeEnabled: false);

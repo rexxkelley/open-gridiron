@@ -203,7 +203,7 @@ public sealed class ClockBoundaryTests
         GameClockState expired = ExhibitionPolicyFixture.Clock(2, 0, running: false);
         PenaltyFlag defensive = ExhibitionPolicyFixture.Penalty(TeamSide.Away);
         Assert.True(ClockPolicy.IsUntimedDown(expired, TeamSide.Home, defensive, accepted: true));
-        Assert.True(ClockPolicy.IsUntimedDown(expired, TeamSide.Home,
+        Assert.False(ClockPolicy.IsUntimedDown(expired, TeamSide.Home,
             ExhibitionPolicyFixture.Penalty(TeamSide.Away, deadBall: true), accepted: true));
         Assert.False(ClockPolicy.IsUntimedDown(expired, TeamSide.Home, defensive, accepted: false));
         Assert.False(ClockPolicy.IsUntimedDown(expired, TeamSide.Away, defensive, accepted: true));

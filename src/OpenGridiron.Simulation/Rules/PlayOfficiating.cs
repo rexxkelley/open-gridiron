@@ -3,6 +3,7 @@
 using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
 
 namespace OpenGridiron.Simulation.Rules;
 
@@ -183,23 +184,24 @@ public static class PlayOfficiating
 
         bool clockStops = possessionChanged || down.IsTryAttempt || scoring != ScoringKind.None || incomplete ||
             outOfBounds is not null || clock.RemainingTicks == 0;
-        int window = clock.Quarter == 2 ? rules.FirstHalfOutOfBoundsSeconds
-            : clock.Quarter >= 4 || clock.IsOvertime ? rules.SecondHalfOutOfBoundsSeconds : 0;
         bool onReady = outOfBounds is not null && !incomplete && !possessionChanged && !down.IsTryAttempt &&
-            scoring == ScoringKind.None && clock.RemainingTicks > window * 60;
+            scoring == ScoringKind.None && clock.RemainingTicks > 0 &&
+            !ClockPolicy.IsOutOfBoundsStoppageWindow(rules, clock, ExhibitionMatch.TickRateHz);
         string summary = simultaneous && scoring == ScoringKind.None && !possessionChanged
             ? "Simultaneous catch awarded to the offense." : outcome.ToString();
         return new PlayRuling(outcome, scoring, scoringTeam, points, reason, spot, spot.X,
             (spot.X - los) * down.AttackSign / ScrimmageSpots.Yard, possessionChanged, possessor, firstDown,
-            clockStops, onReady, clockStops && !onReady, rules.StandardPlayClockSeconds, false,
+            clockStops, onReady, clockStops && !onReady,
+            possessionChanged ? rules.AdministrativePlayClockSeconds : rules.StandardPlayClockSeconds, false,
             penalties.IsDefault ? [] : penalties, summary, Completion: completion);
     }
 
-    internal static PlayRuling NoPlay(DownDistanceState down, TeamSide offense, RulesetDefinition rules, PenaltyFlag flag)
+    internal static PlayRuling NoPlay(DownDistanceState down, TeamSide offense, RulesetDefinition rules,
+        PenaltyFlag flag, bool clockWasRunning)
     {
         float los = ScrimmageSpots.WorldX(down.LineOfScrimmageYardsFromOwnGoal, down.AttackSign);
         return new PlayRuling(PlayOutcomeKind.NoPlay, ScoringKind.None, null, 0, DeadBallReason.DeadBallPenalty,
-            new Vector3(los, 0, 0), los, 0, false, offense, false, true, false, true,
+            new Vector3(los, 0, 0), los, 0, false, offense, false, true, clockWasRunning, !clockWasRunning,
             rules.AdministrativePlayClockSeconds, false, [flag], flag.Reason, ReplayDown: true);
     }
 
