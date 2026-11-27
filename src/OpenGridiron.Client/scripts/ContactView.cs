@@ -8,6 +8,12 @@ namespace OpenGridiron.Client;
 /// <summary>Presentation-only identity for one committed participant.</summary>
 internal sealed record ContactPresentationProfile(string Role, float HeightMeters, float RadiusMeters);
 
+/// <summary>Current play facts and camera tuning. Positions use Godot axes.</summary>
+internal readonly record struct PlayCameraContext(
+    bool IsPreSnap, bool PlayingDefense, PlayerId ControlledPlayer, PlayerId? BallOwner,
+    BallPhase BallPhase, Vector3 BallPosition, Vector3? PassTargetPosition,
+    float PreSnapDistance, float PreSnapPitch, float SmoothingHz, bool ShakeEnabled, float ShakeIntensity);
+
 /// <summary>
 /// M3 presentation: committed contact/ball snapshots in, actors, model clips and debug projections out.
 /// The view never recomputes eligibility, leverage or outcomes.
@@ -17,6 +23,10 @@ internal sealed record ContactPresentationProfile(string Role, float HeightMeter
 internal sealed class ContactView
 {
     private readonly Dictionary<PlayerId, ContactActor> _actors = [];
+    private readonly PlayerContactSnapshot[] _contacts;
+    private readonly EngagementSnapshot?[] _engagements;
+    private readonly ContactActor?[] _rosterActors;
+    private readonly Vector3[] _debugPositions;
     private readonly Camera3D _camera;
     private readonly Label _status;
     private readonly Label _debug;
@@ -24,7 +34,6 @@ internal sealed class ContactView
     private readonly MeshInstance3D _overlay;
     private readonly ImmediateMesh _lines = new();
     private readonly Material _circleOpen = PracticeField.Material(new Color("#b9f6ca"));
-    private readonly Material _circleEngaged = PracticeField.Material(new Color("#6fd0ff"));
     private readonly Material _circleContact = PracticeField.Material(new Color("#ffd166"));
     private readonly Material _circleStumble = PracticeField.Material(new Color("#ff9d5c"));
     private readonly Material _circleDowned = PracticeField.Material(new Color("#ff6b6b"));
@@ -51,7 +60,20 @@ internal sealed class ContactView
     private PlayerId? _explicitTarget;
     private PlayerId? _protectPlayer;
     private bool _repEnded;
+    private PlayCameraContext? _playCameraContext;
     private Vector3 _cameraFocus;
+    private Vector3 _cameraOffset;
+    private Vector3 _cameraLookAhead;
+    private float _poseAlpha = 1;
+    private float _shakeTrauma;
+    private float _shakeTime;
+    private bool _lastPaused;
+    private bool _debugMeshDirty = true;
+    private long _debugTick;
+    private Vector3 _debugRight;
+    private bool _hudDirty = true;
+    private (long Tick, bool Paused, PlayerId? Driver, PlayerId? Target, CommandRejection Rejection,
+        string Message, ContactIntent Intent) _lastHud;
     private bool _snapCamera = true;
     private bool _snapBall = true;
     private bool _capsuleMode;
@@ -61,6 +83,11 @@ internal sealed class ContactView
         Color awayUniform, IReadOnlyDictionary<PlayerId, ContactPresentationProfile>? profiles = null,
         bool manageHud = true)
     {
+        int rosterSize = initial.Players.Count;
+        _contacts = new PlayerContactSnapshot[rosterSize];
+        _engagements = new EngagementSnapshot?[rosterSize];
+        _rosterActors = new ContactActor?[rosterSize];
+        _debugPositions = new Vector3[rosterSize];
         _previous = initial;
         _current = initial;
         _options = options;
@@ -115,6 +142,11 @@ internal sealed class ContactView
             var actor = new ContactActor(scene, pose,
                 pose.TeamId.Value == 1 ? homeUniform : awayUniform, allowRig: true, height, radius, role);
             _actors.Add(pose.PlayerId, actor);
+            int index = RosterIndex(pose.PlayerId);
+            if (index >= 0)
+            {
+                _rosterActors[index] = actor;
+            }
         }
 
         _ball = new PassingBallVisual(scene);
@@ -189,6 +221,11 @@ internal sealed class ContactView
         _protectPlayer = null;
         _snapBall = true;
         _snapCamera = true;
+        _playCameraContext = null;
+        _shakeTrauma = 0;
+        _shakeTime = 0;
+        _debugMeshDirty = true;
+        _hudDirty = true;
         _lines.ClearSurfaces();
         _overlay.Visible = false;
         _tackleHint.Visible = false;
@@ -199,7 +236,11 @@ internal sealed class ContactView
             actor.SetPaused(false);
         }
 
+        _lastPaused = false;
         ApplyPoses(initial, initial, 1);
+        IndexContactStates();
+        ApplyContactStates(null);
+        UpdateDebugVisibility();
         UpdateSelectionLabels();
     }
 
@@ -208,25 +249,23 @@ internal sealed class ContactView
     {
         _previous = previous;
         _current = result.Snapshot;
-        _protectPlayer = protectPlayer;
+        _protectPlayer = ActiveProtector(protectPlayer, _current);
+        _hudDirty = true;
         _snapBall = previous.Tick.Value + 1 != result.Snapshot.Tick.Value;
-        foreach ((PlayerId id, PracticeMotion motion) in motions)
-        {
-            if (_actors.TryGetValue(id, out ContactActor? actor))
-            {
-                actor.UpdateMotion(motion, snap: false);
-            }
-        }
-
+        IndexContactStates();
         foreach (SimulationEvent simulationEvent in result.Events)
         {
             ProcessEvent(simulationEvent, result.Snapshot);
         }
 
         _repEnded = _current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
-        if (_protectPlayer is { } protect && _current.Passing?.Ball.Owner != protect)
+        ApplyContactStates(motions);
+        foreach ((PlayerId id, PracticeMotion motion) in motions)
         {
-            _protectPlayer = null;
+            if (_actors.TryGetValue(id, out ContactActor? actor))
+            {
+                actor.UpdateMotion(motion, snap: false);
+            }
         }
     }
 
@@ -239,22 +278,25 @@ internal sealed class ContactView
         _current = current;
         if (_drivenPlayer != drivenPlayer || _explicitTarget != explicitTarget)
         {
+            _debugMeshDirty |= _explicitTarget != explicitTarget;
             _drivenPlayer = drivenPlayer;
             _explicitTarget = explicitTarget;
             UpdateSelectionLabels();
         }
-        _protectPlayer = protectPlayer is { } protect && current.Passing?.Ball.Owner == protect ? protect : null;
+
+        PlayerId? effectiveProtector = ActiveProtector(protectPlayer, current);
+        if (_protectPlayer != effectiveProtector)
+        {
+            PlayerId? oldProtector = _protectPlayer;
+            _protectPlayer = effectiveProtector;
+            ApplyContactState(oldProtector, motions);
+            ApplyContactState(effectiveProtector, motions);
+            _hudDirty = true;
+        }
+
         _repEnded = current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         ApplyPoses(previous, current, alpha);
-        ApplyContactStates(motions);
-        foreach ((PlayerId id, PracticeMotion motion) in motions)
-        {
-            if (_actors.TryGetValue(id, out ContactActor? actor))
-            {
-                actor.UpdateMotion(motion, snap: false);
-                actor.SetPaused(paused);
-            }
-        }
+        SetPaused(paused);
 
         if (_snapBall)
         {
@@ -263,8 +305,20 @@ internal sealed class ContactView
 
         _ball.Update(previous.Passing?.Ball, current.Passing?.Ball, alpha);
         _snapBall = false;
-        UpdateHud(current, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
+        var hud = (current.Tick.Value, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
+        if (_manageHud && (_hudDirty || _lastHud != hud))
+        {
+            UpdateHud(current, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
+            _lastHud = hud;
+            _hudDirty = false;
+        }
+
         DrawDebug(current);
+        if (_tackleHint.Visible && current.Contact?.Diagnostics?.LastTackler is { } tackler &&
+            ActorFor(tackler) is { } hintActor)
+        {
+            _tackleHint.Position = hintActor.Root.Position + Vector3.Up * (hintActor.Height + 0.95f);
+        }
     }
 
     public void UpdateMotion(IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, bool snap)
@@ -273,14 +327,22 @@ internal sealed class ContactView
         {
             if (_actors.TryGetValue(id, out ContactActor? actor))
             {
-                actor.UpdateMotion(motion, snap);
-                actor.SetPaused(paused);
+                // Reset has already reset the rig and queued the initial contact state at tick zero.
+                actor.UpdateMotion(motion, snap && _current.Tick.Value != 0);
             }
         }
+
+        SetPaused(paused);
     }
 
     public void SetPaused(bool paused)
     {
+        if (_lastPaused == paused)
+        {
+            return;
+        }
+
+        _lastPaused = paused;
         foreach (ContactActor actor in _actors.Values)
         {
             actor.SetPaused(paused);
@@ -289,35 +351,56 @@ internal sealed class ContactView
 
     public void SelectDriven(PlayerId? player)
     {
-        _drivenPlayer = player;
-        UpdateSelectionLabels();
+        if (_drivenPlayer != player)
+        {
+            _drivenPlayer = player;
+            UpdateSelectionLabels();
+        }
     }
 
     public void SetExplicitTarget(PlayerId? target)
     {
-        _explicitTarget = target;
-        UpdateSelectionLabels();
+        if (_explicitTarget != target)
+        {
+            _explicitTarget = target;
+            _debugMeshDirty = true;
+            UpdateSelectionLabels();
+        }
     }
 
     public void CycleCamera()
     {
         _cameraMode = ContactControls.NextCamera(_cameraMode);
         _snapCamera = true;
+        _hudDirty = true;
     }
 
-    public void FollowCamera()
+    public void FollowCamera(bool snap = true)
     {
         _cameraMode = ContactCameraMode.Follow;
-        _snapCamera = true;
+        _snapCamera = snap;
+        _hudDirty = true;
     }
 
-    public void CycleDebug() => _debugMode = ContactOptionsParser.NextDebug(_debugMode);
+    public void CycleDebug() => SetDebug(ContactOptionsParser.NextDebug(_debugMode));
 
-    public void SetDebug(ContactDebug debug) => _debugMode = debug;
+    public void SetDebug(ContactDebug debug)
+    {
+        if (_debugMode == debug)
+        {
+            return;
+        }
+
+        _debugMode = debug;
+        _debugMeshDirty = true;
+        _hudDirty = true;
+        UpdateDebugVisibility();
+    }
 
     public void ToggleModel()
     {
         _capsuleMode = !_capsuleMode;
+        _hudDirty = true;
         foreach (ContactActor actor in _actors.Values)
         {
             bool shouldShowRig = !_capsuleMode && actor.HasRig;
@@ -330,19 +413,42 @@ internal sealed class ContactView
 
     public void ApplyPoses(MatchSnapshot previous, MatchSnapshot current, float alpha)
     {
+        _poseAlpha = alpha;
         for (int index = 0; index < current.Players.Count; index++)
         {
             PlayerSnapshot to = current.Players[index];
-            PlayerSnapshot from = index < previous.Players.Count ? previous.Players[index] : to;
-            if (_actors.TryGetValue(to.PlayerId, out ContactActor? actor))
+            PlayerSnapshot from = PoseFor(previous, to.PlayerId) ?? to;
+            if (ActorFor(to.PlayerId) is { } actor)
             {
                 actor.UpdatePose(from, to, alpha);
             }
         }
     }
 
+    public void SetPlayCameraContext(PlayCameraContext context)
+    {
+        _playCameraContext = context;
+        if (!context.ShakeEnabled)
+        {
+            _shakeTrauma = 0;
+        }
+    }
+
+    public void AddCameraShake(float trauma)
+    {
+        if (_playCameraContext is { ShakeEnabled: true } && !_lastPaused && float.IsFinite(trauma))
+        {
+            _shakeTrauma = Mathf.Max(_shakeTrauma, Mathf.Clamp(trauma, 0, 1));
+        }
+    }
+
     public void TrackCamera(double seconds, float distance, float pitchDegrees, bool paused)
     {
+        if (paused)
+        {
+            _shakeTrauma = 0;
+        }
+
         if (_cameraMode == ContactCameraMode.Overhead)
         {
             Vector2 viewport = _camera.GetViewport().GetVisibleRect().Size;
@@ -350,43 +456,175 @@ internal sealed class ContactView
             _camera.Size = Math.Max(_halfExtents.Y, _halfExtents.X * viewport.Y / Math.Max(1, viewport.X)) * 2.12f;
             _camera.Position = new Vector3(0, Math.Max(85, _halfExtents.Length()), 0);
             _camera.LookAt(Vector3.Zero, Vector3.Forward);
-            _snapCamera = false;
             return;
         }
 
         distance = float.IsFinite(distance) ? Mathf.Clamp(distance, 6, 25) : 11.5f;
         pitchDegrees = float.IsFinite(pitchDegrees) ? Mathf.Clamp(pitchDegrees, 20, 75) : 39;
+        Vector3 target;
+        Vector3 lookAhead = new(5.5f, 0.4f, 0);
+        float fov = 52;
+        float smoothingHz = 8;
+        bool contextual = false;
+        bool clampFlightFocus = false;
+        if (_cameraMode == ContactCameraMode.Ball && _ball.Visible)
+        {
+            target = _ball.Root.Position + Vector3.Up * 0.55f;
+            fov = 58;
+        }
+        else if ((_playCameraContext ?? DefaultPlayCameraContext()) is { } context)
+        {
+            contextual = true;
+            clampFlightFocus = !context.IsPreSnap && !context.PlayingDefense && context.BallPhase == BallPhase.InFlight;
+            fov = 54;
+            smoothingHz = CameraSetting(context.SmoothingHz, 10, 1, 30);
+            target = PlayFocus(context, paused, ref distance, ref pitchDegrees, ref lookAhead);
+        }
+        else
+        {
+            target = FollowFocus(_drivenPlayer, paused);
+        }
+
         float pitch = Mathf.DegToRad(pitchDegrees);
-        Vector3 target = _cameraMode == ContactCameraMode.Ball && _ball.Visible
-            ? _ball.Root.Position + Vector3.Up * 0.55f
-            : FollowFocus(paused);
-        float horizon = Mathf.Cos(pitch) * distance;
-        Vector3 offset = new(-horizon, Mathf.Sin(pitch) * distance, 0);
-        float smoothing = _snapCamera ? 1 : 1 - Mathf.Exp(-8 * (float)Math.Clamp(seconds, 0, 0.1));
-        _cameraFocus = _snapCamera ? target : _cameraFocus.Lerp(target, smoothing);
+        Vector3 offset = new(-Mathf.Cos(pitch) * distance, Mathf.Sin(pitch) * distance, 0);
+        float elapsed = (float)Math.Clamp(seconds, 0, 0.1);
+        float smoothing = _snapCamera ? 1 : 1 - Mathf.Exp(-smoothingHz * elapsed);
+        _cameraFocus = _cameraFocus.Lerp(target, smoothing);
+        _cameraOffset = _cameraOffset.Lerp(offset, contextual ? smoothing : 1);
+        _cameraLookAhead = _cameraLookAhead.Lerp(lookAhead, contextual ? smoothing : 1);
+        if (clampFlightFocus)
+        {
+            _cameraFocus.Z = Mathf.Clamp(_cameraFocus.Z, -14.5f, 14.5f);
+        }
+
+        Vector3 shake = CameraShake(elapsed);
         _camera.Projection = Camera3D.ProjectionType.Perspective;
-        _camera.Fov = _cameraMode == ContactCameraMode.Ball ? 58 : 52;
-        _camera.Position = _cameraFocus + offset;
-        _camera.LookAt(_cameraFocus + new Vector3(5.5f, 0.4f, 0), Vector3.Up);
+        _camera.Fov = fov;
+        _camera.Position = _cameraFocus + _cameraOffset + shake;
+        _camera.LookAt(_cameraFocus + _cameraLookAhead, Vector3.Up);
         _snapCamera = false;
     }
 
-    private Vector3 FollowFocus(bool paused)
+    private PlayCameraContext? DefaultPlayCameraContext()
     {
-        Vector3 focus = _drivenPlayer is { } driven && _actors.TryGetValue(driven, out ContactActor? actor)
-            ? actor.Root.Position + Vector3.Up * 1.1f
-            : Vector3.Zero;
-        if (!paused && _current.Players.Count > 0 && _drivenPlayer is { } player)
+        if (!_playMode || _current.Passing is not { } passing)
         {
-            PlayerSnapshot? pose = _current.Players.FirstOrDefault(candidate => candidate.PlayerId == player);
-            if (pose is not null)
+            return null;
+        }
+
+        PlayerId controlled = _drivenPlayer ?? new PlayerId(1);
+        Vector3? target = passing.Diagnostics.Target is { } passTarget && ActorFor(passTarget) is { } receiver
+            ? receiver.Root.Position
+            : null;
+        return new PlayCameraContext(
+            _current.Tick.Value == 0, PoseFor(_current, controlled)?.TeamId.Value == 2, controlled,
+            passing.Ball.Owner, passing.Ball.Phase, _ball.Root.Position, target, 22.5f, 50, 10, false, 0);
+    }
+
+    private Vector3 PlayFocus(PlayCameraContext context, bool paused, ref float distance,
+        ref float pitch, ref Vector3 lookAhead)
+    {
+        if (context.IsPreSnap)
+        {
+            Vector3 center = new(3, 0.5f, 0);
+            distance = CameraSetting(context.PreSnapDistance, 22.5f, 6, 45);
+            pitch = CameraSetting(context.PreSnapPitch, 50, 20, 75);
+            float aspect = CameraAspect();
+            lookAhead = Vector3.Zero;
+            for (int i = 0; i < _current.Players.Count; i++)
             {
-                focus += (PracticeField.Point(pose.VelocityMetersPerSecond) * 0.14f).LimitLength(1.4f);
+                if (ActorFor(_current.Players[i].PlayerId) is { } actor)
+                {
+                    Vector3 head = actor.Root.Position + Vector3.Up * actor.Height;
+                    distance = Mathf.Max(distance, FramingDistance(center, head, pitch, aspect));
+                }
             }
+
+            return center;
+        }
+
+        if (context.PlayingDefense)
+        {
+            Vector3 defender = FollowFocus(context.ControlledPlayer, paused: true);
+            Vector3 ball = context.BallOwner is { } owner && ActorFor(owner) is { } carrier
+                ? carrier.Root.Position + Vector3.Up * 1.1f
+                : context.BallPosition;
+            Vector3 midpoint = defender.Lerp(ball, 0.45f);
+            // Aim into the space between the players. The lower end of the frame covers the backfield.
+            lookAhead = Vector3.Zero;
+            distance += Mathf.Clamp(defender.DistanceTo(ball) * 0.45f, 0, 5.5f);
+            float aspect = CameraAspect();
+            distance = Mathf.Max(distance, Mathf.Max(
+                FramingDistance(midpoint, defender, pitch, aspect), FramingDistance(midpoint, ball, pitch, aspect)));
+            return midpoint;
+        }
+
+        if (context.BallPhase == BallPhase.InFlight)
+        {
+            Vector3 focus = context.BallPosition.Lerp(context.PassTargetPosition ?? context.BallPosition, 0.35f);
+            focus.Z = Mathf.Clamp(focus.Z, -14.5f, 14.5f);
+            lookAhead = new Vector3(2.5f, 0, 0);
+            return focus;
+        }
+
+        PlayerId player = context.BallOwner ?? context.ControlledPlayer;
+        return FollowFocus(player, paused);
+    }
+
+    private float CameraAspect()
+    {
+        Vector2 viewport = _camera.GetViewport().GetVisibleRect().Size;
+        return Mathf.Max(1, viewport.X) / Mathf.Max(1, viewport.Y);
+    }
+
+    private static float FramingDistance(Vector3 focus, Vector3 subject, float pitchDegrees, float aspect)
+    {
+        // Perspective fit for the same fixed +X viewing direction and vertical FOV used by the camera.
+        float pitch = Mathf.DegToRad(pitchDegrees);
+        float sine = Mathf.Sin(pitch);
+        float cosine = Mathf.Cos(pitch);
+        float verticalSlope = Mathf.Tan(Mathf.DegToRad(27)) * 0.90f;
+        Vector3 delta = subject - focus;
+        float depth = delta.X * cosine - delta.Y * sine;
+        float vertical = delta.X * sine + delta.Y * cosine;
+        return Mathf.Max(Mathf.Abs(vertical) / verticalSlope, Mathf.Abs(delta.Z) / (verticalSlope * aspect)) - depth;
+    }
+
+    private Vector3 FollowFocus(PlayerId? player, bool paused)
+    {
+        if (player is not { } id || ActorFor(id) is not { } actor)
+        {
+            return Vector3.Zero;
+        }
+
+        Vector3 focus = actor.Root.Position + Vector3.Up * 1.1f;
+        if (!paused && PoseFor(_current, id) is { } pose)
+        {
+            System.Numerics.Vector3 velocity = System.Numerics.Vector3.Lerp(
+                PoseFor(_previous, id)?.VelocityMetersPerSecond ?? pose.VelocityMetersPerSecond,
+                pose.VelocityMetersPerSecond, _poseAlpha);
+            focus += (PracticeField.Point(velocity) * 0.14f).LimitLength(1.4f);
         }
 
         return focus;
     }
+
+    private Vector3 CameraShake(float seconds)
+    {
+        if (_shakeTrauma <= 0 || _playCameraContext is not { ShakeEnabled: true } context)
+        {
+            return Vector3.Zero;
+        }
+
+        _shakeTime += seconds;
+        _shakeTrauma = Mathf.Max(0, _shakeTrauma - seconds * 2.6f);
+        float intensity = float.IsFinite(context.ShakeIntensity) ? Mathf.Clamp(context.ShakeIntensity, 0, 2) : 0;
+        float amplitude = 0.13f * _shakeTrauma * _shakeTrauma * intensity;
+        return new Vector3(0, Mathf.Sin(_shakeTime * 83), Mathf.Sin(_shakeTime * 107)) * amplitude;
+    }
+
+    private static float CameraSetting(float value, float fallback, float minimum, float maximum) =>
+        float.IsFinite(value) && value > 0 ? Mathf.Clamp(value, minimum, maximum) : fallback;
 
     private void UpdateSelectionLabels()
     {
@@ -399,7 +637,8 @@ internal sealed class ContactView
 
     private void ProcessEvent(SimulationEvent simulationEvent, MatchSnapshot snapshot)
     {
-        if (ContactAnimationPlan.IsContactEvent(simulationEvent.Kind))
+        if (ContactAnimationPlan.IsContactEvent(simulationEvent.Kind) ||
+            simulationEvent.Kind is SimulationEventKind.QuarterbackSacked or SimulationEventKind.HandoffCompleted)
         {
             _log.Add(FormattableString.Invariant(
                 $"T{simulationEvent.Tick.Value,4}  {simulationEvent.Kind,-18} P{simulationEvent.PlayerId.Value}"));
@@ -438,25 +677,28 @@ internal sealed class ContactView
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? carrier))
                 {
                     carrier.PlayBrokenTackle();
+                    AddCameraShake(0.25f);
                 }
 
                 break;
-            case SimulationEventKind.ContactEngaged:
+            case SimulationEventKind.CarrierDowned:
+                float closingSpeed = snapshot.Contact?.Diagnostics?.LastClosingSpeedMetersPerSecond ?? 0;
+                if (closingSpeed >= 4)
                 {
-                    if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? blocker))
-                    {
-                        blocker.PlayBlockEngage();
-                    }
-
-                    EngagementSnapshot? engagement = FindEngagement(snapshot, simulationEvent.PlayerId);
-                    if (engagement is { } active &&
-                        _actors.TryGetValue(active.Defender, out ContactActor? defender))
-                    {
-                        defender.PlayBullRush();
-                    }
-
-                    break;
+                    AddCameraShake(Mathf.Clamp(closingSpeed * 0.07f, 0.3f, 0.65f));
                 }
+
+                break;
+            case SimulationEventKind.QuarterbackSacked:
+                // The committed Downed state starts FallForward and holds Grounded on the QB.
+                AddCameraShake(0.75f);
+                break;
+            case SimulationEventKind.HandoffCompleted:
+                ActorFor(simulationEvent.PlayerId)?.PlayCatch(1.0f);
+                break;
+            case SimulationEventKind.ContactEngaged:
+                ActorFor(simulationEvent.PlayerId)?.PlayBlockEngage();
+                break;
             case SimulationEventKind.BlockShed:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? shedder))
                 {
@@ -493,47 +735,106 @@ internal sealed class ContactView
         }
     }
 
-    private void ApplyContactStates(IReadOnlyDictionary<PlayerId, PracticeMotion> motions)
+    private static PlayerId? ActiveProtector(PlayerId? player, MatchSnapshot snapshot) =>
+        snapshot.Passing?.Ball.Owner == player ? player : null;
+
+    private int RosterIndex(PlayerId player) =>
+        player.Value > 0 && player.Value <= _rosterActors.Length ? player.Value - 1 : -1;
+
+    private ContactActor? ActorFor(PlayerId player)
     {
-        var contacts = new Dictionary<PlayerId, PlayerContactSnapshot>();
-        foreach (PlayerContactSnapshot contact in _current.Contact?.Players ?? Array.Empty<PlayerContactSnapshot>())
+        int index = RosterIndex(player);
+        return index >= 0 ? _rosterActors[index] : _actors.GetValueOrDefault(player);
+    }
+
+    private PlayerSnapshot? PoseFor(MatchSnapshot snapshot, PlayerId player)
+    {
+        int index = RosterIndex(player);
+        return index >= 0 && index < snapshot.Players.Count && snapshot.Players[index].PlayerId == player
+            ? snapshot.Players[index]
+            : null;
+    }
+
+    private void IndexContactStates()
+    {
+        Array.Clear(_contacts);
+        Array.Clear(_engagements);
+        if (_current.Contact is not { } state)
         {
-            contacts[contact.Player] = contact;
+            return;
         }
 
-        PlayerId? carrier = _current.Passing?.Ball.Owner;
-        foreach ((PlayerId id, ContactActor actor) in _actors)
+        for (int i = 0; i < state.Players.Count; i++)
         {
-            PlayerContactSnapshot contact = contacts.TryGetValue(id, out PlayerContactSnapshot value)
-                ? value
-                : new PlayerContactSnapshot(id, ContactStatus.Open, 1);
-            EngagementSnapshot? engagement = FindEngagement(_current, id);
-            bool protect = _protectPlayer == id && carrier == id;
-            float speed = motions.TryGetValue(id, out PracticeMotion motion) ? motion.Speed : 0;
-            bool linedUp = _playMode && _current.Tick.Value == 0;
-            actor.ApplyState(contact, protect, carrier == id, engagement,
-                linedUp && _offensiveLine.Contains(id) || ContactRoles.IsLineBattleBlocker(_options, id),
-                linedUp && _defensiveLine.Contains(id) || ContactRoles.IsLineBattleRusher(_options, id), speed);
-            bool debugVisible = _debugMode is ContactDebug.Contact or ContactDebug.All;
-            actor.SetDebugVisible(debugVisible);
-            if (debugVisible)
+            PlayerContactSnapshot contact = state.Players[i];
+            int index = RosterIndex(contact.Player);
+            if (index >= 0)
             {
-                actor.UpdateDebugBar(actor.Root.Position + Vector3.Up * (actor.Height + 0.30f), _camera.Basis.X);
+                _contacts[index] = contact;
+            }
+        }
+
+        for (int i = 0; i < state.Engagements.Count; i++)
+        {
+            EngagementSnapshot engagement = state.Engagements[i];
+            int blocker = RosterIndex(engagement.Blocker);
+            int defender = RosterIndex(engagement.Defender);
+            if (blocker >= 0)
+            {
+                _engagements[blocker] ??= engagement;
+            }
+
+            if (defender >= 0)
+            {
+                _engagements[defender] ??= engagement;
             }
         }
     }
 
-    private static EngagementSnapshot? FindEngagement(MatchSnapshot snapshot, PlayerId player)
+    private void ApplyContactStates(IReadOnlyDictionary<PlayerId, PracticeMotion>? motions)
     {
-        foreach (EngagementSnapshot engagement in snapshot.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>())
+        foreach (ContactActor actor in _actors.Values)
         {
-            if (engagement.Blocker == player || engagement.Defender == player)
-            {
-                return engagement;
-            }
+            ApplyContactState(actor.PlayerId, motions);
+        }
+    }
+
+    private void ApplyContactState(PlayerId? player, IReadOnlyDictionary<PlayerId, PracticeMotion>? motions)
+    {
+        if (player is not { } id || ActorFor(id) is not { } actor)
+        {
+            return;
         }
 
-        return null;
+        int index = RosterIndex(id);
+        PlayerContactSnapshot contact = index >= 0 && _contacts[index].Player == id
+            ? _contacts[index]
+            : new PlayerContactSnapshot(id, ContactStatus.Open, 1);
+        EngagementSnapshot? engagement = index >= 0 ? _engagements[index] : null;
+        bool isCarrier = _current.Passing?.Ball.Owner == id;
+        bool protect = _protectPlayer == id && isCarrier;
+        float speed = motions is not null && motions.TryGetValue(id, out PracticeMotion motion)
+            ? motion.Speed
+            : PracticeField.Point(PoseFor(_current, id)?.VelocityMetersPerSecond ?? default).Length();
+        bool linedUp = _playMode && _current.Tick.Value == 0;
+        actor.ApplyState(contact, protect, isCarrier, engagement,
+            (linedUp && _offensiveLine.Contains(id)) || ContactRoles.IsLineBattleBlocker(_options, id),
+            (linedUp && _defensiveLine.Contains(id)) || ContactRoles.IsLineBattleRusher(_options, id), speed);
+    }
+
+    private bool ContactDebugVisible => _debugMode is ContactDebug.Contact or ContactDebug.All;
+
+    private void UpdateDebugVisibility()
+    {
+        foreach (ContactActor actor in _actors.Values)
+        {
+            actor.SetDebugVisible(ContactDebugVisible);
+        }
+
+        if (!ContactDebugVisible)
+        {
+            _overlay.Visible = false;
+        }
     }
 
     private void UpdateHud(MatchSnapshot current, bool paused, PlayerId? drivenPlayer, PlayerId? explicitTarget,
@@ -641,18 +942,40 @@ internal sealed class ContactView
 
     private void DrawDebug(MatchSnapshot current)
     {
-        _lines.ClearSurfaces();
-        if (_debugMode == ContactDebug.Off)
+        if (!ContactDebugVisible)
         {
-            _overlay.Visible = false;
             return;
         }
 
-        if (_debugMode is ContactDebug.Log)
+        bool dirty = _debugMeshDirty || _debugTick != current.Tick.Value;
+        Vector3 right = _camera.Basis.X;
+        bool updateBars = dirty || right != _debugRight;
+        _debugRight = right;
+        for (int i = 0; i < _rosterActors.Length; i++)
         {
-            _overlay.Visible = false;
+            if (_rosterActors[i] is not { } actor)
+            {
+                continue;
+            }
+
+            Vector3 position = actor.Root.Position;
+            bool moved = position != _debugPositions[i];
+            dirty |= moved;
+            _debugPositions[i] = position;
+            if (updateBars || moved)
+            {
+                actor.UpdateDebugBar(position + Vector3.Up * (actor.Height + 0.30f), right);
+            }
+        }
+
+        if (!dirty)
+        {
             return;
         }
+
+        _debugTick = current.Tick.Value;
+        _debugMeshDirty = false;
+        _lines.ClearSurfaces();
 
         foreach (ContactActor actor in _actors.Values)
         {
@@ -662,10 +985,11 @@ internal sealed class ContactView
             _lines.SurfaceEnd();
         }
 
-        foreach (EngagementSnapshot engagement in current.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>())
+        IReadOnlyList<EngagementSnapshot>? engagements = current.Contact?.Engagements;
+        for (int i = 0; engagements is not null && i < engagements.Count; i++)
         {
-            if (!_actors.TryGetValue(engagement.Blocker, out ContactActor? blocker) ||
-                !_actors.TryGetValue(engagement.Defender, out ContactActor? defender))
+            EngagementSnapshot engagement = engagements[i];
+            if (ActorFor(engagement.Blocker) is not { } blocker || ActorFor(engagement.Defender) is not { } defender)
             {
                 continue;
             }
@@ -715,9 +1039,9 @@ internal sealed class ContactView
 
     private Material StatusMaterial(ContactActor actor)
     {
-        PlayerContactSnapshot? contact = _current.Contact?.Players
-            .FirstOrDefault(candidate => candidate.Player == actor.PlayerId);
-        return contact?.Status switch
+        int index = RosterIndex(actor.PlayerId);
+        ContactStatus status = index >= 0 ? _contacts[index].Status : ContactStatus.Open;
+        return status switch
         {
             ContactStatus.Downed => _circleDowned,
             ContactStatus.Stumbled => _circleStumble,
