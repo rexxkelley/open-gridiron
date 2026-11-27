@@ -27,8 +27,19 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Label _homeTimeoutsLabel;
     private readonly Label _homePossDot;
     private readonly Label _quarterClockLabel;
+    private readonly PanelContainer _playClockPanel;
+    private readonly StyleBoxFlat _playClockStyle;
     private readonly Label _playClockLabel;
     private readonly Label _downDistanceLabel;
+
+    // Compact bottom-left active player / ball-carrier / stamina pill
+    private readonly PanelContainer _identityPanel;
+    private readonly StyleBoxFlat _identityStyle;
+    private readonly Label _identityControlledLabel;
+    private readonly Label _identityCarrierLabel;
+    private readonly ProgressBar _identityStaminaBar;
+    private readonly Label _identityStaminaLabel;
+    private PlayClockVisualState _lastPlayClockState = PlayClockVisualState.Inactive;
 
     // Event / scoring banner
     private readonly PanelContainer _bannerPanel;
@@ -90,8 +101,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
             AnchorRight = 0.5f,
             AnchorTop = 0,
             AnchorBottom = 0,
-            OffsetLeft = -410,
-            OffsetRight = 410,
+            OffsetLeft = -445,
+            OffsetRight = 445,
             OffsetTop = 12,
             OffsetBottom = 64,
             MouseFilter = Control.MouseFilterEnum.Ignore
@@ -124,16 +135,42 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _quarterClockLabel.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
         bugRow.AddChild(_quarterClockLabel);
 
+        _playClockStyle = new StyleBoxFlat
+        {
+            BgColor = new Color("#111f2bd9"),
+            BorderColor = new Color("#ffd36e"),
+            BorderWidthLeft = 2,
+            BorderWidthRight = 2,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 5,
+            CornerRadiusTopRight = 5,
+            CornerRadiusBottomLeft = 5,
+            CornerRadiusBottomRight = 5,
+            ContentMarginLeft = 8,
+            ContentMarginRight = 8,
+            ContentMarginTop = 2,
+            ContentMarginBottom = 2
+        };
+        _playClockPanel = new PanelContainer
+        {
+            Name = "PlayClockPill",
+            CustomMinimumSize = new Vector2(72, 0),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _playClockPanel.AddThemeStyleboxOverride("panel", _playClockStyle);
+        bugRow.AddChild(_playClockPanel);
+
         _playClockLabel = new Label
         {
-            Text = ":40",
-            CustomMinimumSize = new Vector2(44, 0),
+            Text = "--",
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _playClockLabel.AddThemeFontSizeOverride("font_size", 17);
+        _playClockLabel.AddThemeFontSizeOverride("font_size", 16);
         _playClockLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
-        bugRow.AddChild(_playClockLabel);
+        _playClockPanel.AddChild(_playClockLabel);
 
         bugRow.AddChild(new VSeparator());
 
@@ -147,6 +184,98 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _downDistanceLabel.AddThemeFontSizeOverride("font_size", 15);
         _downDistanceLabel.AddThemeColorOverride("font_color", new Color("#dce9f2"));
         bugRow.AddChild(_downDistanceLabel);
+
+        // 1b. Compact bottom-left controlled-player / ball-carrier / stamina identity pill
+        _identityStyle = new StyleBoxFlat
+        {
+            BgColor = new Color("#0d1a24e0"),
+            BorderColor = new Color("#4ebaff"),
+            BorderWidthLeft = 3,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 6,
+            CornerRadiusTopRight = 6,
+            CornerRadiusBottomLeft = 6,
+            CornerRadiusBottomRight = 6,
+            ContentMarginLeft = 10,
+            ContentMarginRight = 12,
+            ContentMarginTop = 6,
+            ContentMarginBottom = 6
+        };
+        _identityPanel = new PanelContainer
+        {
+            Name = "ActivePlayerIdentityPill",
+            AnchorLeft = 0f,
+            AnchorRight = 0f,
+            AnchorTop = 1f,
+            AnchorBottom = 1f,
+            OffsetLeft = 16,
+            OffsetRight = 320,
+            OffsetTop = -84,
+            OffsetBottom = -16,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _identityPanel.AddThemeStyleboxOverride("panel", _identityStyle);
+        AddChild(_identityPanel);
+
+        var idVbox = new VBoxContainer();
+        idVbox.AddThemeConstantOverride("separation", 3);
+        _identityPanel.AddChild(idVbox);
+
+        _identityControlledLabel = new Label
+        {
+            Name = "ControlledIdentityLabel",
+            Text = string.Empty
+        };
+        _identityControlledLabel.AddThemeFontSizeOverride("font_size", 13);
+        _identityControlledLabel.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        idVbox.AddChild(_identityControlledLabel);
+
+        _identityCarrierLabel = new Label
+        {
+            Name = "CarrierIdentityLabel",
+            Text = string.Empty,
+            Visible = false
+        };
+        _identityCarrierLabel.AddThemeFontSizeOverride("font_size", 12);
+        _identityCarrierLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        idVbox.AddChild(_identityCarrierLabel);
+
+        var staminaRow = new HBoxContainer();
+        staminaRow.AddThemeConstantOverride("separation", 6);
+        idVbox.AddChild(staminaRow);
+
+        var staminaPrefix = new Label { Text = "STM" };
+        staminaPrefix.AddThemeFontSizeOverride("font_size", 10);
+        staminaPrefix.AddThemeColorOverride("font_color", new Color("#9cc2da"));
+        staminaRow.AddChild(staminaPrefix);
+
+        _identityStaminaBar = new ProgressBar
+        {
+            Name = "IdentityStaminaBar",
+            MinValue = 0,
+            MaxValue = 100,
+            Value = 100,
+            ShowPercentage = false,
+            CustomMinimumSize = new Vector2(140, 8),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        staminaRow.AddChild(_identityStaminaBar);
+
+        _identityStaminaLabel = new Label
+        {
+            Name = "IdentityStaminaLabel",
+            Text = "100%",
+            CustomMinimumSize = new Vector2(36, 0),
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        _identityStaminaLabel.AddThemeFontSizeOverride("font_size", 11);
+        _identityStaminaLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+        staminaRow.AddChild(_identityStaminaLabel);
 
         // 2. Scoring / Big-Play Banner (just below scorebug)
         _bannerStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e"));
@@ -219,6 +348,13 @@ public sealed partial class ExhibitionHud : CanvasLayer
     public bool IsPostgameVisible => _postgameRoot.Visible;
     public string ScoreboardSummary =>
         $"{_awayAbbrLabel.Text} {_awayScoreLabel.Text} - {_homeAbbrLabel.Text} {_homeScoreLabel.Text} | {_quarterClockLabel.Text} | {_downDistanceLabel.Text}";
+    internal string PlayClockText => _playClockLabel.Text;
+    internal PlayClockVisualState PlayClockStateForCheck => _lastPlayClockState;
+    internal string DownDistanceText => _downDistanceLabel.Text;
+    internal bool IsIdentityCueVisible => _identityPanel.Visible;
+    internal string ControlledIdentityText => _identityControlledLabel.Text;
+    internal string CarrierIdentityText => _identityCarrierLabel.Text;
+    internal double IdentityStaminaValue => _identityStaminaBar.Value;
 
     public override void _Process(double delta)
     {
@@ -257,20 +393,26 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _quarterClockLabel.Text = string.Create(CultureInfo.InvariantCulture,
             $"{quarterLabel}  {clockSecs / 60:00}:{clockSecs % 60:00}");
 
-        int playSecs = Math.Max(0, (snapshot.PlayClock.RemainingTicks + 59) / 60);
-        _playClockLabel.Text = snapshot.PlayClock.Running || playSecs > 0
-            ? string.Create(CultureInfo.InvariantCulture, $":{playSecs:00}")
-            : "--";
-        _playClockLabel.AddThemeColorOverride("font_color",
-            playSecs <= 5 && snapshot.PlayClock.Running ? new Color("#ff5f5f")
-            : playSecs <= 10 && snapshot.PlayClock.Running ? new Color("#ffae42")
-            : new Color("#ffd36e"));
+        PlayClockCue playClock = SituationDisplayFormatter.FormatPlayClock(snapshot.PlayClock, snapshot.Phase);
+        _lastPlayClockState = playClock.State;
+        _playClockLabel.Text = playClock.Text;
+        (Color clockFg, Color clockBorder, Color clockBg) = playClock.State switch
+        {
+            PlayClockVisualState.ActiveUrgent => (new Color("#ff6b6b"), new Color("#ff5f5f"), new Color("#2b1114e6")),
+            PlayClockVisualState.ActiveWarning => (new Color("#ffbe5c"), new Color("#ffae42"), new Color("#291c0ee6")),
+            PlayClockVisualState.ActiveNormal => (new Color("#ffd36e"), new Color("#ffd36e"), new Color("#111f2bd9")),
+            PlayClockVisualState.StoppedHolding => (new Color("#9cc2da"), new Color("#4f6b7d"), new Color("#0f1a24cc")),
+            _ => (new Color("#6c8698"), new Color("#2e4452"), new Color("#0c161fc0"))
+        };
+        _playClockLabel.AddThemeColorOverride("font_color", clockFg);
+        _playClockStyle.BorderColor = clockBorder;
+        _playClockStyle.BgColor = clockBg;
 
         _downDistanceLabel.Text = snapshot.Phase == ExhibitionPhase.Final
             ? "FINAL"
             : snapshot.Phase == ExhibitionPhase.Halftime
                 ? "HALFTIME"
-                : ExhibitionPlayCallerUi.FormatSituation(snapshot);
+                : SituationDisplayFormatter.FormatDownDistance(snapshot);
 
         if (snapshot is { Phase: ExhibitionPhase.BetweenPlays, LastRuling: { OutcomeKind: PlayOutcomeKind.NoPlay } ruling } &&
             !ReferenceEquals(_lastDisplayedDpiRuling, ruling) &&
@@ -281,6 +423,51 @@ public sealed partial class ExhibitionHud : CanvasLayer
             ShowBanner("DPI ACCEPTED", string.Create(CultureInfo.InvariantCulture, $"{dpi.Yardage:0.##} yds enforced"),
                 new Color("#ffd36e"));
         }
+    }
+
+    internal void UpdatePlayerIdentity(
+        ActorRosterIdentity? controlled,
+        ActorRosterIdentity? carrier,
+        bool controllingDefense,
+        bool visible)
+    {
+        if (!visible || (controlled is null && carrier is null))
+        {
+            _identityPanel.Visible = false;
+            return;
+        }
+
+        _identityPanel.Visible = true;
+        _identityStyle.BorderColor = controllingDefense ? new Color("#ff9059") : new Color("#4ebaff");
+        bool samePlayer = controlled is not null && carrier is not null &&
+            controlled.SlotPlayerId == carrier.SlotPlayerId;
+
+        if (controlled is not null)
+        {
+            _identityControlledLabel.Text = controlled.FormatHudBadge(isControlled: true, isBallCarrier: samePlayer);
+            _identityControlledLabel.Visible = true;
+        }
+        else
+        {
+            _identityControlledLabel.Visible = false;
+        }
+
+        if (carrier is not null && !samePlayer)
+        {
+            _identityCarrierLabel.Text = carrier.FormatHudBadge(isControlled: false, isBallCarrier: true);
+            _identityCarrierLabel.Visible = true;
+        }
+        else
+        {
+            _identityCarrierLabel.Visible = false;
+        }
+
+        float stamina = Math.Clamp((controlled ?? carrier)!.Stamina, 0f, 1f);
+        int pct = Math.Clamp((int)MathF.Round(stamina * 100f), 0, 100);
+        _identityStaminaBar.Value = pct;
+        _identityStaminaLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{pct}%");
+        _identityStaminaLabel.AddThemeColorOverride("font_color",
+            pct <= 35 ? new Color("#ff6b6b") : pct <= 65 ? new Color("#ffd36e") : new Color("#9be8a6"));
     }
 
     public void ShowBanner(string title, string detail, Color accent, double durationSeconds = 2.2)

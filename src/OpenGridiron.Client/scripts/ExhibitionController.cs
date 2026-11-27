@@ -7,8 +7,10 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Passing;
 using OpenGridiron.Simulation.Stats;
+using OpenGridiron.Simulation.Teams;
 using FieldDirection = System.Numerics.Vector2;
 using FieldPosition = System.Numerics.Vector3;
 
@@ -62,6 +64,11 @@ public sealed partial class ExhibitionController : Node3D
     private PlayView? _playView;
     private PlayOptions? _activePlayOptions;
     private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals = new Dictionary<PlayerId, PlayVisual>();
+    private readonly FieldScrimmageMarkers _scrimmageMarkers;
+    private readonly FatigueTracker _homeDisplayFatigue = new();
+    private readonly FatigueTracker _awayDisplayFatigue = new();
+    private Dictionary<PlayerId, ActorRosterIdentity> _activeRosterIdentities = [];
+    private Dictionary<PlayerId, ContactActor> _activePlayActors = [];
     private TeamSide? _viewOffenseSide;
     private int _boundPlayIdentity = -1;
     private MatchSnapshot? _previousPlaySnapshot;
@@ -142,6 +149,7 @@ public sealed partial class ExhibitionController : Node3D
         _hud = new ExhibitionHud();
         _playCaller = new ExhibitionPlayCallerUi();
         _kickMeter = new ExhibitionKickMeter();
+        _scrimmageMarkers = new FieldScrimmageMarkers(this, FieldDimensions.Reference);
         AddChild(_hud);
         AddChild(_playCaller);
         AddChild(_kickMeter);
@@ -171,6 +179,9 @@ public sealed partial class ExhibitionController : Node3D
         : default;
     internal Camera3D OverviewCameraForCheck => _overviewCamera;
     internal ExhibitionKickPresentation? KickPresentationForCheck => _kickPresentation;
+    internal FieldScrimmageMarkers ScrimmageMarkersForCheck => _scrimmageMarkers;
+    internal IReadOnlyDictionary<PlayerId, ContactActor> ActivePlayActorsForCheck => _activePlayActors;
+    internal IReadOnlyDictionary<PlayerId, ActorRosterIdentity> ActiveRosterIdentitiesForCheck => _activeRosterIdentities;
     internal bool IsPresentingKickForCheck => IsPresentingKick;
     private bool IsPresentingKick => _presentedKick is not null || _kickPresentation is { PlayingKickoff: true };
 
@@ -567,6 +578,10 @@ public sealed partial class ExhibitionController : Node3D
             {
                 Array.Clear(_gameCommandSeq);
                 Array.Clear(_playCommandSeq);
+                _homeDisplayFatigue.Reset();
+                _awayDisplayFatigue.Reset();
+                _activeRosterIdentities.Clear();
+                _activePlayActors.Clear();
                 _pendingHumanKick = null;
                 _tryChoicePromptedForPlay = false;
                 _lastUiStateKey = null;
@@ -628,11 +643,15 @@ public sealed partial class ExhibitionController : Node3D
     private void HandleCommit(ExhibitionCommit commit, bool presentTransitions)
     {
         ExhibitionSnapshot after = commit.After;
+        UpdateDisplayFatigue(commit);
         if (presentTransitions && _bundle.Match.CurrentKickoff is { ElapsedTicks: 0 } kickoff)
         {
             PrepareKickPresentation();
-            KickView(commit.Before).StartKickoff(commit.Before, kickoff);
+            ExhibitionKickPresentation kickView = KickView(commit.Before);
+            kickView.StartKickoff(commit.Before, kickoff);
+            _scrimmageMarkers.Update(after);
             _hud.UpdateScoreboard(after, _bundle.HomeTeam, _bundle.AwayTeam);
+            UpdateKickoffHudIdentity(kickView);
             return;
         }
 
@@ -674,6 +693,7 @@ public sealed partial class ExhibitionController : Node3D
                     : Array.Empty<SimulationEvent>();
                 var step = new StepResult(activeSnap, simEvents, Array.Empty<CommandEnvelope>());
                 _playView?.Commit(step, _previousPlaySnapshot, _motions);
+                ApplyPlayActorCues(after, activeSnap);
             }
         }
 
@@ -768,6 +788,12 @@ public sealed partial class ExhibitionController : Node3D
     private void SyncUiAndWorld(ExhibitionSnapshot snap, bool force)
     {
         _hud.UpdateScoreboard(snap, _bundle.HomeTeam, _bundle.AwayTeam);
+        _scrimmageMarkers.Update(snap);
+        if (snap.Phase is not (ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall) &&
+            !IsPresentingKick)
+        {
+            _hud.UpdatePlayerIdentity(null, null, false, visible: false);
+        }
 
         if (snap.PlayNumber != _lastPresentedPlayNumber)
         {
@@ -981,12 +1007,19 @@ public sealed partial class ExhibitionController : Node3D
     private ExhibitionKickPresentation KickView(ExhibitionSnapshot snap)
     {
         TeamSide team = snap.KickingTeam ?? snap.Possession;
+        TeamSide receiving = OtherTeam(team);
         if (_kickPresentation is null || _kickPresentation.Team != team)
         {
             _kickPresentation?.Free();
             _kickPresentation = new ExhibitionKickPresentation(this, team,
-                new Color(TeamFor(team).PrimaryColorHex), new Color(TeamFor(OtherTeam(team)).PrimaryColorHex));
+                new Color(TeamFor(team).PrimaryColorHex), new Color(TeamFor(receiving).PrimaryColorHex));
         }
+
+        _kickPresentation.SetRosterTeams(
+            TeamFor(team),
+            TeamFor(receiving),
+            ControlOf(team) == ControlMode.Human,
+            ControlOf(receiving) == ControlMode.Human);
 
         if (_playWorldRoot is not null)
         {
@@ -1047,7 +1080,9 @@ public sealed partial class ExhibitionController : Node3D
             ExhibitionCommit commit = _bundle.Match.AdvanceOneTick();
             var frame = _bundle.Match.CurrentKickoff!;
             view.PresentKickoffFrame(frame);
+            _scrimmageMarkers.Update(commit.After);
             _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
+            UpdateKickoffHudIdentity(view);
             if (frame.Outcome is { } kick)
             {
                 if (commit.Events.FirstOrDefault(static ev => ev.Kind == ExhibitionEventKind.PenaltyFlagged)?.Penalty is { } flag)
@@ -1329,8 +1364,27 @@ public sealed partial class ExhibitionController : Node3D
 
         bool controllingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
             ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+        _activeRosterIdentities = RosterIdentityResolver.ResolveScrimmage(
+            TeamFor(snap.Possession),
+            TeamFor(OtherTeam(snap.Possession)),
+            offensePlay,
+            defensePlay,
+            DisplayFatigueFor(snap.Possession),
+            DisplayFatigueFor(OtherTeam(snap.Possession)));
+        _activePlayActors = _playWorldRoot is not null
+            ? ContactActor.FindInScene(_playWorldRoot)
+            : [];
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            if (_activeRosterIdentities.TryGetValue(id, out ActorRosterIdentity? identity))
+            {
+                actor.SetRosterIdentity(identity);
+            }
+        }
+
         _playView.SetManualControl(controllingDefense ? _controlledDefender : PlayDrill.QuarterbackId,
             controllingDefense, smoothCamera: false);
+        ApplyPlayActorCues(snap, activeSnap);
         RefreshPlayMotions(snap: true);
         if (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap && fromHuddle is { Players.Count: 22 } &&
             activeSnap.Players.Count == 22)
@@ -1485,6 +1539,7 @@ public sealed partial class ExhibitionController : Node3D
         _playView.SetPlayArtInspect(phase == PlayPhase.PreSnap && PracticeInput.IsPlayArtInspectHeld());
         _playView.Present(_previousPlaySnapshot, _currentPlaySnapshot, alpha, _motions, _paused,
             CommandRejection.None, string.Empty, _protectBallHeld ? controlled : null);
+        ApplyPlayActorCues(snap, _currentPlaySnapshot);
         bool preSnap = phase == PlayPhase.PreSnap;
         _playView.TrackCamera(delta,
             preSnap ? _feel.PreSnapDistanceMeters : _feel.FollowDistanceMeters,
@@ -2070,6 +2125,150 @@ public sealed partial class ExhibitionController : Node3D
 
         return best;
     }
+
+    private void ApplyPlayActorCues(ExhibitionSnapshot snap, MatchSnapshot playSnap)
+    {
+        if (_activePlayActors.Count == 0)
+        {
+            return;
+        }
+
+        bool controllingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
+            ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+        if (controllingDefense && snap.Phase == ExhibitionPhase.LivePlay &&
+            DefensiveCarrier(playSnap) is { } defensiveCarrier)
+        {
+            _controlledDefender = defensiveCarrier;
+        }
+
+        PlayerId controlled = controllingDefense
+            ? _controlledDefender
+            : OffensiveCarrier(playSnap) ?? PlayDrill.QuarterbackId;
+        PlayerId? ballCarrier = playSnap.Passing?.Ball is
+            { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner }
+            ? owner
+            : null;
+
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            float? stamina = null;
+            if (_activeRosterIdentities.TryGetValue(id, out ActorRosterIdentity? identity))
+            {
+                TeamSide actorTeam = id.Value <= (_activePlayOptions?.Offense.Slots.Count ?? 11)
+                    ? snap.Possession
+                    : OtherTeam(snap.Possession);
+                stamina = 1f - DisplayFatigueFor(actorTeam).GetFatigue(identity.RosterPlayer.PlayerId);
+            }
+
+            actor.SetCueState(
+                isControlled: id == controlled,
+                showControlledGroundRing: false,
+                isBallCarrier: ballCarrier == id,
+                stamina: stamina);
+        }
+
+        ActorRosterIdentity? controlledId = _activeRosterIdentities.GetValueOrDefault(controlled);
+        if (controlledId is not null && _activePlayActors.TryGetValue(controlled, out ContactActor? cActor))
+        {
+            controlledId = controlledId with { Stamina = cActor.Stamina };
+        }
+
+        ActorRosterIdentity? carrierId = ballCarrier is { } bId
+            ? _activeRosterIdentities.GetValueOrDefault(bId)
+            : null;
+        if (carrierId is not null && ballCarrier is { } bKey &&
+            _activePlayActors.TryGetValue(bKey, out ContactActor? bActor))
+        {
+            carrierId = carrierId with { Stamina = bActor.Stamina };
+        }
+
+        _hud.UpdatePlayerIdentity(
+            controlledId,
+            carrierId,
+            controllingDefense,
+            visible: snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall);
+    }
+
+    private void UpdateKickoffHudIdentity(ExhibitionKickPresentation view)
+    {
+        (int controlledIdx, int? carrierIdx) = view.ActiveParticipantIndices();
+        ActorRosterIdentity? controlled = view.GetActorIdentity(controlledIdx);
+        ActorRosterIdentity? carrier = carrierIdx is { } ci ? view.GetActorIdentity(ci) : null;
+        bool receivingHuman = ControlOf(OtherTeam(view.Team)) == ControlMode.Human;
+        _hud.UpdatePlayerIdentity(controlled, carrier, controllingDefense: receivingHuman && carrierIdx is null,
+            visible: view.Showing && (controlled is not null || carrier is not null));
+    }
+
+    private void UpdateDisplayFatigue(ExhibitionCommit commit)
+    {
+        foreach (ExhibitionEvent ev in commit.Events)
+        {
+            switch (ev.Kind)
+            {
+                case ExhibitionEventKind.TimeoutCalled when ev.Team is { } team:
+                    DisplayFatigueFor(team).RecoverTimeout();
+                    break;
+                case ExhibitionEventKind.QuarterEnded:
+                    if (commit.After.Phase == ExhibitionPhase.Halftime)
+                    {
+                        _homeDisplayFatigue.RecoverHalftime();
+                        _awayDisplayFatigue.RecoverHalftime();
+                    }
+                    else
+                    {
+                        _homeDisplayFatigue.RecoverQuarterBreak();
+                        _awayDisplayFatigue.RecoverQuarterBreak();
+                    }
+
+                    break;
+                case ExhibitionEventKind.PlayRuled:
+                    _homeDisplayFatigue.RecoverBetweenPlays();
+                    _awayDisplayFatigue.RecoverBetweenPlays();
+                    break;
+            }
+        }
+
+        if (commit.Before.Phase == ExhibitionPhase.LivePlay &&
+            _previousPlaySnapshot is { } prev &&
+            commit.After.ActivePlaySnapshot is { } curr &&
+            _activeRosterIdentities.Count > 0)
+        {
+            int offCount = _activePlayOptions?.Offense.Slots.Count ?? 11;
+            FatigueTracker offTracker = DisplayFatigueFor(commit.After.Possession);
+            FatigueTracker defTracker = DisplayFatigueFor(OtherTeam(commit.After.Possession));
+            for (int i = 0; i < curr.Players.Count && i < prev.Players.Count; i++)
+            {
+                PlayerSnapshot pCurr = curr.Players[i];
+                if (!_activeRosterIdentities.TryGetValue(pCurr.PlayerId, out ActorRosterIdentity? id))
+                {
+                    continue;
+                }
+
+                PlayerSnapshot pPrev = prev.Players[i];
+                float dist = Math.Clamp(FieldPosition.Distance(pPrev.PositionMeters, pCurr.PositionMeters), 0f, 5f);
+                float speed = Math.Clamp(pCurr.VelocityMetersPerSecond.Length(), 0f, 15f);
+                bool sprinting = speed >= 5.5f;
+                bool inContact = false;
+                if (curr.Contact is { } c)
+                {
+                    for (int k = 0; k < c.Players.Count; k++)
+                    {
+                        if (c.Players[k].Player == pCurr.PlayerId)
+                        {
+                            inContact = c.Players[k].Status != ContactStatus.Open;
+                            break;
+                        }
+                    }
+                }
+
+                FatigueTracker target = pCurr.PlayerId.Value <= offCount ? offTracker : defTracker;
+                target.RecordLiveTick(id.RosterPlayer.PlayerId, dist, speed, sprinting, inContact);
+            }
+        }
+    }
+
+    private FatigueTracker DisplayFatigueFor(TeamSide side) =>
+        side == TeamSide.Home ? _homeDisplayFatigue : _awayDisplayFatigue;
 
     private ControlMode ControlOf(TeamSide side) => side == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
     private TeamDefinition TeamFor(TeamSide side) => side == TeamSide.Home ? _bundle.HomeTeam : _bundle.AwayTeam;

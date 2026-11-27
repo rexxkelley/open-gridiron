@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using Godot;
 using OpenGridiron.Contracts;
 
@@ -13,6 +15,10 @@ namespace OpenGridiron.Client;
     "Godot owns the attached nodes through the scene tree and reference-counts mesh resources.")]
 internal sealed class ContactActor
 {
+    private static readonly ConditionalWeakTable<Node3D, ContactActor> RootRegistry = new();
+    private static readonly Color CarrierGold = new("#ffd36e");
+    private static readonly Color ControlledCyan = new("#4ebaff");
+
     private readonly Node3D _root;
     private readonly Node3D _capsule;
     private readonly Node3D _capsuleBody;
@@ -22,12 +28,26 @@ internal sealed class ContactActor
     private readonly MeshInstance3D _barFill;
     private readonly MeshInstance3D _barBackground;
     private readonly StandardMaterial3D _barFillMaterial;
+    private readonly Node3D _controlledIndicator;
+    private readonly StandardMaterial3D _controlledRingMaterial;
+    private readonly StandardMaterial3D _controlledChevronMaterial;
+    private readonly Node3D _carrierIndicator;
+    private readonly StandardMaterial3D _carrierMaterial;
+    private readonly List<Label3D> _frontJerseyLabels = [];
+    private readonly List<Label3D> _backJerseyLabels = [];
     private readonly ContactRig? _rig;
     private readonly float _height;
-    private readonly string _identity;
+    private string _identity;
+    private string _roleLabel;
+    private int _jerseyNumber;
+    private float _stamina = 1f;
+    private ActorRosterIdentity? _rosterIdentity;
     private bool _capsuleMode;
     private bool _externalPaused;
     private bool _selected;
+    private bool _identityRequestedVisible = true;
+    private bool _isBallCarrier;
+    private bool _showControlledGroundRing;
     private bool _debugVisible;
     private bool _downed;
     private bool _stumbleLatch;
@@ -43,8 +63,11 @@ internal sealed class ContactActor
         PlayerId = initial.PlayerId;
         _height = height;
         CollisionRadius = collisionRadius;
+        _roleLabel = role;
+        _jerseyNumber = initial.PlayerId.Value;
         _identity = $"{role} {initial.PlayerId.Value}";
         _root = new Node3D { Name = $"Player{initial.PlayerId.Value}" };
+        RootRegistry.AddOrUpdate(_root, this);
         scene.AddChild(_root);
         _capsule = new Node3D { Name = "Capsule" };
         _root.AddChild(_capsule);
@@ -69,8 +92,86 @@ internal sealed class ContactActor
             },
             Position = new Vector3(0, 1.35f, 0.36f)
         });
+        AttachCapsuleJerseyNumbers(collisionRadius);
         _rig = allowRig ? ContactRig.Attach(_root, uniform, initial.PlayerId.Value) : null;
         _rig?.SetDimensions(_height, collisionRadius);
+        AttachRigJerseyNumbers();
+
+        // Distinct non-color-only ground cues:
+        // - Controlled player: inner solid ring + forward chevron triangle.
+        // - Ball carrier: outer ring + 4 cardinal diamond pips.
+        _controlledRingMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(ControlledCyan, 0.88f)
+        };
+        _controlledChevronMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            AlbedoColor = new Color(ControlledCyan, 0.96f)
+        };
+        _controlledIndicator = new Node3D
+        {
+            Name = "ActorControlledRing",
+            Position = new Vector3(0f, 0.034f, 0f),
+            Visible = false
+        };
+        _controlledIndicator.AddChild(new MeshInstance3D
+        {
+            Name = "Ring",
+            Mesh = new TorusMesh { InnerRadius = 0.54f, OuterRadius = 0.65f, Rings = 28, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = _controlledRingMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        _controlledIndicator.AddChild(new MeshInstance3D
+        {
+            Name = "Chevron",
+            Mesh = BuildForwardChevronMesh(),
+            MaterialOverride = _controlledChevronMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        _root.AddChild(_controlledIndicator);
+
+        _carrierMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(CarrierGold, 0.94f)
+        };
+        _carrierIndicator = new Node3D
+        {
+            Name = "BallCarrierRing",
+            Position = new Vector3(0f, 0.028f, 0f),
+            Visible = false
+        };
+        _carrierIndicator.AddChild(new MeshInstance3D
+        {
+            Name = "CarrierOuterRing",
+            Mesh = new TorusMesh { InnerRadius = 0.78f, OuterRadius = 0.88f, Rings = 32, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = _carrierMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        var pipMesh = new BoxMesh { Size = new Vector3(0.16f, 0.025f, 0.16f), Material = _carrierMaterial };
+        (float x, float z)[] cardinals = [(0f, 0.94f), (0f, -0.94f), (0.94f, 0f), (-0.94f, 0f)];
+        for (int p = 0; p < cardinals.Length; p++)
+        {
+            _carrierIndicator.AddChild(new MeshInstance3D
+            {
+                Name = $"CarrierDiamond{p}",
+                Position = new Vector3(cardinals[p].x, 0.01f, cardinals[p].z),
+                RotationDegrees = new Vector3(0f, 45f, 0f),
+                Mesh = pipMesh,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+        }
+
+        _root.AddChild(_carrierIndicator);
+
         _label = new Label3D
         {
             Text = _identity,
@@ -121,8 +222,24 @@ internal sealed class ContactActor
         };
         _bar.AddChild(_barBackground);
         _bar.AddChild(_barFill);
+        UpdateJerseyLabelsText();
         UpdateModelVisibility();
         UpdateBarLayout();
+    }
+
+    public static Dictionary<PlayerId, ContactActor> FindInScene(Node3D scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        var found = new Dictionary<PlayerId, ContactActor>(22);
+        foreach (Node child in scene.GetChildren())
+        {
+            if (child is Node3D node && RootRegistry.TryGetValue(node, out ContactActor? actor))
+            {
+                found[actor.PlayerId] = actor;
+            }
+        }
+
+        return found;
     }
 
     public Node3D Root => _root;
@@ -140,15 +257,184 @@ internal sealed class ContactActor
     public IReadOnlyCollection<string> UnboundClips => _rig?.UnboundClips ?? Array.Empty<string>();
     public bool Selected => _selected;
     public bool DebugVisible => _debugVisible;
+    public int JerseyNumber => _jerseyNumber;
+    public string RoleLabel => _roleLabel;
+    public float Stamina => _stamina;
+    public bool IsBallCarrier => _isBallCarrier;
+    public bool ControlledRingVisible => _controlledIndicator.Visible;
+    public bool CarrierRingVisible => _carrierIndicator.Visible;
+    public string IdentityText => _label.Text;
+    public bool IdentityVisible => _label.Visible;
+    public string FrontJerseyText => _frontJerseyLabels.Count > 0 ? _frontJerseyLabels[0].Text : string.Empty;
+    public string BackJerseyText => _backJerseyLabels.Count > 0 ? _backJerseyLabels[0].Text : string.Empty;
+    public ActorRosterIdentity? RosterIdentity => _rosterIdentity;
+
+    public void SetRosterIdentity(ActorRosterIdentity identity)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        _rosterIdentity = identity;
+        _jerseyNumber = identity.RosterPlayer.JerseyNumber;
+        _roleLabel = identity.RoleLabel;
+        _stamina = Math.Clamp(identity.Stamina, 0f, 1f);
+        _identity = identity.FormatOverheadText(isControlled: false, isBallCarrier: false);
+        UpdateJerseyLabelsText();
+        RefreshIdentityDisplay();
+    }
+
+    public void SetJerseyNumber(int jerseyNumber, string? displayIdentity = null, string? roleLabel = null)
+    {
+        _jerseyNumber = Math.Clamp(jerseyNumber, 0, 99);
+        if (!string.IsNullOrWhiteSpace(roleLabel))
+        {
+            _roleLabel = roleLabel;
+        }
+
+        if (!string.IsNullOrWhiteSpace(displayIdentity))
+        {
+            _identity = displayIdentity;
+        }
+
+        UpdateJerseyLabelsText();
+        RefreshIdentityDisplay();
+    }
+
+    public void SetCueState(bool isControlled, bool showControlledGroundRing, bool isBallCarrier,
+        float? stamina = null, Color? controlledAccent = null)
+    {
+        _selected = isControlled;
+        _showControlledGroundRing = showControlledGroundRing;
+        _isBallCarrier = isBallCarrier;
+        if (stamina is { } s && float.IsFinite(s))
+        {
+            _stamina = Math.Clamp(s, 0f, 1f);
+            if (_rosterIdentity is not null)
+            {
+                _rosterIdentity = _rosterIdentity with { Stamina = _stamina };
+            }
+        }
+
+        _controlledIndicator.Visible = isControlled && showControlledGroundRing;
+        if (_controlledIndicator.Visible && controlledAccent is { } accent)
+        {
+            _controlledRingMaterial.AlbedoColor = new Color(accent, 0.88f);
+            _controlledChevronMaterial.AlbedoColor = new Color(accent, 0.96f);
+        }
+
+        _carrierIndicator.Visible = isBallCarrier;
+        RefreshIdentityDisplay();
+    }
 
     public void SetSelected(bool selected)
     {
         _selected = selected;
-        _label.Text = selected ? $"▶ {_identity}" : _identity;
-        _label.Modulate = selected ? new Color("#fff396") : Colors.White;
+        _controlledIndicator.Visible = selected && _showControlledGroundRing;
+        RefreshIdentityDisplay();
     }
 
-    public void ShowIdentity(bool visible) => _label.Visible = visible;
+    public void ShowIdentity(bool visible)
+    {
+        _identityRequestedVisible = visible;
+        RefreshIdentityDisplay();
+    }
+
+    private void RefreshIdentityDisplay()
+    {
+        _label.Visible = _identityRequestedVisible || _isBallCarrier || _selected;
+        if (_rosterIdentity is not null)
+        {
+            _label.Text = _rosterIdentity.FormatOverheadText(_selected, _isBallCarrier, includeStamina: _selected || _isBallCarrier);
+        }
+        else
+        {
+            string prefix = string.Concat(_selected ? "▶ " : string.Empty, _isBallCarrier ? "★ " : string.Empty);
+            _label.Text = prefix + _identity;
+        }
+
+        _label.Modulate = _isBallCarrier ? CarrierGold : _selected ? new Color("#fff396") : Colors.White;
+    }
+
+    private void AttachCapsuleJerseyNumbers(float collisionRadius)
+    {
+        float zFront = collisionRadius + 0.015f;
+        Label3D front = CreateJerseyLabel(new Vector3(0f, 1.12f, zFront), facingFront: true, pixelSize: 0.0085f);
+        Label3D back = CreateJerseyLabel(new Vector3(0f, 1.14f, -zFront), facingFront: false, pixelSize: 0.0095f);
+        _capsuleBody.AddChild(front);
+        _capsuleBody.AddChild(back);
+        _frontJerseyLabels.Add(front);
+        _backJerseyLabels.Add(back);
+    }
+
+    private void AttachRigJerseyNumbers()
+    {
+        if (_rig is null || !_rig.TryGetChestAttachmentData(out Skeleton3D skeleton, out int chestBone,
+                out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY))
+        {
+            return;
+        }
+
+        var attachment = new BoneAttachment3D
+        {
+            Name = "JerseyNumberAttachment",
+            BoneName = skeleton.GetBoneName(chestBone)
+        };
+        skeleton.AddChild(attachment);
+        Transform3D invChest = chestInModel.AffineInverse();
+        var frontInModel = new Transform3D(Basis.Identity, new Vector3(0f, chestY, frontZ));
+        var backInModel = new Transform3D(new Basis(Vector3.Up, Mathf.Pi), new Vector3(0f, chestY + 0.02f, backZ));
+        Label3D front = CreateJerseyLabel(Vector3.Zero, facingFront: true, pixelSize: 0.0072f);
+        front.Transform = invChest * frontInModel;
+        Label3D back = CreateJerseyLabel(Vector3.Zero, facingFront: false, pixelSize: 0.0082f);
+        back.Transform = invChest * backInModel;
+        attachment.AddChild(front);
+        attachment.AddChild(back);
+        _frontJerseyLabels.Add(front);
+        _backJerseyLabels.Add(back);
+    }
+
+    private static Label3D CreateJerseyLabel(Vector3 position, bool facingFront, float pixelSize) => new()
+    {
+        Name = facingFront ? "JerseyFront" : "JerseyBack",
+        Text = "0",
+        Position = position,
+        RotationDegrees = facingFront ? Vector3.Zero : new Vector3(0f, 180f, 0f),
+        PixelSize = pixelSize,
+        FontSize = 48,
+        OutlineSize = 12,
+        OutlineModulate = new Color("#0a1118"),
+        Modulate = new Color("#f7fbff"),
+        DoubleSided = false,
+        NoDepthTest = false
+    };
+
+    private void UpdateJerseyLabelsText()
+    {
+        string text = _jerseyNumber.ToString(CultureInfo.InvariantCulture);
+        foreach (Label3D label in _frontJerseyLabels)
+        {
+            label.Text = text;
+        }
+
+        foreach (Label3D label in _backJerseyLabels)
+        {
+            label.Text = text;
+        }
+    }
+
+    private static ArrayMesh BuildForwardChevronMesh()
+    {
+        var mesh = new ArrayMesh();
+        var vertices = new Vector3[]
+        {
+            new(-0.20f, 0.01f, 0.70f),
+            new(0.20f, 0.01f, 0.70f),
+            new(0.0f, 0.01f, 1.02f)
+        };
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
 
     public void UpdatePose(PlayerSnapshot from, PlayerSnapshot to, float alpha)
     {
@@ -537,6 +823,59 @@ internal sealed class ContactRig
     public bool HasActiveOneShot => _oneShot is not null;
     public bool HasClip(string clip) => _clips.ContainsKey(clip);
     public IReadOnlyCollection<string> Clips => _clips.Keys;
+
+    public bool TryGetChestAttachmentData(
+        out Skeleton3D skeleton,
+        out int chestBone,
+        out Transform3D chestInModel,
+        out float frontZ,
+        out float backZ,
+        out float chestY)
+    {
+        frontZ = 0.22f;
+        backZ = -0.22f;
+        chestY = 1.24f;
+        chestInModel = Transform3D.Identity;
+        chestBone = -1;
+        skeleton = _model.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>().FirstOrDefault()!;
+        if (skeleton is null)
+        {
+            return false;
+        }
+
+        chestBone = skeleton.FindBone("Chest");
+        if (chestBone < 0)
+        {
+            return false;
+        }
+
+        Transform3D skelToModel = Transform3D.Identity;
+        Node? cursor = skeleton;
+        while (cursor is Node3D n3 && cursor != _model)
+        {
+            skelToModel = n3.Transform * skelToModel;
+            cursor = cursor.GetParent();
+        }
+
+        chestInModel = skelToModel * skeleton.GetBoneGlobalRest(chestBone);
+        chestY = chestInModel.Origin.Y + 0.04f;
+        foreach (Node child in _model.FindChildren("*", "MeshInstance3D", owned: false))
+        {
+            var mesh = (MeshInstance3D)child;
+            for (int index = 0; index < mesh.GetSurfaceOverrideMaterialCount(); index++)
+            {
+                if (mesh.GetActiveMaterial(index) is StandardMaterial3D material && material.ResourceName == "Jersey")
+                {
+                    Aabb box = mesh.GetAabb();
+                    frontZ = Mathf.Clamp(box.End.Z + 0.012f, 0.16f, 0.34f);
+                    backZ = Mathf.Clamp(box.Position.Z - 0.012f, -0.34f, -0.16f);
+                    return true;
+                }
+            }
+        }
+
+        return true;
+    }
     public IReadOnlyCollection<string> UnboundClips => _clips
         .Where(pair => _player.GetAnimation(pair.Value) is not { } animation || !Binds(animation))
         .Select(pair => pair.Key)

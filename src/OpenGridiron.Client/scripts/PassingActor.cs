@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
@@ -15,9 +16,13 @@ internal sealed class PassingActor
     private readonly Node3D _capsule;
     private readonly Node3D _capsuleBody;
     private readonly Label3D _label;
+    private readonly List<Label3D> _frontJerseyLabels = [];
+    private readonly List<Label3D> _backJerseyLabels = [];
+    private readonly Node3D _selectedIndicator;
     private readonly PassingRig? _rig;
     private readonly float _height;
-    private readonly string _identity;
+    private string _identity;
+    private int _jerseyNumber;
     private const float ReceiveSnapSecureSeconds = 0.56f;
     private const float ThrowReleaseSeconds = 0.60f;
     private const float CatchRunContactSeconds = 0.37f;
@@ -30,6 +35,7 @@ internal sealed class PassingActor
     {
         PlayerId = initial.PlayerId;
         _height = PhysicalFor(initial.PlayerId).HeightMeters;
+        _jerseyNumber = initial.PlayerId.Value;
         _identity = initial.PlayerId.Value switch
         {
             1 => "QB 1",
@@ -61,8 +67,33 @@ internal sealed class PassingActor
             },
             Position = new Vector3(0, 1.35f, 0.36f)
         });
+        var capFront = CreateJerseyLabel(new Vector3(0f, 1.12f, 0.375f), facingFront: true, pixelSize: 0.0085f);
+        var capBack = CreateJerseyLabel(new Vector3(0f, 1.14f, -0.375f), facingFront: false, pixelSize: 0.0095f);
+        _capsuleBody.AddChild(capFront);
+        _capsuleBody.AddChild(capBack);
+        _frontJerseyLabels.Add(capFront);
+        _backJerseyLabels.Add(capBack);
+
         _rig = allowRig && initial.PlayerId.Value is >= 1 and <= 7 ? PassingRig.Attach(_root, uniform) : null;
         _rig?.SetHeight(_height);
+
+        _selectedIndicator = new Node3D
+        {
+            Name = "SelectedTargetRing",
+            Position = new Vector3(0f, 0.032f, 0f),
+            Visible = false
+        };
+        var ringMat = PracticeField.Material(new Color("#ffd36e"));
+        _selectedIndicator.AddChild(new MeshInstance3D
+        {
+            Name = "Ring",
+            Mesh = new TorusMesh { InnerRadius = 0.56f, OuterRadius = 0.68f, Rings = 24, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = ringMat,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        _root.AddChild(_selectedIndicator);
+
         _label = new Label3D
         {
             Text = _identity,
@@ -74,6 +105,7 @@ internal sealed class PassingActor
             Modulate = Colors.White
         };
         _root.AddChild(_label);
+        UpdateJerseyLabelsText();
         UpdateModelVisibility();
     }
 
@@ -82,6 +114,7 @@ internal sealed class PassingActor
     public bool HasRig => _rig is not null;
     public bool ShowingRig => _rig?.Visible == true;
     public float Height => _height;
+    public int JerseyNumber => _jerseyNumber;
     public string? PlayingClip => _rig?.Playing;
     public PlayerHands? Hands => _capsuleMode ? null : _rig?.Hands;
     public string RigSource => _rig?.Source ?? "capsule";
@@ -89,11 +122,48 @@ internal sealed class PassingActor
     public IReadOnlyCollection<string> UnboundClips => _rig?.UnboundClips ?? Array.Empty<string>();
     public bool Selected => _selected;
 
+    public void SetRosterIdentity(string name, int jerseyNumber, string roleLabel)
+    {
+        _jerseyNumber = Math.Clamp(jerseyNumber, 0, 99);
+        _identity = $"#{_jerseyNumber} {ActorRosterIdentity.FormatShortName(name)} · {roleLabel}";
+        UpdateJerseyLabelsText();
+        SetSelected(_selected, null);
+    }
+
     public void SetSelected(bool selected, string? route)
     {
         _selected = selected;
+        _selectedIndicator.Visible = selected;
         _label.Text = selected ? $"▶ {_identity}" : route is null ? _identity : $"{_identity} · {route}";
         _label.Modulate = selected ? new Color("#fff396") : Colors.White;
+    }
+
+    private static Label3D CreateJerseyLabel(Vector3 position, bool facingFront, float pixelSize) => new()
+    {
+        Name = facingFront ? "JerseyFront" : "JerseyBack",
+        Text = "0",
+        Position = position,
+        RotationDegrees = facingFront ? Vector3.Zero : new Vector3(0f, 180f, 0f),
+        PixelSize = pixelSize,
+        FontSize = 48,
+        OutlineSize = 12,
+        OutlineModulate = new Color("#0a1118"),
+        Modulate = new Color("#f7fbff"),
+        DoubleSided = false
+    };
+
+    private void UpdateJerseyLabelsText()
+    {
+        string text = _jerseyNumber.ToString(CultureInfo.InvariantCulture);
+        foreach (Label3D label in _frontJerseyLabels)
+        {
+            label.Text = text;
+        }
+
+        foreach (Label3D label in _backJerseyLabels)
+        {
+            label.Text = text;
+        }
     }
 
     public void UpdatePose(PlayerSnapshot from, PlayerSnapshot to, float alpha)

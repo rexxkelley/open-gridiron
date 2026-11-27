@@ -31,6 +31,26 @@ internal sealed class ExhibitionKickPresentation
     private readonly PlayerSnapshot[] _poses = new PlayerSnapshot[22];
     private readonly PassingBallVisual _ball;
     private readonly ExhibitionKickLeg? _leg;
+    private readonly Node3D _landingZoneRoot;
+    private readonly MeshInstance3D _landingZoneFill;
+    private readonly MeshInstance3D _landingZoneGoalEdge;
+    private readonly MeshInstance3D _landingZoneFrontEdge;
+    private readonly MultiMeshInstance3D _landingZoneTicks;
+    private readonly Node3D _catchCueRoot;
+    private readonly MeshInstance3D _catchCueRing;
+    private readonly MeshInstance3D _catchCueCrossA;
+    private readonly MeshInstance3D _catchCueCrossB;
+    private readonly StandardMaterial3D _catchCueMaterial;
+    private readonly KickoffGroundContactDeduplicator _groundContactDedup = new();
+    private RulesetDefinition _ruleset = new();
+    private KickoffLandingZoneBounds _landingZoneBounds;
+    private KickoffZoneStatus _catchCueStatus = KickoffZoneStatus.InLandingZone;
+    private FieldPoint? _committedGroundPoint;
+    private TeamDefinition? _kickingTeam;
+    private TeamDefinition? _receivingTeam;
+    private ActorRosterIdentity[]? _rosterIdentities;
+    private bool _humanKicking;
+    private bool _humanReceiving;
     private KickKind _kind;
     private KickOutcomeSnapshot? _kick;
     private KickoffFrame? _kickoff;
@@ -51,15 +71,99 @@ internal sealed class ExhibitionKickPresentation
         for (int i = 0; i < _actors.Length; i++)
         {
             PlayerSnapshot pose = Pose(i, default, default, i < 11 ? 1 : -1);
+            string defaultRole = i == 0 ? "K" : i == 21 ? "KR" : "ST";
             var actor = new ContactActor(_root, pose, i < 11 ? kicking : receiving,
-                allowRig: true, 1.86f, 0.31f, "Special teams");
-            actor.ShowIdentity(false);
+                allowRig: true, 1.86f, 0.31f, defaultRole);
+            actor.SetJerseyNumber(i + 1, $"{defaultRole} #{i + 1}", defaultRole);
+            actor.ShowIdentity(i == 0 || i == 21);
             _actors[i] = actor;
             _poses[i] = pose;
         }
 
         _leg = ExhibitionKickLeg.Attach(_actors[0].Root);
         _ball = new PassingBallVisual(_root);
+
+        // Issue #39: Dynamic-kickoff landing zone overlay + advisory projected catch/landing cue.
+        _landingZoneRoot = new Node3D { Name = "KickoffLandingZone", Visible = false };
+        _root.AddChild(_landingZoneRoot);
+        var zoneFillMat = PracticeField.Material(new Color("#36c5f4") with { A = 0.16f });
+        zoneFillMat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
+        _landingZoneFill = new MeshInstance3D
+        {
+            Name = "LandingZoneFill",
+            Position = new Vector3(0f, 0.020f, 0f),
+            Mesh = new PlaneMesh { Size = new Vector2(18.288f, 48.768f), Material = zoneFillMat },
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _landingZoneRoot.AddChild(_landingZoneFill);
+
+        StandardMaterial3D edgeMat = PracticeField.Material(new Color("#5ee2ff") with { A = 0.88f });
+        edgeMat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
+        _landingZoneGoalEdge = new MeshInstance3D
+        {
+            Name = "LandingZoneGoalEdge",
+            Mesh = new PlaneMesh { Size = new Vector2(0.18f, 48.768f), Material = edgeMat },
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _landingZoneFrontEdge = new MeshInstance3D
+        {
+            Name = "LandingZoneFrontEdge",
+            Mesh = new PlaneMesh { Size = new Vector2(0.22f, 48.768f), Material = edgeMat },
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _landingZoneRoot.AddChild(_landingZoneGoalEdge);
+        _landingZoneRoot.AddChild(_landingZoneFrontEdge);
+
+        // Non-color-only chevron/hash ticks along the front edge of the landing zone.
+        var tickMulti = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            Mesh = new PlaneMesh { Size = new Vector2(0.55f, 0.18f), Material = edgeMat },
+            InstanceCount = 10
+        };
+        _landingZoneTicks = new MultiMeshInstance3D
+        {
+            Name = "LandingZoneTicks",
+            Multimesh = tickMulti,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _landingZoneRoot.AddChild(_landingZoneTicks);
+
+        _catchCueMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color("#ffd36e", 0.92f)
+        };
+        _catchCueRoot = new Node3D { Name = "KickoffCatchCue", Visible = false };
+        _catchCueRing = new MeshInstance3D
+        {
+            Name = "CatchCueRing",
+            Position = new Vector3(0f, 0.027f, 0f),
+            Mesh = new TorusMesh { InnerRadius = 0.68f, OuterRadius = 0.84f, Rings = 28, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = _catchCueMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _catchCueCrossA = new MeshInstance3D
+        {
+            Name = "CatchCueCrossA",
+            Position = new Vector3(0f, 0.028f, 0f),
+            Mesh = new BoxMesh { Size = new Vector3(1.15f, 0.02f, 0.12f), Material = _catchCueMaterial },
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _catchCueCrossB = new MeshInstance3D
+        {
+            Name = "CatchCueCrossB",
+            Position = new Vector3(0f, 0.028f, 0f),
+            Mesh = new BoxMesh { Size = new Vector3(0.12f, 0.02f, 1.15f), Material = _catchCueMaterial },
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _catchCueRoot.AddChild(_catchCueRing);
+        _catchCueRoot.AddChild(_catchCueCrossA);
+        _catchCueRoot.AddChild(_catchCueCrossB);
+        _root.AddChild(_catchCueRoot);
+
         _camera = new Camera3D { Name = "SpecialTeamsCamera", Fov = 52, Far = 400 };
         _root.AddChild(_camera);
     }
@@ -71,6 +175,13 @@ internal sealed class ExhibitionKickPresentation
     public bool PlayingKickoff => _kickoff is not null;
     public bool Showing => _root.Visible;
     internal Vector3 BallPositionForCheck => _ball.Root.Position;
+    internal bool LandingZoneVisibleForCheck => _landingZoneRoot.Visible;
+    internal KickoffLandingZoneBounds LandingZoneBoundsForCheck => _landingZoneBounds;
+    internal bool CatchCueVisibleForCheck => _catchCueRoot.Visible;
+    internal Vector3 CatchCuePositionForCheck => _catchCueRoot.Position;
+    internal KickoffZoneStatus CatchCueStatusForCheck => _catchCueStatus;
+    internal long? LastGroundContactTickForCheck => _groundContactDedup.LastGroundContactTick;
+    internal ContactActor GetActorForCheck(int index) => _actors[index];
     public bool OutcomeVisible => _kickoff is { } kickoff ? kickoff.Outcome is not null : Playing && _elapsed >= ResolutionSeconds;
     public bool Complete => OutcomeVisible && _elapsed >= (_kickoff is { } kickoff
         ? StrikeSeconds + kickoff.ElapsedTicks / (float)ExhibitionMatch.TickRateHz : ResolutionSeconds) + OutcomeSeconds;
@@ -82,6 +193,44 @@ internal sealed class ExhibitionKickPresentation
         KickResultKind.OnsideRecoveredReceiving } kick
         ? Math.Clamp(MathF.Abs(kick.FinalSpotXMeters - kick.LandingSpotMeters.X) / 8, 0.30f, 1.6f) : 0;
 
+    public void SetRosterTeams(TeamDefinition kickingTeam, TeamDefinition receivingTeam,
+        bool humanKicking = false, bool humanReceiving = false)
+    {
+        ArgumentNullException.ThrowIfNull(kickingTeam);
+        ArgumentNullException.ThrowIfNull(receivingTeam);
+        bool teamsChanged = !ReferenceEquals(_kickingTeam, kickingTeam) || !ReferenceEquals(_receivingTeam, receivingTeam);
+        _kickingTeam = kickingTeam;
+        _receivingTeam = receivingTeam;
+        _humanKicking = humanKicking;
+        _humanReceiving = humanReceiving;
+        if (teamsChanged || _rosterIdentities is null)
+        {
+            ApplyRosterIdentities();
+        }
+    }
+
+    public ActorRosterIdentity? GetActorIdentity(int index) =>
+        _rosterIdentities is not null && index >= 0 && index < _rosterIdentities.Length
+            ? _rosterIdentities[index]
+            : null;
+
+    public (int ControlledIndex, int? CarrierIndex) ActiveParticipantIndices()
+    {
+        if (_kickoff is { } frame)
+        {
+            int? carrier = frame.Fielded ? 21 : null;
+            int controlled = frame.Fielded ? (_humanReceiving ? 21 : _humanKicking ? 5 : 21) : (_humanReceiving ? 21 : 0);
+            return (controlled, carrier);
+        }
+
+        if (_kick is { ResultKind: KickResultKind.Returned } && Math.Max(0f, _elapsed - StrikeSeconds) >= _trajectory.HangTime)
+        {
+            return (21, 21);
+        }
+
+        return (0, null);
+    }
+
     public void Preview(ExhibitionSnapshot snapshot, KickKind kind)
     {
         int direction = snapshot.DownDistance.IsKickoff ? -snapshot.DownDistance.AttackSign : snapshot.DownDistance.AttackSign;
@@ -89,9 +238,12 @@ internal sealed class ExhibitionKickPresentation
             : ExhibitionHuddleTransition.LineX(snapshot.DownDistance);
         float crossbarHeight = snapshot.Config.Ruleset.CrossbarHeightMeters;
         float halfWidth = snapshot.Config.Ruleset.WidthMeters * 0.5f;
-        if (Showing && !Playing && _kind == kind && _direction == direction && _line == line &&
+        _ruleset = snapshot.Config.Ruleset;
+        bool kindChanged = _kind != kind;
+        if (Showing && !Playing && !kindChanged && _direction == direction && _line == line &&
             _crossbarHeight == crossbarHeight && _goalpostHalfWidth == halfWidth)
         {
+            UpdateKickoffVisualCues();
             return;
         }
 
@@ -106,6 +258,10 @@ internal sealed class ExhibitionKickPresentation
         _kick = null;
         _kickoff = null;
         _catchPlayed = false;
+        _groundContactDedup.Reset();
+        _committedGroundPoint = null;
+        _landingZoneBounds = KickoffCueMath.ComputeLandingZone(_ruleset, _direction, FieldDimensions.Reference.WidthMeters);
+        ApplyRosterIdentities();
         foreach (ContactActor actor in _actors)
         {
             actor.Reset();
@@ -120,12 +276,20 @@ internal sealed class ExhibitionKickPresentation
         Preview(before, kick.Kind);
         _kick = kick;
         _trajectory = new KickTrajectory(Origin(_kind, _line, _direction), _direction, kick);
+        UpdateKickoffVisualCues();
     }
 
     public void StartKickoff(ExhibitionSnapshot before, KickoffFrame kickoff)
     {
         Preview(before, KickKind.Kickoff);
         _kickoff = kickoff;
+        if (_groundContactDedup.TryConsume(kickoff.FirstGroundContact, out FieldPoint groundPos))
+        {
+            _committedGroundPoint = groundPos;
+        }
+
+        UpdateKickoffVisualCues();
+        UpdateKickoffActorCues();
     }
 
     public double AdvanceKickoffSetup(double seconds)
@@ -142,12 +306,23 @@ internal sealed class ExhibitionKickPresentation
     public void PresentKickoffFrame(KickoffFrame kickoff)
     {
         _kickoff = kickoff;
+        if (_groundContactDedup.TryConsume(kickoff.FirstGroundContact, out FieldPoint groundPos))
+        {
+            _committedGroundPoint = groundPos;
+        }
+
         const float tickSeconds = 1f / ExhibitionMatch.TickRateHz;
         _elapsed = StrikeSeconds + kickoff.ElapsedTicks * tickSeconds;
         Render(tickSeconds, snap: false);
     }
 
-    public void EndKickoff() => _kickoff = null;
+    public void EndKickoff()
+    {
+        _kickoff = null;
+        _committedGroundPoint = null;
+        _landingZoneRoot.Visible = false;
+        _catchCueRoot.Visible = false;
+    }
 
     public void Advance(double seconds)
     {
@@ -168,6 +343,8 @@ internal sealed class ExhibitionKickPresentation
     public void PresentHuddle(MatchSnapshot poses, double seconds)
     {
         _ball.Root.Hide();
+        _landingZoneRoot.Visible = false;
+        _catchCueRoot.Visible = false;
         if (_leg is not null)
         {
             _leg.Swing = 0;
@@ -187,6 +364,10 @@ internal sealed class ExhibitionKickPresentation
         _root.Hide();
         _kick = null;
         _kickoff = null;
+        _committedGroundPoint = null;
+        _groundContactDedup.Reset();
+        _landingZoneRoot.Visible = false;
+        _catchCueRoot.Visible = false;
         SetPaused(true);
     }
 
@@ -371,6 +552,104 @@ internal sealed class ExhibitionKickPresentation
 
         _camera.Fov = _currentCameraPose.FovDegrees;
         _camera.LookAtFromPosition(_currentCameraPose.Position, _currentCameraPose.LookTarget, Vector3.Up);
+        UpdateKickoffVisualCues();
+        UpdateKickoffActorCues();
+    }
+
+    private void ApplyRosterIdentities()
+    {
+        if (_kickingTeam is null || _receivingTeam is null)
+        {
+            return;
+        }
+
+        _rosterIdentities = RosterIdentityResolver.ResolveSpecialTeams(_kickingTeam, _receivingTeam, _kind);
+        for (int i = 0; i < _actors.Length && i < _rosterIdentities.Length; i++)
+        {
+            _actors[i].SetRosterIdentity(_rosterIdentities[i]);
+        }
+    }
+
+    private void UpdateKickoffVisualCues()
+    {
+        if (_kind != KickKind.Kickoff || !Showing)
+        {
+            _landingZoneRoot.Visible = false;
+            _catchCueRoot.Visible = false;
+            return;
+        }
+
+        bool cleared = _kickoff is { } liveFrame
+            ? liveFrame.Fielded || liveFrame.Outcome is not null
+            : _kick is { } legacy && Math.Max(0f, _elapsed - StrikeSeconds) >= _trajectory.HangTime;
+        if (cleared)
+        {
+            _landingZoneRoot.Visible = false;
+            _catchCueRoot.Visible = false;
+            return;
+        }
+
+        // Position and size the legal dynamic-kickoff landing zone overlay.
+        _landingZoneRoot.Visible = true;
+        if (_landingZoneFill.Mesh is PlaneMesh fillPlane)
+        {
+            fillPlane.Size = new Vector2(_landingZoneBounds.LengthMeters, _landingZoneBounds.WidthMeters);
+        }
+
+        _landingZoneFill.Position = new Vector3(_landingZoneBounds.CenterXMeters, 0.020f, 0f);
+        _landingZoneGoalEdge.Position = new Vector3(_landingZoneBounds.GoalLineXMeters, 0.0215f, 0f);
+        _landingZoneFrontEdge.Position = new Vector3(_landingZoneBounds.ZoneEdgeXMeters, 0.0215f, 0f);
+        float tickStep = _landingZoneBounds.WidthMeters / 10f;
+        float tickStartZ = -_landingZoneBounds.WidthMeters * 0.5f + tickStep * 0.5f;
+        for (int i = 0; i < 10; i++)
+        {
+            _landingZoneTicks.Multimesh.SetInstanceTransform(i, new Transform3D(Basis.Identity,
+                new Vector3(_landingZoneBounds.ZoneEdgeXMeters + _landingZoneBounds.KickingDirection * 0.35f,
+                    0.0215f, tickStartZ + i * tickStep)));
+        }
+
+        // Advisory projected catch/landing point (strictly read-only from committed kick state).
+        FieldPoint? projectedPoint = _kickoff is { } frame
+            ? (frame.ElapsedTicks > 0 || Playing
+                ? _committedGroundPoint ?? frame.FirstGroundContact?.PositionMeters ?? frame.FlightTargetMeters
+                : null)
+            : _kick is { } legacyKick && _elapsed > StrikeSeconds
+                ? legacyKick.LandingSpotMeters
+                : null;
+
+        if (projectedPoint is not { } point || !float.IsFinite(point.X) || !float.IsFinite(point.Y))
+        {
+            _catchCueRoot.Visible = false;
+            return;
+        }
+
+        _catchCueStatus = KickoffCueMath.ClassifyPoint(point, _landingZoneBounds);
+        _catchCueRoot.Position = PracticeField.Point(point with { Z = 0f });
+        _catchCueRoot.Visible = true;
+        Color cueColor = _catchCueStatus switch
+        {
+            KickoffZoneStatus.InLandingZone => new Color("#ffd36e"),
+            KickoffZoneStatus.EndZone => new Color("#6fd0ff"),
+            _ => new Color("#ff5f5f")
+        };
+        _catchCueMaterial.AlbedoColor = new Color(cueColor, 0.92f);
+        // Non-color-only shape cue: '+' crosshair for legal/touchback, rotated 'X' for short/OOB warning.
+        bool warningX = _catchCueStatus is KickoffZoneStatus.ShortOfZone or KickoffZoneStatus.OutOfBounds;
+        float crossRot = warningX ? Mathf.DegToRad(45f) : 0f;
+        _catchCueCrossA.Rotation = new Vector3(0f, crossRot, 0f);
+        _catchCueCrossB.Rotation = new Vector3(0f, crossRot, 0f);
+    }
+
+    private void UpdateKickoffActorCues()
+    {
+        (int controlledIndex, int? carrierIndex) = ActiveParticipantIndices();
+        for (int i = 0; i < _actors.Length; i++)
+        {
+            bool isControlled = i == controlledIndex;
+            bool isCarrier = carrierIndex == i;
+            _actors[i].SetCueState(isControlled, showControlledGroundRing: isControlled, isBallCarrier: isCarrier);
+            _actors[i].ShowIdentity(i == 0 || i == 21 || isControlled || isCarrier);
+        }
     }
 
     internal static KickCameraPose SolveCameraPose(
