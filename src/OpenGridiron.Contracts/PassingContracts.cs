@@ -7,7 +7,7 @@ namespace OpenGridiron.Contracts;
 public readonly record struct FootballId(int Value);
 
 public enum BallPhase { Dead, Ready, Snapping, Possessed, Preparing, InFlight, Loose, Grounded }
-public enum BallActionKind { None, Snap, Pass, Catch }
+public enum BallActionKind { None, Snap, Pass, Catch, Handoff }
 public enum SnapStyle { Shotgun, UnderCenter }
 public enum PassStyle { Touch, Bullet, Lob }
 public enum RouteKind { Slant, Streak, Curl, Out, Dig, Post, Corner, Flat, Drag }
@@ -22,12 +22,15 @@ public readonly record struct BallIntent(
 {
     public static BallIntent Snap => new(BallActionKind.Snap);
     public static BallIntent Catch => new(BallActionKind.Catch);
+    public static BallIntent Handoff(PlayerId receiver) => new(BallActionKind.Handoff, receiver);
 
     internal bool IsCanonical() => Kind switch
     {
         BallActionKind.None => this == default,
         BallActionKind.Snap => this == Snap,
         BallActionKind.Catch => this == Catch,
+        BallActionKind.Handoff => Receiver is { Value: > 0 } && Style == PassStyle.Touch &&
+            PlacementMeters == default && !TargetMeters.HasValue && VelocityPreference == 0,
         BallActionKind.Pass => Enum.IsDefined(Style) &&
             (Receiver is { Value: > 0 } || (Receiver is null && TargetMeters.HasValue)) &&
             PlacementMeters.LengthSquared() <= 16f && VelocityPreference is >= -1 and <= 1 &&

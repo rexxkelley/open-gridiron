@@ -99,6 +99,11 @@ public static class PlaybookLoader
             Append(canonical, "kind=" + definition.Kind);
         }
 
+        if (definition.Shell.HasValue)
+        {
+            Append(canonical, "shell=" + definition.Shell.Value);
+        }
+
         foreach (PlaySlot slot in definition.Slots.OrderBy(static item => item.Slot))
         {
             Append(
@@ -159,7 +164,7 @@ public static class PlaybookLoader
         EnsureMembers(
             root,
             DocumentLocation,
-            ["id", "schemaVersion", "name", "shotgun", "kind", "slots", "assignments"]);
+            ["id", "schemaVersion", "name", "shotgun", "kind", "shell", "slots", "assignments"]);
 
         string id = ReadString(RequiredMember(root, "id", DocumentLocation), DocumentLocation + ".id");
         ValidateId(id);
@@ -189,6 +194,12 @@ public static class PlaybookLoader
             kind = Enum.Parse<PlayKind>(kindText, ignoreCase: true);
         }
 
+        CoverageShell? shell = null;
+        if (root.TryGetProperty("shell", out JsonElement shellElement))
+        {
+            shell = ReadEnum<CoverageShell>(shellElement, DocumentLocation + ".shell");
+        }
+
         List<PlaySlot> slots = ParseSlots(
             RequiredMember(root, "slots", DocumentLocation), out HashSet<int> slotIndices);
         List<PlayAssignment> assignments = ParseAssignments(
@@ -201,7 +212,8 @@ public static class PlaybookLoader
             shotgun,
             Array.AsReadOnly(slots.ToArray()),
             Array.AsReadOnly(assignments.ToArray()),
-            kind);
+            kind,
+            shell);
     }
 
     private static List<PlaySlot> ParseSlots(JsonElement element, out HashSet<int> slotIndices)

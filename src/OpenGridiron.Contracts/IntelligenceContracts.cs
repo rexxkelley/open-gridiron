@@ -72,7 +72,7 @@ public sealed record PlayAssignment(
 public sealed record PlayDefinition(
     string Id, int SchemaVersion, string Name, bool Shotgun,
     IReadOnlyList<PlaySlot> Slots, IReadOnlyList<PlayAssignment> Assignments,
-    PlayKind Kind = PlayKind.Pass)
+    PlayKind Kind = PlayKind.Pass, CoverageShell? Shell = null)
 {
     public const int CurrentSchemaVersion = 1;
 
@@ -88,6 +88,11 @@ public sealed record PlayDefinition(
         if (!Enum.IsDefined(Kind))
         {
             throw new ArgumentException("The play definition kind must be defined.");
+        }
+
+        if (Shell.HasValue && !Enum.IsDefined(Shell.Value))
+        {
+            throw new ArgumentException("The play definition coverage shell must be defined.");
         }
 
         var seen = new HashSet<int>();
@@ -143,10 +148,129 @@ public readonly record struct PlayerAssignmentSnapshot(
 /// <summary>The bounded decision vocabulary published for the quarterback and ball carrier.</summary>
 public enum DecisionTrace { None, Dropback, Read, Throw, Handoff, Scramble, Carry, CheckDown, Sack }
 
+/// <summary>Structured reason explaining why an AI participant chose its action on a tick.</summary>
+public enum DecisionReason
+{
+    None = 0,
+    DropbackTiming,
+    ProgressionOpen,
+    AnticipationWindow,
+    PressureHotRead,
+    CheckDownSafe,
+    ScrambleLaneOpen,
+    PocketClimb,
+    PocketSlide,
+    CoverageTightHold,
+    SackedInPocket,
+    RunLaneCommit,
+    RunCutback,
+    RunFollowLead,
+    HandoffMesh,
+    PassSetAnchor,
+    PassSlideHelp,
+    DoubleTeamCombo,
+    BlitzPickup,
+    RunDriveBlock,
+    RunReachSeal,
+    RunPullLead,
+    SecondLevelClimb,
+    CheckReleaseHold,
+    CheckReleaseFlat,
+    RouteStem,
+    RouteBreak,
+    ZoneSitWindow,
+    BallTrackAdjust,
+    YacOpenField,
+    ManLeverageTrail,
+    ManCutRecover,
+    ZoneDropLandmark,
+    ZoneCarrySeam,
+    ZoneHandoff,
+    ZoneMatchThreat,
+    BreakOnBall,
+    RushLaneTrack,
+    RushEdgeContain,
+    RushStuntExchange,
+    RushShedMove,
+    RunGapFit,
+    RunForceEdge,
+    RunCutbackSpy,
+    PursuitIntercept,
+    TackleCommit,
+    LooseBallRecover
+}
+
+/// <summary>Structured per-player AI decision diagnostic published when tracing is enabled.</summary>
+public readonly record struct PlayerDecisionDiagnostic(
+    PlayerId Player,
+    DecisionReason Reason,
+    PlayerId? TargetPlayer = null,
+    Vector2 AimPointMeters = default,
+    float Score = 0f,
+    float PressureMeters = 0f,
+    float SeparationMeters = 0f)
+{
+    internal void Validate()
+    {
+        if (Player.Value <= 0 || !Enum.IsDefined(Reason) || TargetPlayer is { Value: <= 0 } ||
+            !float.IsFinite(AimPointMeters.X) || !float.IsFinite(AimPointMeters.Y) ||
+            !float.IsFinite(Score) || !float.IsFinite(PressureMeters) || !float.IsFinite(SeparationMeters))
+        {
+            throw new ArgumentException("Decision diagnostics must use valid identities, reasons and finite metrics.");
+        }
+    }
+}
+
+/// <summary>Cognitive and behavioral traits driving reaction latency, vision, discipline and risk assessment.</summary>
+public sealed record PlayerIntelligenceProfile(
+    float Awareness = 0.75f,
+    float ReactionSpeed = 0.75f,
+    float RiskTolerance = 0.50f,
+    float Vision = 0.75f,
+    float TechniqueDiscipline = 0.75f)
+{
+    public static PlayerIntelligenceProfile Reference { get; } = new();
+
+    public void Validate()
+    {
+        if (!(Awareness is >= 0 and <= 1 && ReactionSpeed is >= 0 and <= 1 &&
+              RiskTolerance is >= 0 and <= 1 && Vision is >= 0 and <= 1 &&
+              TechniqueDiscipline is >= 0 and <= 1))
+        {
+            throw new ArgumentOutOfRangeException(nameof(PlayerIntelligenceProfile), "Invalid intelligence profile.");
+        }
+    }
+}
+
+/// <summary>Optional match-start capability override for one roster slot in 0..21.</summary>
+public sealed record SlotAbilityOverride(
+    int Slot,
+    PlayerPhysicalProperties? Physical = null,
+    ContactAttributes? Contact = null,
+    CatchAttributes? Catch = null,
+    QuarterbackAttributes? Quarterback = null,
+    PlayerIntelligenceProfile? Intelligence = null)
+{
+    public void Validate()
+    {
+        if (Slot is < 0 or > 21)
+        {
+            throw new ArgumentOutOfRangeException(nameof(Slot), "Ability override slot must be between 0 and 21.");
+        }
+
+        Contact?.Validate();
+        Catch?.Validate();
+        Quarterback?.Validate();
+        Intelligence?.Validate();
+    }
+}
+
 /// <summary>Committed intelligence projection: one assignment row per participant plus the ball decision.</summary>
 public sealed record IntelligenceSnapshot(
     IReadOnlyList<PlayerAssignmentSnapshot> Players, PlayerId BallHandler, DecisionTrace BallDecision)
 {
+    public IReadOnlyList<PlayerDecisionDiagnostic>? Diagnostics { get; init; }
+
     internal void Validate(IReadOnlyList<PlayerSnapshot> roster)
     {
         ArgumentNullException.ThrowIfNull(Players);
@@ -167,13 +291,30 @@ public sealed record IntelligenceSnapshot(
         {
             throw new ArgumentException("The ball decision must be a defined trace.");
         }
+
+        if (Diagnostics is not null)
+        {
+            int lastDiag = 0;
+            foreach (PlayerDecisionDiagnostic diagnostic in Diagnostics)
+            {
+                diagnostic.Validate();
+                if (diagnostic.Player.Value <= lastDiag || !known.Contains(diagnostic.Player))
+                {
+                    throw new ArgumentException("Decision diagnostics must be sorted and reference the roster.");
+                }
+
+                lastDiag = diagnostic.Player.Value;
+            }
+        }
     }
 }
 
 /// <summary>Play practice options: one offensive definition against one defensive definition.</summary>
 public sealed record PlayOptions(
     PlayDefinition Offense, PlayDefinition Defense, CoverageShell Shell = CoverageShell.Man,
-    ulong Seed = 42, bool ScriptedQuarterback = true)
+    ulong Seed = 42, bool ScriptedQuarterback = true,
+    IReadOnlyList<SlotAbilityOverride>? AbilityOverrides = null,
+    bool IncludeDecisionDiagnostics = false)
 {
     public void Validate()
     {
@@ -208,6 +349,20 @@ public sealed record PlayOptions(
             {
                 throw new ArgumentException(
                     "Offensive assignments may only reference their own definition's slots.");
+            }
+        }
+
+        if (AbilityOverrides is not null)
+        {
+            var seenOverrides = new HashSet<int>();
+            foreach (SlotAbilityOverride entry in AbilityOverrides)
+            {
+                ArgumentNullException.ThrowIfNull(entry);
+                entry.Validate();
+                if (!seenOverrides.Add(entry.Slot))
+                {
+                    throw new ArgumentException("Ability override slots must be unique.");
+                }
             }
         }
     }
