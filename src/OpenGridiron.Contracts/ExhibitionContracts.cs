@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Immutable;
+
+namespace OpenGridiron.Contracts;
+
+public enum TeamSide { Home, Away }
+public enum ControlMode { Human, Ai }
+public enum CoinTossCall { Heads, Tails }
+public enum CoinTossChoice { Receive, Defer, Kick }
+public enum TryOption { ExtraPoint, TwoPoint }
+
+public enum ExhibitionPhase
+{
+    Setup, CoinToss, Pregame, PlaySelection, PreSnap, LivePlay, DeadBall, PenaltyEnforcement,
+    BetweenPlays, QuarterBreak, Halftime, OvertimeCoinToss, Overtime, Final
+}
+
+public readonly record struct GameClockState(
+    int Quarter, bool IsOvertime, int OvertimePeriod, int RemainingTicks, bool Running,
+    bool TwoMinuteWarningTriggered, int QuarterLengthTicks);
+
+public readonly record struct PlayClockState(int RemainingTicks, bool Running, int ResetSeconds);
+
+/// <summary>Yard-line values are relative to the current possessing team's own goal.</summary>
+public readonly record struct DownDistanceState(
+    int Down, float YardsToGain, float LineOfScrimmageYardsFromOwnGoal, float LineToGainYardsFromOwnGoal,
+    bool IsGoalToGo, int AttackSign, bool IsTryAttempt, bool IsKickoff);
+
+public sealed record ScoreState(
+    int HomeScore, int AwayScore, ImmutableArray<int> HomeQuarterScores, ImmutableArray<int> AwayQuarterScores,
+    int HomeTimeouts, int AwayTimeouts);
+
+/// <summary>Frozen match-start configuration. A null quarter-length override uses the ruleset value.</summary>
+public sealed record ExhibitionConfig(
+    string HomeTeamId, string AwayTeamId, ControlMode HomeControl, ControlMode AwayControl,
+    RulesetDefinition Ruleset, ulong Seed = 42, int? QuarterLengthSeconds = null, bool OvertimeEnabled = true,
+    string WeatherProfile = "clear")
+{
+    public void Validate()
+    {
+        ArgumentNullException.ThrowIfNull(Ruleset);
+        Ruleset.Validate();
+        if (!ExhibitionValidation.IsId(HomeTeamId) || !ExhibitionValidation.IsId(AwayTeamId) ||
+            StringComparer.Ordinal.Equals(HomeTeamId, AwayTeamId) || !Enum.IsDefined(HomeControl) ||
+            !Enum.IsDefined(AwayControl) || QuarterLengthSeconds is < 120 or > 900 ||
+            !ExhibitionValidation.IsId(WeatherProfile))
+        {
+            throw new ArgumentException("Invalid exhibition configuration.", nameof(ExhibitionConfig));
+        }
+    }
+}
+
+public enum ExhibitionCommandKind
+{
+    ChooseCoinToss, SelectOffensePlay, SelectDefensePlay, Audible, CallTimeout, Snap,
+    AcceptPenalty, DeclinePenalty, AdvancePhase, KickIntent, ChooseTryOption, Rematch
+}
+
+/// <summary>One game-level intent for the next exhibition tick. Player input uses CommandEnvelope on the active play.</summary>
+public sealed record ExhibitionCommand(
+    int SchemaVersion, MatchId MatchId, long Sequence, SimulationTick IntendedTick, TeamSide Team,
+    ExhibitionCommandKind Kind, string? PlayId = null, CoinTossCall? TossCall = null,
+    CoinTossChoice? TossChoice = null, KickIntent? Kick = null, TryOption? Try = null)
+{
+    public bool IsWellFormed() =>
+        SchemaVersion == 1 && MatchId.Value > 0 && Sequence > 0 && IntendedTick.Value > 0 &&
+        Enum.IsDefined(Team) && Enum.IsDefined(Kind) &&
+        (Kind is ExhibitionCommandKind.SelectOffensePlay or ExhibitionCommandKind.SelectDefensePlay or ExhibitionCommandKind.Audible
+            ? ExhibitionValidation.IsId(PlayId) : PlayId is null) &&
+        (Kind == ExhibitionCommandKind.ChooseCoinToss
+            ? TossCall.HasValue && Enum.IsDefined(TossCall.Value) &&
+              TossChoice.HasValue && Enum.IsDefined(TossChoice.Value)
+            : TossCall is null && TossChoice is null) &&
+        (Kind == ExhibitionCommandKind.KickIntent ? Kick is { } kick && kick.IsValid() : Kick is null) &&
+        (Kind == ExhibitionCommandKind.ChooseTryOption ? Try.HasValue && Enum.IsDefined(Try.Value) : Try is null);
+}
+
+public enum ExhibitionEventKind
+{
+    GameStarted, CoinTossResolved, PlaySelected, Snap, PlayRuled, FirstDown, Touchdown, FieldGoalGood, FieldGoalMissed,
+    ExtraPointGood, ExtraPointMissed, TwoPointGood, TwoPointFailed, Safety, Touchback, Turnover, TurnoverOnDowns,
+    PenaltyFlagged, PenaltyEnforced, PenaltyDeclined, TimeoutCalled, TwoMinuteWarning, QuarterEnded, Halftime,
+    OvertimeStarted, GameFinal
+}
+
+public sealed record ExhibitionEvent(
+    SimulationTick Tick, int Ordinal, ExhibitionEventKind Kind, TeamSide? Team = null, string? Detail = null,
+    PlayRuling? Ruling = null, PenaltyFlag? Penalty = null);
+
+/// <summary>Committed exhibition state. ActivePlaySnapshot contains authoritative world coordinates and play-local IDs.</summary>
+public sealed record ExhibitionSnapshot(
+    MatchId MatchId, SimulationTick GameTick, ExhibitionPhase Phase, ExhibitionConfig Config,
+    TeamSide Possession, TeamSide? KickingTeam, ScoreState Score, GameClockState GameClock, PlayClockState PlayClock,
+    DownDistanceState DownDistance, MatchSnapshot? ActivePlaySnapshot, string? SelectedOffensePlayId,
+    string? SelectedDefensePlayId, ImmutableArray<PenaltyFlag> PendingPenalties, PlayRuling? LastRuling,
+    int PlayNumber, int DriveNumber, TeamSide? Winner, bool IsTie, string StateHash)
+{
+    public KickOutcomeSnapshot? LastKick { get; init; }
+}
+
+internal static class ExhibitionValidation
+{
+    internal static bool IsId(string? value) =>
+        value is { Length: > 0 and <= 80 } &&
+        char.IsAsciiLetterOrDigit(value[0]) &&
+        value.All(static character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.');
+
+    internal static bool IsLabel(string? value) =>
+        value is { Length: > 0 and <= 120 } && !string.IsNullOrWhiteSpace(value) &&
+        !value.Any(char.IsControl);
+}

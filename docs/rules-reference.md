@@ -1,0 +1,79 @@
+# M6 exhibition rules reference
+
+`pro-2025-v1` uses the 2025 edition as its reference. The built-in ruleset
+uses schema 1. Custom JSON rulesets use their own IDs, use the same field
+geometry and can override supported settings. Short games set
+`ExhibitionConfig.QuarterLengthSeconds` to 120–900 without changing the ruleset
+identity. [2025 NFL Official Playing Rules](https://media.nfl.com/content/dam/communications/Official%20Playing%20Rules/2025%20Official%20Playing%20Rules.pdf)
+
+## Implemented rules
+
+| Area | Exhibition behavior | Reference |
+|---|---|---|
+| Field | 100 yards between goal lines, 10-yard end zones and 53⅓-yard width. Goalposts are 5.6388 m wide with a 3.048 m crossbar at the end lines. Simulation poses and ball spots use meters. | Rules 1 and 3 |
+| Regulation | Four 15-minute quarters by default. Teams switch ends between the first and second quarters and between the third and fourth. Halftime resets each side to three timeouts and schedules the second-half kickoff. | Rule 4 |
+| Clock | 60 ticks per second. The ordinary play clock resets to 40 seconds and administrative stoppages use 25 seconds. Incompletions, scores and possession changes stop the game clock. A runner going out of bounds stops it until ready, or until the snap in the last two minutes of the second quarter and last five minutes of the fourth quarter or overtime. If the two-minute warning falls during a play, it is administered at the whistle. | Rule 4 |
+| Coin toss | The visitor calls the toss. The caller can choose receive, kick or defer if they win in regulation. The home side defaults to receive when it wins. Overtime uses a separate toss with no deferral. | Rules 4 and 16 |
+| Series | Four downs to advance ten yards or to the opposing goal if closer. A turnover on downs starts a new series in the opposite direction. Interceptions and opposing loose-ball recoveries can be returned. A grounded backward pass remains live. | Rules 7 and 8 |
+| Whistle and spot | Down by contact uses the furthest advance during the terminal contact sequence. Sideline and end-line spots use the first boundary crossed between committed poses. Incompletions return to the previous spot. A simultaneous forward-pass catch goes to the offense when both players succeed in the same contact window. | Rules 3, 7 and 8 |
+| Scoring | Touchdown 6, field goal 3, safety 2, kicked try 1, scrimmage try 2, and defensive try return 2. The ordinary kicked try is from the 15 and the two-point try is from the 2. | Rule 11 |
+| Touchbacks and kickoffs | Scrimmage touchbacks go to the 20. The dynamic kickoff uses the kicking team's 35 and a receiving landing zone from the goal line to the 20. A kickoff touchback goes to the 35 if the kick reaches the end zone on the fly and to the 20 if the kick first bounces in the landing zone. Accepted short and untouched out-of-bounds kickoff penalties place the ball at the receiving 40. | Rules 6 and 11 |
+| Overtime | One 10-minute regular-season period by default, two timeouts per side, each side generally gets a possession opportunity if time permits, and a tie is possible at expiration. The baseline can end the game on a score after both initial possessions or after sudden death begins. | Rule 16 |
+
+### Observable fouls
+
+| Foul | Evidence and administration |
+|---|---|
+| Delay of game | The running play clock expires before the snap. Five yards, dead ball. |
+| False start | The checker compares the set and pre-snap positions of offensive linemen. A displacement over 0.35 m produces a five-yard dead-ball flag. The baseline host keeps players stationary before the snap. |
+| Offside | A defender encroaches on the configured neutral-zone plane at the snap. Five yards from the previous spot. |
+| Illegal formation | Committed alignment needs eleven offensive players, at least seven on the line, at most four in the backfield, and eligible end players. Covered players on the line cannot be targeted by the full-field passing policy. Five yards from the previous spot. |
+| Offensive holding | An engagement persists beyond 90 ticks, with defensive leverage and committed evidence that the blocker restrains an escaping defender outside the blocker's frame. Ten yards from the applicable previous or foul spot. |
+| Defensive pass interference | A defender initiates an engagement with the eligible target downfield while a reachable forward pass is in flight, over 0.65 m from the receiver and outside the simultaneous play-on-ball window. Enforce from the foul spot with an automatic first down, with a goal-line exception for end-zone interference. |
+| Illegal forward pass | At release, the passer is more than 0.3 m beyond the line and the pass travels forward. Five yards from the foul spot and loss of down. |
+| Kickoff short or out of bounds | A special-teams resolver reports the kick outcome. The receiver can accept the placement or keep the play result. |
+
+The administrator supports acceptance, decline, offsetting live-ball fouls,
+half the distance to the goal, automatic first downs, replay and loss of down,
+clock restarts and untimed downs after qualifying defensive fouls at period
+expiration. A flag records an observed fact and its tick. Enforced and
+declined flags appear in the exhibition log, and only the final ruling affects
+official score and possession.
+
+## Deferred and simplified rules
+
+| Area | Current limit |
+|---|---|
+| Field positioning and boundary evidence | Carrier centers and swept crossings approximate the ball plane and inbounds footing. Hash-mark lateral respotting, sideline toe-drag catches, pylon reach and momentum exceptions are deferred. Forward progress uses the committed contact sequence. |
+| Play interaction | Pregame and pre-snap motion are limited to selection, audibles and administration. The snap starts the existing 11v11 runtime with the QB holding the ball. A 25-second cap supplies a deterministic dead ball if no physical ending occurs. |
+| Special teams | M6-04 owns live kicks, setup-zone alignment, returns and blocked-kick continuation. Without a resolver, kickoffs are awarded as fly touchbacks and the default try is a scrimmage attempt. Safety kicks currently use the ordinary kickoff path. The 40-yard enforcement models the accepted standard placement. Kickoff delay, re-kicks, alternate administration choices, drop kicks and fair-catch kicks are deferred. |
+| Player conduct | Detection for defensive holding, intentional grounding, roughing the passer, illegal blindside blocks and other personal fouls is deferred. Penalty vocabulary can represent defensive holding and intentional grounding if a later detector supplies evidence. |
+| Pass and fumble exceptions | Jersey-number reporting, late fumble advancement restrictions, ineligible-player-downfield nuances, complex impetus, offensive pass interference and specialized catch/recovery exceptions are deferred. |
+| Period and penalty exceptions | Ten-second runoffs, excess timeouts, one-point try safeties, multiple enforcement options, post-possession double fouls and detailed timing around returns or clock corrections are deferred. |
+| Instant replay | Challenges, replay assist and correction of committed calls are deferred. Deterministic re-simulation is available from the same configuration and inputs. |
+| Team and weather integration | Team IDs and weather labels are frozen in the match configuration. Fictional roster selection, fatigue carryover, substitutions and active weather effects are downstream work. |
+
+## Wave 2 and Wave 3 integration
+
+- `ExhibitionMatch` owns admission, fixed ticks, state advancement, score and
+  event ordering. `Submit` checks the adapter-authenticated team, next game tick,
+  sequence and phase. `SubmitPlayer` uses the active play's match ID and tick
+  with controller 1 on offense and 2 on defense. Play-local team IDs 1 and 2
+  refer to the starting offense and defense. Bind them to exhibition teams
+  through the starting situation when recording a completed play.
+- M6-03 can implement `IGameProgression` for game clock ticks and series
+  progression. `BaselineGameProgression` provides the initial implementation.
+- M6-04 can implement `ISpecialTeamsResolver` with a bounded kick outcome,
+  the kicking side and direction, and a dedicated seed supplied by the host.
+  The host applies official kick placement and scoring after enforcement.
+- M6-05 can implement `ISituationalAiCoach` to select from the allowed play
+  IDs and choose kicks or try options. M6-08 can implement `IExhibitionStatsRecorder` to consume committed
+  events, effective rulings, play history and kick outcomes. Observer calls
+  occur after publication under the driver's serialization boundary.
+- Full-field play options supply `LineOfScrimmageXMeters` and `AttackSign`.
+  Use `FullField: true` at midfield when attacking +X. Existing practice
+  defaults retain their content digest, practice policy and replay hash.
+- The executable acceptance fixture is
+  `dotnet test OpenGridiron.sln -c Release --filter FullyQualifiedName~Exhibition`.
+  It includes a complete two-minute-quarter regulation game replay, overtime
+  entry and completion, and 11v11 boundary scenarios in both directions.

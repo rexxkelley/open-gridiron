@@ -113,6 +113,10 @@ public readonly record struct PlayerContactSnapshot(PlayerId Player, ContactStat
 public readonly record struct EngagementSnapshot(
     PlayerId Blocker, PlayerId Defender, EngagementLeverage Leverage, SimulationTick StartedTick)
 {
+    /// <summary>Full-field contact retained an opponent outside the blocker frame during an active escape attempt.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Restrained { get; init; }
+
     internal void Validate()
     {
         if (Blocker.Value <= 0 || Defender.Value <= 0 || Blocker == Defender || !Enum.IsDefined(Leverage) ||

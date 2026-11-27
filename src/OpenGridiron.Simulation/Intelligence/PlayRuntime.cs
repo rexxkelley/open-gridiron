@@ -32,6 +32,7 @@ internal sealed class PlayRuntime
     private const int CheckReleaseTicks = 42;
 
     private readonly PlayOptions _options;
+    private readonly ScrimmageFrame? _frame;
     private readonly PlayerInitialization[] _roster;
     private readonly PlaySlot[] _rosterSlots;
     private readonly PlayAssignment[] _rosterAssignments;
@@ -62,10 +63,16 @@ internal sealed class PlayRuntime
         _routeCursorsScratch = new int[roster.Length];
         _diagnosticsScratch = new PlayerDecisionDiagnostic[roster.Length];
 
+        _frame = _options.UsesFullField
+            ? new ScrimmageFrame(_options.LineOfScrimmageXMeters, _options.AttackSign)
+            : null;
         _initialOffenseAlignments = new Vector2[OffenseCount];
         for (int i = 0; i < OffenseCount && i < _rosterSlots.Length; i++)
         {
-            _initialOffenseAlignments[i] = _rosterSlots[i].AlignmentMeters;
+            Vector3? playPosition = _frame?.ToPlay(_roster[i].Pose.PositionMeters);
+            _initialOffenseAlignments[i] = playPosition is { } point
+                ? new Vector2(point.X, point.Y)
+                : _rosterSlots[i].AlignmentMeters;
         }
 
         // The play uses the generic contact/ball pipeline with per-role contact, catch, and QB attributes.
@@ -79,7 +86,8 @@ internal sealed class PlayRuntime
             playOffense: _options.Offense,
             fieldBounds: fieldBounds,
             catchSkills: resolved.Catches,
-            quarterbackAttributes: resolved.Quarterback);
+            quarterbackAttributes: resolved.Quarterback,
+            scrimmage: _frame);
     }
 
     public PlayState Initialize() => new(_contact.Initialize(), DecisionTrace.None, default, 0);
@@ -131,6 +139,11 @@ internal sealed class PlayRuntime
         ContactState contact = state.Contact;
         ImmutableArray<int>.Builder? routes = null;
         BallSnapshot ball = contact.Ball;
+        if (_frame is { } playFrame)
+        {
+            previous = playFrame.ToPlay(previous);
+            ball = playFrame.ToPlay(ball);
+        }
         bool captureDiagnostics = _options.IncludeDecisionDiagnostics;
 
         for (int i = 0; i < contact.RouteCursors.Length && i < _routeCursorsScratch.Length; i++)
@@ -156,7 +169,31 @@ internal sealed class PlayRuntime
                 continue;
             }
 
-            if (slot == QuarterbackSlot)
+            if (_frame.HasValue && ball.Owner is { Value: > OffenseCount } returner)
+            {
+                PlayerSnapshot self = previous.Players[slot];
+                Vector3 target = previous.Players[returner.Value - 1].PositionMeters;
+                if (slot == returner.Value - 1)
+                {
+                    moves[slot] = new MoveIntent(-1, 0, true);
+                }
+                else if (slot < OffenseCount)
+                {
+                    Vector3 direction = target - self.PositionMeters;
+                    direction /= MathF.Max(1, direction.Length());
+                    moves[slot] = new MoveIntent(direction.X, direction.Y, true);
+                    if (Vector3.DistanceSquared(self.PositionMeters, target) <= 6f)
+                    {
+                        contacts[slot] = ContactIntent.Tackle();
+                    }
+                }
+
+                if (captureDiagnostics)
+                {
+                    _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(self.PlayerId, DecisionReason.None);
+                }
+            }
+            else if (slot == QuarterbackSlot)
             {
                 PlayerId qbId = new(QuarterbackSlot + 1);
                 if (!_options.ScriptedQuarterback || ball.Owner != qbId || ball.Phase != BallPhase.Possessed)
@@ -222,7 +259,8 @@ internal sealed class PlayRuntime
                         ? ReceiverRoutes.InterceptWithTime(ball, player, physical, _dt)
                         : null;
                     RouteStep route = ReceiverRoutes.PlanForPlay(
-                        assignment.Route, _roster[slot].Pose.PositionMeters, player,
+                        assignment.Route, _frame?.ToPlay(_roster[slot].Pose.PositionMeters) ??
+                            _roster[slot].Pose.PositionMeters, player,
                         contact.RouteCursors[slot], physical, intercept, assignment.DepthMeters, previous,
                         out DecisionReason routeReason, out Vector2 routeAim);
                     moves[slot] = route.Intent;
@@ -270,6 +308,28 @@ internal sealed class PlayRuntime
         if (routes is not null)
         {
             contact = contact with { RouteCursors = routes.ToImmutable() };
+        }
+
+        if (_frame is { } frame)
+        {
+            action = frame.ToWorld(action);
+            for (int slot = 0; slot < _roster.Length; slot++)
+            {
+                if (!commanded[slot])
+                {
+                    moves[slot] = frame.ToWorld(moves[slot]);
+                }
+
+                if (captureDiagnostics && _diagnosticsScratch[slot].Reason != DecisionReason.None)
+                {
+                    Vector2 aim = _diagnosticsScratch[slot].AimPointMeters;
+                    Vector3 world = frame.ToWorld(new Vector3(aim, 0));
+                    _diagnosticsScratch[slot] = _diagnosticsScratch[slot] with
+                    {
+                        AimPointMeters = new Vector2(world.X, world.Y)
+                    };
+                }
+            }
         }
 
         ImmutableArray<PlayerDecisionDiagnostic> diagnostics = captureDiagnostics
@@ -320,7 +380,9 @@ internal sealed class PlayRuntime
         {
             int downedIndex = events.FindIndex(static fact =>
                 fact.Kind == SimulationEventKind.CarrierDowned && fact.PlayerId.Value == QuarterbackSlot + 1);
-            if (downedIndex >= 0 && players[QuarterbackSlot].PositionMeters.X < 0f)
+            float quarterbackX = players[QuarterbackSlot].PositionMeters.X;
+            float relativeX = _frame is { } frame ? frame.AttackSign * (quarterbackX - frame.LineOfScrimmage) : quarterbackX;
+            if (downedIndex >= 0 && relativeX < 0f)
             {
                 decision = DecisionTrace.Sack;
                 int insertIndex = downedIndex + 1;

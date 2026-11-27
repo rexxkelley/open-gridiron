@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Numerics;
+using System.Text.Json.Serialization;
 using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Simulation.Contact;
@@ -99,6 +100,9 @@ internal readonly record struct WrapState(
 internal readonly record struct EngagementState(
     int BlockerSlot, int DefenderSlot, SimulationTick StartedTick, EngagementLeverage Leverage)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Restrained { get; init; }
+
     public readonly bool Matches(int blockerSlot, int defenderSlot) =>
         BlockerSlot == blockerSlot && DefenderSlot == defenderSlot;
 }
@@ -144,7 +148,8 @@ internal readonly record struct ContestResolution(
     PlayerId Winner,
     PlayerId? Deflector,
     Vector3 DeflectionVelocityMetersPerSecond,
-    CatchReason Reason)
+    CatchReason Reason,
+    bool Simultaneous = false)
 {
     public static ContestResolution None => new(
         ContestOutcome.None, default, null, Vector3.Zero, CatchReason.NoOpportunity);

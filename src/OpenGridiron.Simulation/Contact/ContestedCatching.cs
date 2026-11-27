@@ -134,7 +134,8 @@ internal static class ContestedCatching
         ReadOnlySpan<CatchAttributes> skills,
         in BallSnapshot ball,
         ReadOnlySpan<bool> contactImpaired,
-        ref SplitMix64 random)
+        ref SplitMix64 random,
+        bool simultaneousCatchToOffense = false)
     {
         if (participants.Length != skills.Length)
         {
@@ -190,6 +191,23 @@ internal static class ContestedCatching
             double roll = random.NextUnitInterval();
             if (roll < chance)
             {
+                if (simultaneousCatchToOffense)
+                {
+                    for (int j = i + 1; j < ordered.Length &&
+                        MathF.Abs(ordered[j].Opportunity.Fraction - candidate.Opportunity.Fraction) <= 0.0001f; j++)
+                    {
+                        CatchCandidate other = ordered[j];
+                        int otherIndex = FindParticipantIndex(participants, other.Slot);
+                        if (other.Defender != candidate.Defender && !contactImpaired[otherIndex] &&
+                            random.NextUnitInterval() < ExecutionChance(other.Opportunity, skills[otherIndex]))
+                        {
+                            PlayerId offensiveWinner = candidate.Defender ? other.Player : candidate.Player;
+                            return new ContestResolution(ContestOutcome.ContestedCatch, offensiveWinner, null,
+                                Vector3.Zero, CatchReason.None, Simultaneous: true);
+                        }
+                    }
+                }
+
                 ContestOutcome outcome = candidate.Defender
                     ? ContestOutcome.Interception
                     : ordered.Length > 1

@@ -31,7 +31,10 @@ public enum SimulationEventKind
     PassDefended,
     Interception,
     HandoffCompleted,
-    QuarterbackSacked
+    QuarterbackSacked,
+    Touchdown,
+    Safety,
+    SimultaneousCatch
 }
 
 /// <summary>A committed fact identified within its match by tick and zero-based ordinal.</summary>

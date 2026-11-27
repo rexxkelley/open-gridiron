@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
@@ -314,8 +315,39 @@ public sealed record PlayOptions(
     PlayDefinition Offense, PlayDefinition Defense, CoverageShell Shell = CoverageShell.Man,
     ulong Seed = 42, bool ScriptedQuarterback = true,
     IReadOnlyList<SlotAbilityOverride>? AbilityOverrides = null,
-    bool IncludeDecisionDiagnostics = false)
+    bool IncludeDecisionDiagnostics = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] float LineOfScrimmageXMeters = 0f,
+    [property: JsonIgnore] int AttackSign = 1,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FullField = false)
 {
+    // Preserve the seven-argument constructor and JSON defaults for existing practice tapes.
+    [JsonConstructor]
+    [OverloadResolutionPriority(-1)]
+    public PlayOptions(PlayDefinition Offense, PlayDefinition Defense, CoverageShell Shell = CoverageShell.Man, ulong Seed = 42,
+        bool ScriptedQuarterback = true, IReadOnlyList<SlotAbilityOverride>? AbilityOverrides = null,
+        bool IncludeDecisionDiagnostics = false)
+        : this(Offense, Defense, Shell, Seed, ScriptedQuarterback, AbilityOverrides, IncludeDecisionDiagnostics, 0, 1, false)
+    {
+    }
+
+    public void Deconstruct(out PlayDefinition offense, out PlayDefinition defense, out CoverageShell shell,
+        out ulong seed, out bool scriptedQuarterback, out IReadOnlyList<SlotAbilityOverride>? abilityOverrides,
+        out bool includeDecisionDiagnostics) =>
+        (offense, defense, shell, seed, scriptedQuarterback, abilityOverrides, includeDecisionDiagnostics) =
+        (Offense, Defense, Shell, Seed, ScriptedQuarterback, AbilityOverrides, IncludeDecisionDiagnostics);
+
+    [JsonInclude]
+    [JsonPropertyName("attackSign")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal int? SerializedAttackSign
+    {
+        get => AttackSign == 1 ? null : AttackSign;
+        init => AttackSign = value ?? 1;
+    }
+
+    [JsonIgnore]
+    public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1;
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Offense);
@@ -327,9 +359,20 @@ public sealed record PlayOptions(
             throw new ArgumentOutOfRangeException(nameof(Shell));
         }
 
+        if (AttackSign is not (1 or -1) || !float.IsFinite(LineOfScrimmageXMeters) ||
+            MathF.Abs(LineOfScrimmageXMeters) >= (float)FieldDimensions.Reference.GoalLineXMeters)
+        {
+            throw new ArgumentException("Scrimmage requires a legal yard line and attack sign.");
+        }
+
         if (Offense.Slots.Count != Defense.Slots.Count)
         {
             throw new ArgumentException("The M4 baseline play requires matching 11v11 slot counts.");
+        }
+
+        if (UsesFullField && Offense.Slots.Count != 11)
+        {
+            throw new ArgumentException("Full-field scrimmage requires eleven players on each side.");
         }
 
         // Man coverage targets are authored in the opposing offense's local slot space (0..offense count-1);

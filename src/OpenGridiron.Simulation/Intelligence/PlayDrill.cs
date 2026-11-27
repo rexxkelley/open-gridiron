@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Rules;
 
 namespace OpenGridiron.Simulation.Intelligence;
 
@@ -19,14 +21,16 @@ public static class PlayDrill
 
     private static readonly JsonSerializerOptions DigestJsonOptions = new() { IncludeFields = true };
 
-    public static MatchRunner Create(PlayOptions options)
+    public static MatchRunner Create(PlayOptions options) => Create(options, new MatchId(41));
+
+    internal static MatchRunner Create(PlayOptions options, MatchId playId)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         PlayOptions frozen = Freeze(options);
         var configuration = new SimulationConfiguration(1, 60, FieldDimensions.Reference,
             SimulationConfiguration.DefaultPracticeRunoffMeters);
-        var metadata = new ReplayMetadata(ContractVersion.Current, new MatchId(41), configuration,
+        var metadata = new ReplayMetadata(ContractVersion.Current, playId, configuration,
             ContentDigest(frozen), MatchRunner.RulesId, BackendId, "m4-play-practice",
             "m4-practice-local", MatchRunner.RandomAlgorithmId,
             new DeterministicSeeds(frozen.Seed, frozen.Seed ^ 0xA8539FUL, frozen.Seed ^ 0x1AEC2BUL));
@@ -40,7 +44,7 @@ public static class PlayDrill
     /// </summary>
     internal static PlayOptions Freeze(PlayOptions options)
     {
-        PlayDefinition offense = Canonicalize(options.Offense);
+        PlayDefinition offense = Canonicalize(OffenseForField(options));
         PlayDefinition defense = Canonicalize(options.Defense);
         IReadOnlyList<SlotAbilityOverride>? overrides = options.AbilityOverrides is { Count: > 0 } list
             ? [.. list.OrderBy(static entry => entry.Slot)]
@@ -59,6 +63,15 @@ public static class PlayDrill
         Assignments = [.. definition.Assignments.OrderBy(static assignment => assignment.Slot)]
     };
 
+    private static PlayDefinition OffenseForField(PlayOptions options) => !options.UsesFullField ? options.Offense :
+        options.Offense with
+        {
+            Slots = [.. options.Offense.Slots.Select(slot => slot with
+            {
+                Eligible = AlignmentValidator.IsEligibleReceiver(options.Offense, slot)
+            })]
+        };
+
     /// <summary>
     /// Deterministic content identity for the joined play pair, effective coverage shell, and optional ability
     /// overrides. Excludes <see cref="PlayOptions.IncludeDecisionDiagnostics"/> so diagnostic tracing never alters
@@ -66,7 +79,7 @@ public static class PlayDrill
     /// </summary>
     public static string ContentDigest(PlayOptions options)
     {
-        string offense = PlaybookLoader.ComputeDigest(options.Offense);
+        string offense = PlaybookLoader.ComputeDigest(OffenseForField(options));
         string defense = PlaybookLoader.ComputeDigest(options.Defense);
         CoverageShell effectiveShell = options.Defense.Shell ?? options.Shell;
         string overrides = options.AbilityOverrides is { Count: > 0 }
@@ -74,8 +87,11 @@ public static class PlayDrill
                 options.AbilityOverrides.OrderBy(static entry => entry.Slot).ToArray(),
                 DigestJsonOptions)
             : string.Empty;
+        string field = options.UsesFullField
+            ? string.Create(CultureInfo.InvariantCulture, $"|scrimmage-v1|{options.LineOfScrimmageXMeters:R}|{options.AttackSign}")
+            : string.Empty;
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Concat(offense, defense, effectiveShell.ToString(), overrides)));
+            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field)));
         return Convert.ToHexStringLower(bytes);
     }
 
@@ -83,6 +99,7 @@ public static class PlayDrill
     {
         RoleAbilityProfiles.ResolvedRoster resolved = RoleAbilityProfiles.Resolve(options);
         int offenseCount = options.Offense.Slots.Count;
+        var frame = new ScrimmageFrame(options.LineOfScrimmageXMeters, options.AttackSign);
         var roster = new PlayerInitialization[resolved.Slots.Length];
         for (int slot = 0; slot < roster.Length; slot++)
         {
@@ -91,6 +108,11 @@ public static class PlayDrill
             PlaySlot source = resolved.Slots[slot];
             Vector3 position = new(source.AlignmentMeters.X, source.AlignmentMeters.Y, 0);
             double heading = offense ? 0 : -Math.PI;
+            if (options.UsesFullField)
+            {
+                position = ScrimmageFrame.ClampInsideField(frame.ToWorld(position));
+                heading = frame.Heading(heading);
+            }
             ControllerId? controller = offense
                 ? local == 0 || !options.ScriptedQuarterback && source.Eligible ? Controller : null
                 : new ControllerId(2);
