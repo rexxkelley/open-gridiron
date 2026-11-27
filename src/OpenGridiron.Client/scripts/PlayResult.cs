@@ -26,6 +26,20 @@ internal sealed record PlayRepResult(
     public string OffenseId => Options.Offense.Id;
     public string DefenseId => Options.Defense.Id;
 
+    /// <summary>
+    /// Committed yards from the practice line of scrimmage (x = 0 m for every practice snap). An
+    /// incomplete or out-of-bounds pass without a catch has no committed yardage. The authority's final
+    /// ball position is the only source; the client never recomputes a spot.
+    /// </summary>
+    public float YardsGained { get; init; }
+
+    /// <summary>True when the final offensive possession is at or beyond the reference goal line.</summary>
+    public bool IsTouchdownOrEndZone { get; init; }
+
+    /// <summary>Signed one-decimal yardage for the result HUD.</summary>
+    public string FormattedYards => string.Create(CultureInfo.InvariantCulture,
+        $"{YardsGained:+0.0;-0.0;0.0} YDS");
+
     public static PlayRepResult From(int playNumber, PlayOptions options, MatchSnapshot final,
         IReadOnlyList<SimulationEvent> events, int ticks, bool ended)
     {
@@ -55,6 +69,7 @@ internal sealed record PlayRepResult(
         bool broken = Has(events, SimulationEventKind.TackleBroken);
         bool missed = Has(events, SimulationEventKind.TackleMissed);
         bool attempted = Has(events, SimulationEventKind.TackleAttempted);
+        bool sacked = Has(events, SimulationEventKind.QuarterbackSacked);
         DecisionTrace decision = final.Intelligence?.BallDecision ?? DecisionTrace.None;
         PlayerId? target = final.Passing?.Diagnostics.Target;
         bool runDecision = decision is DecisionTrace.Carry or DecisionTrace.Handoff or DecisionTrace.Scramble;
@@ -62,6 +77,15 @@ internal sealed record PlayRepResult(
         bool passIncomplete = released && !caught && !intercepted &&
             (failed || defended || grounded || outOfBounds);
         bool turnoverRecovery = recovered && RecoveryByDefense(final, events, options);
+        bool offensivePossession = final.Passing?.Ball is
+            { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } offensiveOwner } &&
+            offensiveOwner.Value <= options.Offense.Slots.Count;
+        float committedBallX = final.Passing?.Ball.PositionMeters.X ?? 0f;
+        float yardsGained = passIncomplete
+            ? 0f
+            : committedBallX / (float)FootballUnits.MetersPerYard;
+        bool endZone = offensivePossession &&
+            committedBallX >= FieldDimensions.Reference.GoalLineXMeters;
 
         SimulationEventKind? decisive;
         string chip;
@@ -96,6 +120,11 @@ internal sealed record PlayRepResult(
         {
             decisive = SimulationEventKind.BallOut;
             chip = "OUT OF BOUNDS";
+        }
+        else if (sacked)
+        {
+            decisive = SimulationEventKind.QuarterbackSacked;
+            chip = "SACK";
         }
         else if (downed && !released && options.Offense.Kind == PlayKind.Pass && !runDecision)
         {
@@ -208,7 +237,11 @@ internal sealed record PlayRepResult(
         }
 
         return new PlayRepResult(playNumber, options, decision, target, chip, chips, Math.Max(0, ticks),
-            ended, decisive, facts);
+            ended, decisive, facts)
+        {
+            YardsGained = yardsGained,
+            IsTouchdownOrEndZone = endZone
+        };
     }
 
     private static bool Has(IReadOnlyList<SimulationEvent> events, SimulationEventKind kind) =>
@@ -237,7 +270,8 @@ internal sealed record PlayRepResult(
         SimulationEventKind.FumbleForced or SimulationEventKind.BallRecovered or
         SimulationEventKind.BallOut or SimulationEventKind.BallGrounded or
         SimulationEventKind.TackleAttempted or SimulationEventKind.TackleMissed or
-        SimulationEventKind.TackleBroken or SimulationEventKind.PracticeRepEnded;
+        SimulationEventKind.TackleBroken or SimulationEventKind.QuarterbackSacked or
+        SimulationEventKind.PracticeRepEnded;
 }
 
 /// <summary>One frame of M5 presentation state; the authority is always the source of the underlying facts.</summary>
@@ -250,6 +284,21 @@ internal sealed record PlayFrameState(
     PlayRepResult? Result)
 {
     public PlayerId? SelectedTarget { get; init; }
+
+    /// <summary>Readable throw style for the charged pass or last committed throw.</summary>
+    public string PassStyleLabel { get; init; } = "Touch";
+
+    /// <summary>True while controller 2 owns the defensive selection.</summary>
+    public bool ControllingDefense { get; init; }
+
+    /// <summary>True while the ball carrier holds the protect-ball contact intent.</summary>
+    public bool ProtectBallHeld { get; init; }
+
+    /// <summary>Throw charge in [0, 1]; presentation-only and never read by the authority.</summary>
+    public float ThrowChargeFraction { get; init; }
+
+    /// <summary>True when the presentation is muted.</summary>
+    public bool Muted { get; init; }
 }
 
 /// <summary>Pure HUD text composition from committed results and the practice selection.</summary>
@@ -327,7 +376,7 @@ internal static class PlayHudText
             FormattableString.Invariant(
                 $"RESULT  ·  {result.Chip}{kind}  ·  play {result.PlayNumber + 1}  ·  seed {result.Options.Seed}"),
             FormattableString.Invariant(
-                $"{result.OffenseId} vs {result.DefenseId}  ·  QB {result.Decision} -> {target}  ·  {result.Ticks} ticks  ·  {(result.Ended ? "whistle" : "bound")}"),
+                $"{result.OffenseId} vs {result.DefenseId}  ·  QB {result.Decision} -> {target}  ·  {result.FormattedYards}  ·  {result.Ticks} ticks  ·  {(result.Ended ? "whistle" : "bound")}"),
             string.Join(" ", result.Chips.Select(static chip => $"[{chip}]")),
             hint);
     }
