@@ -457,7 +457,7 @@ internal sealed class ContactView
         {
             for (int index = 0; index < _rosterActors.Length; index++)
             {
-                _rosterActors[index]?.AdvanceTransitions(elapsed);
+                _rosterActors[index]?.AdvanceAnimation(elapsed);
             }
         }
         else

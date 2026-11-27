@@ -5,7 +5,8 @@ using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Client;
 
-internal readonly record struct PracticeMotion(float Speed, float SpeedChangePerSecond, string Gait, string? Transition)
+internal readonly record struct PracticeMotion(float Speed, float SpeedChangePerSecond, float ForwardShare,
+    float LateralShare, float SprintThreshold, Vector2 Lean)
 {
     public static PracticeMotion From(PlayerSnapshot previous, PlayerSnapshot current, double stepSeconds,
         PlayerPhysicalProperties physical)
@@ -13,66 +14,91 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
         Vector3 velocity = PracticeField.Point(current.VelocityMetersPerSecond);
         float speed = velocity.Length();
         Vector3 previousVelocity = PracticeField.Point(previous.VelocityMetersPerSecond);
-        float previousSpeed = previousVelocity.Length();
-        float speedChange = (speed - previousSpeed) / (float)stepSeconds;
+        float speedChange = (speed - previousVelocity.Length()) / (float)stepSeconds;
         if (speed < 0.15f)
         {
-            return new(speed, speedChange, "Idle", null);
+            return new(speed, speedChange, 0, 0, 0, Vector2.Zero);
         }
 
         float yaw = (float)FieldCoordinates.ToGodotModelYawRadians(current.HeadingRadians);
         var facing = new Vector3(Mathf.Sin(yaw), 0, Mathf.Cos(yaw));
         var left = new Vector3(facing.Z, 0, -facing.X);
-        float forwardSpeed = velocity.Dot(facing);
-        float lateralSpeed = velocity.Dot(left);
+        float forwardShare = velocity.Dot(facing) / speed;
+        float lateralShare = velocity.Dot(left) / speed;
         float sprintThreshold = Mathf.Lerp(physical.MaxSpeedMetersPerSecond, physical.MaxSprintSpeedMetersPerSecond, 0.25f);
-        string gait = forwardSpeed < -0.5f * speed ? "Backpedal" :
-            Mathf.Abs(lateralSpeed) > Mathf.Abs(forwardSpeed) ? (lateralSpeed > 0 ? "StrafeLeft" : "StrafeRight") :
-            speed > sprintThreshold ? "Sprint" : speed < 2.5f ? "Walk" : speed < 4.6f ? "Jog" : "Run";
 
         Vector3 acceleration = (velocity - previousVelocity) / (float)stepSeconds;
-        float lateralAcceleration = previousSpeed < 2f ? 0f : previousVelocity.Normalized().Cross(acceleration).Y;
         float thrust = physical.AccelerationMetersPerSecondSquared * physical.GroundTraction;
         float brake = physical.BrakingMetersPerSecondSquared * physical.GroundTraction;
-        // A near-right-angle plant is measurable even on slower athletes. Edge clipping can
-        // remove velocity in one tick and must not be mistaken for a voluntary cut.
-        bool cutting = Mathf.Abs(lateralAcceleration) > 0.18f * thrust &&
-            acceleration.Length() <= Mathf.Max(thrust, brake) + 0.05f;
-        string? transition = cutting ? (lateralAcceleration > 0 ? "CutLeft" : "CutRight") :
-            previousSpeed > 2f && speedChange < -0.65f * brake ? "Brake" : null;
-        return new(speed, speedChange, gait, transition);
+        // Ignore abrupt velocity changes from boundaries and contact. They have their own presentation.
+        Vector2 lean = Vector2.Zero;
+        float accelerationLimit = Mathf.Max(thrust, brake) + 0.05f;
+        if (acceleration.LengthSquared() <= accelerationLimit * accelerationLimit)
+        {
+            float weight = Mathf.Clamp((speed - 0.15f) / 1.5f, 0, 1);
+            float pitch = 4 * Mathf.Clamp(speedChange / brake, -1, 0) * forwardShare;
+            float roll = -8 * Mathf.Clamp(acceleration.Dot(left) / thrust, -1, 1);
+            lean = new Vector2(Mathf.DegToRad(pitch), Mathf.DegToRad(roll)) * weight;
+        }
+
+        return new(speed, speedChange, forwardShare, lateralShare, sprintThreshold, lean);
+    }
+
+    public string SelectGait(string? current = null)
+    {
+        if (Speed < 0.15f)
+        {
+            return "Idle";
+        }
+
+        float reverseThreshold = current == "Backpedal" ? -0.40f : -0.50f;
+        if (ForwardShare < reverseThreshold)
+        {
+            return "Backpedal";
+        }
+
+        string strafe = LateralShare > 0 ? "StrafeLeft" : "StrafeRight";
+        float strafeMargin = current == strafe ? -0.12f : 0.12f;
+        if (Mathf.Abs(LateralShare) > Mathf.Abs(ForwardShare) + strafeMargin)
+        {
+            return strafe;
+        }
+
+        const float speedMargin = 0.25f;
+        if (Speed > SprintThreshold - (current == "Sprint" ? speedMargin : 0))
+        {
+            return "Sprint";
+        }
+
+        float jogThreshold = current switch
+        {
+            "Walk" => 2.5f + speedMargin,
+            "Jog" => 2.5f - speedMargin,
+            _ => 2.5f
+        };
+        float runThreshold = current switch
+        {
+            "Jog" => 4.6f + speedMargin,
+            "Run" => 4.6f - speedMargin,
+            _ => 4.6f
+        };
+        return Speed < jogThreshold ? "Walk" : Speed < runThreshold ? "Jog" : "Run";
     }
 }
 
 internal sealed class PracticeRig
 {
     private static readonly string[] RequiredClips = ["Idle", "Walk", "Jog", "Sprint", "Brake"];
-    private static readonly Dictionary<string, float> Speeds = new(StringComparer.Ordinal)
-    {
-        ["Idle"] = 0,
-        ["Walk"] = 1.6f,
-        ["Jog"] = 3.4f,
-        ["Run"] = 5.8f,
-        ["Sprint"] = 8.5f,
-        ["StrafeLeft"] = 1.65f,
-        ["StrafeRight"] = 1.65f,
-        ["Backpedal"] = 2.7f,
-        ["Brake"] = 4f,
-        ["CutLeft"] = 4.5f,
-        ["CutRight"] = 4.5f
-    };
-
     private readonly Node3D _model;
     private readonly AnimationPlayer _player;
-    private readonly Dictionary<string, StringName> _clips;
-    private string? _transition;
+    private readonly LocomotionPlayback _locomotion;
     private string? _playing;
 
     private PracticeRig(Node3D model, AnimationPlayer player, Dictionary<string, StringName> clips)
     {
         _model = model;
         _player = player;
-        _clips = clips;
+        _locomotion = new LocomotionPlayback(model, player, clips);
     }
 
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
@@ -100,7 +126,7 @@ internal sealed class PracticeRig
         foreach (string name in player.GetAnimationList())
         {
             string clip = name[(name.LastIndexOf('/') + 1)..];
-            if (Speeds.ContainsKey(clip))
+            if (LocomotionPlayback.IsGait(clip) || IsTransition(clip))
             {
                 player.GetAnimation(name).LoopMode = IsTransition(clip) ? Animation.LoopModeEnum.None : Animation.LoopModeEnum.Linear;
                 clips.TryAdd(clip, name);
@@ -141,43 +167,16 @@ internal sealed class PracticeRig
         if (snap)
         {
             _player.Stop();
-            _transition = null;
+            _locomotion.ResetLean();
             _playing = null;
         }
 
-        bool newTransition = motion.Transition != _transition;
-        _transition = motion.Transition;
-        if (newTransition && motion.Transition is { } action && _clips.ContainsKey(action))
-        {
-            Play(action, motion.Speed, 0.08);
-            return;
-        }
-
-        if (motion.Gait != "Idle" && _playing is { } current && IsTransition(current) && _player.IsPlaying())
-        {
-            return;
-        }
-
-        string gait = _clips.ContainsKey(motion.Gait) ? motion.Gait : motion.Speed < 2.5f ? "Walk" : "Jog";
-        Play(gait, motion.Speed, snap ? 0 : 0.14);
+        _playing = _locomotion.Play(motion, _playing, snap);
     }
 
     public void SetPaused(bool paused) => _player.Active = !paused;
 
-    private void Play(string clip, float speed, double blend)
-    {
-        if (_playing != clip || !_player.IsPlaying())
-        {
-            _player.Play(_clips[clip], blend);
-            _playing = clip;
-        }
-
-        float scale = Speeds[clip] > 0 ? speed / (Speeds[clip] * _model.Scale.X) : 1f;
-        float maximum = clip is "StrafeLeft" or "StrafeRight" ? 2.4f : 1.8f;
-        _player.SpeedScale = IsTransition(clip)
-            ? Mathf.Clamp(scale, 0.8f, 1.3f)
-            : Mathf.Clamp(scale, 0.3f, maximum);
-    }
+    public void AdvanceLean(double seconds) => _locomotion.AdvanceLean(seconds);
 
     private static bool IsTransition(string clip) => clip is "Brake" or "CutLeft" or "CutRight";
 }

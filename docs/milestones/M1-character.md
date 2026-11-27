@@ -25,7 +25,22 @@ Actions are sampled at 30 FPS. Durations exclude the duplicated end sample. In c
 | Brake | 0.700 | 4.0 | No | Left lead, reach to 27%, plant through 48%, recover to ready stance |
 | CutLeft / CutRight | 0.600 | 4.5 | No | Named side leads, lateral plant 27–48%, weight returns to ready stance |
 
-The strafe nominal is the contract's classification speed. The client uses the authored 1.65 m/s contact speed for playback scaling and caps shuffle cadence at 2.4×. Slide can remain at the fastest lateral speeds and during crossfades. Brake and cuts are one-shot pose sequences with playback adjusted within a narrower range. Contact checks apply to authored ground samples. The runtime ships without foot IK.
+The strafe nominal is the contract's classification speed. The client uses the authored 1.65 m/s contact speed for playback scaling and caps shuffle cadence at 2.4×. Slide can remain at the fastest lateral speeds and during crossfades. Contact checks apply to authored ground samples. The runtime ships without foot IK.
+
+## Continuous locomotion in Godot
+
+Practice, passing, contact and exhibition use the same gait playback. Moving clips crossfade over 140 ms at the current normalized stride phase. Speed and direction hysteresis keep clips stable near gait boundaries. A short visual lean responds to lateral acceleration and braking from consecutive committed snapshots. The authored Brake and Cut clips return to a ready stance, so live locomotion uses the moving gait and lean through the turn. Event-driven actions such as throws and tackles still take priority. The lean rotates the rig around its ground origin. The actor's position and heading follow the interpolated simulation pose.
+
+Build and import the client before running the headless contact check:
+
+```powershell
+$ogGodot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+dotnet build src/OpenGridiron.Client
+& $ogGodot --headless --path src/OpenGridiron.Client --import
+& $ogGodot --headless --path src/OpenGridiron.Client -- --contact --contact-check
+```
+
+Look for `OPENGRIDIRON_CONTINUOUS_LOCOMOTION_OK fps=30,60,120`. The fixture turns a moving M3 rig from Run into both sideways gaits, compares the foot phase on both sides of the blend, and verifies banking, settling, stopping and tackle priority.
 
 ## Verification
 

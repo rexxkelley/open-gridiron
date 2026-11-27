@@ -288,6 +288,14 @@ internal sealed class PassingView
 
     public void TrackCamera(double seconds, float distance, float pitchDegrees, bool paused)
     {
+        if (!paused)
+        {
+            foreach (PassingActor actor in _actors.Values)
+            {
+                actor.AdvanceLean(seconds);
+            }
+        }
+
         if (_cameraMode == PassingCameraMode.Overhead)
         {
             Vector2 viewport = _camera.GetViewport().GetVisibleRect().Size;

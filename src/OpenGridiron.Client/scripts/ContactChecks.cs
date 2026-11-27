@@ -30,6 +30,7 @@ internal static class ContactChecks
             "The M3 contact GLB is not imported; run the Godot --import step after building the client.");
         Require(view.ContactRigCount == view.Actors.Count,
             "Every committed contact participant must resolve the M3 rig for --contact-check.");
+        CheckContinuousLocomotion(view.Actors.Values.First());
 
         Transcript? presentation = null;
         int terminal = 0;
@@ -59,6 +60,85 @@ internal static class ContactChecks
         GD.Print($"OPENGRIDIRON_CONTACT_VIEW players={view.Actors.Count} contact_rigs={view.ContactRigCount} " +
             $"capsules={view.CapsuleCount} unbound={view.UnboundClipCount} drills_ended={terminal}/4 " +
             $"ball_asset={view.HasBallAsset}");
+    }
+
+    private static void CheckContinuousLocomotion(ContactActor actor)
+    {
+        const int sampleRate = 120;
+        const double stepSeconds = 1.0 / 60;
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        var model = actor.Root.GetChildren().OfType<Node3D>().Single(node => node.IsAncestorOf(player));
+        Vector3 restRotation = model.Rotation;
+
+        foreach (int fps in new[] { 30, 60, 120 })
+        {
+            CheckTurn(fps, direction: 1, "StrafeLeft");
+            CheckTurn(fps, direction: -1, "StrafeRight");
+        }
+
+        actor.Reset();
+        GD.Print("OPENGRIDIRON_CONTINUOUS_LOCOMOTION_OK fps=30,60,120");
+
+        void CheckTurn(int fps, int direction, string strafe)
+        {
+            actor.Reset();
+            PlayerSnapshot previous = PoseAt(0, direction);
+            actor.UpdateMotion(PracticeMotion.From(previous, previous, stepSeconds, LocomotionProfiles.WideReceiver),
+                snap: true);
+            bool sawStrafe = false;
+            bool banked = false;
+
+            for (int sample = 1; sample <= sampleRate * 2; sample++)
+            {
+                if (sample % 2 == 0)
+                {
+                    PlayerSnapshot current = PoseAt(sample, direction);
+                    PracticeMotion motion = PracticeMotion.From(previous, current, stepSeconds, LocomotionProfiles.WideReceiver);
+                    string? before = actor.PlayingClip;
+                    double phase = player.CurrentAnimationPosition / player.CurrentAnimationLength;
+                    actor.UpdateMotion(motion, snap: false);
+                    Require(actor.PlayingClip == "Run" || actor.PlayingClip == strafe, "A moving turn should keep a moving gait.");
+                    if (actor.PlayingClip != before)
+                    {
+                        double nextPhase = player.CurrentAnimationPosition / player.CurrentAnimationLength;
+                        Require(phase > 0.05 && Math.Abs(nextPhase - phase) < 1e-5,
+                            "A direction change should preserve the active foot phase.");
+                        sawStrafe = true;
+                    }
+
+                    previous = current;
+                }
+
+                if (sample % (sampleRate / fps) == 0)
+                {
+                    actor.AdvanceAnimation(1.0 / fps);
+                    player.Advance(1.0 / fps);
+                    banked |= (model.Rotation.Z - restRotation.Z) * direction < -0.04f;
+                }
+            }
+
+            Require(sawStrafe && banked, $"The turn should bank into {strafe} at {fps} FPS.");
+            Require(model.Rotation.DistanceTo(restRotation) < 0.002f, "Lean should settle once the turn ends.");
+
+            PlayerSnapshot stopped = new(previous.EntityId, previous.PlayerId, previous.TeamId,
+                previous.PositionMeters, NumVector3.Zero, previous.HeadingRadians);
+            actor.UpdateMotion(PracticeMotion.From(previous, stopped, stepSeconds, LocomotionProfiles.WideReceiver),
+                snap: false);
+            Require(actor.PlayingClip == "Idle", "The actor should enter idle when it actually stops.");
+            actor.PlayTackle(dive: false);
+            actor.UpdateMotion(PracticeMotion.From(previous, previous, stepSeconds, LocomotionProfiles.WideReceiver),
+                snap: false);
+            Require(actor.PlayingClip == ContactAnimationPlan.TackleWrap, "Contact events still take precedence.");
+        }
+
+        PlayerSnapshot PoseAt(int sample, int direction)
+        {
+            float angle = Mathf.Clamp((sample - 20) / (float)sampleRate * 1.35f, 0, 1.4f);
+            float heading = Math.Min(angle * 0.5f, 0.4f);
+            var velocity = new NumVector3(5 * Mathf.Cos(angle), direction * 5 * Mathf.Sin(angle), 0);
+            return new PlayerSnapshot(new EntityId(actor.PlayerId.Value), actor.PlayerId, new TeamId(1),
+                NumVector3.Zero, velocity, direction * heading);
+        }
     }
 
     private static void CheckInputs()

@@ -296,7 +296,7 @@ internal sealed class ContactActor
     public void PlayHandoffTuck() => _rig?.PlayOneShot(ContactAnimationPlan.CarryProtect, 0.08f, 0.08,
         holdSeconds: 0.28f);
 
-    public void AdvanceTransitions(double delta) => _rig?.AdvanceTransitions(delta);
+    public void AdvanceAnimation(double delta) => _rig?.AdvanceAnimation(delta);
 
     public void PlaySackFall()
     {
@@ -421,9 +421,6 @@ internal sealed class ContactRig
     private const string LocomotionPath = "res://assets/m1/player.glb";
     private const string PassingPath = "res://assets/m2/player-actions.glb";
     private const string BorrowedLibraryName = "og_borrowed";
-    private const float GaitHysteresisMetersPerSecond = 0.25f;
-    private static readonly string[] GaitClips =
-        ["Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal"];
     private static readonly string[] TransitionClips = ["Brake", "CutLeft", "CutRight"];
     private static readonly string[] PassingClips = ["Throw", "CatchRun", "CatchHigh", "CatchLow", "PreSnap"];
     private static readonly string[] RequiredGait = ["Idle", "Walk", "Jog"];
@@ -434,20 +431,6 @@ internal sealed class ContactRig
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
         ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRush
     ];
-    private static readonly Dictionary<string, float> Speeds = new(StringComparer.Ordinal)
-    {
-        ["Idle"] = 0,
-        ["Walk"] = 1.6f,
-        ["Jog"] = 3.4f,
-        ["Run"] = 5.8f,
-        ["Sprint"] = 8.5f,
-        ["StrafeLeft"] = 1.65f,
-        ["StrafeRight"] = 1.65f,
-        ["Backpedal"] = 2.7f,
-        ["Brake"] = 4,
-        ["CutLeft"] = 4.5f,
-        ["CutRight"] = 4.5f
-    };
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {
         ["Throw"] = 0.86f,
@@ -471,14 +454,13 @@ internal sealed class ContactRig
     private readonly Node3D _model;
     private readonly AnimationPlayer _player;
     private readonly Dictionary<string, StringName> _clips;
+    private readonly LocomotionPlayback _locomotion;
     private string? _stateClip;
     private float _stateSpeed = 1;
     private string? _oneShot;
     private float? _oneShotExitSeconds;
     private double _oneShotHoldRemainingSeconds;
     private string? _playing;
-    private string? _transition;
-    private float _sprintEnterSpeed;
     private bool _paused;
 
     private ContactRig(Node3D model, AnimationPlayer player, Dictionary<string, StringName> clips, string source)
@@ -486,6 +468,7 @@ internal sealed class ContactRig
         _model = model;
         _player = player;
         _clips = clips;
+        _locomotion = new LocomotionPlayback(model, player, clips);
         Source = source;
     }
 
@@ -613,7 +596,7 @@ internal sealed class ContactRig
         _borrowedClipsLoaded = true;
         var borrowed = new Dictionary<string, Animation>(StringComparer.Ordinal);
         var library = new AnimationLibrary();
-        ExtractDonorClips(LocomotionPath, [.. GaitClips, .. TransitionClips], borrowed, library);
+        ExtractDonorClips(LocomotionPath, [.. LocomotionPlayback.Gaits, .. TransitionClips], borrowed, library);
         ExtractDonorClips(PassingPath, PassingClips, borrowed, library);
         _cachedBorrowedClips = borrowed;
         _cachedBorrowedLibrary = library;
@@ -692,8 +675,7 @@ internal sealed class ContactRig
         _oneShotExitSeconds = null;
         _oneShotHoldRemainingSeconds = 0;
         _playing = null;
-        _transition = null;
-        _sprintEnterSpeed = 0;
+        _locomotion.ResetLean();
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
@@ -719,9 +701,15 @@ internal sealed class ContactRig
         }
     }
 
-    public void AdvanceTransitions(double delta)
+    public void AdvanceAnimation(double delta)
     {
-        if (_paused || _oneShot is null)
+        if (_paused)
+        {
+            return;
+        }
+
+        _locomotion.AdvanceLean(delta);
+        if (_oneShot is null)
         {
             return;
         }
@@ -808,65 +796,12 @@ internal sealed class ContactRig
             return;
         }
 
-        bool newTransition = motion.Transition != _transition;
-        _transition = motion.Transition;
-        if (newTransition && motion.Transition is { } transition && _clips.ContainsKey(transition))
-        {
-            PlayLoop(transition, 0.08, clampSpeed: true, motion.Speed);
-            return;
-        }
-
-        if (motion.Gait != "Idle" && _playing is { } current && TransitionClips.Contains(current) &&
-            _player.IsPlaying())
-        {
-            return;
-        }
-
-        string gait = snap ? motion.Gait : ApplyGaitHysteresis(motion.Gait, motion.Speed);
-        if (!_clips.ContainsKey(gait))
-        {
-            gait = motion.Speed < 2.5f ? "Walk" : "Jog";
-        }
-
-        if (!_clips.ContainsKey(gait))
-        {
-            gait = _clips.ContainsKey("Idle") ? "Idle" : string.Empty;
-        }
-
-        if (gait.Length != 0)
-        {
-            if (gait == "Sprint" && _playing != "Sprint")
-            {
-                _sprintEnterSpeed = motion.Speed;
-            }
-
-            PlayLoop(gait, snap ? 0 : 0.14, clampSpeed: true, motion.Speed);
-        }
+        _playing = _locomotion.Play(motion, _playing, snap);
     }
 
-    private string ApplyGaitHysteresis(string requestedGait, float speed)
+    private void PlayLoop(string clip, double blend, float playbackScale)
     {
-        if (_playing is null || _playing == requestedGait)
-        {
-            return requestedGait;
-        }
-
-        return (_playing, requestedGait) switch
-        {
-            ("Walk", "Jog") when speed < 2.5f + GaitHysteresisMetersPerSecond => "Walk",
-            ("Jog", "Walk") when speed > 2.5f - GaitHysteresisMetersPerSecond => "Jog",
-            ("Jog", "Run") when speed < 4.6f + GaitHysteresisMetersPerSecond => "Jog",
-            ("Run", "Jog") when speed > 4.6f - GaitHysteresisMetersPerSecond => "Run",
-            ("Sprint", "Run") when _sprintEnterSpeed > 0f &&
-                speed > _sprintEnterSpeed - GaitHysteresisMetersPerSecond => "Sprint",
-            _ => requestedGait
-        };
-    }
-
-    private void PlayLoop(string clip, double blend, bool clampSpeed = false, float motionSpeed = 0,
-        float playbackScale = 1)
-    {
-        if (!_clips.TryGetValue(clip, out StringName? maybeAnimation) || maybeAnimation is not { } animation)
+        if (!_clips.TryGetValue(clip, out StringName? animation))
         {
             return;
         }
@@ -877,19 +812,8 @@ internal sealed class ContactRig
             _playing = clip;
         }
 
-        if (clampSpeed)
-        {
-            float nominal = Speeds.GetValueOrDefault(clip);
-            float scale = nominal > 0 ? motionSpeed / (nominal * _model.Scale.Z) : 1;
-            float maximum = clip is "StrafeLeft" or "StrafeRight" ? 2.4f : 1.8f;
-            _player.SpeedScale = TransitionClips.Contains(clip)
-                ? Mathf.Clamp(scale, 0.8f, 1.3f)
-                : Mathf.Clamp(scale, 0.3f, maximum);
-        }
-        else
-        {
-            _player.SpeedScale = Mathf.Clamp(playbackScale, 0.5f, 1.5f);
-        }
+        _locomotion.ClearLean();
+        _player.SpeedScale = Mathf.Clamp(playbackScale, 0.5f, 1.5f);
     }
 
     public void PlayOneShot(string clip, float seekSeconds = 0, double blend = 0.1f,
@@ -906,6 +830,7 @@ internal sealed class ContactRig
             return;
         }
 
+        _locomotion.ClearLean();
         _player.Play(animation, blend);
         Animation? played = _player.GetAnimation(animation);
         _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), update: false);

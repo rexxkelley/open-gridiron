@@ -188,7 +188,7 @@ internal sealed class PracticeView
         string facing = desired.KeepFacing ? "  ·  Facing locked" : "";
         string model = ShowingRig ? "Rig" : HasRig ? "Capsule" : "Capsule fallback";
         _status.Text = FormattableString.Invariant(
-            $"{profile}  ·  {motion.Speed:F2} m/s  ·  {motion.Transition ?? motion.Gait}{facing}\n{(paused ? "Paused" : "Running")}  ·  Tick {current.Tick.Value}  ·  {model}{admission}");
+            $"{profile}  ·  {motion.Speed:F2} m/s  ·  {_rig?.Playing ?? motion.SelectGait()}{facing}\n{(paused ? "Paused" : "Running")}  ·  Tick {current.Tick.Value}  ·  {model}{admission}");
         _debug.Visible = _showVectors;
         if (_showVectors)
         {
@@ -207,6 +207,11 @@ internal sealed class PracticeView
 
     public void TrackCamera(double seconds, float distance, float pitchDegrees, bool paused)
     {
+        if (!paused)
+        {
+            _rig?.AdvanceLean(seconds);
+        }
+
         if (_overview)
         {
             Vector2 viewport = _camera.GetViewport().GetVisibleRect().Size;

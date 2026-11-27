@@ -276,7 +276,7 @@ internal sealed class PlayAudio
             return;
         }
 
-        if (focusMotion.Speed < 0.65f || focusMotion.Gait == "Idle")
+        if (focusMotion.Speed < 0.65f)
         {
             _footstepTimer = 0;
             return;

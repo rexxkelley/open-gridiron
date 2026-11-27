@@ -24,7 +24,6 @@ namespace OpenGridiron.Client;
 public sealed partial class ExhibitionController : Node3D
 {
     private const int MaxTicksPerFrame = 4;
-    private static readonly PracticeMotion Standing = new(0, 0, "Idle", null);
     private static readonly PlayerId RunningBack = new(2);
     private static readonly ControllerId OffenseController = new(1);
     private static readonly ControllerId DefenseController = new(2);
@@ -903,7 +902,7 @@ public sealed partial class ExhibitionController : Node3D
                 ? visual.Physical
                 : LocomotionProfiles.WideReceiver;
             _motions[current.PlayerId] = ended
-                ? Standing
+                ? default
                 : PracticeMotion.From(previous, current, _simConfig.StepSeconds, physical);
         }
 

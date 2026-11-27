@@ -19,7 +19,6 @@ namespace OpenGridiron.Client;
     "Godot owns attached nodes; the authority runner is explicitly disposed on play change and exit.")]
 public partial class PlayPractice : Node3D
 {
-    private static readonly PracticeMotion Standing = new(0, 0, "Idle", null);
     private static readonly PlayerId RunningBack = new(2);
     private static readonly ControllerId DefenseController = new(2);
 
@@ -450,7 +449,7 @@ public partial class PlayPractice : Node3D
             PlayerPhysicalProperties physical = _visuals.TryGetValue(current.PlayerId, out PlayVisual? visual)
                 ? visual.Physical
                 : LocomotionProfiles.WideReceiver;
-            _motions[current.PlayerId] = RepEnded(_current) ? Standing :
+            _motions[current.PlayerId] = RepEnded(_current) ? default :
                 PracticeMotion.From(previous, current, Host.Configuration.StepSeconds, physical);
         }
 

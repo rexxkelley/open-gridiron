@@ -105,6 +105,8 @@ internal sealed class PassingActor
 
     public void SetPaused(bool paused) => _rig?.SetPaused(paused);
 
+    public void AdvanceLean(double seconds) => _rig?.AdvanceLean(seconds);
+
     public void Reset()
     {
         _rig?.Reset();
@@ -201,29 +203,13 @@ internal sealed class PassingActor
 /// <summary>Optional M2 player-actions rig with the M1 rig as its visual fallback.</summary>
 internal sealed class PassingRig
 {
-    private static readonly string[] GaitClips = ["Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal"];
     private static readonly string[] TransitionClips = ["Brake", "CutLeft", "CutRight"];
     private static readonly string[] LoopClips = ["Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal", "PreSnap", "Carry"];
     private static readonly string[] RequiredActionClips = ["ReceiveSnap", "Throw", "CatchRun"];
-    private static readonly Dictionary<string, float> Speeds = new(StringComparer.Ordinal)
-    {
-        ["Idle"] = 0,
-        ["Walk"] = 1.6f,
-        ["Jog"] = 3.4f,
-        ["Run"] = 5.8f,
-        ["Sprint"] = 8.5f,
-        ["StrafeLeft"] = 1.65f,
-        ["StrafeRight"] = 1.65f,
-        ["Backpedal"] = 2.7f,
-        ["Brake"] = 4,
-        ["CutLeft"] = 4.5f,
-        ["CutRight"] = 4.5f
-    };
-
     private readonly Node3D _model;
     private readonly AnimationPlayer _player;
     private readonly Dictionary<string, StringName> _clips;
-    private string? _transition;
+    private readonly LocomotionPlayback _locomotion;
     private string? _oneShot;
     private string? _playing;
     private bool _preSnap;
@@ -235,6 +221,7 @@ internal sealed class PassingRig
         _model = model;
         _player = player;
         _clips = clips;
+        _locomotion = new LocomotionPlayback(model, player, clips);
         Source = source;
         BorrowedLocomotion = borrowedLocomotion;
     }
@@ -272,7 +259,7 @@ internal sealed class PassingRig
             if (RequiredActionClips.All(clip => actionsClips.ContainsKey(clip)))
             {
                 bool borrowed = BorrowLocomotion(actionsPlayer, actionsClips);
-                if (GaitClips.Any(clip => actionsClips.ContainsKey(clip)))
+                if (LocomotionPlayback.Gaits.Any(clip => actionsClips.ContainsKey(clip)))
                 {
                     TintUniform(actionsModel, teamColor);
                     parent.AddChild(actionsModel);
@@ -284,7 +271,7 @@ internal sealed class PassingRig
         }
 
         if (TryBuild(locomotionPath, out Node3D locomotionModel, out AnimationPlayer locomotionPlayer,
-            out var locomotionClips) && GaitClips.Any(clip => locomotionClips.ContainsKey(clip)))
+            out var locomotionClips) && LocomotionPlayback.Gaits.Any(clip => locomotionClips.ContainsKey(clip)))
         {
             TintUniform(locomotionModel, teamColor);
             parent.AddChild(locomotionModel);
@@ -333,7 +320,7 @@ internal sealed class PassingRig
 
     private static bool BorrowLocomotion(AnimationPlayer target, Dictionary<string, StringName> clips)
     {
-        if (GaitClips.All(clip => clips.ContainsKey(clip)))
+        if (LocomotionPlayback.Gaits.All(clip => clips.ContainsKey(clip)))
         {
             return false;
         }
@@ -349,7 +336,7 @@ internal sealed class PassingRig
         foreach (string name in sourcePlayer.GetAnimationList())
         {
             string clip = ShortName(name);
-            if ((!GaitClips.Contains(clip) && !TransitionClips.Contains(clip)) || clips.ContainsKey(clip))
+            if ((!LocomotionPlayback.IsGait(clip) && !TransitionClips.Contains(clip)) || clips.ContainsKey(clip))
             {
                 continue;
             }
@@ -388,7 +375,7 @@ internal sealed class PassingRig
     public void Reset()
     {
         _player.Stop();
-        _transition = null;
+        _locomotion.ResetLean();
         _oneShot = null;
         _playing = null;
         _preSnap = true;
@@ -409,7 +396,7 @@ internal sealed class PassingRig
         if (snap)
         {
             _player.Stop();
-            _transition = null;
+            _locomotion.ResetLean();
             _oneShot = null;
             _playing = null;
             PlayStance();
@@ -432,35 +419,10 @@ internal sealed class PassingRig
             return;
         }
 
-        bool newTransition = motion.Transition != _transition;
-        _transition = motion.Transition;
-        if (newTransition && motion.Transition is { } transition && _clips.ContainsKey(transition))
-        {
-            Play(transition, motion.Speed, 0.08);
-            return;
-        }
-
-        if (motion.Gait != "Idle" && _playing is { } current && TransitionClips.Contains(current) && _player.IsPlaying())
-        {
-            return;
-        }
-
-        string gait = motion.Gait;
-        if (!_clips.ContainsKey(gait))
-        {
-            gait = motion.Speed < 2.5f ? "Walk" : "Jog";
-        }
-
-        if (!_clips.ContainsKey(gait))
-        {
-            gait = _clips.ContainsKey("Idle") ? "Idle" : string.Empty;
-        }
-
-        if (gait.Length != 0)
-        {
-            Play(gait, motion.Speed, snap ? 0 : 0.14);
-        }
+        _playing = _locomotion.Play(motion, _playing, snap);
     }
+
+    public void AdvanceLean(double seconds) => _locomotion.AdvanceLean(seconds);
 
     public void PlayOneShot(string clip, float speedScale = 1, float seekSeconds = 0)
     {
@@ -470,6 +432,7 @@ internal sealed class PassingRig
             return;
         }
 
+        _locomotion.ClearLean();
         _player.Play(animation, 0.07);
         Animation? played = _player.GetAnimation(animation);
         _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), true);
@@ -481,30 +444,17 @@ internal sealed class PassingRig
     private void PlayStance()
     {
         string stance = _clips.ContainsKey("PreSnap") ? "PreSnap" : "Idle";
-        if (_clips.ContainsKey(stance))
+        if (_clips.TryGetValue(stance, out StringName? animation))
         {
-            Play(stance, 0, 0);
-        }
-    }
+            if (_playing != stance || !_player.IsPlaying())
+            {
+                _player.Play(animation, 0);
+                _playing = stance;
+            }
 
-    private void Play(string clip, float speed, double blend)
-    {
-        if (!_clips.TryGetValue(clip, out StringName? maybeAnimation) || maybeAnimation is not { } animation)
-        {
-            return;
+            _locomotion.ClearLean();
+            _player.SpeedScale = 1;
         }
-
-        if (_playing != clip || !_player.IsPlaying())
-        {
-            _player.Play(animation, blend);
-            _playing = clip;
-        }
-
-        float nominal = Speeds.GetValueOrDefault(clip);
-        float scale = nominal > 0 ? speed / (nominal * _model.Scale.X) : 1;
-        _player.SpeedScale = TransitionClips.Contains(clip)
-            ? Mathf.Clamp(scale, 0.8f, 1.3f)
-            : Mathf.Clamp(scale, 0.3f, 1.8f);
     }
 
     private static bool TryInstantiate(string path, out Node3D model, out AnimationPlayer player)
