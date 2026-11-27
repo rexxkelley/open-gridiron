@@ -32,6 +32,8 @@ internal sealed class PassingView
     private readonly Material _predictionMaterial = PracticeField.Material(new Color("#ff9d5c"));
     private readonly Material _reachMaterial = PracticeField.Material(new Color("#9be8a6"));
     private readonly Label3D _predictionLabel;
+    private readonly Node3D _catchPointMarker;
+    private readonly StandardMaterial3D _catchPointMaterial;
     private readonly PassingBallVisual _ball;
     private readonly Vector2 _halfExtents;
     private readonly List<BallSnapshot> _trail = [];
@@ -95,6 +97,23 @@ internal sealed class PassingView
             Visible = false
         };
         scene.AddChild(_predictionLabel);
+
+        _catchPointMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color("#ffd36e") with { A = 0.88f }
+        };
+        _catchPointMarker = new Node3D { Name = "PassingCatchPoint", Visible = false };
+        _catchPointMarker.AddChild(new MeshInstance3D
+        {
+            Name = "CatchPointRing",
+            Mesh = new TorusMesh { InnerRadius = 0.40f, OuterRadius = 0.54f, Rings = 24, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = _catchPointMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        scene.AddChild(_catchPointMarker);
 
         var hud = new CanvasLayer { Name = "PassingHud" };
         scene.AddChild(hud);
@@ -215,8 +234,72 @@ internal sealed class PassingView
         _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, _stepSeconds,
             owner?.Hands, owner?.PlayingClip, owner?.Height ?? 0);
         _snapBall = false;
+        UpdateCatchPointCue(current, style, placement);
         UpdateHud(current, paused, style, placement, rejection, message);
         DrawDebug(current);
+    }
+
+    public bool CatchPointCueVisible => _catchPointMarker.Visible;
+
+    private void UpdateCatchPointCue(MatchSnapshot current, PassStyle style, NumericsVector2 placement)
+    {
+        if (current.Passing is not { } passing)
+        {
+            _catchPointMarker.Visible = false;
+            return;
+        }
+
+        Color styleColor = style switch
+        {
+            PassStyle.Lob => new Color("#7be3ff"),
+            PassStyle.Bullet => new Color("#ff6f61"),
+            _ => new Color("#ffd36e")
+        };
+
+        if (passing.Ball.Phase == BallPhase.InFlight)
+        {
+            NumericsVector3 anchor = passing.Diagnostics.AimMeters != default &&
+                PassingVisualMath.IsFinite(passing.Diagnostics.AimMeters)
+                ? passing.Diagnostics.AimMeters
+                : passing.Diagnostics.PredictedLandingMeters;
+            if (PassingVisualMath.IsFinite(anchor))
+            {
+                Vector3 pt = PracticeField.Point(anchor);
+                _catchPointMarker.Position = new Vector3(pt.X, 0.048f, pt.Z);
+                _catchPointMaterial.AlbedoColor = (passing.Diagnostics.Style switch
+                {
+                    PassStyle.Lob => new Color("#7be3ff"),
+                    PassStyle.Bullet => new Color("#ff6f61"),
+                    _ => new Color("#ffd36e")
+                }) with { A = 0.90f };
+                _catchPointMarker.Visible = true;
+                return;
+            }
+        }
+        else if (passing.Ball.Phase == BallPhase.Possessed && _selectedReceiver is { } recId)
+        {
+            PlayerSnapshot? receiver = current.Players.FirstOrDefault(p => p.PlayerId == recId);
+            PlayerSnapshot? qb = current.Players.Count > 0 ? current.Players[0] : null;
+            if (receiver is not null && qb is not null)
+            {
+                float nominalSpeed = style switch { PassStyle.Bullet => 24f, PassStyle.Lob => 11f, _ => 17f };
+                float dist = NumericsVector2.Distance(
+                    new(qb.PositionMeters.X, qb.PositionMeters.Y),
+                    new(receiver.PositionMeters.X, receiver.PositionMeters.Y));
+                float horizon = Math.Clamp(dist / nominalSpeed, 0.15f, 1.5f);
+                NumericsVector3 projected = receiver.PositionMeters +
+                    new NumericsVector3(placement.X, placement.Y, 0f) +
+                    new NumericsVector3(receiver.VelocityMetersPerSecond.X * horizon * 0.8f,
+                        receiver.VelocityMetersPerSecond.Y * horizon * 0.8f, 0f);
+                Vector3 pt = PracticeField.Point(projected);
+                _catchPointMarker.Position = new Vector3(pt.X, 0.048f, pt.Z);
+                _catchPointMaterial.AlbedoColor = styleColor with { A = 0.84f };
+                _catchPointMarker.Visible = true;
+                return;
+            }
+        }
+
+        _catchPointMarker.Visible = false;
     }
 
     public void UpdateMotion(IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, bool snap)

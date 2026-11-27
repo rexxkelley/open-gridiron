@@ -175,6 +175,12 @@ internal static class PracticeInput
         return (direction.LimitLength(), sprint, keepFacing);
     }
 
+    public static bool IsJoypadConnected => ActiveJoypad.Device.HasValue;
+
+    /// <summary>
+    /// Reads bounded directional pass lead at release. Dedicated lead input (I/J/K/L or Right Stick) takes
+    /// precedence, falling back to active directional movement input (WASD / Arrow keys / Left Stick).
+    /// </summary>
     public static System.Numerics.Vector2 ReadPassLead(Basis camera, GameplayFeelConfig feel)
     {
         bool right = Input.IsPhysicalKeyPressed(Key.L);
@@ -187,8 +193,27 @@ internal static class PracticeInput
             direction = ReadStick(pad, JoyAxis.RightX, JoyAxis.RightY, feel);
         }
 
-        MoveIntent field = CameraRelative(direction.LimitLength(), camera, sprint: false, keepFacing: false);
-        Vector2 lead = new Vector2(field.Longitudinal, field.Lateral).LimitLength() * feel.PassLeadMaxMeters;
+        // Fall back to directional stick/WASD movement input at release when no dedicated lead input is held.
+        if (direction.LengthSquared() <= 0.0001f)
+        {
+            (Vector2 moveDir, _, _) = ReadRawFeelInput(feel);
+            direction = moveDir;
+        }
+
+        return ComputePassLead(direction, camera, feel.PassLeadMaxMeters);
+    }
+
+    internal static System.Numerics.Vector2 ComputePassLead(Vector2 rawDirection, Basis camera, float maxMeters)
+    {
+        if (!float.IsFinite(rawDirection.X) || !float.IsFinite(rawDirection.Y) ||
+            !float.IsFinite(maxMeters) || maxMeters <= 0f)
+        {
+            return System.Numerics.Vector2.Zero;
+        }
+
+        float boundedMax = Math.Clamp(maxMeters, 0f, 3.5f);
+        MoveIntent field = CameraRelative(rawDirection.LimitLength(), camera, sprint: false, keepFacing: false);
+        Vector2 lead = new Vector2(field.Longitudinal, field.Lateral).LimitLength() * boundedMax;
         return new System.Numerics.Vector2(lead.X, lead.Y);
     }
 

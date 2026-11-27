@@ -7,6 +7,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Passing;
 using OpenGridiron.Simulation.Stats;
 using FieldDirection = System.Numerics.Vector2;
 using FieldPosition = System.Numerics.Vector3;
@@ -88,6 +89,7 @@ public sealed partial class ExhibitionController : Node3D
     private int _handoffBufferTicks;
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
+    private int _runnerProtectBufferTicks;
     private PlayerId _controlledDefender = new(12);
     private int _defenseInputTicks;
     private readonly CameraRelativeInputStabilizer _inputStabilizer = new();
@@ -163,6 +165,10 @@ public sealed partial class ExhibitionController : Node3D
     internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
+    internal int VisibleReceiverBadgeCountForCheck => _playView?.VisibleReceiverBadgeCount ?? 0;
+    internal ForwardPassState ForwardPassStateForCheck => _activePlayOptions is not null && _currentPlaySnapshot is not null
+        ? ForwardPassEligibility.Evaluate(_activePlayOptions, _currentPlaySnapshot)
+        : default;
     internal Camera3D OverviewCameraForCheck => _overviewCamera;
     internal ExhibitionKickPresentation? KickPresentationForCheck => _kickPresentation;
     internal bool IsPresentingKickForCheck => IsPresentingKick;
@@ -1270,14 +1276,14 @@ public sealed partial class ExhibitionController : Node3D
         _targetOverride = null;
         _handoffPlay = offensePlay.Kind == PlayKind.Run && offensePlay.Assignments.Any(
             static a => a is { Slot: 1, Kind: AssignmentKind.Carry });
-        _receiverTargets = Array.AsReadOnly(offensePlay.Slots
-            .Where(static s => s.Slot > 0 && s.Eligible)
-            .OrderBy(static s => s.Slot)
-            .Select(static s => new PlayerId(s.Slot + 1))
-            .ToArray());
+        _receiverTargets = Array.AsReadOnly(ForwardPassEligibility.EligibleReceivers(options).ToArray());
         _defaultTarget = _receiverTargets.FirstOrDefault(target => offensePlay.Assignments.Any(
             a => a.Slot == target.Value - 1 && a.Kind == AssignmentKind.PassRoute));
-        if (_defaultTarget == default(PlayerId))
+        if (_defaultTarget == default(PlayerId) && _receiverTargets.Count > 0)
+        {
+            _defaultTarget = _receiverTargets[0];
+        }
+        else if (_defaultTarget == default(PlayerId))
         {
             _defaultTarget = null;
         }
@@ -1454,11 +1460,15 @@ public sealed partial class ExhibitionController : Node3D
         PlayerId controlled = controllingDefense
             ? _controlledDefender
             : OffensiveCarrier(_currentPlaySnapshot) ?? PlayDrill.QuarterbackId;
-        PlayerId? selectedTarget = !controllingDefense && (phase == PlayPhase.PreSnap || CanHumanThrow(_currentPlaySnapshot))
+        ForwardPassState passState = ForwardPassEligibility.Evaluate(_activePlayOptions, _currentPlaySnapshot);
+        PlayerId? selectedTarget = !controllingDefense && (phase == PlayPhase.PreSnap || passState.CanThrowForwardPass)
             ? SelectedTarget()
             : null;
 
         _playView.SetManualControl(controlled, controllingDefense, smoothCamera: true);
+        _playView.SetAimingPassLead(!controllingDefense && phase == PlayPhase.Live && passState.CanThrowForwardPass
+            ? PracticeInput.ReadPassLead(_playView.CameraBasis, _feel)
+            : default);
         _playView.SetFrame(new PlayFrameState(phase, _activePlayOptions, null, string.Empty, _humanThrowTarget, null)
         {
             SelectedTarget = selectedTarget,
@@ -1590,12 +1600,33 @@ public sealed partial class ExhibitionController : Node3D
                 CycleTarget(1);
                 GetViewport().SetInputAsHandled();
                 break;
+            case >= PlayCommand.SelectTarget1 and <= PlayCommand.SelectTarget5 when ControlOf(snap.Possession) == ControlMode.Human:
+                int preSnapIdx = (int)(command - PlayCommand.SelectTarget1);
+                if (preSnapIdx < _receiverTargets.Count)
+                {
+                    _targetOverride = _receiverTargets[preSnapIdx];
+                    _playView?.OnUiSound(PlayUiSound.Target);
+                }
+
+                GetViewport().SetInputAsHandled();
+                break;
+            case PlayCommand.CyclePassStyle when ControlOf(snap.Possession) == ControlMode.Human:
+                _passStyle = (PassStyleMode)(((int)_passStyle + 1) % 4);
+                _playView?.OnUiSound(PlayUiSound.Select);
+                GetViewport().SetInputAsHandled();
+                break;
         }
     }
 
     private void HandleLivePlayInput(InputEvent @event, ExhibitionSnapshot snap)
     {
         int? joypad = @event is InputEventJoypadButton ? @event.Device : null;
+        bool humanOffense = ControlOf(snap.Possession) == ControlMode.Human;
+        bool humanDefense = ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+        ForwardPassState passState = _activePlayOptions is not null && _currentPlaySnapshot is not null
+            ? ForwardPassEligibility.Evaluate(_activePlayOptions, _currentPlaySnapshot)
+            : default;
+
         if (PlayControls.IsThrowReleaseEvent(@event, out int? iconIndex))
         {
             if (ReleaseThrow(new ThrowButton(joypad, iconIndex)))
@@ -1606,13 +1637,37 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        if (humanOffense && passState.CanThrowForwardPass)
+        {
+            if (PlayControls.IsLiveThrowawayEvent(@event))
+            {
+                QueueThrowaway();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
+            if (PlayControls.TryGetLivePassReceiverButton(@event, out int directIcon, out bool directPressed) && directPressed)
+            {
+                if (_handoffPlay && joypad.HasValue && directIcon == 0)
+                {
+                    _handoffBufferTicks = _feel.InputBufferTicks;
+                }
+                else if (directIcon < _receiverTargets.Count)
+                {
+                    _targetOverride = _receiverTargets[directIcon];
+                    QueueThrow(new ThrowButton(joypad, directIcon), _receiverTargets[directIcon]);
+                }
+
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+        }
+
         if (PlayControls.CommandFor(@event) is not { } command)
         {
             return;
         }
 
-        bool humanOffense = ControlOf(snap.Possession) == ControlMode.Human;
-        bool humanDefense = ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
         switch (command)
         {
             case PlayCommand.Camera:
@@ -1623,15 +1678,15 @@ public sealed partial class ExhibitionController : Node3D
                 _playView?.ToggleModel();
                 GetViewport().SetInputAsHandled();
                 break;
-            case PlayCommand.TargetPrev when humanOffense:
+            case PlayCommand.TargetPrev when humanOffense && passState.CanThrowForwardPass:
                 CycleTarget(-1);
                 GetViewport().SetInputAsHandled();
                 break;
-            case PlayCommand.TargetNext when humanOffense:
+            case PlayCommand.TargetNext when humanOffense && passState.CanThrowForwardPass:
                 CycleTarget(1);
                 GetViewport().SetInputAsHandled();
                 break;
-            case >= PlayCommand.SelectTarget1 and <= PlayCommand.SelectTarget5 when humanOffense:
+            case >= PlayCommand.SelectTarget1 and <= PlayCommand.SelectTarget5 when humanOffense && passState.CanThrowForwardPass:
                 int idx = (int)(command - PlayCommand.SelectTarget1);
                 if (idx < _receiverTargets.Count)
                 {
@@ -1641,12 +1696,16 @@ public sealed partial class ExhibitionController : Node3D
 
                 GetViewport().SetInputAsHandled();
                 break;
-            case PlayCommand.CyclePassStyle when humanOffense:
+            case PlayCommand.CyclePassStyle when humanOffense && passState.CanThrowForwardPass:
                 _passStyle = (PassStyleMode)(((int)_passStyle + 1) % 4);
                 GetViewport().SetInputAsHandled();
                 break;
+            case PlayCommand.Throwaway when humanOffense && passState.CanThrowForwardPass:
+                QueueThrowaway();
+                GetViewport().SetInputAsHandled();
+                break;
             case PlayCommand.PassBlockHint or PlayCommand.Snap:
-                if (humanOffense && _currentPlaySnapshot is not null && CanHumanThrow(_currentPlaySnapshot))
+                if (humanOffense && passState.CanThrowForwardPass)
                 {
                     if (_handoffPlay)
                     {
@@ -1656,6 +1715,12 @@ public sealed partial class ExhibitionController : Node3D
                     {
                         QueueThrow(new ThrowButton(joypad, null));
                     }
+                }
+                else if (humanOffense && _currentPlaySnapshot is not null && OffensiveCarrier(_currentPlaySnapshot).HasValue)
+                {
+                    // Once the quarterback becomes a runner (or another offensive carrier holds the ball),
+                    // primary throw input cleanly switches to runner ball-protection control.
+                    _runnerProtectBufferTicks = _feel.InputBufferTicks;
                 }
                 else if (humanDefense)
                 {
@@ -1685,23 +1750,44 @@ public sealed partial class ExhibitionController : Node3D
         {
             MoveIntent move = PracticeInput.Read(_playView.CameraInputFrame, _inputStabilizer, locomotion: true, _feel);
             bool qb = carrier == PlayDrill.QuarterbackId;
+            ForwardPassState passState = ForwardPassEligibility.Evaluate(_activePlayOptions, playSnap);
             BallIntent ball = default;
             if (qb)
             {
-                _qbScrambleLatched |= move.Sprint;
-                if (_feel.AutoPocketKeepFacing && _activePlayOptions.Offense.Kind == PlayKind.Pass && !_qbScrambleLatched)
+                _qbScrambleLatched |= move.Sprint || !passState.BehindLineOfScrimmage || passState.IsQuarterbackRunner;
+                if (_feel.AutoPocketKeepFacing && _activePlayOptions.Offense.Kind == PlayKind.Pass &&
+                    !_qbScrambleLatched && passState.CanThrowForwardPass)
                 {
                     move = move with { KeepFacing = true };
                 }
 
-                if (playSnap.Passing?.Ball.Phase == BallPhase.Possessed)
+                if (passState.CanThrowForwardPass)
                 {
                     ball = ReadQuarterbackAction(playSnap, move);
                 }
+                else
+                {
+                    _throwGesture = null;
+                    _pendingPass = default;
+                    _handoffBufferTicks = 0;
+                }
+            }
+            else
+            {
+                _throwGesture = null;
+                _pendingPass = default;
+                _handoffBufferTicks = 0;
             }
 
-            _protectBallHeld = (!qb || _qbScrambleLatched || _activePlayOptions.Offense.Kind == PlayKind.Run) &&
-                PracticeInput.IsProtectBallHeld();
+            bool runnerProtectBuffered = _runnerProtectBufferTicks > 0;
+            if (runnerProtectBuffered)
+            {
+                _runnerProtectBufferTicks--;
+            }
+
+            bool runnerMode = !qb || passState.IsQuarterbackRunner || _qbScrambleLatched ||
+                _activePlayOptions.Offense.Kind == PlayKind.Run;
+            _protectBallHeld = runnerMode && (PracticeInput.IsProtectBallHeld() || runnerProtectBuffered);
             ContactIntent contact = _protectBallHeld ? ContactIntent.ProtectBall() : default;
             SubmitPlayCommand(snap.Possession, OffenseController, playSnap, carrier, move, ball, contact);
         }
@@ -1828,6 +1914,7 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         int holdTicks = Math.Max(0, _livePlayTicks - gesture.StartTick);
+        _throwGesture = null;
         PassStyle style = holdTicks <= _feel.LobMaxHoldTicks ? PassStyle.Lob
             : holdTicks <= _feel.TouchMaxHoldTicks ? PassStyle.Touch
             : PassStyle.Bullet;
@@ -1837,6 +1924,21 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         return true;
+    }
+
+    private void QueueThrowaway()
+    {
+        if (_activePlayOptions is null || _currentPlaySnapshot is null || !CanHumanThrowNow ||
+            _pendingPass.Kind != BallActionKind.None)
+        {
+            return;
+        }
+
+        if (ForwardPassEligibility.BuildThrowawayIntent(_activePlayOptions, _currentPlaySnapshot) is { } intent)
+        {
+            _throwGesture = null;
+            _pendingPass = intent;
+        }
     }
 
     private void QueuePass(PlayerId target, PassStyle style)
@@ -1854,6 +1956,7 @@ public sealed partial class ExhibitionController : Node3D
         _throwGesture = null;
         _handoffBufferTicks = 0;
         _defenseInputTicks = 0;
+        _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;
         _inputStabilizer.Reset();
     }
@@ -1883,9 +1986,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private bool CanHumanThrow(MatchSnapshot playSnap) =>
         _activePlayOptions is not null &&
-        playSnap.Contact?.Diagnostics?.RepState != ContactRepState.Ended &&
-        playSnap.Passing?.Ball is { Phase: BallPhase.Possessed, Owner: { } owner } &&
-        owner == PlayDrill.QuarterbackId;
+        ForwardPassEligibility.CanThrowForwardPass(_activePlayOptions, playSnap);
 
     private PlayerId? OffensiveCarrier(MatchSnapshot playSnap) =>
         _activePlayOptions is not null &&

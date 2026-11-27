@@ -6,6 +6,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Client;
 
@@ -53,6 +54,7 @@ internal static class PlayChecks
         CheckTranscript(presentation, headlessReplay);
         CheckPlayViewPullback(view, setup);
         CheckPlayViewTurnoverReorientation(view, setup);
+        CheckReceiverPromptsAndPassEligibility(view, setup);
         CheckView(practice, view);
         CheckShotgunSnapVisual(view, setup);
         return passes;
@@ -294,6 +296,27 @@ internal static class PlayChecks
             ButtonIndex = JoyButton.DpadUp,
             Pressed = true
         }) == PlayCommand.FocusNext, "Gamepad focus binding.");
+        Require(PlayControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.T, Pressed = true }) ==
+            PlayCommand.Throwaway, "Keyboard throwaway binding.");
+        Require(PlayControls.IsLiveThrowawayEvent(new InputEventKey { PhysicalKeycode = Key.T, Pressed = true }),
+            "Live keyboard throwaway recognition.");
+        Require(PlayControls.IsLiveThrowawayEvent(new InputEventJoypadButton
+        {
+            ButtonIndex = JoyButton.RightStick,
+            Pressed = true
+        }), "Live gamepad throwaway recognition.");
+        Require(PlayControls.TryGetLivePassReceiverButton(new InputEventJoypadButton
+        {
+            ButtonIndex = JoyButton.B,
+            Pressed = true
+        }, out int bIcon, out bool bPressed) && bIcon == 1 && bPressed,
+            "Gamepad B directly selects receiver icon 2 during live passing.");
+        Require(PlayControls.TryGetLivePassReceiverButton(new InputEventJoypadButton
+        {
+            ButtonIndex = JoyButton.RightShoulder,
+            Pressed = true
+        }, out int rbIcon, out bool rbPressed) && rbIcon == 4 && rbPressed,
+            "Gamepad RB directly selects receiver icon 5 during live passing.");
         Require(PlayOptionsParser.NextDebug(PlayDebug.Off) == PlayDebug.Film &&
             PlayOptionsParser.NextDebug(PlayDebug.All) == PlayDebug.Off, "Debug page cycle.");
     }
@@ -574,6 +597,156 @@ internal static class PlayChecks
 
             // Authoritative replay remains bit-exact after running PlayView turnover presentation.
             CheckTranscript(headless, Execute(options));
+        }
+    }
+
+    private static void CheckReceiverPromptsAndPassEligibility(PlayView view, PlaySetup setup)
+    {
+        PlayDefinition offense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "singleback-curl-flat.offense.json"));
+        PlayDefinition defense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "cover4-prevent.defense.json"));
+        GameplayFeelConfig feel = GameplayFeelConfig.Default;
+        var motions = new Dictionary<PlayerId, PracticeMotion>();
+        view.SetDebug(PlayDebug.Off);
+
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            float los = -18.288f * attackSign;
+            var options = new PlayOptions(offense, defense, CoverageShell.Cover3, Seed: 73,
+                ScriptedQuarterback: false, LineOfScrimmageXMeters: los, AttackSign: attackSign, FullField: true);
+            IReadOnlyList<PlayerId> eligible = ForwardPassEligibility.EligibleReceivers(options);
+            Require(eligible.Count == 5, $"empty-choice must expose 5 eligible receivers (attackSign={attackSign}).");
+
+            using MatchRunner runner = PlayDrill.Create(options);
+            var controller = new PlayController(runner);
+            MatchSnapshot prev = runner.Snapshot;
+            view.SetOptions(options);
+            view.Reset(prev);
+            view.SetFrame(new PlayFrameState(PlayPhase.PreSnap, options, null, string.Empty, null, null)
+            {
+                SelectedTarget = eligible[1]
+            });
+            view.Present(prev, prev, 1f, motions, paused: false, CommandRejection.None, "elig-presnap");
+            Require(view.VisibleReceiverBadgeCount == 5,
+                $"Pre-snap must display all 5 receiver badges (attackSign={attackSign}).");
+
+            // 1. Live bootleg rollout behind LOS: prompts stay visible, aiming catch-point cue & charge profile cue work.
+            for (int tick = 0; tick < 120; tick++)
+            {
+                Require(controller.Submit(PlayDrill.Controller, PlayDrill.QuarterbackId,
+                    new MoveIntent(-0.08f * attackSign, -0.85f * attackSign, Sprint: false)).IsScheduled,
+                    $"Rollout movement behind LOS must be admitted (attackSign={attackSign}).");
+                StepResult step = runner.AdvanceOneTick();
+                prev = step.Snapshot;
+                ForwardPassState check = ForwardPassEligibility.Evaluate(options, prev);
+                if (check.OutsideTackleBox && check.BehindLineOfScrimmage)
+                {
+                    break;
+                }
+            }
+
+            ForwardPassState rolloutState = ForwardPassEligibility.Evaluate(options, prev);
+            Require(rolloutState.CanThrowForwardPass && rolloutState.BehindLineOfScrimmage && rolloutState.OutsideTackleBox,
+                $"Rollout behind LOS must remain pass-eligible outside tackle box (attackSign={attackSign}).");
+            view.SetAimingPassLead(new System.Numerics.Vector2(attackSign * 1.2f, attackSign * -1.8f));
+            view.SetFrame(new PlayFrameState(PlayPhase.Live, options, null, string.Empty, null, null)
+            {
+                SelectedTarget = eligible[1],
+                ThrowChargeFraction = 0.65f
+            });
+            view.Present(prev, prev, 1f, motions, paused: false, CommandRejection.None, "elig-rollout");
+            Require(view.VisibleReceiverBadgeCount == 5,
+                $"Receiver badges must remain visible during eligible rollout behind LOS (attackSign={attackSign}).");
+            Require(view.CatchPointCueVisible,
+                $"Projected catch-point cue must be visible while aiming with directional pass lead (attackSign={attackSign}).");
+            Require(view.PassProfileCueVisible && view.PassProfileCueText.Contains("TOUCH", StringComparison.Ordinal),
+                $"Throw timing cue must display active profile while charging (attackSign={attackSign}).");
+
+            // 2. Continue wide around the edge across LOS in attackSign direction: prompts clear immediately and throws are rejected.
+            bool crossed = false;
+            for (int tick = 0; tick < 180 && !crossed; tick++)
+            {
+                if (runner.Snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended)
+                {
+                    break;
+                }
+
+                Require(controller.Submit(PlayDrill.Controller, PlayDrill.QuarterbackId,
+                    new MoveIntent(0.65f * attackSign, -0.15f * attackSign, Sprint: false)).IsScheduled,
+                    $"Scramble across LOS must be admitted (attackSign={attackSign}).");
+                StepResult step = runner.AdvanceOneTick();
+                prev = step.Snapshot;
+                if (ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(options, prev.Players[0]))
+                {
+                    crossed = true;
+                }
+            }
+
+            Require(crossed, $"QB must cross LOS in attackSign={attackSign}.");
+            ForwardPassState crossedState = ForwardPassEligibility.Evaluate(options, prev);
+            Require(!crossedState.CanThrowForwardPass && crossedState.IsQuarterbackRunner,
+                $"Crossing LOS in attackSign={attackSign} must immediately switch QB to runner eligibility.");
+            view.SetAimingPassLead(default);
+            view.SetFrame(new PlayFrameState(PlayPhase.Live, options, null, string.Empty, null, null)
+            {
+                SelectedTarget = null
+            });
+            view.Present(prev, prev, 1f, motions, paused: false, CommandRejection.None, "elig-crossed");
+            Require(view.VisibleReceiverBadgeCount == 0,
+                $"Receiver badges must clear immediately upon crossing LOS (attackSign={attackSign}).");
+            Require(!view.CatchPointCueVisible,
+                $"Aiming catch-point cue must clear when QB becomes a runner (attackSign={attackSign}).");
+
+            CommandReceipt illegalThrow = controller.Submit(PlayDrill.Controller, PlayDrill.QuarterbackId, default,
+                new BallIntent(BallActionKind.Pass, eligible[0], PassStyle.Touch));
+            Require(illegalThrow.Rejection == CommandRejection.DisallowedPhase,
+                $"Forward pass after crossing LOS must be rejected (attackSign={attackSign}).");
+
+            // 3. Retreat back behind LOS: prompts stay cleared and throws remain rejected.
+            bool retreated = false;
+            for (int tick = 0; tick < 120 && !retreated; tick++)
+            {
+                if (runner.Snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended)
+                {
+                    break;
+                }
+
+                Require(controller.Submit(PlayDrill.Controller, PlayDrill.QuarterbackId,
+                    new MoveIntent(-1.0f * attackSign, 0f, Sprint: true)).IsScheduled,
+                    $"Retreat movement must be admitted (attackSign={attackSign}).");
+                StepResult step = runner.AdvanceOneTick();
+                prev = step.Snapshot;
+                if (!ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(options, prev.Players[0]))
+                {
+                    retreated = true;
+                }
+            }
+
+            Require(retreated, $"QB must retreat behind LOS for sticky check (attackSign={attackSign}).");
+            view.Present(prev, prev, 1f, motions, paused: false, CommandRejection.None, "elig-retreat");
+            Require(view.VisibleReceiverBadgeCount == 0,
+                $"Receiver badges must stay cleared after crossing LOS and retreating (attackSign={attackSign}).");
+
+            // 4. Next snap cleanly restores receiver prompts.
+            var nextOptions = options with { Seed = options.Seed + 1 };
+            using MatchRunner nextRunner = PlayDrill.Create(nextOptions);
+            view.SetOptions(nextOptions);
+            view.Reset(nextRunner.Snapshot);
+            view.SetFrame(new PlayFrameState(PlayPhase.PreSnap, nextOptions, null, string.Empty, null, null)
+            {
+                SelectedTarget = eligible[0]
+            });
+            view.Present(nextRunner.Snapshot, nextRunner.Snapshot, 1f, motions, paused: false,
+                CommandRejection.None, "elig-next-snap");
+            Require(view.VisibleReceiverBadgeCount == 5,
+                $"Receiver badges must cleanly reappear on the next snap (attackSign={attackSign}).");
+
+            // 5. Verify camera-relative pass lead helper bounds directional lead cleanly.
+            System.Numerics.Vector2 lead = PracticeInput.ComputePassLead(
+                new Vector2(1f, 0f), view.CameraBasis, feel.PassLeadMaxMeters);
+            Require(lead.Length() > 0.5f && lead.Length() <= feel.PassLeadMaxMeters + 0.001f,
+                $"Computed pass lead must be directional and bounded (attackSign={attackSign}).");
         }
     }
 

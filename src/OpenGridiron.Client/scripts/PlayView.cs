@@ -4,6 +4,7 @@ using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
+using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Client;
 
@@ -25,6 +26,9 @@ internal sealed class PlayView
     private static readonly Color TackleNearColor = new("#ffdf5d");
     private static readonly Color TackleReadyColor = new("#ff4d4d");
     private static readonly Color TargetGold = new("#ffd36e");
+    private static readonly Color LobColor = new("#7be3ff");
+    private static readonly Color TouchColor = new("#ffd36e");
+    private static readonly Color BulletColor = new("#ff6f61");
 
     private readonly ContactView _world;
     private readonly PlayAudio _audio;
@@ -36,11 +40,19 @@ internal sealed class PlayView
     private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals;
     private readonly Dictionary<PlayerId, Label3D> _assignmentLabels = [];
     private readonly Label3D _quarterbackLabel;
+    private readonly Label3D _passProfileCue;
     private readonly List<(PlayerId Player, Label3D Label)> _receiverBadges = [];
     private readonly Node3D _controlledIndicator;
     private readonly StandardMaterial3D _controlledRingMaterial;
     private readonly StandardMaterial3D _controlledChevronMaterial;
     private readonly MeshInstance3D _targetRing;
+    private readonly StandardMaterial3D _targetRingMaterial;
+    private readonly Node3D _catchPointMarker;
+    private readonly StandardMaterial3D _catchPointMaterial;
+    private readonly MeshInstance3D _passLeadOverlay;
+    private readonly ImmediateMesh _passLeadMesh = new();
+    private readonly StandardMaterial3D _passLeadMaterial;
+    private System.Numerics.Vector2 _aimingPassLead;
     private readonly PanelContainer _statusPanel;
     private readonly StyleBoxFlat _statusStyle;
     private readonly Label _status;
@@ -142,16 +154,74 @@ internal sealed class PlayView
         });
         scene.AddChild(_controlledIndicator);
 
+        _targetRingMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(TargetGold, 0.90f)
+        };
         _targetRing = new MeshInstance3D
         {
             Name = "ReceiverTarget",
             Mesh = new TorusMesh { InnerRadius = 0.62f, OuterRadius = 0.77f, Rings = 24, RingSegments = 8 },
             Scale = new Vector3(1f, 0.22f, 1f),
-            MaterialOverride = PracticeField.Material(TargetGold),
+            MaterialOverride = _targetRingMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Visible = false
         };
         scene.AddChild(_targetRing);
+
+        // Projected catch-point reticle (aiming pass lead & in-flight aim point) + directional lead vector line.
+        _catchPointMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(TouchColor, 0.90f)
+        };
+        _catchPointMarker = new Node3D { Name = "ProjectedCatchPoint", Visible = false };
+        _catchPointMarker.AddChild(new MeshInstance3D
+        {
+            Name = "CatchPointRing",
+            Mesh = new TorusMesh { InnerRadius = 0.42f, OuterRadius = 0.56f, Rings = 28, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = _catchPointMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        _catchPointMarker.AddChild(new MeshInstance3D
+        {
+            Name = "CatchPointCenter",
+            Mesh = new CylinderMesh { TopRadius = 0.14f, BottomRadius = 0.14f, Height = 0.02f, RadialSegments = 16, Rings = 1 },
+            MaterialOverride = _catchPointMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        scene.AddChild(_catchPointMarker);
+
+        _passLeadMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(TouchColor, 0.78f)
+        };
+        _passLeadOverlay = new MeshInstance3D
+        {
+            Name = "PassLeadLine",
+            Mesh = _passLeadMesh,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false
+        };
+        scene.AddChild(_passLeadOverlay);
+
+        _passProfileCue = new Label3D
+        {
+            Name = "PassProfileCue",
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            PixelSize = 0.011f,
+            FontSize = 36,
+            OutlineSize = 9,
+            Modulate = TouchColor,
+            Visible = false
+        };
+        scene.AddChild(_passProfileCue);
 
         foreach (ContactActor actor in _world.Actors.Values)
         {
@@ -373,8 +443,14 @@ internal sealed class PlayView
     public Vector3 BallVisualPosition => _world.Ball.Root.GlobalPosition;
     public bool ShotgunSnapFlightActive => _world.Ball.SnapFlightActive;
     public int VisibleReceiverBadgeCount => _receiverBadges.Count(static badge => badge.Label.Visible);
+    public bool CatchPointCueVisible => _catchPointMarker.Visible;
+    public Vector3 CatchPointCuePosition => _catchPointMarker.Position;
+    public bool PassProfileCueVisible => _passProfileCue.Visible;
+    public string PassProfileCueText => _passProfileCue.Text;
     public string SessionText => _session.Text;
     public PlayFrameState? Frame => _frame;
+
+    public void SetAimingPassLead(System.Numerics.Vector2 leadMeters) => _aimingPassLead = leadMeters;
 
     public string AssignmentLabelText(PlayerId player) =>
         _assignmentLabels.TryGetValue(player, out Label3D? label) ? label.Text : string.Empty;
@@ -484,6 +560,11 @@ internal sealed class PlayView
         _focusMotion = default;
         _midPlayBannerTimer = 0;
         _midPlayBannerText = string.Empty;
+        _aimingPassLead = default;
+        _catchPointMarker.Visible = false;
+        _passLeadMesh.ClearSurfaces();
+        _passLeadOverlay.Visible = false;
+        _passProfileCue.Visible = false;
         _world.SelectDriven(_focus);
         _playLog.Clear();
         _filmMesh.ClearSurfaces();
@@ -844,12 +925,23 @@ internal sealed class PlayView
             _controlledIndicator.Visible = false;
         }
 
-        // 2. Selected receiver ground ring.
-        if (_frame?.SelectedTarget is { } target && _world.Actors.TryGetValue(target, out ContactActor? receiver))
+        ForwardPassState passEligibility = ForwardPassEligibility.Evaluate(_options, current);
+        bool canPassLive = phase == PlayPhase.Live && passEligibility.CanThrowForwardPass;
+        bool preSnapEligible = phase == PlayPhase.PreSnap && _eligibleOrder.Count > 0;
+        bool showPassPrompts = !playingDefense && (preSnapEligible || canPassLive);
+
+        // Determine active throw profile color (for aiming/charging/preparing/in-flight cues).
+        PassStyle activeStyle = ResolveActivePassStyle(current);
+        Color styleColor = ProfileColor(activeStyle);
+        bool chargingThrow = canPassLive && _frame is { ThrowChargeFraction: > 0.01f };
+
+        // 2. Selected receiver ground ring (only while forward-pass eligible or pre-snap).
+        if (showPassPrompts && _frame?.SelectedTarget is { } target && _world.Actors.TryGetValue(target, out ContactActor? receiver))
         {
             float pulseScale = 1.0f + 0.05f * Mathf.Sin((float)_elapsedSeconds * 6.0f);
             _targetRing.Position = receiver.Root.Position + Vector3.Up * 0.055f;
             _targetRing.Scale = new Vector3(pulseScale, 0.22f, pulseScale);
+            _targetRingMaterial.AlbedoColor = new Color(chargingThrow ? styleColor : TargetGold, 0.90f);
             _targetRing.Visible = true;
         }
         else
@@ -857,12 +949,10 @@ internal sealed class PlayView
             _targetRing.Visible = false;
         }
 
-        // 3. Clean overhead 1-5 receiver icon badges while passing (hidden in Film overlay or defense).
-        // Run concepts still accept a human throw while the quarterback holds the ball, so they keep the keys visible.
-        bool showBadges = _feel.ShowReceiverBadges && !FilmVisible && !playingDefense &&
-            (phase == PlayPhase.PreSnap ||
-             (phase == PlayPhase.Live && ball is { Phase: BallPhase.Possessed or BallPhase.Preparing or BallPhase.InFlight } liveBall &&
-              (liveBall.Phase == BallPhase.InFlight || liveBall.Owner == PlayDrill.QuarterbackId)));
+        // 3. Authoritative receiver icon badges: driven directly by ForwardPassEligibility.
+        // Clears immediately when QB crosses LOS (in either direction), throws, hands off, or becomes a runner.
+        bool showBadges = _feel.ShowReceiverBadges && !FilmVisible && showPassPrompts;
+        bool gamepadConnected = PracticeInput.IsJoypadConnected;
         PlayerId? selected = _frame?.SelectedTarget;
         for (int index = 0; index < _receiverBadges.Count; index++)
         {
@@ -874,12 +964,172 @@ internal sealed class PlayView
 
             if (showBadges)
             {
+                string labelText = PlayControls.ReceiverBadgeLabel(index, gamepadConnected);
+                if (badge.Text != labelText)
+                {
+                    badge.Text = labelText;
+                }
+
                 bool isSelected = selected == player;
-                badge.Modulate = isSelected ? TargetGold : new Color("#e8f4ff");
-                badge.FontSize = isSelected ? 46 : 36;
+                badge.Modulate = isSelected ? (chargingThrow ? styleColor : TargetGold) : new Color("#e8f4ff");
+                badge.FontSize = isSelected ? 44 : 38;
             }
         }
+
+        // 4. Projected catch-point cue while aiming (with directional pass lead) and in flight.
+        UpdateCatchPointAndProfileCues(current, phase, passEligibility, activeStyle, styleColor, playingDefense);
     }
+
+    private void UpdateCatchPointAndProfileCues(
+        MatchSnapshot current,
+        PlayPhase phase,
+        ForwardPassState passEligibility,
+        PassStyle activeStyle,
+        Color styleColor,
+        bool playingDefense)
+    {
+        BallSnapshot? ball = current.Passing?.Ball;
+        bool showCatchCue = false;
+        Vector3 cueWorld = Vector3.Zero;
+        Vector3? leadOriginWorld = null;
+        Color cueColor = styleColor;
+
+        if (_feel.ShowBallLandingReticle && phase == PlayPhase.Live && ball is { Phase: BallPhase.InFlight } &&
+            current.Passing is { Diagnostics: var diag })
+        {
+            System.Numerics.Vector3 anchor = diag.AimMeters != default && PassingVisualMath.IsFinite(diag.AimMeters)
+                ? diag.AimMeters
+                : diag.PredictedLandingMeters;
+            if (PassingVisualMath.IsFinite(anchor))
+            {
+                Vector3 pt = PracticeField.Point(anchor);
+                cueWorld = new Vector3(pt.X, 0.048f, pt.Z);
+                cueColor = ProfileColor(diag.Style);
+                showCatchCue = true;
+            }
+        }
+        else if (_feel.ShowBallLandingReticle && !playingDefense && phase == PlayPhase.Live &&
+                 passEligibility.CanThrowForwardPass && _frame?.SelectedTarget is { } target)
+        {
+            bool hasLead = _aimingPassLead.LengthSquared() > 0.01f;
+            bool charging = _frame.ThrowChargeFraction > 0.01f;
+            if ((hasLead || charging) &&
+                ForwardPassEligibility.ProjectCatchPoint(_options, current, target, activeStyle, _aimingPassLead) is { } projected)
+            {
+                Vector3 pt = PracticeField.Point(projected);
+                cueWorld = new Vector3(pt.X, 0.048f, pt.Z);
+                showCatchCue = true;
+                if (_world.Actors.TryGetValue(target, out ContactActor? recActor))
+                {
+                    leadOriginWorld = new Vector3(recActor.Root.Position.X, 0.055f, recActor.Root.Position.Z);
+                }
+            }
+        }
+
+        if (showCatchCue)
+        {
+            float pulse = 0.94f + 0.08f * Mathf.Sin((float)_elapsedSeconds * 7.5f);
+            _catchPointMarker.Position = cueWorld;
+            _catchPointMarker.Scale = new Vector3(pulse, 1f, pulse);
+            _catchPointMaterial.AlbedoColor = new Color(cueColor, 0.90f);
+            _catchPointMarker.Visible = true;
+        }
+        else
+        {
+            _catchPointMarker.Visible = false;
+        }
+
+        _passLeadMesh.ClearSurfaces();
+        if (showCatchCue && leadOriginWorld is { } origin && origin.DistanceSquaredTo(cueWorld) > 0.09f)
+        {
+            _passLeadMaterial.AlbedoColor = new Color(cueColor, 0.80f);
+            _passLeadMesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _passLeadMaterial);
+            _passLeadMesh.SurfaceAddVertex(origin);
+            _passLeadMesh.SurfaceAddVertex(new Vector3(cueWorld.X, 0.055f, cueWorld.Z));
+            _passLeadMesh.SurfaceEnd();
+            _passLeadOverlay.Visible = true;
+        }
+        else
+        {
+            _passLeadOverlay.Visible = false;
+        }
+
+        // 5. Readable 3D throw timing/profile cue above QB while charging or releasing (works in Practice & Exhibition).
+        bool showProfileCue = false;
+        string cueText = string.Empty;
+        Color textColor = styleColor;
+        if (!playingDefense && !FilmVisible && phase == PlayPhase.Live &&
+            _world.Actors.TryGetValue(PlayDrill.QuarterbackId, out ContactActor? qbActor))
+        {
+            if (passEligibility.CanThrowForwardPass && _frame is { ThrowChargeFraction: > 0.01f } chargingFrame)
+            {
+                int filled = Math.Clamp((int)MathF.Round(chargingFrame.ThrowChargeFraction * 5f), 1, 5);
+                string meter = new string('|', filled) + new string('.', 5 - filled);
+                string name = activeStyle switch
+                {
+                    PassStyle.Bullet => "BULLET",
+                    PassStyle.Lob => "LOB",
+                    _ => "TOUCH"
+                };
+                cueText = $"{name} [{meter}]";
+                showProfileCue = true;
+            }
+            else if (ball is { Phase: BallPhase.Preparing } && current.Passing is { Diagnostics: var prepDiag })
+            {
+                textColor = ProfileColor(prepDiag.Style);
+                cueText = prepDiag.Target is null
+                    ? "THROWAWAY"
+                    : prepDiag.Style switch
+                    {
+                        PassStyle.Bullet => "BULLET",
+                        PassStyle.Lob => "LOB",
+                        _ => "TOUCH"
+                    };
+                showProfileCue = true;
+            }
+
+            if (showProfileCue)
+            {
+                _passProfileCue.Position = qbActor.Root.Position + Vector3.Up * (qbActor.Height + 1.18f);
+                _passProfileCue.Text = cueText;
+                _passProfileCue.Modulate = textColor;
+            }
+        }
+
+        if (_passProfileCue.Visible != showProfileCue)
+        {
+            _passProfileCue.Visible = showProfileCue;
+        }
+    }
+
+    private PassStyle ResolveActivePassStyle(MatchSnapshot current)
+    {
+        if (_frame is { ThrowChargeFraction: > 0.01f } charging)
+        {
+            return charging.ThrowChargeFraction >= 0.95f ? PassStyle.Bullet
+                : charging.ThrowChargeFraction >= 0.50f ? PassStyle.Touch
+                : PassStyle.Lob;
+        }
+
+        if (current.Passing?.Ball.Phase is BallPhase.Preparing or BallPhase.InFlight)
+        {
+            return current.Passing.Diagnostics.Style;
+        }
+
+        return _frame?.PassStyleLabel switch
+        {
+            "Bullet" => PassStyle.Bullet,
+            "Lob" => PassStyle.Lob,
+            _ => PassStyle.Touch
+        };
+    }
+
+    private static Color ProfileColor(PassStyle style) => style switch
+    {
+        PassStyle.Lob => LobColor,
+        PassStyle.Bullet => BulletColor,
+        _ => TouchColor
+    };
 
     private void RebuildReceiverBadges()
     {
@@ -890,16 +1140,13 @@ internal sealed class PlayView
 
         _receiverBadges.Clear();
         _eligibleOrder.Clear();
-        foreach (PlaySlot slot in _options.Offense.Slots)
+        foreach (PlayerId eligible in ForwardPassEligibility.EligibleReceivers(_options))
         {
-            if (slot.Slot > 0 && slot.Eligible)
-            {
-                _eligibleOrder.Add(new PlayerId(slot.Slot + 1));
-            }
+            _eligibleOrder.Add(eligible);
         }
 
-        _eligibleOrder.Sort(static (a, b) => a.Value.CompareTo(b.Value));
         int count = Math.Min(_eligibleOrder.Count, MaximumReceiverBadges);
+        bool gamepadConnected = PracticeInput.IsJoypadConnected;
         for (int index = 0; index < count; index++)
         {
             PlayerId player = _eligibleOrder[index];
@@ -911,10 +1158,10 @@ internal sealed class PlayView
             var badge = new Label3D
             {
                 Name = $"ReceiverBadge{index + 1}",
-                Text = (index + 1).ToString(CultureInfo.InvariantCulture),
+                Text = PlayControls.ReceiverBadgeLabel(index, gamepadConnected),
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 PixelSize = 0.0115f,
-                FontSize = 36,
+                FontSize = 38,
                 OutlineSize = 9,
                 Modulate = new Color("#e8f4ff"),
                 Position = new Vector3(0, actor.Height + 1.18f, 0),
@@ -1183,18 +1430,20 @@ internal sealed class PlayView
             _status.Text = statusText;
         }
 
+        bool qbRunner = !playingDefense &&
+            ForwardPassEligibility.Evaluate(_options, current).IsQuarterbackRunner;
         string helpText = phase switch
         {
             PlayPhase.PreSnap =>
                 "Enter/A Snap   Z/LT Play Art   [ ] Offense   Shift+[ ] Defense   1-5/Q/E Target   F Style   O Side   M Mute",
             PlayPhase.Live when playingDefense =>
                 "WASD/Stick Move   Shift/RT Sprint   Space/A Shed/Tackle   Tab Switch Def   O Side",
-            PlayPhase.Live when runningAfterCatch =>
-                "WASD/Stick Run   Shift/RT Sprint   X/RB Protect Ball   O Side",
+            PlayPhase.Live when runningAfterCatch || qbRunner =>
+                "WASD/Stick Run   Shift/RT Sprint   Space/X/RB Protect Ball   O Side",
             PlayPhase.Live when current.Passing?.Ball.Phase == BallPhase.InFlight =>
                 "Tab Switch   C/X Camera   V/Y Film",
             PlayPhase.Live =>
-                "WASD Move   Shift/RT Sprint   1-5/Space Throw (Tap Lob/Hold Bullet)   I/J/K/L Lead   F Style   O Side",
+                "WASD Move/Lead   1-5/A-B-X-Y-RB Throw (Tap Lob/Hold Bullet)   T/R3 Throwaway   I/J/K/L Lead   F Style",
             _ => "Enter/R Next play   Backspace Replay same   C/X Camera   V/Y Film   M Mute"
         };
         if (_lastHelpText != helpText)

@@ -17,7 +17,10 @@ internal sealed record PlayState(
     PlayerId BallHandler,
     long DecisionTick,
     bool ScrambleCommitted = false,
-    ImmutableArray<PlayerDecisionDiagnostic> Diagnostics = default);
+    ImmutableArray<PlayerDecisionDiagnostic> Diagnostics = default,
+    bool QuarterbackCrossedLineOfScrimmage = false,
+    bool ForwardPassThrown = false,
+    MatchSnapshot? CommittedSnapshot = null);
 
 /// <summary>
 /// M4/M5 integration runtime. Plans every participant's intent from assignments against the prior committed
@@ -126,11 +129,60 @@ internal sealed class PlayRuntime
         return lanes;
     }
 
-    public PlayState Initialize() => new(_contact.Initialize(), DecisionTrace.None, default, 0);
+    public PlayState Initialize()
+    {
+        ContactState initialContact = _contact.Initialize();
+        var initialState = new PlayState(initialContact, DecisionTrace.None, default, 0);
+        MatchSnapshot initialSnapshot = new(
+            new MatchId(1),
+            default,
+            Array.ConvertAll(_roster, static player => player.Pose),
+            ContactRuntime.BallProjection(initialContact),
+            initialContact.Projection,
+            Projection(initialState));
+        return initialState with { CommittedSnapshot = initialSnapshot };
+    }
 
-    /// <summary>Execution-time legality for a human ball action: the driven quarterback may throw a held ball.</summary>
-    public bool AllowsBall(PlayState state, CommandEnvelope command) =>
-        _contact.AllowsBall(state.Contact, command);
+    /// <summary>Execution-time legality for a human ball action: enforces forward-pass eligibility and throwaway rules.</summary>
+    public bool AllowsBall(PlayState state, CommandEnvelope command)
+    {
+        if (!_contact.AllowsBall(state.Contact, command))
+        {
+            return false;
+        }
+
+        if (command.Ball.Kind != BallActionKind.Pass)
+        {
+            return true;
+        }
+
+        if (state.CommittedSnapshot is not { } committed)
+        {
+            return !state.QuarterbackCrossedLineOfScrimmage && !state.ForwardPassThrown;
+        }
+
+        return AllowsPass(state, committed, command.Ball);
+    }
+
+    private bool AllowsPass(PlayState state, MatchSnapshot committed, BallIntent pass)
+    {
+        if (pass.Receiver is { } target)
+        {
+            return ForwardPassEligibility.IsEligibleReceiver(_options, target) &&
+                ForwardPassEligibility.CanThrowForwardPass(_options, committed,
+                    state.QuarterbackCrossedLineOfScrimmage, state.ForwardPassThrown);
+        }
+
+        if (ForwardPassEligibility.IsOutOfBoundsThrowaway(pass))
+        {
+            ThrowawayLegality legality = ForwardPassEligibility.EvaluateThrowaway(_options, committed,
+                pass, state.QuarterbackCrossedLineOfScrimmage, state.ForwardPassThrown);
+            return ForwardPassEligibility.IsLegalThrowaway(legality);
+        }
+
+        return ForwardPassEligibility.CanThrowForwardPass(_options, committed,
+            state.QuarterbackCrossedLineOfScrimmage, state.ForwardPassThrown);
+    }
 
     public bool Allows(PlayState state, CommandEnvelope command)
     {
@@ -404,6 +456,12 @@ internal sealed class PlayRuntime
             return state;
         }
 
+        if (action.Kind == BallActionKind.Pass && state.CommittedSnapshot is { } committedBefore &&
+            !AllowsPass(state, committedBefore, action))
+        {
+            action = default;
+        }
+
         ContactState contact = _contact.Advance(state.Contact, previous, players, tick, action, contacts, events);
         DecisionTrace decision = state.Decision;
 
@@ -415,6 +473,29 @@ internal sealed class PlayRuntime
         else if (events.Exists(static fact => fact.Kind == SimulationEventKind.HandoffCompleted))
         {
             decision = DecisionTrace.Handoff;
+        }
+
+        bool forwardPassThrown = state.ForwardPassThrown;
+        int attackSign = _frame?.AttackSign ?? 1;
+        if (!forwardPassThrown &&
+            events.Exists(static fact => fact.Kind == SimulationEventKind.PassReleased) &&
+            contact.PassDiag.ReleaseVelocityMetersPerSecond.X * attackSign > 0f)
+        {
+            forwardPassThrown = true;
+        }
+
+        bool crossedLos = state.QuarterbackCrossedLineOfScrimmage;
+        if (!crossedLos && contact.Ball.Owner == PlayDrill.QuarterbackId &&
+            contact.Ball.Phase is BallPhase.Possessed or BallPhase.Preparing &&
+            ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(_options, players[QuarterbackSlot]))
+        {
+            crossedLos = true;
+        }
+
+        if (crossedLos && !forwardPassThrown && contact.Ball.Owner == PlayDrill.QuarterbackId &&
+            decision is not (DecisionTrace.Sack or DecisionTrace.Carry))
+        {
+            decision = DecisionTrace.Scramble;
         }
 
         // Classify quarterback sacks: on a pass play, if the QB (Player 1) is downed behind the LOS (x < 0m)
@@ -446,12 +527,22 @@ internal sealed class PlayRuntime
             }
         }
 
-        return state with
+        PlayState nextState = state with
         {
             Contact = contact,
             Decision = decision,
-            BallHandler = contact.Ball.Owner ?? state.BallHandler
+            BallHandler = contact.Ball.Owner ?? state.BallHandler,
+            QuarterbackCrossedLineOfScrimmage = crossedLos,
+            ForwardPassThrown = forwardPassThrown
         };
+        MatchSnapshot committedSnapshot = new(
+            previous.MatchId,
+            tick,
+            players,
+            ContactRuntime.BallProjection(contact),
+            contact.Projection,
+            Projection(nextState));
+        return nextState with { CommittedSnapshot = committedSnapshot };
     }
 
     /// <summary>The intelligence projection published alongside the proven contact and ball projections.</summary>
@@ -490,7 +581,9 @@ internal sealed class PlayRuntime
                 options = hashableOptions,
                 decision = state.Decision,
                 handler = state.BallHandler.Value,
-                scramble = state.ScrambleCommitted
+                scramble = state.ScrambleCommitted,
+                crossedLos = state.QuarterbackCrossedLineOfScrimmage,
+                passThrown = state.ForwardPassThrown
             },
             HashOptions);
         return [.. contact, .. play];

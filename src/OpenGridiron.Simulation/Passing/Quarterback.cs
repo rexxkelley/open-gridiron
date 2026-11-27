@@ -611,7 +611,8 @@ internal static class Quarterback
 
         float yaw = BoundedNormal(ref random) * sigma;
         float pitch = BoundedNormal(ref random) * sigma * 0.56f;
-        float speedError = BoundedNormal(ref random) * (0.005f + 0.018f * (1 - skill.Mechanics));
+        float movingSpeedSigma = MathF.Min(movement, 1.5f) * (1 - skill.MovingAccuracy) * 0.012f;
+        float speedError = BoundedNormal(ref random) * (0.005f + 0.018f * (1 - skill.Mechanics) + movingSpeedSigma);
 
         float yawCosine = MathF.Cos(yaw);
         float yawSine = MathF.Sin(yaw);

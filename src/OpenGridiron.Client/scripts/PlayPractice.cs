@@ -6,6 +6,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Passing;
 using FieldDirection = System.Numerics.Vector2;
 using FieldPosition = System.Numerics.Vector3;
 
@@ -94,6 +95,7 @@ public partial class PlayPractice : Node3D
     private int _handoffBufferTicks;
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
+    private int _runnerProtectBufferTicks;
     private bool _controllingDefense;
     private PlayerId _controlledDefender;
     private int _defenseInputTicks;
@@ -270,6 +272,34 @@ public partial class PlayPractice : Node3D
             return ReleaseThrow(new ThrowButton(joypad, iconIndex));
         }
 
+        if (_phase == PlayPhase.Live && !_controllingDefense && !_spectatorAutoQb && CanThrow())
+        {
+            if (PlayControls.IsLiveThrowawayEvent(@event))
+            {
+                QueueThrowaway();
+                return true;
+            }
+
+            if (joypad.HasValue &&
+                PlayControls.TryGetLivePassReceiverButton(@event, out int directIcon, out bool directPressed) &&
+                directPressed)
+            {
+                if (_handoffPlay && directIcon == 0)
+                {
+                    _handoffBufferTicks = _feel.InputBufferTicks;
+                    _message = "Handoff queued";
+                }
+                else if (directIcon < _receiverTargets.Count)
+                {
+                    PlayerId directTarget = _receiverTargets[directIcon];
+                    _targetOverride = directTarget;
+                    QueueThrow(new ThrowButton(joypad, directIcon), directTarget);
+                }
+
+                return true;
+            }
+        }
+
         if (PlayControls.CommandFor(@event) is not { } command ||
             (_phase != PlayPhase.PreSnap && command is PlayCommand.SelectDefensePrev or PlayCommand.SelectDefenseNext))
         {
@@ -360,12 +390,14 @@ public partial class PlayPractice : Node3D
         _qbScrambleLatched = false;
         _handoffPlay = effective.Offense.Kind == PlayKind.Run && effective.Offense.Assignments.Any(
             static assignment => assignment is { Slot: 1, Kind: AssignmentKind.Carry });
-        _receiverTargets = Array.AsReadOnly(effective.Offense.Slots
-            .Where(static slot => slot.Slot > 0 && slot.Eligible)
-            .OrderBy(static slot => slot.Slot).Select(static slot => new PlayerId(slot.Slot + 1)).ToArray());
+        _receiverTargets = Array.AsReadOnly(ForwardPassEligibility.EligibleReceivers(effective).ToArray());
         _defaultTarget = _receiverTargets.FirstOrDefault(target => effective.Offense.Assignments.Any(
             assignment => assignment.Slot == target.Value - 1 && assignment.Kind == AssignmentKind.PassRoute));
-        if (_defaultTarget == default(PlayerId))
+        if (_defaultTarget == default(PlayerId) && _receiverTargets.Count > 0)
+        {
+            _defaultTarget = _receiverTargets[0];
+        }
+        else if (_defaultTarget == default(PlayerId))
         {
             _defaultTarget = null;
         }
@@ -529,6 +561,9 @@ public partial class PlayPractice : Node3D
     private void Present(double delta = 0)
     {
         _view.SetPlayArtInspect(_phase == PlayPhase.PreSnap && PracticeInput.IsPlayArtInspectHeld());
+        _view.SetAimingPassLead(_phase == PlayPhase.Live && CanThrow()
+            ? PracticeInput.ReadPassLead(_view.CameraBasis, _feel)
+            : default);
         _view.SetFrame(BuildFrame());
         _view.Present(_previous, _current, _phase == PlayPhase.Live ? _driver.PoseAlpha : 1f, _motions,
             _driver.Paused, CommandRejection.None, _message,
@@ -619,32 +654,44 @@ public partial class PlayPractice : Node3D
 
         MoveIntent movement = ReadMovement();
         bool quarterback = carrier == PlayDrill.QuarterbackId;
+        ForwardPassState passState = ForwardPassEligibility.Evaluate(_options, _current);
         BallIntent ball = default;
         if (quarterback)
         {
-            bool behindLine = Player(carrier).PositionMeters.X < -0.25f;
-            _qbScrambleLatched |= movement.Sprint || !behindLine;
-            if (_feel.AutoPocketKeepFacing && _options.Offense.Kind == PlayKind.Pass && !_qbScrambleLatched)
+            _qbScrambleLatched |= movement.Sprint || !passState.BehindLineOfScrimmage || passState.IsQuarterbackRunner;
+            if (_feel.AutoPocketKeepFacing && _options.Offense.Kind == PlayKind.Pass &&
+                !_qbScrambleLatched && passState.CanThrowForwardPass)
             {
                 movement = movement with { KeepFacing = true };
             }
 
-            if (_current.Passing?.Ball.Phase == BallPhase.Possessed)
+            if (passState.CanThrowForwardPass)
             {
                 ball = ReadQuarterbackAction(movement);
             }
             else
             {
+                _throwGesture = null;
+                _pendingPass = default;
                 _handoffBufferTicks = 0;
             }
         }
         else
         {
+            _throwGesture = null;
+            _pendingPass = default;
             _handoffBufferTicks = 0;
         }
 
-        _protectBallHeld = (!quarterback || _qbScrambleLatched || _options.Offense.Kind == PlayKind.Run) &&
-            PracticeInput.IsProtectBallHeld();
+        bool runnerProtectBuffered = _runnerProtectBufferTicks > 0;
+        if (runnerProtectBuffered)
+        {
+            _runnerProtectBufferTicks--;
+        }
+
+        bool runnerMode = !quarterback || passState.IsQuarterbackRunner || _qbScrambleLatched ||
+            _options.Offense.Kind == PlayKind.Run;
+        _protectBallHeld = runnerMode && (PracticeInput.IsProtectBallHeld() || runnerProtectBuffered);
         ContactIntent contact = _protectBallHeld ? ContactIntent.ProtectBall() : default;
         CommandReceipt receipt = _submitter.Submit(PlayDrill.Controller, carrier, movement, ball, contact);
         if (!receipt.IsScheduled)
@@ -654,7 +701,9 @@ public partial class PlayPractice : Node3D
         else if (ball.Kind == BallActionKind.Pass)
         {
             _humanThrowTarget = ball.Receiver;
-            _message = FormattableString.Invariant($"Human {ball.Style} throw to P{ball.Receiver?.Value}");
+            _message = ball.Receiver is { } receiver
+                ? FormattableString.Invariant($"Human {ball.Style} throw to P{receiver.Value}")
+                : "Throwaway";
         }
     }
 
@@ -755,9 +804,36 @@ public partial class PlayPractice : Node3D
             _handoffBufferTicks = _feel.InputBufferTicks;
             _message = "Handoff queued";
         }
+        else if (_phase == PlayPhase.Live && !_spectatorAutoQb && !_controllingDefense &&
+                 !CanThrow() && OffensiveCarrier.HasValue)
+        {
+            _runnerProtectBufferTicks = _feel.InputBufferTicks;
+            _message = "Protect ball queued";
+        }
         else
         {
             QueueThrow(button);
+        }
+    }
+
+    private void QueueThrowaway()
+    {
+        if (!CanThrow())
+        {
+            _message = "Quarterback is not eligible to throw away the ball.";
+            return;
+        }
+
+        if (_pendingPass.Kind != BallActionKind.None)
+        {
+            return;
+        }
+
+        if (ForwardPassEligibility.BuildThrowawayIntent(_options, _current) is { } intent)
+        {
+            _throwGesture = null;
+            _pendingPass = intent;
+            _message = "Throwaway queued";
         }
     }
 
@@ -874,8 +950,7 @@ public partial class PlayPractice : Node3D
             _defaultTarget ?? (_receiverTargets.Count > 0 ? _receiverTargets[0] : null));
 
     private bool CanThrow() => _phase == PlayPhase.Live && !_options.ScriptedQuarterback && !_controllingDefense &&
-        _current.Contact?.Diagnostics?.RepState != ContactRepState.Ended &&
-        _current.Passing?.Ball is { Phase: BallPhase.Possessed, Owner: { } owner } && owner == PlayDrill.QuarterbackId;
+        ForwardPassEligibility.CanThrowForwardPass(_options, _current);
 
     private void ClearLiveInput()
     {
@@ -883,6 +958,7 @@ public partial class PlayPractice : Node3D
         _throwGesture = null;
         _handoffBufferTicks = 0;
         _defenseInputTicks = 0;
+        _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;
     }
 
@@ -1054,6 +1130,9 @@ public partial class PlayPractice : Node3D
                 _passStyle = _passStyle == PassStyleMode.Lob ? PassStyleMode.Auto : _passStyle + 1;
                 _view?.OnUiSound(PlayUiSound.Select);
                 _message = $"Pass style {PassStyleLabel}";
+                break;
+            case PlayCommand.Throwaway:
+                QueueThrowaway();
                 break;
             case PlayCommand.ToggleSide:
                 ToggleSide();

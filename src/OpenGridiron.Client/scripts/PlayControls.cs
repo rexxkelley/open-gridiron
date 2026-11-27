@@ -27,6 +27,7 @@ internal enum PlayCommand
     SelectTarget4,
     SelectTarget5,
     CyclePassStyle,
+    Throwaway,
     ToggleSide,
     ReplaySamePlay,
     ToggleMute
@@ -71,6 +72,7 @@ internal static class PlayControls
             InputEventKey { PhysicalKeycode: Key.Key4 } => PlayCommand.SelectTarget4,
             InputEventKey { PhysicalKeycode: Key.Key5 } => PlayCommand.SelectTarget5,
             InputEventKey { PhysicalKeycode: Key.F } => PlayCommand.CyclePassStyle,
+            InputEventKey { PhysicalKeycode: Key.T } => PlayCommand.Throwaway,
             InputEventKey { PhysicalKeycode: Key.O or Key.F2 } => PlayCommand.ToggleSide,
             InputEventKey { PhysicalKeycode: Key.Backspace } => PlayCommand.ReplaySamePlay,
             InputEventKey { PhysicalKeycode: Key.M } => PlayCommand.ToggleMute,
@@ -90,6 +92,52 @@ internal static class PlayControls
             _ => null
         };
     }
+
+    /// <summary>
+    /// Recognizes a direct receiver button press or release during live forward-pass-eligible play
+    /// (keyboard 1-5 and gamepad A/B/X/Y/RB mapped to receiver icons 0-4).
+    /// </summary>
+    public static bool TryGetLivePassReceiverButton(InputEvent @event, out int iconIndex, out bool pressed)
+    {
+        iconIndex = -1;
+        pressed = false;
+        if (@event.IsEcho())
+        {
+            return false;
+        }
+
+        if (@event is InputEventKey key && key.PhysicalKeycode is >= Key.Key1 and <= Key.Key5)
+        {
+            iconIndex = (int)(key.PhysicalKeycode - Key.Key1);
+            pressed = key.IsPressed();
+            return true;
+        }
+
+        if (@event is InputEventJoypadButton pad)
+        {
+            iconIndex = pad.ButtonIndex switch
+            {
+                JoyButton.A => 0,
+                JoyButton.B => 1,
+                JoyButton.X => 2,
+                JoyButton.Y => 3,
+                JoyButton.RightShoulder => 4,
+                _ => -1
+            };
+            if (iconIndex >= 0)
+            {
+                pressed = pad.IsPressed();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Recognizes a live throwaway trigger (keyboard T or gamepad Right Stick click).</summary>
+    public static bool IsLiveThrowawayEvent(InputEvent @event) =>
+        @event.IsPressed() && !@event.IsEcho() &&
+        @event is InputEventKey { PhysicalKeycode: Key.T } or InputEventJoypadButton { ButtonIndex: JoyButton.RightStick };
 
     /// <summary>Recognizes a throw release and returns its zero-based receiver icon index, when present.</summary>
     public static bool IsThrowReleaseEvent(InputEvent @event, out int? iconIndex)
@@ -111,7 +159,44 @@ internal static class PlayControls
             return key.PhysicalKeycode == Key.Space;
         }
 
-        return @event is InputEventJoypadButton { ButtonIndex: JoyButton.A };
+        if (@event is InputEventJoypadButton pad)
+        {
+            int padIndex = pad.ButtonIndex switch
+            {
+                JoyButton.A => 0,
+                JoyButton.B => 1,
+                JoyButton.X => 2,
+                JoyButton.Y => 3,
+                JoyButton.RightShoulder => 4,
+                _ => -1
+            };
+            if (padIndex >= 0)
+            {
+                iconIndex = padIndex;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Compact overhead prompt label for zero-based receiver icon index (0..4).</summary>
+    public static string ReceiverBadgeLabel(int zeroBasedIndex, bool gamepadConnected)
+    {
+        if (!gamepadConnected)
+        {
+            return (zeroBasedIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return zeroBasedIndex switch
+        {
+            0 => "A",
+            1 => "B",
+            2 => "X",
+            3 => "Y",
+            4 => "RB",
+            _ => (zeroBasedIndex + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
     }
 
     public static string Describe(PlayCommand command) => command switch
@@ -137,6 +222,7 @@ internal static class PlayControls
         PlayCommand.SelectTarget4 => "Target 4",
         PlayCommand.SelectTarget5 => "Target 5",
         PlayCommand.CyclePassStyle => "Pass style",
+        PlayCommand.Throwaway => "Throwaway",
         PlayCommand.ToggleSide => "Switch sides",
         PlayCommand.ReplaySamePlay => "Replay same play",
         PlayCommand.ToggleMute => "Toggle mute",
