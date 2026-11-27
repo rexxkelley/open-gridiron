@@ -115,4 +115,64 @@ public sealed class FullFieldPlayTests
 
         Assert.Fail("The controlled carrier did not reach the expected field boundary.");
     }
+
+    [Theory]
+    [InlineData(1, 25, 42UL)]
+    [InlineData(-1, 25, 42UL)]
+    [InlineData(1, 50, 99UL)]
+    [InlineData(-1, 50, 99UL)]
+    public void HeadlessPassingOutcomesReplayIdenticallyWithoutCameraPresentation(int direction, int yardLine, ulong seed)
+    {
+        float los = ScrimmageSpots.WorldX(yardLine, direction);
+        var options = new PlayOptions(
+            RulesFixture.Offense,
+            RulesFixture.Defense,
+            CoverageShell.Man,
+            Seed: seed,
+            ScriptedQuarterback: true,
+            LineOfScrimmageXMeters: los,
+            AttackSign: direction,
+            FullField: true);
+
+        using MatchRunner first = PlayDrill.Create(options);
+        using MatchRunner second = PlayDrill.Create(options);
+
+        bool sawInFlight = false;
+        PassOutcome firstOutcome = PassOutcome.None;
+        PassOutcome secondOutcome = PassOutcome.None;
+
+        for (int tick = 0; tick < 900; tick++)
+        {
+            StepResult a = first.AdvanceOneTick();
+            StepResult b = second.AdvanceOneTick();
+            Assert.Equal(a.Snapshot.Tick, b.Snapshot.Tick);
+            Assert.Equal(a.Events, b.Events);
+            Assert.Equal(a.Snapshot.Passing?.Ball.Phase, b.Snapshot.Passing?.Ball.Phase);
+            Assert.Equal(a.Snapshot.Passing?.Diagnostics.Outcome, b.Snapshot.Passing?.Diagnostics.Outcome);
+
+            if (a.Snapshot.Passing?.Ball.Phase == BallPhase.InFlight)
+            {
+                sawInFlight = true;
+            }
+
+            if (a.Snapshot.Passing is { Diagnostics.Outcome: not PassOutcome.None } pA)
+            {
+                firstOutcome = pA.Diagnostics.Outcome;
+            }
+
+            if (b.Snapshot.Passing is { Diagnostics.Outcome: not PassOutcome.None } pB)
+            {
+                secondOutcome = pB.Diagnostics.Outcome;
+            }
+
+            if (a.Snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended)
+            {
+                break;
+            }
+        }
+
+        Assert.True(sawInFlight, "Expected deterministic passing play to enter BallPhase.InFlight.");
+        Assert.Equal(firstOutcome, secondOutcome);
+        Assert.Equal(first.ComputeStateHash(), second.ComputeStateHash());
+    }
 }

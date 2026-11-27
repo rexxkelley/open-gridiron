@@ -79,6 +79,10 @@ internal static class PracticeInput
     public static bool IsProtectBallHeld() => Input.IsPhysicalKeyPressed(Key.X) ||
         (ActiveJoypad.Device is { } pad && Input.IsJoyButtonPressed(pad, JoyButton.RightShoulder));
 
+    public static bool IsPlayArtInspectHeld() => Input.IsPhysicalKeyPressed(Key.Z) ||
+        Input.IsPhysicalKeyPressed(Key.Alt) ||
+        (ActiveJoypad.Device is { } pad && Input.GetJoyAxis(pad, JoyAxis.TriggerLeft) >= 0.35f);
+
     private static Vector2 ReadStick(int pad, JoyAxis x, JoyAxis y, GameplayFeelConfig feel)
     {
         var stick = new Vector2(Input.GetJoyAxis(pad, x), -Input.GetJoyAxis(pad, y));

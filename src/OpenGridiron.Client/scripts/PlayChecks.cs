@@ -28,6 +28,7 @@ internal static class PlayChecks
         CheckOptions(setup);
         CheckVisualProfiles(setup);
         CheckRoutePreviewGeometry(setup);
+        PlayCameraChecks.Run();
 
         var transcripts = new List<Transcript>(3);
         foreach (CoverageShell shell in new[] { CoverageShell.Man, CoverageShell.Cover2, CoverageShell.Cover3 })
@@ -47,6 +48,10 @@ internal static class PlayChecks
         Transcript presentation = transcripts.FirstOrDefault(static transcript => transcript.Passes > 0) ??
             transcripts[0];
         PresentTranscript(view, presentation);
+        // Verify authoritative replay outcomes are identical with presentation/camera tracking disabled vs active.
+        Transcript headlessReplay = Execute(presentation.Options);
+        CheckTranscript(presentation, headlessReplay);
+        CheckPlayViewPullback(view, setup);
         CheckView(practice, view);
         CheckShotgunSnapVisual(view, setup);
         return passes;
@@ -164,6 +169,8 @@ internal static class PlayChecks
 
             view.Commit(step, previous, motions);
             view.Present(previous, step.Snapshot, 1, motions, paused: false, CommandRejection.None, "check");
+            view.TrackCamera(1.0 / 60.0, GameplayFeelConfig.Default.FollowDistanceMeters,
+                GameplayFeelConfig.Default.FollowPitchDegrees, paused: false);
             Require(view.LabelsVisible, "The film page must show one assignment label per participant.");
             Require(view.PageText.Contains("Film overlay", StringComparison.Ordinal),
                 "The film page must describe the committed play.");
@@ -424,6 +431,47 @@ internal static class PlayChecks
 
     private static bool Near(Vector3 first, Vector3 second, float tolerance = 0.01f) =>
         first.DistanceTo(second) <= tolerance;
+
+    private static void CheckPlayViewPullback(PlayView view, PlaySetup setup)
+    {
+        PlayDefinition offense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "shotgun-verticals.offense.json"));
+        PlayDefinition defense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "cover3.defense.json"));
+        var options = new PlayOptions(offense, defense, CoverageShell.Cover3, 42);
+        using MatchRunner runner = PlayDrill.Create(options);
+        MatchSnapshot preSnap = runner.Snapshot;
+        var motions = new Dictionary<PlayerId, PracticeMotion>();
+        GameplayFeelConfig feel = GameplayFeelConfig.Default;
+
+        view.SetOptions(options);
+        view.Reset(preSnap);
+        view.SetFrame(new PlayFrameState(PlayPhase.PreSnap, options, null, string.Empty, null, null));
+        view.SetPlayArtInspect(false);
+        view.Present(preSnap, preSnap, 1, motions, paused: false, CommandRejection.None, "pullback base");
+        view.TrackCamera(1.0 / 60.0, feel.PreSnapDistanceMeters, feel.PreSnapPitchDegrees, paused: false);
+        float baseY = view.Camera.Position.Y;
+
+        view.SetPlayArtInspect(true);
+        for (int i = 0; i < 36; i++)
+        {
+            view.Present(preSnap, preSnap, 1, motions, paused: false, CommandRejection.None, "pullback hold");
+            view.TrackCamera(1.0 / 60.0, feel.PreSnapDistanceMeters, feel.PreSnapPitchDegrees, paused: false);
+        }
+
+        Require(view.PlayArtPullbackBlend > 0.85f && view.Camera.Position.Y > baseY + 3.0f,
+            "PlayView play-art inspect must ease the camera out while held.");
+
+        view.SetPlayArtInspect(false);
+        for (int i = 0; i < 45; i++)
+        {
+            view.Present(preSnap, preSnap, 1, motions, paused: false, CommandRejection.None, "pullback release");
+            view.TrackCamera(1.0 / 60.0, feel.PreSnapDistanceMeters, feel.PreSnapPitchDegrees, paused: false);
+        }
+
+        Require(view.PlayArtPullbackBlend < 0.10f && MathF.Abs(view.Camera.Position.Y - baseY) < 1.2f,
+            "Releasing PlayView play-art inspect must ease the camera back to standard pre-snap framing.");
+    }
 
     private static void CheckShotgunSnapVisual(PlayView view, PlaySetup setup)
     {

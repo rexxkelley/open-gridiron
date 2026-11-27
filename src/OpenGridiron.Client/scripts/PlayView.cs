@@ -64,6 +64,7 @@ internal sealed class PlayView
     private PlayDebug _debug;
     private PlayerId _focus = PlayDrill.QuarterbackId;
     private bool _controllingDefense;
+    private bool _inspectingPlayArt;
     private PracticeMotion _focusMotion;
     private double _elapsedSeconds;
     private double _midPlayBannerTimer;
@@ -359,6 +360,8 @@ internal sealed class PlayView
     public string QuarterbackReadText => _quarterbackLabel.Text;
     public PlayerId FocusPlayer => _focus;
     public ContactCameraMode CameraMode => _world.CameraMode;
+    internal float PlayArtPullbackBlend => _world.PlayCameraRig.PullbackBlend;
+    internal bool PassTrackingActive => _world.PlayCameraRig.PassTrackingActive;
     public PlayDebug DebugMode => _debug;
     public int ContactRigCount => _world.ContactRigCount;
     public int UnboundClipCount => _world.UnboundClipCount;
@@ -379,7 +382,28 @@ internal sealed class PlayView
         _audio.ApplySettings(new PlayAudioSettings(
             feel.MasterVolume, feel.SfxVolume, feel.Muted, feel.HapticsEnabled, feel.HapticsIntensity));
         _world.SetBallLandingReticleVisible(feel.ShowBallLandingReticle);
-        _routePreview.SetVisible(feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap);
+        bool preSnap = (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap;
+        _routePreview.SetVisible(preSnap && (feel.ShowPreSnapRoutes || _inspectingPlayArt));
+    }
+
+    public void SetPlayArtInspect(bool inspecting)
+    {
+        if (_inspectingPlayArt == inspecting)
+        {
+            return;
+        }
+
+        _inspectingPlayArt = inspecting;
+        if ((_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap)
+        {
+            bool showRoutes = _feel.ShowPreSnapRoutes || _inspectingPlayArt;
+            if (showRoutes)
+            {
+                _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
+            }
+
+            _routePreview.SetVisible(showRoutes);
+        }
     }
 
     public void OnSnapAudio() => _audio.OnSnap();
@@ -435,7 +459,7 @@ internal sealed class PlayView
             _sessionPanel.Visible = showPanel;
         }
 
-        if (_feel.ShowPreSnapRoutes && frame?.Phase == PlayPhase.PreSnap)
+        if ((_feel.ShowPreSnapRoutes || _inspectingPlayArt) && frame?.Phase == PlayPhase.PreSnap)
         {
             _routePreview.Rebuild(_options, frame.SelectedTarget, _current);
             _routePreview.SetVisible(true);
@@ -452,6 +476,7 @@ internal sealed class PlayView
         _world.Reset(initial, _syntheticContact, Array.Empty<ContactBinding>());
         _focus = PlayDrill.QuarterbackId;
         _controllingDefense = false;
+        _inspectingPlayArt = false;
         _focusMotion = default;
         _midPlayBannerTimer = 0;
         _midPlayBannerText = string.Empty;
@@ -530,7 +555,7 @@ internal sealed class PlayView
         _world.Present(previous, current, alpha, motions, paused, drivenActor, _frame?.SelectedTarget, protectPlayer,
             rejection, message, default);
 
-        if (_feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap)
+        if ((_feel.ShowPreSnapRoutes || _inspectingPlayArt) && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap)
         {
             _routePreview.Rebuild(_options, _frame?.SelectedTarget, current);
         }
@@ -707,16 +732,25 @@ internal sealed class PlayView
 
     internal void UpdateCameraContext(MatchSnapshot current, bool playingDefense, bool? preSnap = null)
     {
-        BallSnapshot? ball = current.Passing?.Ball;
+        PassingSnapshot? passing = current.Passing;
+        BallSnapshot? ball = passing?.Ball;
         Vector3 ballPos = _world.Ball.Visible
             ? _world.Ball.Root.Position
             : ball is { } b ? PracticeField.Point(b.PositionMeters) : Vector3.Zero;
-        PlayerId? passTargetId = current.Passing?.Diagnostics.Target ?? _frame?.SelectedTarget;
+        PlayerId? passTargetId = passing?.Diagnostics.Target ?? _frame?.SelectedTarget;
         Vector3? passTargetPos = passTargetId is { } tid && _world.Actors.TryGetValue(tid, out ContactActor? targetActor)
             ? targetActor.Root.Position
             : null;
-        bool isPreSnap = preSnap ??
-            (_frame?.Phase ?? (current.Tick.Value == 0 ? PlayPhase.PreSnap : PlayPhase.Live)) == PlayPhase.PreSnap;
+        Vector3? passLandingPos = passing is { } p &&
+            (p.Ball.Phase == BallPhase.InFlight || p.Diagnostics.Outcome != PassOutcome.None) &&
+            PassingVisualMath.IsFinite(p.Diagnostics.PredictedLandingMeters)
+            ? PracticeField.Point(p.Diagnostics.PredictedLandingMeters)
+            : null;
+        PlayPhase phase = _frame?.Phase ?? (current.Tick.Value == 0 ? PlayPhase.PreSnap : PlayPhase.Live);
+        bool isPreSnap = preSnap ?? phase == PlayPhase.PreSnap;
+        bool isDeadBall = !isPreSnap && (phase is PlayPhase.Result or PlayPhase.Summary ||
+            current.Contact?.Diagnostics?.RepState == ContactRepState.Ended ||
+            ball is { Phase: BallPhase.Dead or BallPhase.Grounded });
         _world.SetPlayCameraContext(new PlayCameraContext(
             IsPreSnap: isPreSnap,
             PlayingDefense: playingDefense,
@@ -731,7 +765,13 @@ internal sealed class PlayView
             ShakeEnabled: _feel.CameraShakeEnabled,
             ShakeIntensity: _feel.CameraShakeIntensity,
             LineOfScrimmageX: _options.LineOfScrimmageXMeters,
-            AttackSign: _options.AttackSign));
+            AttackSign: _options.AttackSign,
+            IsDeadBall: isDeadBall,
+            InspectingPlayArt: isPreSnap && _inspectingPlayArt,
+            PassOutcome: passing?.Diagnostics.Outcome ?? PassOutcome.None,
+            PassLandingPosition: passLandingPos,
+            PlayArtPullbackDistance: _feel.PlayArtPullbackDistanceMeters,
+            PlayArtPullbackPitch: _feel.PlayArtPullbackPitchDegrees));
     }
 
     private void UpdateIndicators(MatchSnapshot current, bool playingDefense)
@@ -1121,7 +1161,7 @@ internal sealed class PlayView
         string helpText = phase switch
         {
             PlayPhase.PreSnap =>
-                "Enter/A Snap   [ ] Offense   Shift+[ ] Defense   1-5/Q/E Target   F Style   O Side   M Mute",
+                "Enter/A Snap   Z/LT Play Art   [ ] Offense   Shift+[ ] Defense   1-5/Q/E Target   F Style   O Side   M Mute",
             PlayPhase.Live when playingDefense =>
                 "WASD/Stick Move   Shift/RT Sprint   Space/A Shed/Tackle   Tab Switch Def   O Side",
             PlayPhase.Live when runningAfterCatch =>

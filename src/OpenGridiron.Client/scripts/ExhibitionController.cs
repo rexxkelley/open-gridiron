@@ -206,12 +206,6 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        if (_huddle is { Breaking: false, Complete: false })
-        {
-            PresentActivePlay(delta);
-            return;
-        }
-
         if (_phaseHoldSeconds > 0 && snap.Phase is ExhibitionPhase.BetweenPlays or ExhibitionPhase.QuarterBreak)
         {
             _phaseHoldSeconds = Math.Max(0, _phaseHoldSeconds - delta);
@@ -233,7 +227,7 @@ public sealed partial class ExhibitionController : Node3D
                 _tickAccumulator -= 1.0;
                 ExhibitionPhase phaseNow = _bundle.Match.Snapshot.Phase;
                 if (phaseNow is ExhibitionPhase.Halftime or ExhibitionPhase.Final || _phaseHoldSeconds > 0 ||
-                    _finishSeconds > 0 || _presentedKick is not null || _huddle is { Breaking: false, Complete: false })
+                    _finishSeconds > 0 || _presentedKick is not null)
                 {
                     _tickAccumulator = 0;
                     break;
@@ -778,6 +772,13 @@ public sealed partial class ExhibitionController : Node3D
                 break;
 
             case ExhibitionPhase.PlaySelection:
+                if (_presentationEnabled && !snap.DownDistance.IsKickoff && _huddle is null && !_kickMeter.IsActive)
+                {
+                    _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+                    _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+                    _overviewCamera.MakeCurrent();
+                }
+
                 if (snap.DownDistance.IsKickoff)
                 {
                     TeamSide kicking = snap.KickingTeam ?? snap.Possession;
@@ -1048,11 +1049,12 @@ public sealed partial class ExhibitionController : Node3D
             distance = Math.Max(distance, FieldPosition.Distance(from.Players[i].PositionMeters, target.Players[i].PositionMeters));
         }
 
-        Transform3D camera = ActiveCameraTransform();
-        _overviewCamera.GlobalTransform = camera;
+        Transform3D stableCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+        _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+        _overviewCamera.GlobalTransform = stableCamera;
         _overviewCamera.MakeCurrent();
-        _huddle = new ExhibitionHuddleTransition(from, target, Math.Clamp(distance / 6 + 0.35f, 1.1f, 5f),
-            camera, breaking: false);
+        _huddle = new ExhibitionHuddleTransition(from, target, Math.Clamp(distance / 6 + 0.35f, 1.1f, 3.0f),
+            stableCamera, breaking: false);
         _huddlePose = _huddle.Sample();
         _huddlePoseOffense = fromOffense;
         if (!_gatherWithKickActors)
@@ -1060,8 +1062,6 @@ public sealed partial class ExhibitionController : Node3D
             _playView?.Reset(_huddlePose);
         }
     }
-
-    private Transform3D ActiveCameraTransform() => GetViewport()?.GetCamera3D()?.GlobalTransform ?? _overviewCamera.GlobalTransform;
 
     private void FinishHuddleBreak()
     {
@@ -1130,7 +1130,6 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         _controlledDefender = new PlayerId(offensePlay.Slots.Count + 1);
-        Transform3D outgoingCamera = _presentationEnabled ? ActiveCameraTransform() : default;
         MatchSnapshot? fromHuddle = _huddlePose;
         TeamSide? fromOffense = _huddlePoseOffense;
 
@@ -1182,12 +1181,19 @@ public sealed partial class ExhibitionController : Node3D
             _kickPresentation?.Hide();
             _playWorldRoot?.Show();
             _gatherWithKickActors = false;
-            _huddle = new ExhibitionHuddleTransition(start, activeSnap, 1.1f, outgoingCamera, breaking: true);
+            Transform3D breakStartCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+            float breakDuration = ExhibitionHuddleTransition.BreakDurationSeconds(snap.PlayClock, ExhibitionMatch.TickRateHz);
+            _huddle = new ExhibitionHuddleTransition(start, activeSnap, breakDuration, breakStartCamera, breaking: true);
             _huddlePose = start;
             _huddlePoseOffense = snap.Possession;
             _playView.Reset(start);
-            _overviewCamera.GlobalTransform = outgoingCamera;
+            _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+            _overviewCamera.GlobalTransform = breakStartCamera;
             _overviewCamera.MakeCurrent();
+        }
+        else if (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap)
+        {
+            _playView.Camera.MakeCurrent();
         }
 
         PresentActivePlay(0.016);
@@ -1253,6 +1259,20 @@ public sealed partial class ExhibitionController : Node3D
                 PresentHuddle(snap, delta);
                 return;
             }
+
+            if (snap.Phase == ExhibitionPhase.PlaySelection && !snap.DownDistance.IsKickoff)
+            {
+                _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+                _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+                _overviewCamera.MakeCurrent();
+                return;
+            }
+
+            if (_playView is not null && !_playView.Camera.Current &&
+                snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall)
+            {
+                _playView.Camera.MakeCurrent();
+            }
         }
 
         if (_playView is null || _currentPlaySnapshot is null || _previousPlaySnapshot is null || _activePlayOptions is null)
@@ -1289,6 +1309,7 @@ public sealed partial class ExhibitionController : Node3D
         });
 
         float alpha = phase == PlayPhase.Live ? (float)Math.Clamp(_tickAccumulator, 0, 1) : 1f;
+        _playView.SetPlayArtInspect(phase == PlayPhase.PreSnap && PracticeInput.IsPlayArtInspectHeld());
         _playView.Present(_previousPlaySnapshot, _currentPlaySnapshot, alpha, _motions, _paused,
             CommandRejection.None, string.Empty, _protectBallHeld ? controlled : null);
         bool preSnap = phase == PlayPhase.PreSnap;
@@ -1301,8 +1322,15 @@ public sealed partial class ExhibitionController : Node3D
     private void PresentHuddle(ExhibitionSnapshot snap, double delta)
     {
         ExhibitionHuddleTransition transition = _huddle!;
+        Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
         if (transition.Complete)
         {
+            if (!transition.Breaking)
+            {
+                _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+                _overviewCamera.GlobalTransform = cameraTarget;
+            }
+
             return;
         }
 
@@ -1318,7 +1346,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+        float targetFov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
         if (_gatherWithKickActors)
         {
             _kickPresentation?.PresentHuddle(current, seconds);
@@ -1334,6 +1362,7 @@ public sealed partial class ExhibitionController : Node3D
                 _motions[player.PlayerId] = PracticeMotion.From(previous.Players[i], player, Math.Max(seconds, 0.001), physical);
             }
 
+            _playView.SetPlayArtInspect(false);
             _playView.SetFrame(new PlayFrameState(PlayPhase.Result, _activePlayOptions, null, string.Empty, null, null)
                 { Muted = _feel.Muted });
             _playView.UpdateMotion(_motions, _paused, snap: false);
@@ -1348,11 +1377,16 @@ public sealed partial class ExhibitionController : Node3D
             if (transition.Breaking)
             {
                 cameraTarget = _playView.Camera.GlobalTransform;
+                targetFov = _playView.Camera.Fov;
             }
         }
 
-        _overviewCamera.GlobalTransform = transition.StartCamera.InterpolateWith(cameraTarget,
-            ExhibitionHuddleTransition.Ease(transition.Progress));
+        _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.SampleCamera(
+            transition.StartCamera, cameraTarget, transition.Breaking, transition.Progress);
+        _overviewCamera.Fov = transition.Breaking
+            ? Mathf.Lerp(ExhibitionHuddleTransition.BetweenPlayFovDegrees, targetFov,
+                ExhibitionHuddleTransition.Ease(transition.Progress))
+            : ExhibitionHuddleTransition.BetweenPlayFovDegrees;
     }
 
     private void HandlePreSnapInput(InputEvent @event, ExhibitionSnapshot snap)

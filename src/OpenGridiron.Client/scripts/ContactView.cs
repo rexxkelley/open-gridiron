@@ -8,13 +8,6 @@ namespace OpenGridiron.Client;
 /// <summary>Presentation-only identity for one committed participant.</summary>
 internal sealed record ContactPresentationProfile(string Role, float HeightMeters, float RadiusMeters);
 
-/// <summary>Current play facts and camera tuning. Positions use Godot axes.</summary>
-internal readonly record struct PlayCameraContext(
-    bool IsPreSnap, bool PlayingDefense, PlayerId ControlledPlayer, PlayerId? BallOwner,
-    BallPhase BallPhase, Vector3 BallPosition, Vector3? PassTargetPosition,
-    float PreSnapDistance, float PreSnapPitch, float SmoothingHz, bool ShakeEnabled, float ShakeIntensity,
-    float LineOfScrimmageX = 0f, int AttackSign = 1);
-
 /// <summary>
 /// M3 presentation: committed contact/ball snapshots in, actors, model clips and debug projections out.
 /// The view never recomputes eligibility, leverage or outcomes.
@@ -68,6 +61,9 @@ internal sealed class ContactView
     private bool _handoffCompletedThisRep;
     private bool _repEnded;
     private PlayCameraContext? _playCameraContext;
+    private readonly PlayCameraRig _playCameraRig = new();
+    private readonly Vector3[] _formationSubjects;
+    private readonly Vector3[] _allSubjects;
     private Vector3 _cameraFocus;
     private Vector3 _cameraOffset;
     private Vector3 _cameraLookAhead;
@@ -98,6 +94,8 @@ internal sealed class ContactView
         _engagements = new EngagementSnapshot?[rosterSize];
         _rosterActors = new ContactActor?[rosterSize];
         _debugPositions = new Vector3[rosterSize];
+        _formationSubjects = new Vector3[Math.Max(1, rosterSize)];
+        _allSubjects = new Vector3[Math.Max(1, rosterSize)];
         _previous = initial;
         _current = initial;
         _options = options;
@@ -209,6 +207,7 @@ internal sealed class ContactView
     public PassingBallVisual Ball => _ball;
     public Basis CameraBasis => _unshakenCameraBasis;
     internal Camera3D Camera => _camera;
+    internal PlayCameraRig PlayCameraRig => _playCameraRig;
     public ContactCameraMode CameraMode => _cameraMode;
     public ContactDebug DebugMode => _debugMode;
     public PlayerId? DrivenPlayer => _drivenPlayer;
@@ -245,6 +244,7 @@ internal sealed class ContactView
         _snapBall = true;
         _snapCamera = true;
         _playCameraContext = null;
+        _playCameraRig.Reset();
         _shakeTrauma = 0;
         _shakeTime = 0;
         _debugMeshDirty = true;
@@ -520,27 +520,70 @@ internal sealed class ContactView
 
         distance = float.IsFinite(distance) ? Mathf.Clamp(distance, 6, 25) : 11.5f;
         pitchDegrees = float.IsFinite(pitchDegrees) ? Mathf.Clamp(pitchDegrees, 20, 75) : 39;
+        if (_cameraMode != ContactCameraMode.Ball && (_playCameraContext ?? DefaultPlayCameraContext()) is { } context)
+        {
+            int formationCount = 0;
+            int allCount = 0;
+            int offenseLimit = Math.Min(11, _current.Players.Count);
+            for (int i = 0; i < _current.Players.Count; i++)
+            {
+                PlayerSnapshot player = _current.Players[i];
+                if (ActorFor(player.PlayerId) is not { } actor)
+                {
+                    continue;
+                }
+
+                Vector3 head = actor.Root.Position + Vector3.Up * actor.Height;
+                if (allCount < _allSubjects.Length)
+                {
+                    _allSubjects[allCount++] = head;
+                }
+
+                bool includeInStandardFormation = player.PlayerId.Value <= offenseLimit ||
+                    (context.PlayingDefense && player.PlayerId == context.ControlledPlayer);
+                if (includeInStandardFormation && formationCount < _formationSubjects.Length)
+                {
+                    _formationSubjects[formationCount++] = head;
+                }
+            }
+
+            Vector3 controlledFocus = FollowFocus(context.ControlledPlayer, paused);
+            Vector3? ballOwnerFocus = context.BallOwner is { } owner ? FollowFocus(owner, paused) : null;
+            PlayCameraPose pose = _playCameraRig.Step(
+                context,
+                controlledFocus,
+                ballOwnerFocus,
+                _formationSubjects.AsSpan(0, formationCount),
+                _allSubjects.AsSpan(0, allCount),
+                distance,
+                pitchDegrees,
+                CameraAspect(),
+                elapsed,
+                snap: _snapCamera || stepAdvance,
+                paused: paused);
+
+            _cameraFocus = pose.LookTarget;
+            _cameraOffset = pose.Position - pose.LookTarget;
+            _cameraLookAhead = Vector3.Zero;
+            _unshakenCameraBasis = pose.UnshakenBasis;
+            Vector3 playShake = paused ? Vector3.Zero : CameraShake(elapsed);
+            _camera.Projection = Camera3D.ProjectionType.Perspective;
+            _camera.Fov = pose.FovDegrees;
+            _camera.Position = pose.Position + playShake;
+            _camera.LookAt(pose.LookTarget, Vector3.Up);
+            _snapCamera = false;
+            return;
+        }
+
         int attackSign = (_playCameraContext?.AttackSign ?? 1) < 0 ? -1 : 1;
         Vector3 target;
         Vector3 lookAhead = new(5.5f * attackSign, 0.4f, 0);
         float fov = 52;
         float smoothingHz = 8;
-        bool contextual = false;
-        bool clampFlightFocus = false;
         if (_cameraMode == ContactCameraMode.Ball && _ball.Visible)
         {
             target = _ball.Root.Position + Vector3.Up * 0.55f;
             fov = 58;
-        }
-        else if ((_playCameraContext ?? DefaultPlayCameraContext()) is { } context)
-        {
-            contextual = true;
-            attackSign = context.AttackSign < 0 ? -1 : 1;
-            lookAhead = new(5.5f * attackSign, 0.4f, 0);
-            clampFlightFocus = !context.IsPreSnap && !context.PlayingDefense && context.BallPhase == BallPhase.InFlight;
-            fov = 54;
-            smoothingHz = CameraSetting(context.SmoothingHz, 10, 1, 30);
-            target = PlayFocus(context, paused, ref distance, ref pitchDegrees, ref lookAhead);
         }
         else
         {
@@ -553,12 +596,8 @@ internal sealed class ContactView
         {
             float smoothing = _snapCamera || stepAdvance ? 1 : 1 - Mathf.Exp(-smoothingHz * elapsed);
             _cameraFocus = _cameraFocus.Lerp(target, smoothing);
-            _cameraOffset = _cameraOffset.Lerp(offset, contextual ? smoothing : 1);
-            _cameraLookAhead = _cameraLookAhead.Lerp(lookAhead, contextual ? smoothing : 1);
-            if (clampFlightFocus)
-            {
-                _cameraFocus.Z = Mathf.Clamp(_cameraFocus.Z, -14.5f, 14.5f);
-            }
+            _cameraOffset = _cameraOffset.Lerp(offset, 1);
+            _cameraLookAhead = _cameraLookAhead.Lerp(lookAhead, 1);
         }
 
         Vector3 unshakenPosition = _cameraFocus + _cameraOffset;
@@ -583,81 +622,32 @@ internal sealed class ContactView
         Vector3? target = passing.Diagnostics.Target is { } passTarget && ActorFor(passTarget) is { } receiver
             ? receiver.Root.Position
             : null;
+        Vector3? landing = passing.Ball.Phase == BallPhase.InFlight &&
+            PassingVisualMath.IsFinite(passing.Diagnostics.PredictedLandingMeters)
+            ? PracticeField.Point(passing.Diagnostics.PredictedLandingMeters)
+            : null;
         return new PlayCameraContext(
-            _current.Tick.Value == 0, PoseFor(_current, controlled)?.TeamId.Value == 2, controlled,
-            passing.Ball.Owner, passing.Ball.Phase, _ball.Root.Position, target, 22.5f, 50, 10, false, 0);
-    }
-
-    private Vector3 PlayFocus(PlayCameraContext context, bool paused, ref float distance,
-        ref float pitch, ref Vector3 lookAhead)
-    {
-        int sign = context.AttackSign < 0 ? -1 : 1;
-        if (context.IsPreSnap)
-        {
-            Vector3 center = new(context.LineOfScrimmageX + 3f * sign, 0.5f, 0);
-            distance = CameraSetting(context.PreSnapDistance, 22.5f, 6, 45);
-            pitch = CameraSetting(context.PreSnapPitch, 50, 20, 75);
-            float aspect = CameraAspect();
-            lookAhead = Vector3.Zero;
-            for (int i = 0; i < _current.Players.Count; i++)
-            {
-                if (ActorFor(_current.Players[i].PlayerId) is { } actor)
-                {
-                    Vector3 head = actor.Root.Position + Vector3.Up * actor.Height;
-                    distance = Mathf.Max(distance, FramingDistance(center, head, pitch, aspect, sign));
-                }
-            }
-
-            return center;
-        }
-
-        if (context.PlayingDefense)
-        {
-            Vector3 defender = FollowFocus(context.ControlledPlayer, paused: true);
-            Vector3 ball = context.BallOwner is { } owner && ActorFor(owner) is { } carrier
-                ? carrier.Root.Position + Vector3.Up * 1.1f
-                : context.BallPosition;
-            Vector3 midpoint = defender.Lerp(ball, 0.45f);
-            // Aim into the space between the players. The lower end of the frame covers the backfield.
-            lookAhead = Vector3.Zero;
-            distance += Mathf.Clamp(defender.DistanceTo(ball) * 0.45f, 0, 5.5f);
-            float aspect = CameraAspect();
-            distance = Mathf.Max(distance, Mathf.Max(
-                FramingDistance(midpoint, defender, pitch, aspect, sign),
-                FramingDistance(midpoint, ball, pitch, aspect, sign)));
-            return midpoint;
-        }
-
-        if (context.BallPhase == BallPhase.InFlight)
-        {
-            Vector3 focus = context.BallPosition.Lerp(context.PassTargetPosition ?? context.BallPosition, 0.35f);
-            focus.Z = Mathf.Clamp(focus.Z, -14.5f, 14.5f);
-            lookAhead = new Vector3(2.5f * sign, 0, 0);
-            return focus;
-        }
-
-        PlayerId player = context.BallOwner ?? context.ControlledPlayer;
-        return FollowFocus(player, paused);
+            IsPreSnap: _current.Tick.Value == 0,
+            PlayingDefense: PoseFor(_current, controlled)?.TeamId.Value == 2,
+            ControlledPlayer: controlled,
+            BallOwner: passing.Ball.Owner,
+            BallPhase: passing.Ball.Phase,
+            BallPosition: _ball.Root.Position,
+            PassTargetPosition: target,
+            PreSnapDistance: GameplayFeelConfig.Default.PreSnapDistanceMeters,
+            PreSnapPitch: GameplayFeelConfig.Default.PreSnapPitchDegrees,
+            SmoothingHz: GameplayFeelConfig.Default.CameraSmoothingHz,
+            ShakeEnabled: false,
+            ShakeIntensity: 0,
+            IsDeadBall: _repEnded || passing.Ball.Phase is BallPhase.Dead or BallPhase.Grounded,
+            PassOutcome: passing.Diagnostics.Outcome,
+            PassLandingPosition: landing);
     }
 
     private float CameraAspect()
     {
         Vector2 viewport = _camera.GetViewport().GetVisibleRect().Size;
         return Mathf.Max(1, viewport.X) / Mathf.Max(1, viewport.Y);
-    }
-
-    private static float FramingDistance(Vector3 focus, Vector3 subject, float pitchDegrees, float aspect, int attackSign = 1)
-    {
-        // Perspective fit for the active viewing direction (+/-X) and vertical FOV used by the camera.
-        float pitch = Mathf.DegToRad(pitchDegrees);
-        float sine = Mathf.Sin(pitch);
-        float cosine = Mathf.Cos(pitch);
-        float verticalSlope = Mathf.Tan(Mathf.DegToRad(27)) * 0.90f;
-        Vector3 delta = subject - focus;
-        float along = delta.X * attackSign;
-        float depth = along * cosine - delta.Y * sine;
-        float vertical = along * sine + delta.Y * cosine;
-        return Mathf.Max(Mathf.Abs(vertical) / verticalSlope, Mathf.Abs(delta.Z) / (verticalSlope * aspect)) - depth;
     }
 
     private Vector3 FollowFocus(PlayerId? player, bool paused)
@@ -692,9 +682,6 @@ internal sealed class ContactView
         float amplitude = 0.13f * _shakeTrauma * _shakeTrauma * intensity;
         return new Vector3(0, Mathf.Sin(_shakeTime * 83), Mathf.Sin(_shakeTime * 107)) * amplitude;
     }
-
-    private static float CameraSetting(float value, float fallback, float minimum, float maximum) =>
-        float.IsFinite(value) && value > 0 ? Mathf.Clamp(value, minimum, maximum) : fallback;
 
     private void UpdateSelectionLabels()
     {

@@ -528,6 +528,7 @@ public partial class PlayPractice : Node3D
 
     private void Present(double delta = 0)
     {
+        _view.SetPlayArtInspect(_phase == PlayPhase.PreSnap && PracticeInput.IsPlayArtInspectHeld());
         _view.SetFrame(BuildFrame());
         _view.Present(_previous, _current, _phase == PlayPhase.Live ? _driver.PoseAlpha : 1f, _motions,
             _driver.Paused, CommandRejection.None, _message,

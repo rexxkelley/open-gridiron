@@ -29,10 +29,12 @@ public sealed record GameplayFeelConfig
     public bool AutoPocketKeepFacing { get; init; } = true;
     public bool AutoHandoffMesh { get; init; } = true;
 
-    public float FollowDistanceMeters { get; init; } = 19.5f;
-    public float FollowPitchDegrees { get; init; } = 47f;
-    public float PreSnapDistanceMeters { get; init; } = 22.5f;
-    public float PreSnapPitchDegrees { get; init; } = 50f;
+    public float FollowDistanceMeters { get; init; } = 16.5f;
+    public float FollowPitchDegrees { get; init; } = 26.5f;
+    public float PreSnapDistanceMeters { get; init; } = 19.5f;
+    public float PreSnapPitchDegrees { get; init; } = 27.5f;
+    public float PlayArtPullbackDistanceMeters { get; init; } = 7.5f;
+    public float PlayArtPullbackPitchDegrees { get; init; } = 8.5f;
     public float CameraSmoothingHz { get; init; } = 8.5f;
     public bool CameraShakeEnabled { get; init; } = true;
     public float CameraShakeIntensity { get; init; } = 0.75f;
@@ -80,6 +82,8 @@ public sealed record GameplayFeelConfig
         InRange(PreSnapDistanceMeters, 6, 25, nameof(PreSnapDistanceMeters));
         InRange(FollowPitchDegrees, 20, 75, nameof(FollowPitchDegrees));
         InRange(PreSnapPitchDegrees, 20, 75, nameof(PreSnapPitchDegrees));
+        InRange(PlayArtPullbackDistanceMeters, 0, 18, nameof(PlayArtPullbackDistanceMeters));
+        InRange(PlayArtPullbackPitchDegrees, 0, 25, nameof(PlayArtPullbackPitchDegrees));
         InRange(CameraSmoothingHz, 0.1f, 60, nameof(CameraSmoothingHz));
         InRange(CameraShakeIntensity, 0, 1, nameof(CameraShakeIntensity));
         InRange(MasterVolume, 0, 1, nameof(MasterVolume));

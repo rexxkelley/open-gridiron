@@ -94,10 +94,33 @@ internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnaps
         return new MatchSnapshot(formation.MatchId, new SimulationTick(1), players);
     }
 
+    public const float BetweenPlayFovDegrees = 54f;
+    public const float StandardBreakSeconds = 0.85f;
+    public const float LateClockBreakSeconds = 0.35f;
+    private const int LateClockThresholdSeconds = 6;
+
+    public static float BreakDurationSeconds(PlayClockState playClock, int tickRateHz = 60) =>
+        playClock.Running && playClock.RemainingTicks <= LateClockThresholdSeconds * Math.Max(1, tickRateHz)
+            ? LateClockBreakSeconds
+            : StandardBreakSeconds;
+
+    /// <summary>
+    /// Stable behind-offense between-play camera framing both huddles and the line of scrimmage cleanly
+    /// above the bottom play-caller panel with zero orbit or lateral swing.
+    /// </summary>
     public static Transform3D CameraAt(DownDistanceState down)
     {
-        Vector3 focus = new(LineX(down) - down.AttackSign * 1.5f, 0.8f, 0);
-        Vector3 position = focus + new Vector3(-down.AttackSign * 12, 12, 14);
+        int direction = down.AttackSign < 0 ? -1 : 1;
+        float line = LineX(down);
+        Vector3 focus = new(line - direction * 3.8f, -1.0f, 0f);
+        Vector3 position = new(line - direction * 20.0f, 9.4f, 0f);
         return new Transform3D(Basis.Identity, position).LookingAt(focus, Vector3.Up);
     }
+
+    /// <summary>
+    /// Holds the between-play shot steady while choosing a call (<paramref name="breaking"/> = false),
+    /// then smoothly transitions into the set pre-snap formation camera once the call is committed.
+    /// </summary>
+    public static Transform3D SampleCamera(Transform3D startCamera, Transform3D targetCamera, bool breaking, float progress) =>
+        breaking ? startCamera.InterpolateWith(targetCamera, Ease(Math.Clamp(progress, 0f, 1f))) : targetCamera;
 }

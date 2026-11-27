@@ -276,12 +276,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _snapshot = snapshot;
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = true;
+        ReleaseMenuFocus();
         _preSnapStyle.BorderColor = new Color(callingTeam.PrimaryColorHex);
 
         ClearChildren(_audibleRow);
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
         {
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {FormatPlayLabel(snapshot.SelectedOffensePlayId)}";
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {FormatPlayLabel(snapshot.SelectedOffensePlayId)} · Hold Z / LT: Play Art";
             string[] quickAudibles = ["shotgun-slants", "shotgun-inside-zone", "shotgun-verticals", "qb-spike"];
             foreach (string playId in quickAudibles)
             {
@@ -321,7 +322,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
         else
         {
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE READY · WAIT FOR SNAP";
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE READY · WAIT FOR SNAP · Hold Z / LT: Play Art";
         }
 
         int timeouts = _callingTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
@@ -333,6 +334,21 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     {
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = false;
+        ReleaseMenuFocus();
+    }
+
+    private void ReleaseMenuFocus()
+    {
+        if (!IsInsideTree())
+        {
+            return;
+        }
+
+        Control? focused = GetViewport()?.GuiGetFocusOwner();
+        if (focused is not null && (_callerPanel.IsAncestorOf(focused) || _preSnapPanel.IsAncestorOf(focused)))
+        {
+            focused.ReleaseFocus();
+        }
     }
 
     public override void _UnhandledInput(InputEvent @event)

@@ -624,7 +624,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         {
             Text =
                 "Move: WASD / Left Stick   |   Sprint: Shift / RT / LB   |   Protect Ball: X / RB\n" +
-                "Snap / Throw / Tackle: Enter or Space / A   |   Target: 1-5 or Q/E   |   Pause: Esc / Start",
+                "Snap / Throw / Tackle: Enter or Space / A   |   Play Art Pullback: Hold Z / LT   |   Target: 1-5 or Q/E   |   Pause: Esc / Start",
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
