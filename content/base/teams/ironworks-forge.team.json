@@ -1,0 +1,2563 @@
+{
+  "schemaVersion": 1,
+  "id": "ironworks-forge",
+  "city": "Ironworks",
+  "name": "Forge",
+  "abbreviation": "FOR",
+  "primaryColorHex": "#2f4f6f",
+  "secondaryColorHex": "#d96b27",
+  "accentColorHex": "#f0c419",
+  "logoAssetPath": "content/assets/export/logos/ironworks-forge.svg",
+  "tendencies": {
+    "passRate": 0.42,
+    "aggression": 0.62,
+    "blitzRate": 0.44,
+    "tempo": 0.38,
+    "fourthDownAggression": 0.48,
+    "deepShotRate": 0.16
+  },
+  "roster": [
+    {
+      "playerId": 1001,
+      "name": "Nels Everly",
+      "jerseyNumber": 7,
+      "primaryRole": "Quarterback",
+      "archetype": "field-general",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 101.265,
+        "maxSpeedMetersPerSecond": 6.076,
+        "maxSprintSpeedMetersPerSecond": 8.23,
+        "accelerationMetersPerSecondSquared": 5.48,
+        "brakingMetersPerSecondSquared": 6.959,
+        "turnRateRadiansPerSecond": 6.76,
+        "heightMeters": 1.906,
+        "groundTraction": 1
+      },
+      "contact": {
+        "strength": 0.572,
+        "tackleTechnique": 0.468,
+        "blockTechnique": 0.458,
+        "shedTechnique": 0.388,
+        "balance": 0.736,
+        "contactStability": 0.71,
+        "tackleReachMeters": 1.018,
+        "grip": 0.5,
+        "anticipation": 0.708,
+        "ballSecurity": 0.877,
+        "momentumRetention": 0.599,
+        "collisionRadiusMeters": 0.362
+      },
+      "catch": {
+        "hands": 0.646,
+        "reachMeters": 0.872,
+        "tracking": 0.701
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 30.484,
+        "accuracy": 0.858,
+        "releaseSpeed": 0.777,
+        "footwork": 0.816,
+        "mechanics": 0.831,
+        "movingAccuracy": 0.686,
+        "movingStrength": 0.803,
+        "orientationSensitivity": 0.512,
+        "anticipation": 0.85
+      },
+      "intelligence": {
+        "awareness": 0.866,
+        "reactionSpeed": 0.8,
+        "riskTolerance": 0.47,
+        "vision": 0.847,
+        "techniqueDiscipline": 0.861
+      }
+    },
+    {
+      "playerId": 1002,
+      "name": "Ivo Ellery",
+      "jerseyNumber": 12,
+      "primaryRole": "Quarterback",
+      "archetype": "pocket-commander",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 101.641,
+        "maxSpeedMetersPerSecond": 6.08,
+        "maxSprintSpeedMetersPerSecond": 8.14,
+        "accelerationMetersPerSecondSquared": 5.499,
+        "brakingMetersPerSecondSquared": 6.929,
+        "turnRateRadiansPerSecond": 6.655,
+        "heightMeters": 1.909,
+        "groundTraction": 1.008
+      },
+      "contact": {
+        "strength": 0.568,
+        "tackleTechnique": 0.453,
+        "blockTechnique": 0.471,
+        "shedTechnique": 0.379,
+        "balance": 0.735,
+        "contactStability": 0.701,
+        "tackleReachMeters": 1.012,
+        "grip": 0.516,
+        "anticipation": 0.713,
+        "ballSecurity": 0.885,
+        "momentumRetention": 0.601,
+        "collisionRadiusMeters": 0.357
+      },
+      "catch": {
+        "hands": 0.638,
+        "reachMeters": 0.871,
+        "tracking": 0.714
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 30.836,
+        "accuracy": 0.858,
+        "releaseSpeed": 0.778,
+        "footwork": 0.816,
+        "mechanics": 0.812,
+        "movingAccuracy": 0.694,
+        "movingStrength": 0.81,
+        "orientationSensitivity": 0.514,
+        "anticipation": 0.867
+      },
+      "intelligence": {
+        "awareness": 0.841,
+        "reactionSpeed": 0.814,
+        "riskTolerance": 0.49,
+        "vision": 0.84,
+        "techniqueDiscipline": 0.854
+      }
+    },
+    {
+      "playerId": 1003,
+      "name": "Marek Galloway",
+      "jerseyNumber": 22,
+      "primaryRole": "RunningBack",
+      "archetype": "one-cut-back",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 100.712,
+        "maxSpeedMetersPerSecond": 6.519,
+        "maxSprintSpeedMetersPerSecond": 9.082,
+        "accelerationMetersPerSecondSquared": 7.159,
+        "brakingMetersPerSecondSquared": 8.668,
+        "turnRateRadiansPerSecond": 8.217,
+        "heightMeters": 1.771,
+        "groundTraction": 1.092
+      },
+      "contact": {
+        "strength": 0.843,
+        "tackleTechnique": 0.52,
+        "blockTechnique": 0.679,
+        "shedTechnique": 0.517,
+        "balance": 0.843,
+        "contactStability": 0.815,
+        "tackleReachMeters": 1.017,
+        "grip": 0.587,
+        "anticipation": 0.621,
+        "ballSecurity": 0.92,
+        "momentumRetention": 0.865,
+        "collisionRadiusMeters": 0.36
+      },
+      "catch": {
+        "hands": 0.797,
+        "reachMeters": 0.897,
+        "tracking": 0.807
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.084,
+        "accuracy": 0.358,
+        "releaseSpeed": 0.385,
+        "footwork": 0.419,
+        "mechanics": 0.362,
+        "movingAccuracy": 0.271,
+        "movingStrength": 0.386,
+        "orientationSensitivity": 0.31,
+        "anticipation": 0.288
+      },
+      "intelligence": {
+        "awareness": 0.8,
+        "reactionSpeed": 0.813,
+        "riskTolerance": 0.559,
+        "vision": 0.834,
+        "techniqueDiscipline": 0.797
+      }
+    },
+    {
+      "playerId": 1004,
+      "name": "Cato Brant",
+      "jerseyNumber": 28,
+      "primaryRole": "RunningBack",
+      "archetype": "power-back",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 100.223,
+        "maxSpeedMetersPerSecond": 6.511,
+        "maxSprintSpeedMetersPerSecond": 8.978,
+        "accelerationMetersPerSecondSquared": 7.034,
+        "brakingMetersPerSecondSquared": 8.573,
+        "turnRateRadiansPerSecond": 8.144,
+        "heightMeters": 1.769,
+        "groundTraction": 1.081
+      },
+      "contact": {
+        "strength": 0.838,
+        "tackleTechnique": 0.525,
+        "blockTechnique": 0.695,
+        "shedTechnique": 0.514,
+        "balance": 0.845,
+        "contactStability": 0.806,
+        "tackleReachMeters": 1.012,
+        "grip": 0.586,
+        "anticipation": 0.634,
+        "ballSecurity": 0.916,
+        "momentumRetention": 0.862,
+        "collisionRadiusMeters": 0.357
+      },
+      "catch": {
+        "hands": 0.784,
+        "reachMeters": 0.902,
+        "tracking": 0.797
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.263,
+        "accuracy": 0.354,
+        "releaseSpeed": 0.373,
+        "footwork": 0.416,
+        "mechanics": 0.353,
+        "movingAccuracy": 0.279,
+        "movingStrength": 0.39,
+        "orientationSensitivity": 0.309,
+        "anticipation": 0.294
+      },
+      "intelligence": {
+        "awareness": 0.78,
+        "reactionSpeed": 0.794,
+        "riskTolerance": 0.565,
+        "vision": 0.83,
+        "techniqueDiscipline": 0.796
+      }
+    },
+    {
+      "playerId": 1005,
+      "name": "Rooke Frost",
+      "jerseyNumber": 34,
+      "primaryRole": "RunningBack",
+      "archetype": "third-down-back",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 101.552,
+        "maxSpeedMetersPerSecond": 6.472,
+        "maxSprintSpeedMetersPerSecond": 9.013,
+        "accelerationMetersPerSecondSquared": 7.022,
+        "brakingMetersPerSecondSquared": 8.526,
+        "turnRateRadiansPerSecond": 8.13,
+        "heightMeters": 1.764,
+        "groundTraction": 1.092
+      },
+      "contact": {
+        "strength": 0.828,
+        "tackleTechnique": 0.509,
+        "blockTechnique": 0.686,
+        "shedTechnique": 0.498,
+        "balance": 0.835,
+        "contactStability": 0.81,
+        "tackleReachMeters": 1.022,
+        "grip": 0.581,
+        "anticipation": 0.616,
+        "ballSecurity": 0.92,
+        "momentumRetention": 0.858,
+        "collisionRadiusMeters": 0.365
+      },
+      "catch": {
+        "hands": 0.771,
+        "reachMeters": 0.895,
+        "tracking": 0.808
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.387,
+        "accuracy": 0.332,
+        "releaseSpeed": 0.381,
+        "footwork": 0.416,
+        "mechanics": 0.36,
+        "movingAccuracy": 0.277,
+        "movingStrength": 0.39,
+        "orientationSensitivity": 0.289,
+        "anticipation": 0.298
+      },
+      "intelligence": {
+        "awareness": 0.786,
+        "reactionSpeed": 0.8,
+        "riskTolerance": 0.573,
+        "vision": 0.815,
+        "techniqueDiscipline": 0.781
+      }
+    },
+    {
+      "playerId": 1006,
+      "name": "Rhys Blackwood",
+      "jerseyNumber": 80,
+      "primaryRole": "Receiver",
+      "archetype": "split-end",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 87.022,
+        "maxSpeedMetersPerSecond": 6.797,
+        "maxSprintSpeedMetersPerSecond": 9.448,
+        "accelerationMetersPerSecondSquared": 6.214,
+        "brakingMetersPerSecondSquared": 7.653,
+        "turnRateRadiansPerSecond": 7.212,
+        "heightMeters": 1.845,
+        "groundTraction": 1.066
+      },
+      "contact": {
+        "strength": 0.602,
+        "tackleTechnique": 0.497,
+        "blockTechnique": 0.576,
+        "shedTechnique": 0.432,
+        "balance": 0.797,
+        "contactStability": 0.778,
+        "tackleReachMeters": 1.055,
+        "grip": 0.549,
+        "anticipation": 0.674,
+        "ballSecurity": 0.846,
+        "momentumRetention": 0.74,
+        "collisionRadiusMeters": 0.346
+      },
+      "catch": {
+        "hands": 0.886,
+        "reachMeters": 0.978,
+        "tracking": 0.898
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.919,
+        "accuracy": 0.328,
+        "releaseSpeed": 0.428,
+        "footwork": 0.474,
+        "mechanics": 0.401,
+        "movingAccuracy": 0.294,
+        "movingStrength": 0.428,
+        "orientationSensitivity": 0.327,
+        "anticipation": 0.343
+      },
+      "intelligence": {
+        "awareness": 0.825,
+        "reactionSpeed": 0.846,
+        "riskTolerance": 0.55,
+        "vision": 0.832,
+        "techniqueDiscipline": 0.837
+      }
+    },
+    {
+      "playerId": 1007,
+      "name": "Torin Drakeford",
+      "jerseyNumber": 81,
+      "primaryRole": "Receiver",
+      "archetype": "flanker",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 86.299,
+        "maxSpeedMetersPerSecond": 6.802,
+        "maxSprintSpeedMetersPerSecond": 9.417,
+        "accelerationMetersPerSecondSquared": 6.254,
+        "brakingMetersPerSecondSquared": 7.588,
+        "turnRateRadiansPerSecond": 7.219,
+        "heightMeters": 1.846,
+        "groundTraction": 1.051
+      },
+      "contact": {
+        "strength": 0.581,
+        "tackleTechnique": 0.49,
+        "blockTechnique": 0.562,
+        "shedTechnique": 0.422,
+        "balance": 0.802,
+        "contactStability": 0.767,
+        "tackleReachMeters": 1.048,
+        "grip": 0.547,
+        "anticipation": 0.659,
+        "ballSecurity": 0.831,
+        "momentumRetention": 0.75,
+        "collisionRadiusMeters": 0.337
+      },
+      "catch": {
+        "hands": 0.868,
+        "reachMeters": 0.97,
+        "tracking": 0.906
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.854,
+        "accuracy": 0.324,
+        "releaseSpeed": 0.433,
+        "footwork": 0.47,
+        "mechanics": 0.395,
+        "movingAccuracy": 0.292,
+        "movingStrength": 0.432,
+        "orientationSensitivity": 0.327,
+        "anticipation": 0.329
+      },
+      "intelligence": {
+        "awareness": 0.815,
+        "reactionSpeed": 0.85,
+        "riskTolerance": 0.544,
+        "vision": 0.823,
+        "techniqueDiscipline": 0.835
+      }
+    },
+    {
+      "playerId": 1008,
+      "name": "Torin Corbin",
+      "jerseyNumber": 83,
+      "primaryRole": "Receiver",
+      "archetype": "slot-receiver",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 86.655,
+        "maxSpeedMetersPerSecond": 6.743,
+        "maxSprintSpeedMetersPerSecond": 9.446,
+        "accelerationMetersPerSecondSquared": 6.228,
+        "brakingMetersPerSecondSquared": 7.635,
+        "turnRateRadiansPerSecond": 7.153,
+        "heightMeters": 1.871,
+        "groundTraction": 1.049
+      },
+      "contact": {
+        "strength": 0.579,
+        "tackleTechnique": 0.477,
+        "blockTechnique": 0.567,
+        "shedTechnique": 0.428,
+        "balance": 0.813,
+        "contactStability": 0.755,
+        "tackleReachMeters": 1.057,
+        "grip": 0.532,
+        "anticipation": 0.659,
+        "ballSecurity": 0.832,
+        "momentumRetention": 0.748,
+        "collisionRadiusMeters": 0.339
+      },
+      "catch": {
+        "hands": 0.864,
+        "reachMeters": 0.966,
+        "tracking": 0.906
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.94,
+        "accuracy": 0.316,
+        "releaseSpeed": 0.424,
+        "footwork": 0.47,
+        "mechanics": 0.4,
+        "movingAccuracy": 0.31,
+        "movingStrength": 0.417,
+        "orientationSensitivity": 0.325,
+        "anticipation": 0.331
+      },
+      "intelligence": {
+        "awareness": 0.803,
+        "reactionSpeed": 0.85,
+        "riskTolerance": 0.557,
+        "vision": 0.816,
+        "techniqueDiscipline": 0.828
+      }
+    },
+    {
+      "playerId": 1009,
+      "name": "Cael Galloway",
+      "jerseyNumber": 85,
+      "primaryRole": "Receiver",
+      "archetype": "deep-threat",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 84.861,
+        "maxSpeedMetersPerSecond": 6.715,
+        "maxSprintSpeedMetersPerSecond": 9.391,
+        "accelerationMetersPerSecondSquared": 6.116,
+        "brakingMetersPerSecondSquared": 7.531,
+        "turnRateRadiansPerSecond": 7.137,
+        "heightMeters": 1.86,
+        "groundTraction": 1.048
+      },
+      "contact": {
+        "strength": 0.588,
+        "tackleTechnique": 0.483,
+        "blockTechnique": 0.553,
+        "shedTechnique": 0.425,
+        "balance": 0.8,
+        "contactStability": 0.772,
+        "tackleReachMeters": 1.045,
+        "grip": 0.55,
+        "anticipation": 0.665,
+        "ballSecurity": 0.848,
+        "momentumRetention": 0.742,
+        "collisionRadiusMeters": 0.335
+      },
+      "catch": {
+        "hands": 0.86,
+        "reachMeters": 0.964,
+        "tracking": 0.904
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.897,
+        "accuracy": 0.32,
+        "releaseSpeed": 0.416,
+        "footwork": 0.454,
+        "mechanics": 0.41,
+        "movingAccuracy": 0.303,
+        "movingStrength": 0.417,
+        "orientationSensitivity": 0.313,
+        "anticipation": 0.348
+      },
+      "intelligence": {
+        "awareness": 0.798,
+        "reactionSpeed": 0.834,
+        "riskTolerance": 0.563,
+        "vision": 0.813,
+        "techniqueDiscipline": 0.818
+      }
+    },
+    {
+      "playerId": 1010,
+      "name": "Larkin Harker",
+      "jerseyNumber": 87,
+      "primaryRole": "Receiver",
+      "archetype": "possession-receiver",
+      "depthOrder": 5,
+      "physical": {
+        "massKilograms": 84.924,
+        "maxSpeedMetersPerSecond": 6.719,
+        "maxSprintSpeedMetersPerSecond": 9.373,
+        "accelerationMetersPerSecondSquared": 6.081,
+        "brakingMetersPerSecondSquared": 7.465,
+        "turnRateRadiansPerSecond": 7.138,
+        "heightMeters": 1.878,
+        "groundTraction": 1.057
+      },
+      "contact": {
+        "strength": 0.593,
+        "tackleTechnique": 0.475,
+        "blockTechnique": 0.566,
+        "shedTechnique": 0.424,
+        "balance": 0.796,
+        "contactStability": 0.754,
+        "tackleReachMeters": 1.054,
+        "grip": 0.552,
+        "anticipation": 0.665,
+        "ballSecurity": 0.845,
+        "momentumRetention": 0.741,
+        "collisionRadiusMeters": 0.34
+      },
+      "catch": {
+        "hands": 0.88,
+        "reachMeters": 0.976,
+        "tracking": 0.91
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 24.319,
+        "accuracy": 0.316,
+        "releaseSpeed": 0.417,
+        "footwork": 0.471,
+        "mechanics": 0.399,
+        "movingAccuracy": 0.31,
+        "movingStrength": 0.412,
+        "orientationSensitivity": 0.321,
+        "anticipation": 0.333
+      },
+      "intelligence": {
+        "awareness": 0.801,
+        "reactionSpeed": 0.835,
+        "riskTolerance": 0.546,
+        "vision": 0.81,
+        "techniqueDiscipline": 0.827
+      }
+    },
+    {
+      "playerId": 1011,
+      "name": "Torin Dunmore",
+      "jerseyNumber": 89,
+      "primaryRole": "Receiver",
+      "archetype": "kick-specialist",
+      "depthOrder": 6,
+      "physical": {
+        "massKilograms": 86.628,
+        "maxSpeedMetersPerSecond": 6.687,
+        "maxSprintSpeedMetersPerSecond": 9.391,
+        "accelerationMetersPerSecondSquared": 6.208,
+        "brakingMetersPerSecondSquared": 7.567,
+        "turnRateRadiansPerSecond": 7.129,
+        "heightMeters": 1.866,
+        "groundTraction": 1.061
+      },
+      "contact": {
+        "strength": 0.59,
+        "tackleTechnique": 0.481,
+        "blockTechnique": 0.555,
+        "shedTechnique": 0.414,
+        "balance": 0.81,
+        "contactStability": 0.761,
+        "tackleReachMeters": 1.041,
+        "grip": 0.533,
+        "anticipation": 0.655,
+        "ballSecurity": 0.83,
+        "momentumRetention": 0.747,
+        "collisionRadiusMeters": 0.342
+      },
+      "catch": {
+        "hands": 0.881,
+        "reachMeters": 0.978,
+        "tracking": 0.904
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 24.02,
+        "accuracy": 0.316,
+        "releaseSpeed": 0.418,
+        "footwork": 0.459,
+        "mechanics": 0.394,
+        "movingAccuracy": 0.29,
+        "movingStrength": 0.415,
+        "orientationSensitivity": 0.323,
+        "anticipation": 0.335
+      },
+      "intelligence": {
+        "awareness": 0.789,
+        "reactionSpeed": 0.836,
+        "riskTolerance": 0.544,
+        "vision": 0.814,
+        "techniqueDiscipline": 0.824
+      },
+      "kicker": {
+        "legStrength": 0.803,
+        "accuracy": 0.91,
+        "technique": 0.831,
+        "consistency": 0.874
+      }
+    },
+    {
+      "playerId": 1012,
+      "name": "Niko Ashford",
+      "jerseyNumber": 44,
+      "primaryRole": "TightEnd",
+      "archetype": "inline-tight-end",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 116.458,
+        "maxSpeedMetersPerSecond": 6.305,
+        "maxSprintSpeedMetersPerSecond": 8.565,
+        "accelerationMetersPerSecondSquared": 5.643,
+        "brakingMetersPerSecondSquared": 7.072,
+        "turnRateRadiansPerSecond": 6.385,
+        "heightMeters": 1.956,
+        "groundTraction": 1.012
+      },
+      "contact": {
+        "strength": 0.878,
+        "tackleTechnique": 0.586,
+        "blockTechnique": 0.891,
+        "shedTechnique": 0.565,
+        "balance": 0.819,
+        "contactStability": 0.833,
+        "tackleReachMeters": 1.033,
+        "grip": 0.625,
+        "anticipation": 0.668,
+        "ballSecurity": 0.854,
+        "momentumRetention": 0.809,
+        "collisionRadiusMeters": 0.375
+      },
+      "catch": {
+        "hands": 0.86,
+        "reachMeters": 0.974,
+        "tracking": 0.877
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.02,
+        "accuracy": 0.351,
+        "releaseSpeed": 0.392,
+        "footwork": 0.431,
+        "mechanics": 0.364,
+        "movingAccuracy": 0.289,
+        "movingStrength": 0.372,
+        "orientationSensitivity": 0.295,
+        "anticipation": 0.309
+      },
+      "intelligence": {
+        "awareness": 0.782,
+        "reactionSpeed": 0.766,
+        "riskTolerance": 0.439,
+        "vision": 0.797,
+        "techniqueDiscipline": 0.836
+      }
+    },
+    {
+      "playerId": 1013,
+      "name": "Dorian Ellery",
+      "jerseyNumber": 47,
+      "primaryRole": "TightEnd",
+      "archetype": "move-tight-end",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 117.657,
+        "maxSpeedMetersPerSecond": 6.266,
+        "maxSprintSpeedMetersPerSecond": 8.557,
+        "accelerationMetersPerSecondSquared": 5.627,
+        "brakingMetersPerSecondSquared": 7.16,
+        "turnRateRadiansPerSecond": 6.479,
+        "heightMeters": 1.948,
+        "groundTraction": 1.026
+      },
+      "contact": {
+        "strength": 0.861,
+        "tackleTechnique": 0.584,
+        "blockTechnique": 0.884,
+        "shedTechnique": 0.558,
+        "balance": 0.814,
+        "contactStability": 0.813,
+        "tackleReachMeters": 1.042,
+        "grip": 0.616,
+        "anticipation": 0.669,
+        "ballSecurity": 0.861,
+        "momentumRetention": 0.813,
+        "collisionRadiusMeters": 0.376
+      },
+      "catch": {
+        "hands": 0.852,
+        "reachMeters": 0.966,
+        "tracking": 0.858
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.487,
+        "accuracy": 0.348,
+        "releaseSpeed": 0.384,
+        "footwork": 0.425,
+        "mechanics": 0.359,
+        "movingAccuracy": 0.28,
+        "movingStrength": 0.376,
+        "orientationSensitivity": 0.308,
+        "anticipation": 0.299
+      },
+      "intelligence": {
+        "awareness": 0.796,
+        "reactionSpeed": 0.76,
+        "riskTolerance": 0.45,
+        "vision": 0.783,
+        "techniqueDiscipline": 0.83
+      }
+    },
+    {
+      "playerId": 1014,
+      "name": "Ulric Fairmont",
+      "jerseyNumber": 55,
+      "primaryRole": "Center",
+      "archetype": "anchor-center",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 156.705,
+        "maxSpeedMetersPerSecond": 4.781,
+        "maxSprintSpeedMetersPerSecond": 6.345,
+        "accelerationMetersPerSecondSquared": 3.967,
+        "brakingMetersPerSecondSquared": 5.924,
+        "turnRateRadiansPerSecond": 4.801,
+        "heightMeters": 1.954,
+        "groundTraction": 0.938
+      },
+      "contact": {
+        "strength": 0.969,
+        "tackleTechnique": 0.569,
+        "blockTechnique": 0.992,
+        "shedTechnique": 0.548,
+        "balance": 0.822,
+        "contactStability": 0.877,
+        "tackleReachMeters": 1.018,
+        "grip": 0.588,
+        "anticipation": 0.599,
+        "ballSecurity": 0.798,
+        "momentumRetention": 0.9,
+        "collisionRadiusMeters": 0.395
+      },
+      "catch": {
+        "hands": 0.115,
+        "reachMeters": 0.78,
+        "tracking": 0.531
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.616,
+        "accuracy": 0.24,
+        "releaseSpeed": 0.266,
+        "footwork": 0.28,
+        "mechanics": 0.239,
+        "movingAccuracy": 0.185,
+        "movingStrength": 0.243,
+        "orientationSensitivity": 0.227,
+        "anticipation": 0.198
+      },
+      "intelligence": {
+        "awareness": 0.803,
+        "reactionSpeed": 0.746,
+        "riskTolerance": 0.306,
+        "vision": 0.724,
+        "techniqueDiscipline": 0.9
+      }
+    },
+    {
+      "playerId": 1015,
+      "name": "Gideon Corbin",
+      "jerseyNumber": 61,
+      "primaryRole": "Center",
+      "archetype": "zone-center",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 157.003,
+        "maxSpeedMetersPerSecond": 4.741,
+        "maxSprintSpeedMetersPerSecond": 6.237,
+        "accelerationMetersPerSecondSquared": 3.933,
+        "brakingMetersPerSecondSquared": 5.916,
+        "turnRateRadiansPerSecond": 4.721,
+        "heightMeters": 1.967,
+        "groundTraction": 0.931
+      },
+      "contact": {
+        "strength": 0.945,
+        "tackleTechnique": 0.56,
+        "blockTechnique": 0.983,
+        "shedTechnique": 0.549,
+        "balance": 0.829,
+        "contactStability": 0.873,
+        "tackleReachMeters": 1.01,
+        "grip": 0.577,
+        "anticipation": 0.606,
+        "ballSecurity": 0.804,
+        "momentumRetention": 0.883,
+        "collisionRadiusMeters": 0.401
+      },
+      "catch": {
+        "hands": 0.102,
+        "reachMeters": 0.785,
+        "tracking": 0.515
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.644,
+        "accuracy": 0.22,
+        "releaseSpeed": 0.261,
+        "footwork": 0.282,
+        "mechanics": 0.219,
+        "movingAccuracy": 0.177,
+        "movingStrength": 0.247,
+        "orientationSensitivity": 0.228,
+        "anticipation": 0.207
+      },
+      "intelligence": {
+        "awareness": 0.786,
+        "reactionSpeed": 0.742,
+        "riskTolerance": 0.32,
+        "vision": 0.724,
+        "techniqueDiscipline": 0.895
+      }
+    },
+    {
+      "playerId": 1016,
+      "name": "Devrin Ashford",
+      "jerseyNumber": 62,
+      "primaryRole": "Guard",
+      "archetype": "power-guard",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 158.825,
+        "maxSpeedMetersPerSecond": 4.84,
+        "maxSprintSpeedMetersPerSecond": 6.427,
+        "accelerationMetersPerSecondSquared": 4.227,
+        "brakingMetersPerSecondSquared": 6.058,
+        "turnRateRadiansPerSecond": 5.065,
+        "heightMeters": 1.971,
+        "groundTraction": 0.943
+      },
+      "contact": {
+        "strength": 0.976,
+        "tackleTechnique": 0.567,
+        "blockTechnique": 0.999,
+        "shedTechnique": 0.56,
+        "balance": 0.822,
+        "contactStability": 0.888,
+        "tackleReachMeters": 1.014,
+        "grip": 0.597,
+        "anticipation": 0.617,
+        "ballSecurity": 0.809,
+        "momentumRetention": 0.917,
+        "collisionRadiusMeters": 0.402
+      },
+      "catch": {
+        "hands": 0.121,
+        "reachMeters": 0.777,
+        "tracking": 0.536
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.921,
+        "accuracy": 0.238,
+        "releaseSpeed": 0.253,
+        "footwork": 0.278,
+        "mechanics": 0.231,
+        "movingAccuracy": 0.19,
+        "movingStrength": 0.237,
+        "orientationSensitivity": 0.229,
+        "anticipation": 0.201
+      },
+      "intelligence": {
+        "awareness": 0.803,
+        "reactionSpeed": 0.749,
+        "riskTolerance": 0.312,
+        "vision": 0.743,
+        "techniqueDiscipline": 0.894
+      }
+    },
+    {
+      "playerId": 1017,
+      "name": "Nels Drakeford",
+      "jerseyNumber": 66,
+      "primaryRole": "Guard",
+      "archetype": "pull-guard",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 157.672,
+        "maxSpeedMetersPerSecond": 4.819,
+        "maxSprintSpeedMetersPerSecond": 6.405,
+        "accelerationMetersPerSecondSquared": 4.129,
+        "brakingMetersPerSecondSquared": 6.075,
+        "turnRateRadiansPerSecond": 4.946,
+        "heightMeters": 1.953,
+        "groundTraction": 0.945
+      },
+      "contact": {
+        "strength": 0.972,
+        "tackleTechnique": 0.552,
+        "blockTechnique": 0.977,
+        "shedTechnique": 0.562,
+        "balance": 0.82,
+        "contactStability": 0.886,
+        "tackleReachMeters": 1.018,
+        "grip": 0.586,
+        "anticipation": 0.612,
+        "ballSecurity": 0.794,
+        "momentumRetention": 0.906,
+        "collisionRadiusMeters": 0.397
+      },
+      "catch": {
+        "hands": 0.098,
+        "reachMeters": 0.783,
+        "tracking": 0.521
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.993,
+        "accuracy": 0.234,
+        "releaseSpeed": 0.26,
+        "footwork": 0.291,
+        "mechanics": 0.217,
+        "movingAccuracy": 0.179,
+        "movingStrength": 0.237,
+        "orientationSensitivity": 0.208,
+        "anticipation": 0.191
+      },
+      "intelligence": {
+        "awareness": 0.799,
+        "reactionSpeed": 0.738,
+        "riskTolerance": 0.312,
+        "vision": 0.729,
+        "techniqueDiscipline": 0.892
+      }
+    },
+    {
+      "playerId": 1018,
+      "name": "Rowan Frost",
+      "jerseyNumber": 70,
+      "primaryRole": "Guard",
+      "archetype": "zone-guard",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 159.345,
+        "maxSpeedMetersPerSecond": 4.809,
+        "maxSprintSpeedMetersPerSecond": 6.408,
+        "accelerationMetersPerSecondSquared": 4.074,
+        "brakingMetersPerSecondSquared": 6.067,
+        "turnRateRadiansPerSecond": 4.987,
+        "heightMeters": 1.972,
+        "groundTraction": 0.933
+      },
+      "contact": {
+        "strength": 0.962,
+        "tackleTechnique": 0.554,
+        "blockTechnique": 0.973,
+        "shedTechnique": 0.56,
+        "balance": 0.827,
+        "contactStability": 0.89,
+        "tackleReachMeters": 1.017,
+        "grip": 0.57,
+        "anticipation": 0.603,
+        "ballSecurity": 0.797,
+        "momentumRetention": 0.901,
+        "collisionRadiusMeters": 0.405
+      },
+      "catch": {
+        "hands": 0.095,
+        "reachMeters": 0.785,
+        "tracking": 0.522
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 20.167,
+        "accuracy": 0.213,
+        "releaseSpeed": 0.256,
+        "footwork": 0.277,
+        "mechanics": 0.231,
+        "movingAccuracy": 0.182,
+        "movingStrength": 0.228,
+        "orientationSensitivity": 0.218,
+        "anticipation": 0.199
+      },
+      "intelligence": {
+        "awareness": 0.771,
+        "reactionSpeed": 0.746,
+        "riskTolerance": 0.311,
+        "vision": 0.72,
+        "techniqueDiscipline": 0.884
+      }
+    },
+    {
+      "playerId": 1019,
+      "name": "Cassian Everly",
+      "jerseyNumber": 74,
+      "primaryRole": "Guard",
+      "archetype": "swing-guard",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 157.615,
+        "maxSpeedMetersPerSecond": 4.804,
+        "maxSprintSpeedMetersPerSecond": 6.344,
+        "accelerationMetersPerSecondSquared": 4.193,
+        "brakingMetersPerSecondSquared": 6.038,
+        "turnRateRadiansPerSecond": 4.921,
+        "heightMeters": 1.971,
+        "groundTraction": 0.929
+      },
+      "contact": {
+        "strength": 0.96,
+        "tackleTechnique": 0.546,
+        "blockTechnique": 0.971,
+        "shedTechnique": 0.558,
+        "balance": 0.817,
+        "contactStability": 0.886,
+        "tackleReachMeters": 1.025,
+        "grip": 0.577,
+        "anticipation": 0.601,
+        "ballSecurity": 0.804,
+        "momentumRetention": 0.908,
+        "collisionRadiusMeters": 0.397
+      },
+      "catch": {
+        "hands": 0.098,
+        "reachMeters": 0.777,
+        "tracking": 0.526
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.867,
+        "accuracy": 0.211,
+        "releaseSpeed": 0.26,
+        "footwork": 0.278,
+        "mechanics": 0.211,
+        "movingAccuracy": 0.184,
+        "movingStrength": 0.233,
+        "orientationSensitivity": 0.212,
+        "anticipation": 0.188
+      },
+      "intelligence": {
+        "awareness": 0.785,
+        "reactionSpeed": 0.747,
+        "riskTolerance": 0.307,
+        "vision": 0.725,
+        "techniqueDiscipline": 0.88
+      }
+    },
+    {
+      "playerId": 1020,
+      "name": "Kieran Frost",
+      "jerseyNumber": 71,
+      "primaryRole": "Tackle",
+      "archetype": "blindside-tackle",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 157.096,
+        "maxSpeedMetersPerSecond": 4.992,
+        "maxSprintSpeedMetersPerSecond": 6.534,
+        "accelerationMetersPerSecondSquared": 4.207,
+        "brakingMetersPerSecondSquared": 6.17,
+        "turnRateRadiansPerSecond": 5.033,
+        "heightMeters": 1.981,
+        "groundTraction": 0.943
+      },
+      "contact": {
+        "strength": 0.96,
+        "tackleTechnique": 0.548,
+        "blockTechnique": 0.987,
+        "shedTechnique": 0.553,
+        "balance": 0.821,
+        "contactStability": 0.895,
+        "tackleReachMeters": 1.017,
+        "grip": 0.578,
+        "anticipation": 0.598,
+        "ballSecurity": 0.792,
+        "momentumRetention": 0.89,
+        "collisionRadiusMeters": 0.401
+      },
+      "catch": {
+        "hands": 0.104,
+        "reachMeters": 0.772,
+        "tracking": 0.534
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 20.465,
+        "accuracy": 0.234,
+        "releaseSpeed": 0.254,
+        "footwork": 0.288,
+        "mechanics": 0.221,
+        "movingAccuracy": 0.189,
+        "movingStrength": 0.244,
+        "orientationSensitivity": 0.231,
+        "anticipation": 0.2
+      },
+      "intelligence": {
+        "awareness": 0.8,
+        "reactionSpeed": 0.758,
+        "riskTolerance": 0.31,
+        "vision": 0.723,
+        "techniqueDiscipline": 0.897
+      }
+    },
+    {
+      "playerId": 1021,
+      "name": "Torin Everly",
+      "jerseyNumber": 75,
+      "primaryRole": "Tackle",
+      "archetype": "right-tackle",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 157.637,
+        "maxSpeedMetersPerSecond": 4.961,
+        "maxSprintSpeedMetersPerSecond": 6.5,
+        "accelerationMetersPerSecondSquared": 4.263,
+        "brakingMetersPerSecondSquared": 6.129,
+        "turnRateRadiansPerSecond": 5.133,
+        "heightMeters": 1.957,
+        "groundTraction": 0.946
+      },
+      "contact": {
+        "strength": 0.967,
+        "tackleTechnique": 0.537,
+        "blockTechnique": 0.985,
+        "shedTechnique": 0.548,
+        "balance": 0.83,
+        "contactStability": 0.893,
+        "tackleReachMeters": 1.022,
+        "grip": 0.579,
+        "anticipation": 0.604,
+        "ballSecurity": 0.807,
+        "momentumRetention": 0.888,
+        "collisionRadiusMeters": 0.401
+      },
+      "catch": {
+        "hands": 0.106,
+        "reachMeters": 0.777,
+        "tracking": 0.518
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.514,
+        "accuracy": 0.238,
+        "releaseSpeed": 0.264,
+        "footwork": 0.286,
+        "mechanics": 0.222,
+        "movingAccuracy": 0.171,
+        "movingStrength": 0.24,
+        "orientationSensitivity": 0.23,
+        "anticipation": 0.19
+      },
+      "intelligence": {
+        "awareness": 0.79,
+        "reactionSpeed": 0.746,
+        "riskTolerance": 0.33,
+        "vision": 0.725,
+        "techniqueDiscipline": 0.884
+      }
+    },
+    {
+      "playerId": 1022,
+      "name": "Miro Drakeford",
+      "jerseyNumber": 76,
+      "primaryRole": "Tackle",
+      "archetype": "swing-tackle",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 156.222,
+        "maxSpeedMetersPerSecond": 4.959,
+        "maxSprintSpeedMetersPerSecond": 6.401,
+        "accelerationMetersPerSecondSquared": 4.272,
+        "brakingMetersPerSecondSquared": 6.184,
+        "turnRateRadiansPerSecond": 5.163,
+        "heightMeters": 1.971,
+        "groundTraction": 0.931
+      },
+      "contact": {
+        "strength": 0.956,
+        "tackleTechnique": 0.539,
+        "blockTechnique": 0.982,
+        "shedTechnique": 0.545,
+        "balance": 0.819,
+        "contactStability": 0.872,
+        "tackleReachMeters": 1.028,
+        "grip": 0.59,
+        "anticipation": 0.603,
+        "ballSecurity": 0.804,
+        "momentumRetention": 0.894,
+        "collisionRadiusMeters": 0.398
+      },
+      "catch": {
+        "hands": 0.114,
+        "reachMeters": 0.776,
+        "tracking": 0.514
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.955,
+        "accuracy": 0.219,
+        "releaseSpeed": 0.242,
+        "footwork": 0.273,
+        "mechanics": 0.227,
+        "movingAccuracy": 0.185,
+        "movingStrength": 0.248,
+        "orientationSensitivity": 0.214,
+        "anticipation": 0.203
+      },
+      "intelligence": {
+        "awareness": 0.777,
+        "reactionSpeed": 0.74,
+        "riskTolerance": 0.322,
+        "vision": 0.724,
+        "techniqueDiscipline": 0.886
+      }
+    },
+    {
+      "playerId": 1023,
+      "name": "Gideon Calloway",
+      "jerseyNumber": 79,
+      "primaryRole": "Tackle",
+      "archetype": "developmental-tackle",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 157.364,
+        "maxSpeedMetersPerSecond": 4.877,
+        "maxSprintSpeedMetersPerSecond": 6.369,
+        "accelerationMetersPerSecondSquared": 4.171,
+        "brakingMetersPerSecondSquared": 6.029,
+        "turnRateRadiansPerSecond": 5.076,
+        "heightMeters": 1.967,
+        "groundTraction": 0.933
+      },
+      "contact": {
+        "strength": 0.935,
+        "tackleTechnique": 0.537,
+        "blockTechnique": 0.986,
+        "shedTechnique": 0.557,
+        "balance": 0.811,
+        "contactStability": 0.888,
+        "tackleReachMeters": 1.022,
+        "grip": 0.574,
+        "anticipation": 0.594,
+        "ballSecurity": 0.803,
+        "momentumRetention": 0.899,
+        "collisionRadiusMeters": 0.402
+      },
+      "catch": {
+        "hands": 0.097,
+        "reachMeters": 0.786,
+        "tracking": 0.523
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.62,
+        "accuracy": 0.228,
+        "releaseSpeed": 0.259,
+        "footwork": 0.276,
+        "mechanics": 0.231,
+        "movingAccuracy": 0.181,
+        "movingStrength": 0.241,
+        "orientationSensitivity": 0.225,
+        "anticipation": 0.212
+      },
+      "intelligence": {
+        "awareness": 0.778,
+        "reactionSpeed": 0.729,
+        "riskTolerance": 0.332,
+        "vision": 0.716,
+        "techniqueDiscipline": 0.87
+      }
+    },
+    {
+      "playerId": 1024,
+      "name": "Joss Dunmore",
+      "jerseyNumber": 90,
+      "primaryRole": "End",
+      "archetype": "speed-rusher",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 120.061,
+        "maxSpeedMetersPerSecond": 6.251,
+        "maxSprintSpeedMetersPerSecond": 8.469,
+        "accelerationMetersPerSecondSquared": 6.234,
+        "brakingMetersPerSecondSquared": 7.331,
+        "turnRateRadiansPerSecond": 6.878,
+        "heightMeters": 1.943,
+        "groundTraction": 1.047
+      },
+      "contact": {
+        "strength": 0.932,
+        "tackleTechnique": 0.777,
+        "blockTechnique": 0.697,
+        "shedTechnique": 0.858,
+        "balance": 0.779,
+        "contactStability": 0.824,
+        "tackleReachMeters": 1.103,
+        "grip": 0.706,
+        "anticipation": 0.736,
+        "ballSecurity": 0.76,
+        "momentumRetention": 0.806,
+        "collisionRadiusMeters": 0.377
+      },
+      "catch": {
+        "hands": 0.117,
+        "reachMeters": 0.787,
+        "tracking": 0.525
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 20.601,
+        "accuracy": 0.249,
+        "releaseSpeed": 0.298,
+        "footwork": 0.313,
+        "mechanics": 0.259,
+        "movingAccuracy": 0.195,
+        "movingStrength": 0.264,
+        "orientationSensitivity": 0.236,
+        "anticipation": 0.216
+      },
+      "intelligence": {
+        "awareness": 0.794,
+        "reactionSpeed": 0.816,
+        "riskTolerance": 0.537,
+        "vision": 0.742,
+        "techniqueDiscipline": 0.816
+      }
+    },
+    {
+      "playerId": 1025,
+      "name": "Wren Corbin",
+      "jerseyNumber": 91,
+      "primaryRole": "End",
+      "archetype": "power-end",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 119.753,
+        "maxSpeedMetersPerSecond": 6.226,
+        "maxSprintSpeedMetersPerSecond": 8.496,
+        "accelerationMetersPerSecondSquared": 6.211,
+        "brakingMetersPerSecondSquared": 7.298,
+        "turnRateRadiansPerSecond": 6.944,
+        "heightMeters": 1.93,
+        "groundTraction": 1.051
+      },
+      "contact": {
+        "strength": 0.925,
+        "tackleTechnique": 0.793,
+        "blockTechnique": 0.675,
+        "shedTechnique": 0.851,
+        "balance": 0.775,
+        "contactStability": 0.826,
+        "tackleReachMeters": 1.099,
+        "grip": 0.705,
+        "anticipation": 0.726,
+        "ballSecurity": 0.757,
+        "momentumRetention": 0.802,
+        "collisionRadiusMeters": 0.381
+      },
+      "catch": {
+        "hands": 0.1,
+        "reachMeters": 0.775,
+        "tracking": 0.536
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 20.823,
+        "accuracy": 0.257,
+        "releaseSpeed": 0.284,
+        "footwork": 0.295,
+        "mechanics": 0.251,
+        "movingAccuracy": 0.198,
+        "movingStrength": 0.258,
+        "orientationSensitivity": 0.235,
+        "anticipation": 0.228
+      },
+      "intelligence": {
+        "awareness": 0.78,
+        "reactionSpeed": 0.803,
+        "riskTolerance": 0.545,
+        "vision": 0.741,
+        "techniqueDiscipline": 0.812
+      }
+    },
+    {
+      "playerId": 1026,
+      "name": "Rooke Drakeford",
+      "jerseyNumber": 95,
+      "primaryRole": "End",
+      "archetype": "edge-setter",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 120.325,
+        "maxSpeedMetersPerSecond": 6.186,
+        "maxSprintSpeedMetersPerSecond": 8.365,
+        "accelerationMetersPerSecondSquared": 6.124,
+        "brakingMetersPerSecondSquared": 7.191,
+        "turnRateRadiansPerSecond": 6.901,
+        "heightMeters": 1.918,
+        "groundTraction": 1.044
+      },
+      "contact": {
+        "strength": 0.916,
+        "tackleTechnique": 0.792,
+        "blockTechnique": 0.673,
+        "shedTechnique": 0.847,
+        "balance": 0.781,
+        "contactStability": 0.816,
+        "tackleReachMeters": 1.101,
+        "grip": 0.707,
+        "anticipation": 0.714,
+        "ballSecurity": 0.753,
+        "momentumRetention": 0.795,
+        "collisionRadiusMeters": 0.383
+      },
+      "catch": {
+        "hands": 0.091,
+        "reachMeters": 0.778,
+        "tracking": 0.509
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 20.922,
+        "accuracy": 0.249,
+        "releaseSpeed": 0.283,
+        "footwork": 0.302,
+        "mechanics": 0.246,
+        "movingAccuracy": 0.189,
+        "movingStrength": 0.269,
+        "orientationSensitivity": 0.238,
+        "anticipation": 0.223
+      },
+      "intelligence": {
+        "awareness": 0.788,
+        "reactionSpeed": 0.803,
+        "riskTolerance": 0.541,
+        "vision": 0.747,
+        "techniqueDiscipline": 0.797
+      }
+    },
+    {
+      "playerId": 1027,
+      "name": "Yarrow Brant",
+      "jerseyNumber": 97,
+      "primaryRole": "End",
+      "archetype": "rotational-end",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 120.865,
+        "maxSpeedMetersPerSecond": 6.119,
+        "maxSprintSpeedMetersPerSecond": 8.349,
+        "accelerationMetersPerSecondSquared": 6.156,
+        "brakingMetersPerSecondSquared": 7.199,
+        "turnRateRadiansPerSecond": 6.974,
+        "heightMeters": 1.941,
+        "groundTraction": 1.05
+      },
+      "contact": {
+        "strength": 0.928,
+        "tackleTechnique": 0.779,
+        "blockTechnique": 0.671,
+        "shedTechnique": 0.844,
+        "balance": 0.787,
+        "contactStability": 0.827,
+        "tackleReachMeters": 1.106,
+        "grip": 0.707,
+        "anticipation": 0.732,
+        "ballSecurity": 0.767,
+        "momentumRetention": 0.798,
+        "collisionRadiusMeters": 0.379
+      },
+      "catch": {
+        "hands": 0.094,
+        "reachMeters": 0.78,
+        "tracking": 0.511
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 20.61,
+        "accuracy": 0.232,
+        "releaseSpeed": 0.289,
+        "footwork": 0.295,
+        "mechanics": 0.232,
+        "movingAccuracy": 0.19,
+        "movingStrength": 0.262,
+        "orientationSensitivity": 0.251,
+        "anticipation": 0.214
+      },
+      "intelligence": {
+        "awareness": 0.769,
+        "reactionSpeed": 0.796,
+        "riskTolerance": 0.556,
+        "vision": 0.747,
+        "techniqueDiscipline": 0.797
+      }
+    },
+    {
+      "playerId": 1028,
+      "name": "Wren Frost",
+      "jerseyNumber": 92,
+      "primaryRole": "DefensiveTackle",
+      "archetype": "nose-tackle",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 142.4,
+        "maxSpeedMetersPerSecond": 5.197,
+        "maxSprintSpeedMetersPerSecond": 7.108,
+        "accelerationMetersPerSecondSquared": 4.809,
+        "brakingMetersPerSecondSquared": 6.551,
+        "turnRateRadiansPerSecond": 5.355,
+        "heightMeters": 1.918,
+        "groundTraction": 1.01
+      },
+      "contact": {
+        "strength": 0.973,
+        "tackleTechnique": 0.81,
+        "blockTechnique": 0.657,
+        "shedTechnique": 0.905,
+        "balance": 0.786,
+        "contactStability": 0.865,
+        "tackleReachMeters": 1.058,
+        "grip": 0.719,
+        "anticipation": 0.707,
+        "ballSecurity": 0.744,
+        "momentumRetention": 0.839,
+        "collisionRadiusMeters": 0.402
+      },
+      "catch": {
+        "hands": 0.1,
+        "reachMeters": 0.76,
+        "tracking": 0.497
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.777,
+        "accuracy": 0.209,
+        "releaseSpeed": 0.252,
+        "footwork": 0.261,
+        "mechanics": 0.205,
+        "movingAccuracy": 0.156,
+        "movingStrength": 0.228,
+        "orientationSensitivity": 0.208,
+        "anticipation": 0.187
+      },
+      "intelligence": {
+        "awareness": 0.767,
+        "reactionSpeed": 0.754,
+        "riskTolerance": 0.509,
+        "vision": 0.734,
+        "techniqueDiscipline": 0.817
+      }
+    },
+    {
+      "playerId": 1029,
+      "name": "Bram Greaves",
+      "jerseyNumber": 93,
+      "primaryRole": "DefensiveTackle",
+      "archetype": "three-technique",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 142.509,
+        "maxSpeedMetersPerSecond": 5.171,
+        "maxSprintSpeedMetersPerSecond": 7.051,
+        "accelerationMetersPerSecondSquared": 4.918,
+        "brakingMetersPerSecondSquared": 6.394,
+        "turnRateRadiansPerSecond": 5.438,
+        "heightMeters": 1.941,
+        "groundTraction": 0.994
+      },
+      "contact": {
+        "strength": 0.955,
+        "tackleTechnique": 0.795,
+        "blockTechnique": 0.67,
+        "shedTechnique": 0.896,
+        "balance": 0.794,
+        "contactStability": 0.869,
+        "tackleReachMeters": 1.07,
+        "grip": 0.72,
+        "anticipation": 0.714,
+        "ballSecurity": 0.739,
+        "momentumRetention": 0.843,
+        "collisionRadiusMeters": 0.403
+      },
+      "catch": {
+        "hands": 0.098,
+        "reachMeters": 0.757,
+        "tracking": 0.486
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.807,
+        "accuracy": 0.198,
+        "releaseSpeed": 0.25,
+        "footwork": 0.257,
+        "mechanics": 0.2,
+        "movingAccuracy": 0.167,
+        "movingStrength": 0.211,
+        "orientationSensitivity": 0.208,
+        "anticipation": 0.169
+      },
+      "intelligence": {
+        "awareness": 0.761,
+        "reactionSpeed": 0.736,
+        "riskTolerance": 0.487,
+        "vision": 0.728,
+        "techniqueDiscipline": 0.808
+      }
+    },
+    {
+      "playerId": 1030,
+      "name": "Kieran Brant",
+      "jerseyNumber": 94,
+      "primaryRole": "DefensiveTackle",
+      "archetype": "run-stuffer",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 142.251,
+        "maxSpeedMetersPerSecond": 5.205,
+        "maxSprintSpeedMetersPerSecond": 7.051,
+        "accelerationMetersPerSecondSquared": 4.876,
+        "brakingMetersPerSecondSquared": 6.388,
+        "turnRateRadiansPerSecond": 5.46,
+        "heightMeters": 1.941,
+        "groundTraction": 1.003
+      },
+      "contact": {
+        "strength": 0.947,
+        "tackleTechnique": 0.809,
+        "blockTechnique": 0.651,
+        "shedTechnique": 0.88,
+        "balance": 0.77,
+        "contactStability": 0.854,
+        "tackleReachMeters": 1.061,
+        "grip": 0.719,
+        "anticipation": 0.701,
+        "ballSecurity": 0.741,
+        "momentumRetention": 0.838,
+        "collisionRadiusMeters": 0.405
+      },
+      "catch": {
+        "hands": 0.094,
+        "reachMeters": 0.764,
+        "tracking": 0.491
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.586,
+        "accuracy": 0.21,
+        "releaseSpeed": 0.24,
+        "footwork": 0.252,
+        "mechanics": 0.213,
+        "movingAccuracy": 0.162,
+        "movingStrength": 0.229,
+        "orientationSensitivity": 0.189,
+        "anticipation": 0.184
+      },
+      "intelligence": {
+        "awareness": 0.77,
+        "reactionSpeed": 0.742,
+        "riskTolerance": 0.491,
+        "vision": 0.731,
+        "techniqueDiscipline": 0.809
+      }
+    },
+    {
+      "playerId": 1031,
+      "name": "Joss Harker",
+      "jerseyNumber": 98,
+      "primaryRole": "DefensiveTackle",
+      "archetype": "rotational-tackle",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 140.973,
+        "maxSpeedMetersPerSecond": 5.122,
+        "maxSprintSpeedMetersPerSecond": 6.983,
+        "accelerationMetersPerSecondSquared": 4.866,
+        "brakingMetersPerSecondSquared": 6.435,
+        "turnRateRadiansPerSecond": 5.461,
+        "heightMeters": 1.914,
+        "groundTraction": 1
+      },
+      "contact": {
+        "strength": 0.969,
+        "tackleTechnique": 0.8,
+        "blockTechnique": 0.662,
+        "shedTechnique": 0.89,
+        "balance": 0.769,
+        "contactStability": 0.861,
+        "tackleReachMeters": 1.059,
+        "grip": 0.726,
+        "anticipation": 0.708,
+        "ballSecurity": 0.748,
+        "momentumRetention": 0.833,
+        "collisionRadiusMeters": 0.405
+      },
+      "catch": {
+        "hands": 0.076,
+        "reachMeters": 0.756,
+        "tracking": 0.479
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 19.765,
+        "accuracy": 0.196,
+        "releaseSpeed": 0.231,
+        "footwork": 0.255,
+        "mechanics": 0.203,
+        "movingAccuracy": 0.157,
+        "movingStrength": 0.213,
+        "orientationSensitivity": 0.191,
+        "anticipation": 0.188
+      },
+      "intelligence": {
+        "awareness": 0.761,
+        "reactionSpeed": 0.752,
+        "riskTolerance": 0.504,
+        "vision": 0.728,
+        "techniqueDiscipline": 0.795
+      }
+    },
+    {
+      "playerId": 1032,
+      "name": "Torin Brant",
+      "jerseyNumber": 41,
+      "primaryRole": "Linebacker",
+      "archetype": "mike-linebacker",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 111.794,
+        "maxSpeedMetersPerSecond": 6.261,
+        "maxSprintSpeedMetersPerSecond": 8.477,
+        "accelerationMetersPerSecondSquared": 6.009,
+        "brakingMetersPerSecondSquared": 7.63,
+        "turnRateRadiansPerSecond": 7.094,
+        "heightMeters": 1.883,
+        "groundTraction": 1.047
+      },
+      "contact": {
+        "strength": 0.914,
+        "tackleTechnique": 0.896,
+        "blockTechnique": 0.698,
+        "shedTechnique": 0.858,
+        "balance": 0.802,
+        "contactStability": 0.857,
+        "tackleReachMeters": 1.074,
+        "grip": 0.776,
+        "anticipation": 0.791,
+        "ballSecurity": 0.778,
+        "momentumRetention": 0.829,
+        "collisionRadiusMeters": 0.379
+      },
+      "catch": {
+        "hands": 0.138,
+        "reachMeters": 0.867,
+        "tracking": 0.697
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 21.773,
+        "accuracy": 0.303,
+        "releaseSpeed": 0.337,
+        "footwork": 0.341,
+        "mechanics": 0.285,
+        "movingAccuracy": 0.22,
+        "movingStrength": 0.31,
+        "orientationSensitivity": 0.264,
+        "anticipation": 0.256
+      },
+      "intelligence": {
+        "awareness": 0.833,
+        "reactionSpeed": 0.818,
+        "riskTolerance": 0.502,
+        "vision": 0.812,
+        "techniqueDiscipline": 0.86
+      }
+    },
+    {
+      "playerId": 1033,
+      "name": "Corin Ashford",
+      "jerseyNumber": 45,
+      "primaryRole": "Linebacker",
+      "archetype": "will-linebacker",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 109.902,
+        "maxSpeedMetersPerSecond": 6.258,
+        "maxSprintSpeedMetersPerSecond": 8.441,
+        "accelerationMetersPerSecondSquared": 6.029,
+        "brakingMetersPerSecondSquared": 7.493,
+        "turnRateRadiansPerSecond": 7.052,
+        "heightMeters": 1.898,
+        "groundTraction": 1.04
+      },
+      "contact": {
+        "strength": 0.908,
+        "tackleTechnique": 0.893,
+        "blockTechnique": 0.712,
+        "shedTechnique": 0.856,
+        "balance": 0.812,
+        "contactStability": 0.848,
+        "tackleReachMeters": 1.079,
+        "grip": 0.783,
+        "anticipation": 0.784,
+        "ballSecurity": 0.77,
+        "momentumRetention": 0.813,
+        "collisionRadiusMeters": 0.379
+      },
+      "catch": {
+        "hands": 0.129,
+        "reachMeters": 0.858,
+        "tracking": 0.692
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 21.653,
+        "accuracy": 0.286,
+        "releaseSpeed": 0.321,
+        "footwork": 0.347,
+        "mechanics": 0.273,
+        "movingAccuracy": 0.212,
+        "movingStrength": 0.306,
+        "orientationSensitivity": 0.264,
+        "anticipation": 0.251
+      },
+      "intelligence": {
+        "awareness": 0.821,
+        "reactionSpeed": 0.8,
+        "riskTolerance": 0.51,
+        "vision": 0.808,
+        "techniqueDiscipline": 0.84
+      }
+    },
+    {
+      "playerId": 1034,
+      "name": "Larkin Ellery",
+      "jerseyNumber": 50,
+      "primaryRole": "Linebacker",
+      "archetype": "sam-linebacker",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 109.841,
+        "maxSpeedMetersPerSecond": 6.257,
+        "maxSprintSpeedMetersPerSecond": 8.423,
+        "accelerationMetersPerSecondSquared": 5.956,
+        "brakingMetersPerSecondSquared": 7.604,
+        "turnRateRadiansPerSecond": 7.053,
+        "heightMeters": 1.871,
+        "groundTraction": 1.051
+      },
+      "contact": {
+        "strength": 0.879,
+        "tackleTechnique": 0.89,
+        "blockTechnique": 0.713,
+        "shedTechnique": 0.86,
+        "balance": 0.798,
+        "contactStability": 0.839,
+        "tackleReachMeters": 1.07,
+        "grip": 0.785,
+        "anticipation": 0.771,
+        "ballSecurity": 0.773,
+        "momentumRetention": 0.825,
+        "collisionRadiusMeters": 0.375
+      },
+      "catch": {
+        "hands": 0.133,
+        "reachMeters": 0.86,
+        "tracking": 0.692
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.192,
+        "accuracy": 0.283,
+        "releaseSpeed": 0.309,
+        "footwork": 0.346,
+        "mechanics": 0.285,
+        "movingAccuracy": 0.226,
+        "movingStrength": 0.301,
+        "orientationSensitivity": 0.267,
+        "anticipation": 0.266
+      },
+      "intelligence": {
+        "awareness": 0.82,
+        "reactionSpeed": 0.793,
+        "riskTolerance": 0.506,
+        "vision": 0.798,
+        "techniqueDiscipline": 0.837
+      }
+    },
+    {
+      "playerId": 1035,
+      "name": "Hollis Brant",
+      "jerseyNumber": 52,
+      "primaryRole": "Linebacker",
+      "archetype": "blitz-linebacker",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 111.77,
+        "maxSpeedMetersPerSecond": 6.209,
+        "maxSprintSpeedMetersPerSecond": 8.457,
+        "accelerationMetersPerSecondSquared": 5.934,
+        "brakingMetersPerSecondSquared": 7.565,
+        "turnRateRadiansPerSecond": 7.042,
+        "heightMeters": 1.872,
+        "groundTraction": 1.05
+      },
+      "contact": {
+        "strength": 0.881,
+        "tackleTechnique": 0.902,
+        "blockTechnique": 0.711,
+        "shedTechnique": 0.865,
+        "balance": 0.804,
+        "contactStability": 0.85,
+        "tackleReachMeters": 1.079,
+        "grip": 0.781,
+        "anticipation": 0.774,
+        "ballSecurity": 0.788,
+        "momentumRetention": 0.825,
+        "collisionRadiusMeters": 0.38
+      },
+      "catch": {
+        "hands": 0.12,
+        "reachMeters": 0.855,
+        "tracking": 0.669
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 21.962,
+        "accuracy": 0.289,
+        "releaseSpeed": 0.324,
+        "footwork": 0.339,
+        "mechanics": 0.27,
+        "movingAccuracy": 0.217,
+        "movingStrength": 0.3,
+        "orientationSensitivity": 0.272,
+        "anticipation": 0.249
+      },
+      "intelligence": {
+        "awareness": 0.827,
+        "reactionSpeed": 0.805,
+        "riskTolerance": 0.506,
+        "vision": 0.794,
+        "techniqueDiscipline": 0.837
+      }
+    },
+    {
+      "playerId": 1036,
+      "name": "Silas Greaves",
+      "jerseyNumber": 54,
+      "primaryRole": "Linebacker",
+      "archetype": "coverage-linebacker",
+      "depthOrder": 5,
+      "physical": {
+        "massKilograms": 111.973,
+        "maxSpeedMetersPerSecond": 6.163,
+        "maxSprintSpeedMetersPerSecond": 8.443,
+        "accelerationMetersPerSecondSquared": 5.82,
+        "brakingMetersPerSecondSquared": 7.486,
+        "turnRateRadiansPerSecond": 7.029,
+        "heightMeters": 1.863,
+        "groundTraction": 1.05
+      },
+      "contact": {
+        "strength": 0.875,
+        "tackleTechnique": 0.899,
+        "blockTechnique": 0.711,
+        "shedTechnique": 0.863,
+        "balance": 0.797,
+        "contactStability": 0.837,
+        "tackleReachMeters": 1.072,
+        "grip": 0.771,
+        "anticipation": 0.783,
+        "ballSecurity": 0.777,
+        "momentumRetention": 0.831,
+        "collisionRadiusMeters": 0.378
+      },
+      "catch": {
+        "hands": 0.131,
+        "reachMeters": 0.856,
+        "tracking": 0.676
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.315,
+        "accuracy": 0.276,
+        "releaseSpeed": 0.326,
+        "footwork": 0.343,
+        "mechanics": 0.269,
+        "movingAccuracy": 0.222,
+        "movingStrength": 0.298,
+        "orientationSensitivity": 0.257,
+        "anticipation": 0.253
+      },
+      "intelligence": {
+        "awareness": 0.809,
+        "reactionSpeed": 0.81,
+        "riskTolerance": 0.51,
+        "vision": 0.8,
+        "techniqueDiscipline": 0.845
+      }
+    },
+    {
+      "playerId": 1037,
+      "name": "Dain Harker",
+      "jerseyNumber": 56,
+      "primaryRole": "Linebacker",
+      "archetype": "core-linebacker",
+      "depthOrder": 6,
+      "physical": {
+        "massKilograms": 110.458,
+        "maxSpeedMetersPerSecond": 6.231,
+        "maxSprintSpeedMetersPerSecond": 8.395,
+        "accelerationMetersPerSecondSquared": 5.954,
+        "brakingMetersPerSecondSquared": 7.459,
+        "turnRateRadiansPerSecond": 7.144,
+        "heightMeters": 1.89,
+        "groundTraction": 1.05
+      },
+      "contact": {
+        "strength": 0.883,
+        "tackleTechnique": 0.895,
+        "blockTechnique": 0.695,
+        "shedTechnique": 0.862,
+        "balance": 0.793,
+        "contactStability": 0.851,
+        "tackleReachMeters": 1.073,
+        "grip": 0.774,
+        "anticipation": 0.776,
+        "ballSecurity": 0.783,
+        "momentumRetention": 0.81,
+        "collisionRadiusMeters": 0.378
+      },
+      "catch": {
+        "hands": 0.113,
+        "reachMeters": 0.853,
+        "tracking": 0.692
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 21.518,
+        "accuracy": 0.272,
+        "releaseSpeed": 0.327,
+        "footwork": 0.349,
+        "mechanics": 0.287,
+        "movingAccuracy": 0.221,
+        "movingStrength": 0.31,
+        "orientationSensitivity": 0.261,
+        "anticipation": 0.253
+      },
+      "intelligence": {
+        "awareness": 0.81,
+        "reactionSpeed": 0.789,
+        "riskTolerance": 0.499,
+        "vision": 0.797,
+        "techniqueDiscipline": 0.834
+      }
+    },
+    {
+      "playerId": 1038,
+      "name": "Lior Ellery",
+      "jerseyNumber": 21,
+      "primaryRole": "Cornerback",
+      "archetype": "shutdown-corner",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 88.451,
+        "maxSpeedMetersPerSecond": 6.904,
+        "maxSprintSpeedMetersPerSecond": 9.519,
+        "accelerationMetersPerSecondSquared": 6.536,
+        "brakingMetersPerSecondSquared": 8.401,
+        "turnRateRadiansPerSecond": 8.07,
+        "heightMeters": 1.826,
+        "groundTraction": 1.059
+      },
+      "contact": {
+        "strength": 0.64,
+        "tackleTechnique": 0.825,
+        "blockTechnique": 0.538,
+        "shedTechnique": 0.682,
+        "balance": 0.879,
+        "contactStability": 0.777,
+        "tackleReachMeters": 1.059,
+        "grip": 0.679,
+        "anticipation": 0.835,
+        "ballSecurity": 0.797,
+        "momentumRetention": 0.722,
+        "collisionRadiusMeters": 0.341
+      },
+      "catch": {
+        "hands": 0.184,
+        "reachMeters": 0.924,
+        "tracking": 0.838
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.63,
+        "accuracy": 0.315,
+        "releaseSpeed": 0.379,
+        "footwork": 0.385,
+        "mechanics": 0.33,
+        "movingAccuracy": 0.261,
+        "movingStrength": 0.33,
+        "orientationSensitivity": 0.27,
+        "anticipation": 0.296
+      },
+      "intelligence": {
+        "awareness": 0.846,
+        "reactionSpeed": 0.852,
+        "riskTolerance": 0.558,
+        "vision": 0.835,
+        "techniqueDiscipline": 0.872
+      }
+    },
+    {
+      "playerId": 1039,
+      "name": "Bram Blackwood",
+      "jerseyNumber": 23,
+      "primaryRole": "Cornerback",
+      "archetype": "field-corner",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 88.38,
+        "maxSpeedMetersPerSecond": 6.879,
+        "maxSprintSpeedMetersPerSecond": 9.401,
+        "accelerationMetersPerSecondSquared": 6.565,
+        "brakingMetersPerSecondSquared": 8.308,
+        "turnRateRadiansPerSecond": 8.035,
+        "heightMeters": 1.815,
+        "groundTraction": 1.05
+      },
+      "contact": {
+        "strength": 0.636,
+        "tackleTechnique": 0.822,
+        "blockTechnique": 0.528,
+        "shedTechnique": 0.69,
+        "balance": 0.861,
+        "contactStability": 0.796,
+        "tackleReachMeters": 1.06,
+        "grip": 0.653,
+        "anticipation": 0.848,
+        "ballSecurity": 0.807,
+        "momentumRetention": 0.725,
+        "collisionRadiusMeters": 0.342
+      },
+      "catch": {
+        "hands": 0.187,
+        "reachMeters": 0.921,
+        "tracking": 0.819
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.737,
+        "accuracy": 0.308,
+        "releaseSpeed": 0.366,
+        "footwork": 0.372,
+        "mechanics": 0.333,
+        "movingAccuracy": 0.251,
+        "movingStrength": 0.328,
+        "orientationSensitivity": 0.272,
+        "anticipation": 0.308
+      },
+      "intelligence": {
+        "awareness": 0.85,
+        "reactionSpeed": 0.855,
+        "riskTolerance": 0.551,
+        "vision": 0.825,
+        "techniqueDiscipline": 0.859
+      }
+    },
+    {
+      "playerId": 1040,
+      "name": "Pike Everly",
+      "jerseyNumber": 24,
+      "primaryRole": "Cornerback",
+      "archetype": "boundary-corner",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 87.334,
+        "maxSpeedMetersPerSecond": 6.885,
+        "maxSprintSpeedMetersPerSecond": 9.36,
+        "accelerationMetersPerSecondSquared": 6.578,
+        "brakingMetersPerSecondSquared": 8.326,
+        "turnRateRadiansPerSecond": 8.051,
+        "heightMeters": 1.846,
+        "groundTraction": 1.05
+      },
+      "contact": {
+        "strength": 0.631,
+        "tackleTechnique": 0.815,
+        "blockTechnique": 0.532,
+        "shedTechnique": 0.673,
+        "balance": 0.87,
+        "contactStability": 0.784,
+        "tackleReachMeters": 1.05,
+        "grip": 0.667,
+        "anticipation": 0.837,
+        "ballSecurity": 0.803,
+        "momentumRetention": 0.711,
+        "collisionRadiusMeters": 0.341
+      },
+      "catch": {
+        "hands": 0.194,
+        "reachMeters": 0.922,
+        "tracking": 0.826
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.138,
+        "accuracy": 0.297,
+        "releaseSpeed": 0.353,
+        "footwork": 0.377,
+        "mechanics": 0.319,
+        "movingAccuracy": 0.25,
+        "movingStrength": 0.348,
+        "orientationSensitivity": 0.272,
+        "anticipation": 0.307
+      },
+      "intelligence": {
+        "awareness": 0.849,
+        "reactionSpeed": 0.851,
+        "riskTolerance": 0.548,
+        "vision": 0.814,
+        "techniqueDiscipline": 0.857
+      }
+    },
+    {
+      "playerId": 1041,
+      "name": "Ewan Dunmore",
+      "jerseyNumber": 26,
+      "primaryRole": "Cornerback",
+      "archetype": "nickel-corner",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 87.239,
+        "maxSpeedMetersPerSecond": 6.793,
+        "maxSprintSpeedMetersPerSecond": 9.378,
+        "accelerationMetersPerSecondSquared": 6.529,
+        "brakingMetersPerSecondSquared": 8.23,
+        "turnRateRadiansPerSecond": 7.98,
+        "heightMeters": 1.813,
+        "groundTraction": 1.054
+      },
+      "contact": {
+        "strength": 0.608,
+        "tackleTechnique": 0.829,
+        "blockTechnique": 0.528,
+        "shedTechnique": 0.687,
+        "balance": 0.867,
+        "contactStability": 0.772,
+        "tackleReachMeters": 1.06,
+        "grip": 0.651,
+        "anticipation": 0.834,
+        "ballSecurity": 0.795,
+        "momentumRetention": 0.724,
+        "collisionRadiusMeters": 0.345
+      },
+      "catch": {
+        "hands": 0.184,
+        "reachMeters": 0.92,
+        "tracking": 0.826
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 23.399,
+        "accuracy": 0.291,
+        "releaseSpeed": 0.354,
+        "footwork": 0.372,
+        "mechanics": 0.309,
+        "movingAccuracy": 0.256,
+        "movingStrength": 0.336,
+        "orientationSensitivity": 0.276,
+        "anticipation": 0.288
+      },
+      "intelligence": {
+        "awareness": 0.848,
+        "reactionSpeed": 0.836,
+        "riskTolerance": 0.547,
+        "vision": 0.813,
+        "techniqueDiscipline": 0.855
+      }
+    },
+    {
+      "playerId": 1042,
+      "name": "Joss Calloway",
+      "jerseyNumber": 29,
+      "primaryRole": "Cornerback",
+      "archetype": "dime-corner",
+      "depthOrder": 5,
+      "physical": {
+        "massKilograms": 88.63,
+        "maxSpeedMetersPerSecond": 6.827,
+        "maxSprintSpeedMetersPerSecond": 9.322,
+        "accelerationMetersPerSecondSquared": 6.54,
+        "brakingMetersPerSecondSquared": 8.18,
+        "turnRateRadiansPerSecond": 8.028,
+        "heightMeters": 1.821,
+        "groundTraction": 1.056
+      },
+      "contact": {
+        "strength": 0.615,
+        "tackleTechnique": 0.809,
+        "blockTechnique": 0.532,
+        "shedTechnique": 0.685,
+        "balance": 0.848,
+        "contactStability": 0.788,
+        "tackleReachMeters": 1.051,
+        "grip": 0.652,
+        "anticipation": 0.837,
+        "ballSecurity": 0.81,
+        "momentumRetention": 0.71,
+        "collisionRadiusMeters": 0.342
+      },
+      "catch": {
+        "hands": 0.179,
+        "reachMeters": 0.925,
+        "tracking": 0.809
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.55,
+        "accuracy": 0.306,
+        "releaseSpeed": 0.354,
+        "footwork": 0.388,
+        "mechanics": 0.332,
+        "movingAccuracy": 0.253,
+        "movingStrength": 0.339,
+        "orientationSensitivity": 0.273,
+        "anticipation": 0.311
+      },
+      "intelligence": {
+        "awareness": 0.831,
+        "reactionSpeed": 0.843,
+        "riskTolerance": 0.537,
+        "vision": 0.829,
+        "techniqueDiscipline": 0.853
+      }
+    },
+    {
+      "playerId": 1043,
+      "name": "Iser Ellery",
+      "jerseyNumber": 30,
+      "primaryRole": "Safety",
+      "archetype": "free-safety",
+      "depthOrder": 1,
+      "physical": {
+        "massKilograms": 95.195,
+        "maxSpeedMetersPerSecond": 6.749,
+        "maxSprintSpeedMetersPerSecond": 9.167,
+        "accelerationMetersPerSecondSquared": 6.341,
+        "brakingMetersPerSecondSquared": 7.985,
+        "turnRateRadiansPerSecond": 7.535,
+        "heightMeters": 1.872,
+        "groundTraction": 1.031
+      },
+      "contact": {
+        "strength": 0.746,
+        "tackleTechnique": 0.908,
+        "blockTechnique": 0.591,
+        "shedTechnique": 0.762,
+        "balance": 0.849,
+        "contactStability": 0.833,
+        "tackleReachMeters": 1.075,
+        "grip": 0.719,
+        "anticipation": 0.833,
+        "ballSecurity": 0.802,
+        "momentumRetention": 0.777,
+        "collisionRadiusMeters": 0.366
+      },
+      "catch": {
+        "hands": 0.225,
+        "reachMeters": 0.936,
+        "tracking": 0.858
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 21.862,
+        "accuracy": 0.321,
+        "releaseSpeed": 0.356,
+        "footwork": 0.379,
+        "mechanics": 0.311,
+        "movingAccuracy": 0.245,
+        "movingStrength": 0.328,
+        "orientationSensitivity": 0.265,
+        "anticipation": 0.286
+      },
+      "intelligence": {
+        "awareness": 0.878,
+        "reactionSpeed": 0.827,
+        "riskTolerance": 0.455,
+        "vision": 0.86,
+        "techniqueDiscipline": 0.894
+      }
+    },
+    {
+      "playerId": 1044,
+      "name": "Iser Corbin",
+      "jerseyNumber": 31,
+      "primaryRole": "Safety",
+      "archetype": "strong-safety",
+      "depthOrder": 2,
+      "physical": {
+        "massKilograms": 94.381,
+        "maxSpeedMetersPerSecond": 6.678,
+        "maxSprintSpeedMetersPerSecond": 9.119,
+        "accelerationMetersPerSecondSquared": 6.292,
+        "brakingMetersPerSecondSquared": 7.853,
+        "turnRateRadiansPerSecond": 7.54,
+        "heightMeters": 1.843,
+        "groundTraction": 1.037
+      },
+      "contact": {
+        "strength": 0.757,
+        "tackleTechnique": 0.916,
+        "blockTechnique": 0.588,
+        "shedTechnique": 0.767,
+        "balance": 0.84,
+        "contactStability": 0.827,
+        "tackleReachMeters": 1.071,
+        "grip": 0.73,
+        "anticipation": 0.83,
+        "ballSecurity": 0.791,
+        "momentumRetention": 0.79,
+        "collisionRadiusMeters": 0.358
+      },
+      "catch": {
+        "hands": 0.202,
+        "reachMeters": 0.933,
+        "tracking": 0.854
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 21.643,
+        "accuracy": 0.298,
+        "releaseSpeed": 0.335,
+        "footwork": 0.358,
+        "mechanics": 0.293,
+        "movingAccuracy": 0.23,
+        "movingStrength": 0.33,
+        "orientationSensitivity": 0.249,
+        "anticipation": 0.289
+      },
+      "intelligence": {
+        "awareness": 0.866,
+        "reactionSpeed": 0.827,
+        "riskTolerance": 0.449,
+        "vision": 0.859,
+        "techniqueDiscipline": 0.886
+      }
+    },
+    {
+      "playerId": 1045,
+      "name": "Cael Everly",
+      "jerseyNumber": 32,
+      "primaryRole": "Safety",
+      "archetype": "box-safety",
+      "depthOrder": 3,
+      "physical": {
+        "massKilograms": 95.528,
+        "maxSpeedMetersPerSecond": 6.627,
+        "maxSprintSpeedMetersPerSecond": 9.144,
+        "accelerationMetersPerSecondSquared": 6.286,
+        "brakingMetersPerSecondSquared": 7.867,
+        "turnRateRadiansPerSecond": 7.573,
+        "heightMeters": 1.875,
+        "groundTraction": 1.034
+      },
+      "contact": {
+        "strength": 0.756,
+        "tackleTechnique": 0.91,
+        "blockTechnique": 0.586,
+        "shedTechnique": 0.753,
+        "balance": 0.851,
+        "contactStability": 0.813,
+        "tackleReachMeters": 1.086,
+        "grip": 0.721,
+        "anticipation": 0.815,
+        "ballSecurity": 0.802,
+        "momentumRetention": 0.787,
+        "collisionRadiusMeters": 0.362
+      },
+      "catch": {
+        "hands": 0.19,
+        "reachMeters": 0.938,
+        "tracking": 0.847
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.218,
+        "accuracy": 0.298,
+        "releaseSpeed": 0.345,
+        "footwork": 0.353,
+        "mechanics": 0.307,
+        "movingAccuracy": 0.25,
+        "movingStrength": 0.317,
+        "orientationSensitivity": 0.253,
+        "anticipation": 0.286
+      },
+      "intelligence": {
+        "awareness": 0.853,
+        "reactionSpeed": 0.819,
+        "riskTolerance": 0.437,
+        "vision": 0.84,
+        "techniqueDiscipline": 0.886
+      }
+    },
+    {
+      "playerId": 1046,
+      "name": "Silas Drakeford",
+      "jerseyNumber": 35,
+      "primaryRole": "Safety",
+      "archetype": "punt-specialist",
+      "depthOrder": 4,
+      "physical": {
+        "massKilograms": 94.68,
+        "maxSpeedMetersPerSecond": 6.669,
+        "maxSprintSpeedMetersPerSecond": 9.076,
+        "accelerationMetersPerSecondSquared": 6.277,
+        "brakingMetersPerSecondSquared": 7.798,
+        "turnRateRadiansPerSecond": 7.566,
+        "heightMeters": 1.847,
+        "groundTraction": 1.038
+      },
+      "contact": {
+        "strength": 0.748,
+        "tackleTechnique": 0.906,
+        "blockTechnique": 0.582,
+        "shedTechnique": 0.755,
+        "balance": 0.828,
+        "contactStability": 0.811,
+        "tackleReachMeters": 1.086,
+        "grip": 0.731,
+        "anticipation": 0.827,
+        "ballSecurity": 0.801,
+        "momentumRetention": 0.777,
+        "collisionRadiusMeters": 0.362
+      },
+      "catch": {
+        "hands": 0.197,
+        "reachMeters": 0.944,
+        "tracking": 0.842
+      },
+      "quarterback": {
+        "maximumThrowMetersPerSecond": 22.424,
+        "accuracy": 0.294,
+        "releaseSpeed": 0.336,
+        "footwork": 0.352,
+        "mechanics": 0.289,
+        "movingAccuracy": 0.229,
+        "movingStrength": 0.328,
+        "orientationSensitivity": 0.252,
+        "anticipation": 0.284
+      },
+      "intelligence": {
+        "awareness": 0.861,
+        "reactionSpeed": 0.829,
+        "riskTolerance": 0.46,
+        "vision": 0.842,
+        "techniqueDiscipline": 0.886
+      },
+      "kicker": {
+        "legStrength": 0.889,
+        "accuracy": 0.696,
+        "technique": 0.838,
+        "consistency": 0.813
+      }
+    }
+  ]
+}

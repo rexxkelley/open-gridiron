@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!--
+  Harbor Sentinels emblem.
+  Copyright 2026 OpenGridiron contributors. Original geometric vector art, licensed CC BY 4.0.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"
+     role="img" aria-labelledby="sentinel-title sentinel-desc" shape-rendering="geometricPrecision">
+  <title id="sentinel-title">Harbor Sentinels</title>
+  <desc id="sentinel-desc">A navy bastion shield with a grey lighthouse and cyan sweeping beams.</desc>
+  <path d="M128 14 232 50v90c0 51-45 88-104 104C69 228 24 191 24 140V50Z"
+        fill="#0f3460" stroke="#22d3ee" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M128 30 216 59v81c0 43-37 74-88 89-51-15-88-46-88-89V59Z"
+        fill="#143c68" stroke="#94a3b8" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="#22d3ee" opacity="0.45">
+    <path d="M110 86 48 58v56l62-16Z"/>
+    <path d="M146 86 208 58v56l-62-16Z"/>
+  </g>
+  <path d="M118 64h20v16h-20Z" fill="#94a3b8"/>
+  <path d="M106 80h44v26h-44Z" fill="#22d3ee"/>
+  <path d="M108 106h40l10 96h-60Z" fill="#94a3b8"/>
+  <path d="M111 132h34l2 18h-38Z" fill="#0f3460"/>
+  <path d="M108 172h40l3 20h-46Z" fill="#22d3ee"/>
+  <path d="M86 202h84l14 18H72Z" fill="#94a3b8"/>
+  <path d="M80 228c16-8 32-8 48 0s32 8 48 0" fill="none" stroke="#22d3ee" stroke-width="5"
+        stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!--
+  Ironworks Forge emblem.
+  Copyright 2026 OpenGridiron contributors. Original geometric vector art, licensed CC BY 4.0.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"
+     role="img" aria-labelledby="forge-title forge-desc" shape-rendering="geometricPrecision">
+  <title id="forge-title">Ironworks Forge</title>
+  <desc id="forge-desc">A navy shield bearing an orange anvil and yellow forge sparks.</desc>
+  <path d="M128 14 232 50v90c0 51-45 88-104 104C69 228 24 191 24 140V50Z"
+        fill="#2f4f6f" stroke="#f0c419" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M128 30 216 59v81c0 43-37 74-88 89-51-15-88-46-88-89V59Z"
+        fill="#27435e" stroke="#d96b27" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="#d96b27">
+    <path d="M72 128h112l-12 20H84Z"/>
+    <path d="M90 148h76l-8 30H98Z"/>
+    <path d="M82 178h92l14 18H68Z"/>
+    <path d="M184 128l22 8-22 8Z"/>
+  </g>
+  <path d="M72 128h112l-4 7H76Z" fill="#f0c419"/>
+  <g fill="#f0c419">
+    <path d="M178 62l6 15 15 6-15 6-6 15-6-15-15-6 15-6Z"/>
+    <path d="M154 48l4 10 10 4-10 4-4 10-4-10-10-4 10-4Z"/>
+    <path d="M201 92l3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/>
+  </g>
+</svg>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!--
+  Sunbelt Zephyrs emblem.
+  Copyright 2026 OpenGridiron contributors. Original geometric vector art, licensed CC BY 4.0.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"
+     role="img" aria-labelledby="zephyr-title zephyr-desc" shape-rendering="geometricPrecision">
+  <title id="zephyr-title">Sunbelt Zephyrs</title>
+  <desc id="zephyr-desc">A violet shield crossed by cyan wind streams and a bold amber lightning bolt.</desc>
+  <path d="M128 14 232 50v90c0 51-45 88-104 104C69 228 24 191 24 140V50Z"
+        fill="#6d28d9" stroke="#38bdf8" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M128 30 216 59v81c0 43-37 74-88 89-51-15-88-46-88-89V59Z"
+        fill="#5b21b6" stroke="#f59e0b" stroke-width="3" stroke-linejoin="round"/>
+  <g fill="none" stroke="#38bdf8" stroke-linecap="round">
+    <path d="M48 94c32-18 66-18 100 0" stroke-width="8"/>
+    <path d="M40 126c38-20 76-16 112 6" stroke-width="7"/>
+    <path d="M52 162c28-10 54-6 78 6" stroke-width="6"/>
+  </g>
+  <path d="M148 46 100 132h32l-20 78 62-106h-34Z" fill="#f59e0b" stroke="#fbbf24" stroke-width="3"
+        stroke-linejoin="round"/>
+  <g fill="#38bdf8">
+    <path d="M194 70l4 10 10 4-10 4-4 10-4-10-10-4 10-4Z"/>
+    <path d="M70 60l3 8 8 3-8 3-3 8-3-8-8-3 8-3Z"/>
+  </g>
+</svg>

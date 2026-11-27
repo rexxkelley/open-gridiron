@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+<!--
+  Cascadia Timber emblem.
+  Copyright 2026 OpenGridiron contributors. Original geometric vector art, licensed CC BY 4.0.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"
+     role="img" aria-labelledby="timber-title timber-desc" shape-rendering="geometricPrecision">
+  <title id="timber-title">Cascadia Timber</title>
+  <desc id="timber-desc">A green crest with a layered pale evergreen and an amber trunk.</desc>
+  <path d="M128 14 232 50v90c0 51-45 88-104 104C69 228 24 191 24 140V50Z"
+        fill="#1f5c3a" stroke="#d8e2dc" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M128 30 216 59v81c0 43-37 74-88 89-51-15-88-46-88-89V59Z"
+        fill="#194b2f" stroke="#e09f3e" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="128" cy="42" r="8" fill="#e09f3e"/>
+  <g fill="#d8e2dc">
+    <path d="M128 56 166 116H90Z"/>
+    <path d="M128 92 180 158H76Z"/>
+    <path d="M128 132 196 198H60Z"/>
+  </g>
+  <path d="M120 198h16v22h-16Z" fill="#e09f3e"/>
+  <path d="M96 214c20-8 44-8 64 0" fill="none" stroke="#e09f3e" stroke-width="5" stroke-linecap="round"/>
+</svg>
