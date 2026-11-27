@@ -18,6 +18,8 @@ namespace OpenGridiron.Client;
 internal sealed class PlayView
 {
     private const int MaximumReceiverBadges = 5;
+    private const float ShotgunSnapVisualSeconds = 0.35f;
+    private const float FootballRestHeightMeters = 0.11f;
     private static readonly Color OffenseAccent = new("#4ebaff");
     private static readonly Color DefenseAccent = new("#ff9059");
     private static readonly Color TackleNearColor = new("#ffdf5d");
@@ -27,6 +29,7 @@ internal sealed class PlayView
     private readonly ContactView _world;
     private readonly PlayAudio _audio;
     private readonly PlayRoutePreview _routePreview;
+    private readonly double _stepSeconds;
     private PlayOptions _options;
     private ContactOptions _syntheticContact;
     private GameplayFeelConfig _feel = GameplayFeelConfig.Default;
@@ -93,6 +96,7 @@ internal sealed class PlayView
         _current = initial;
         _options = options;
         _debug = setup.Debug;
+        _stepSeconds = configuration.StepSeconds;
         _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
         _visuals = PlayVisuals.Build(options);
         var profiles = _visuals.ToDictionary(
@@ -358,6 +362,9 @@ internal sealed class PlayView
     public int ContactRigCount => _world.ContactRigCount;
     public int UnboundClipCount => _world.UnboundClipCount;
     public bool HasBallAsset => _world.HasBallAsset;
+    public Vector3 BallVisualPosition => _world.Ball.Root.GlobalPosition;
+    public bool ShotgunSnapFlightActive => _world.Ball.SnapFlightActive;
+    public int VisibleReceiverBadgeCount => _receiverBadges.Count(static badge => badge.Label.Visible);
     public string SessionText => _session.Text;
     public PlayFrameState? Frame => _frame;
 
@@ -429,7 +436,7 @@ internal sealed class PlayView
 
         if (_feel.ShowPreSnapRoutes && frame?.Phase == PlayPhase.PreSnap)
         {
-            _routePreview.Rebuild(_options, frame.SelectedTarget);
+            _routePreview.Rebuild(_options, frame.SelectedTarget, _current);
             _routePreview.SetVisible(true);
         }
         else
@@ -461,7 +468,7 @@ internal sealed class PlayView
             UpdateAssignmentLabels();
         }
 
-        _routePreview.Rebuild(_options, _frame?.SelectedTarget);
+        _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
         _routePreview.SetVisible(_feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap);
         UpdateFilmState();
     }
@@ -518,8 +525,14 @@ internal sealed class PlayView
                 ? passing.Diagnostics.Target : null) ?? _focus;
         }
 
+        UpdateShotgunSnapVisual(current, alpha);
         _world.Present(previous, current, alpha, motions, paused, drivenActor, _frame?.SelectedTarget, protectPlayer,
             rejection, message, default);
+
+        if (_feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap)
+        {
+            _routePreview.Rebuild(_options, _frame?.SelectedTarget, current);
+        }
 
         UpdateCameraContext(current, playingDefense);
         UpdateIndicators(current, playingDefense);
@@ -615,6 +628,82 @@ internal sealed class PlayView
 
     public string FocusLabel => PlayHudText.Focus(_focus, _options);
 
+    /// <summary>
+    /// Presentation-only shotgun snap. At PreSnap the ball waits on the center's snap spot; for the first
+    /// <see cref="ShotgunSnapVisualSeconds"/> of Live it travels back to the quarterback's hands. The
+    /// authoritative snapshots stay untouched, so replay hashes and possession facts are unchanged.
+    /// </summary>
+    private void UpdateShotgunSnapVisual(MatchSnapshot current, float alpha)
+    {
+        PlayPhase phase = _frame?.Phase ?? PlayPhase.Result;
+        if (!_options.Offense.Shotgun || phase is not (PlayPhase.PreSnap or PlayPhase.Live) ||
+            !TryGetShotgunSnapPoints(current, out Vector3 snapSpot, out Vector3 quarterbackHand))
+        {
+            _world.Ball.ClearSnapFlight();
+            return;
+        }
+
+        if (phase == PlayPhase.PreSnap)
+        {
+            _world.Ball.SetSnapFlight(snapSpot, snapSpot, 0);
+            return;
+        }
+
+        float elapsedSeconds = (Math.Max(0, current.Tick.Value) - 1 + Mathf.Clamp(alpha, 0, 1)) *
+            (float)_stepSeconds;
+        float progress = Mathf.Clamp(elapsedSeconds / ShotgunSnapVisualSeconds, 0, 1);
+        if (progress >= 1)
+        {
+            _world.Ball.ClearSnapFlight();
+            return;
+        }
+
+        _world.Ball.SetSnapFlight(snapSpot, quarterbackHand, progress);
+    }
+
+    private bool TryGetShotgunSnapPoints(MatchSnapshot current, out Vector3 snapSpot, out Vector3 quarterbackHand)
+    {
+        snapSpot = default;
+        quarterbackHand = default;
+        PlaySlot? centerSlot = _options.Offense.Slots.FirstOrDefault(
+            static slot => slot.Role == PositionRole.Center);
+        if (centerSlot is null ||
+            !_world.Actors.TryGetValue(new PlayerId(centerSlot.Slot + 1), out ContactActor? center) ||
+            !_world.Actors.TryGetValue(PlayDrill.QuarterbackId, out ContactActor? quarterback))
+        {
+            return false;
+        }
+
+        snapSpot = new Vector3(center.Root.Position.X, FootballRestHeightMeters, center.Root.Position.Z);
+        if (quarterback.Hands is { } hands)
+        {
+            quarterbackHand = hands.HeldBallPose().Origin;
+            return true;
+        }
+
+        for (int index = 0; index < current.Players.Count; index++)
+        {
+            if (current.Players[index].PlayerId == PlayDrill.QuarterbackId)
+            {
+                quarterbackHand = AuthoredHand(current.Players[index], quarterback.Height);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Mirrors Possession.Hand in the simulation: slightly forward/right and at 58% of body height.
+    private static Vector3 AuthoredHand(PlayerSnapshot player, float heightMeters)
+    {
+        float heading = (float)player.HeadingRadians;
+        var forward = new System.Numerics.Vector3(MathF.Cos(heading), MathF.Sin(heading), 0);
+        var right = new System.Numerics.Vector3(forward.Y, -forward.X, 0);
+        System.Numerics.Vector3 hand = player.PositionMeters +
+            forward * 0.20f + right * 0.16f + new System.Numerics.Vector3(0, 0, heightMeters * 0.58f);
+        return PracticeField.Point(hand);
+    }
+
     private void UpdateCameraContext(MatchSnapshot current, bool playingDefense)
     {
         BallSnapshot? ball = current.Passing?.Ball;
@@ -701,9 +790,9 @@ internal sealed class PlayView
             _targetRing.Visible = false;
         }
 
-        // 3. Clean overhead 1-5 receiver icon badges while passing (hidden in Film overlay or Run plays).
+        // 3. Clean overhead 1-5 receiver icon badges while passing (hidden in Film overlay or defense).
+        // Run concepts still accept a human throw while the quarterback holds the ball, so they keep the keys visible.
         bool showBadges = _feel.ShowReceiverBadges && !FilmVisible && !playingDefense &&
-            _options.Offense.Kind == PlayKind.Pass &&
             (phase == PlayPhase.PreSnap ||
              (phase == PlayPhase.Live && ball is { Phase: BallPhase.Possessed or BallPhase.Preparing or BallPhase.InFlight } liveBall &&
               (liveBall.Phase == BallPhase.InFlight || liveBall.Owner == PlayDrill.QuarterbackId)));

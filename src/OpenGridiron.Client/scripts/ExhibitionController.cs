@@ -147,6 +147,15 @@ public sealed partial class ExhibitionController : Node3D
     public ExhibitionPlayCallerUi PlayCaller => _playCaller;
     public ExhibitionKickMeter KickMeter => _kickMeter;
 
+    internal bool IsHumanOffenseForCheck => ControlOf(_bundle.Match.Snapshot.Possession) == ControlMode.Human;
+    internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
+    internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
+    internal bool CanHumanThrowForCheck => CanHumanThrowNow;
+
+    /// <summary>Feeds one input event through the production live-play handler for the headless exhibition check.</summary>
+    internal void HandleLivePlayInputForCheck(InputEvent @event) =>
+        HandleLivePlayInput(@event, _bundle.Match.Snapshot);
+
     public void ApplyFeelConfig(GameplayFeelConfig feel)
     {
         ArgumentNullException.ThrowIfNull(feel);
@@ -1191,7 +1200,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private void QueueThrow(ThrowButton? button, PlayerId? explicitTarget = null)
     {
-        if (_throwGesture.HasValue || _pendingPass.Kind != BallActionKind.None)
+        if (_throwGesture.HasValue || _pendingPass.Kind != BallActionKind.None || !CanHumanThrowNow)
         {
             return;
         }
@@ -1227,7 +1236,11 @@ public sealed partial class ExhibitionController : Node3D
         PassStyle style = holdTicks <= _feel.LobMaxHoldTicks ? PassStyle.Lob
             : holdTicks <= _feel.TouchMaxHoldTicks ? PassStyle.Touch
             : PassStyle.Bullet;
-        QueuePass(gesture.Target, style);
+        if (CanHumanThrowNow)
+        {
+            QueuePass(gesture.Target, style);
+        }
+
         return true;
     }
 
@@ -1270,8 +1283,11 @@ public sealed partial class ExhibitionController : Node3D
     private PlayerId? SelectedTarget() => _targetOverride ?? _defaultTarget ??
         (_receiverTargets.Count > 0 ? _receiverTargets[0] : null);
 
+    private bool CanHumanThrowNow => _currentPlaySnapshot is { } snap && CanHumanThrow(snap);
+
     private bool CanHumanThrow(MatchSnapshot playSnap) =>
         _activePlayOptions is not null &&
+        playSnap.Contact?.Diagnostics?.RepState != ContactRepState.Ended &&
         playSnap.Passing?.Ball is { Phase: BallPhase.Possessed, Owner: { } owner } &&
         owner == PlayDrill.QuarterbackId;
 
