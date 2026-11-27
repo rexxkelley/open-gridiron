@@ -20,7 +20,8 @@ internal static class PracticeField
         return new Vector3(mapped.X, mapped.Y, mapped.Z);
     }
 
-    public static Node3D Create(FieldDimensions field, double runoffMeters, bool practicePresentation = false)
+    public static Node3D Create(FieldDimensions field, double runoffMeters, bool practicePresentation = false,
+        Color? homeEndZoneColor = null, Color? awayEndZoneColor = null, RulesetDefinition? ruleset = null)
     {
         var root = new Node3D { Name = "Field" };
         var layout = new FieldLayout(field);
@@ -58,8 +59,8 @@ internal static class PracticeField
         {
             AddPlane(root, "Turf", Point(0), goal * 2, width, new Color("#24634b"));
         }
-        AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width, new Color("#244f69"));
-        AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width, new Color("#724936"));
+        AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width, homeEndZoneColor ?? new Color("#244f69"));
+        AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width, awayEndZoneColor ?? new Color("#724936"));
 
         var paint = Material(new Color("#e1ebe3"));
         foreach (int sign in new[] { -1, 1 })
@@ -91,9 +92,146 @@ internal static class PracticeField
         if (field == FieldDimensions.Reference)
         {
             AddYardNumbers(root, layout, side);
+            AddGoalposts(root, end, ruleset ?? new RulesetDefinition());
         }
 
         return root;
+    }
+
+    private static void AddGoalposts(Node3D root, double endLineX, RulesetDefinition ruleset)
+    {
+        const float postRadius = 0.055f;
+        const float gooseneckRadius = 0.075f;
+        const float stanchionOffsetMeters = 1.80f;
+        const float uprightHeightMeters = 35f * (float)FootballUnits.MetersPerFoot;
+        float halfClearWidth = ruleset.WidthMeters * 0.5f;
+        float postLateral = halfClearWidth + postRadius;
+        float crossbarTop = ruleset.CrossbarHeightMeters;
+        float crossbarCenterY = crossbarTop - postRadius;
+
+        var yellowMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color("#f7cc1c"),
+            Metallic = 0.25f,
+            Roughness = 0.35f
+        };
+        var padMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color("#142230"),
+            Roughness = 0.85f
+        };
+        var ribbonMat = new StandardMaterial3D
+        {
+            AlbedoColor = new Color("#e63946"),
+            Roughness = 0.7f
+        };
+
+        foreach (int sign in new[] { -1, 1 })
+        {
+            string suffix = sign < 0 ? "Negative" : "Positive";
+            var postRoot = new Node3D
+            {
+                Name = "Goalpost" + suffix,
+                Position = Point(sign * endLineX, 0, 0)
+            };
+
+            // Horizontal crossbar along lateral (Godot Z) axis at endline plane.
+            postRoot.AddChild(new MeshInstance3D
+            {
+                Name = "Crossbar",
+                Position = new Vector3(0, crossbarCenterY, 0),
+                RotationDegrees = new Vector3(90f, 0, 0),
+                Mesh = new CylinderMesh
+                {
+                    TopRadius = postRadius,
+                    BottomRadius = postRadius,
+                    Height = postLateral * 2f + postRadius * 2f,
+                    RadialSegments = 16,
+                    Material = yellowMat
+                }
+            });
+
+            // Left and right uprights rising 35 ft above the crossbar.
+            foreach (int lateralSign in new[] { -1, 1 })
+            {
+                string sideName = lateralSign < 0 ? "Right" : "Left";
+                postRoot.AddChild(new MeshInstance3D
+                {
+                    Name = "Upright" + sideName,
+                    Position = new Vector3(0, crossbarCenterY + uprightHeightMeters * 0.5f, lateralSign * postLateral),
+                    Mesh = new CylinderMesh
+                    {
+                        TopRadius = postRadius,
+                        BottomRadius = postRadius,
+                        Height = uprightHeightMeters,
+                        RadialSegments = 16,
+                        Material = yellowMat
+                    }
+                });
+
+                // Top wind ribbon for visual depth cues.
+                postRoot.AddChild(new MeshInstance3D
+                {
+                    Name = "Ribbon" + sideName,
+                    Position = new Vector3(sign * 0.22f, crossbarCenterY + uprightHeightMeters - 0.12f,
+                        lateralSign * postLateral),
+                    Mesh = new BoxMesh
+                    {
+                        Size = new Vector3(0.45f, 0.08f, 0.03f),
+                        Material = ribbonMat
+                    }
+                });
+            }
+
+            // Gooseneck stanchion grounded behind the end line so the crossbar overhangs cleanly.
+            float baseX = sign * stanchionOffsetMeters;
+            postRoot.AddChild(new MeshInstance3D
+            {
+                Name = "GooseneckBase",
+                Position = new Vector3(baseX, crossbarCenterY * 0.5f, 0),
+                Mesh = new CylinderMesh
+                {
+                    TopRadius = gooseneckRadius,
+                    BottomRadius = gooseneckRadius * 1.15f,
+                    Height = crossbarCenterY,
+                    RadialSegments = 16,
+                    Material = yellowMat
+                }
+            });
+
+            // Safety pad sleeve around lower stanchion.
+            postRoot.AddChild(new MeshInstance3D
+            {
+                Name = "GooseneckPad",
+                Position = new Vector3(baseX, 0.95f, 0),
+                Mesh = new CylinderMesh
+                {
+                    TopRadius = gooseneckRadius * 2.1f,
+                    BottomRadius = gooseneckRadius * 2.1f,
+                    Height = 1.90f,
+                    RadialSegments = 16,
+                    Material = padMat
+                }
+            });
+
+            // Horizontal gooseneck arm connecting base behind endline forward to crossbar center.
+            postRoot.AddChild(new MeshInstance3D
+            {
+                Name = "GooseneckArm",
+                Position = new Vector3(baseX * 0.5f, crossbarCenterY, 0),
+                RotationDegrees = new Vector3(0, 0, 90f),
+                Mesh = new CylinderMesh
+                {
+                    TopRadius = gooseneckRadius,
+                    BottomRadius = gooseneckRadius,
+                    Height = stanchionOffsetMeters + postRadius,
+                    RadialSegments = 16,
+                    Material = yellowMat
+                }
+            });
+
+            root.AddChild(postRoot);
+        }
     }
 
     private static void AddYardNumbers(Node3D root, FieldLayout layout, double sideline)

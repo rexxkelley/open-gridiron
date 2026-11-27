@@ -1,0 +1,246 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using System.Globalization;
+using Godot;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Stats;
+using OpenGridiron.Simulation.Teams;
+
+namespace OpenGridiron.Client;
+
+/// <summary>
+/// Headless Godot verification routine invoked by <c>--exhibition-check</c>.
+/// Verifies Main Menu + Team Catalog + 3D Goalposts + Exhibition launch + Coin Toss + Kickoff +
+/// Play Selection + Pre-Snap + Live Play Snap + Kicking Meter + Scoreboard HUD + Box Score Export + Rematch.
+/// </summary>
+internal static class ExhibitionChecks
+{
+    public static void Run(Node3D host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+
+        // 1. Verify Team Catalog & ExhibitionMenuUi + SVG logo loading.
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        Require(catalog.Count >= 4, $"Expected at least 4 default teams, found {catalog.Count}.");
+
+        var menu = new ExhibitionMenuUi(catalog.Teams, GameplayFeelConfig.Default);
+        host.AddChild(menu);
+        foreach (TeamDefinition team in catalog.Teams)
+        {
+            Texture2D logo = menu.GetTeamLogo(team);
+            Require(logo is not null && logo.GetWidth() > 0 && logo.GetHeight() > 0,
+                $"Logo failed to load for team '{team.Id}'.");
+        }
+
+        ExhibitionConfig selectedConfig = menu.BuildSelectedConfig(seed: 42);
+        selectedConfig.Validate();
+        host.RemoveChild(menu);
+        menu.QueueFree();
+
+        // 2. Verify 3D Goalposts at both end lines on PracticeField.
+        Node3D field = PracticeField.Create(FieldDimensions.Reference,
+            SimulationConfiguration.DefaultPracticeRunoffMeters, practicePresentation: true);
+        host.AddChild(field);
+        Node3D? negPost = field.GetNodeOrNull<Node3D>("GoalpostNegative");
+        Node3D? posPost = field.GetNodeOrNull<Node3D>("GoalpostPositive");
+        Require(negPost is not null && posPost is not null, "Both GoalpostNegative and GoalpostPositive must exist.");
+        Require(MathF.Abs(negPost!.Position.X + (float)FieldDimensions.Reference.EndLineXMeters) < 0.01f,
+            "GoalpostNegative must sit at -EndLineXMeters.");
+        Require(MathF.Abs(posPost!.Position.X - (float)FieldDimensions.Reference.EndLineXMeters) < 0.01f,
+            "GoalpostPositive must sit at +EndLineXMeters.");
+        Require(posPost.GetNodeOrNull<MeshInstance3D>("Crossbar") is not null &&
+                posPost.GetNodeOrNull<MeshInstance3D>("UprightLeft") is not null &&
+                posPost.GetNodeOrNull<MeshInstance3D>("UprightRight") is not null &&
+                posPost.GetNodeOrNull<MeshInstance3D>("GooseneckBase") is not null,
+            "Goalpost must contain Crossbar, UprightLeft, UprightRight, and GooseneckBase.");
+        host.RemoveChild(field);
+        field.QueueFree();
+
+        // 3. Launch Human-vs-AI ExhibitionController (Away = Human so we exercise Coin Toss + Kickoff + Play Calling + Live Snap + Kick Meter).
+        var humanConfig = new ExhibitionConfig(
+            HomeTeamId: catalog.Teams[1].Id,
+            AwayTeamId: catalog.Teams[0].Id,
+            HomeControl: ControlMode.Ai,
+            AwayControl: ControlMode.Human,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 42,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: true);
+
+        var controller = new ExhibitionController(humanConfig, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+
+        try
+        {
+            // Advance Setup -> CoinToss
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.CoinToss, 20, "CoinToss");
+            Require(controller.Hud.IsCoinTossVisible, "Coin Toss UI must be visible when Away is Human.");
+
+            // Submit Coin Toss (Heads, Receive)
+            Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "ChooseCoinToss must be admitted.");
+
+            // Advance through Kickoff (handle either Human or AI kicking team cleanly)
+            bool sawPlaySelection = false;
+            bool resolvedKickoff = false;
+            for (int tick = 0; tick < 400; tick++)
+            {
+                ExhibitionSnapshot snap = controller.Match.Snapshot;
+                if (snap.DownDistance.IsKickoff && snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
+                {
+                    TeamSide kicking = snap.KickingTeam ?? TeamSide.Home;
+                    if (kicking == TeamSide.Away)
+                    {
+                        KickIntent kick = ExhibitionKickMeter.BuildIntent(KickKind.Kickoff, 0.94f, 0f, 0f);
+                        Require(kick.IsValid(), "KickMeter Kickoff intent must be valid.");
+                        controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.KickIntent, kick: kick);
+                        resolvedKickoff = true;
+                    }
+                }
+                else if (!snap.DownDistance.IsKickoff && snap.Phase == ExhibitionPhase.PlaySelection)
+                {
+                    sawPlaySelection = true;
+                    resolvedKickoff = true;
+                    break;
+                }
+
+                controller.AdvanceOneAuthoritativeTick();
+            }
+
+            Require(resolvedKickoff && sawPlaySelection, "Exhibition must resolve opening kickoff and enter PlaySelection.");
+
+            // Select Play (Offense or Defense depending on who won the toss)
+            ExhibitionSnapshot selSnap = controller.Match.Snapshot;
+            if (selSnap.Possession == TeamSide.Away)
+            {
+                Require(controller.PlayCaller.IsPlayCallerVisible, "Offense PlayCaller must be visible for Human offense.");
+                Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.SelectOffensePlay,
+                    playId: "shotgun-slants"), "SelectOffensePlay must be admitted.");
+            }
+            else
+            {
+                Require(controller.PlayCaller.IsPlayCallerVisible, "Defense PlayCaller must be visible for Human defense.");
+                Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.SelectDefensePlay,
+                    playId: "cover2"), "SelectDefensePlay must be admitted.");
+            }
+
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.PreSnap, 40, "PreSnap");
+            Require(controller.Match.Snapshot.ActivePlaySnapshot is not null, "ActivePlaySnapshot must exist in PreSnap.");
+
+            // Snap & run LivePlay to completion
+            if (controller.Match.Snapshot.Possession == TeamSide.Away)
+            {
+                Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.Snap),
+                    "Human Snap command must be admitted.");
+            }
+
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.LivePlay, 180, "LivePlay");
+            StepUntil(controller, static s => s.Phase != ExhibitionPhase.LivePlay, 600, "PostLivePlay");
+            Require(controller.Match.Snapshot.PlayNumber >= 2, "At least kickoff + 1 scrimmage play must be completed.");
+
+            // Verify KickMeter FieldGoal intent builder
+            KickIntent fgIntent = ExhibitionKickMeter.BuildIntent(KickKind.FieldGoal, 0.92f, 0.02f, -0.01f);
+            Require(fgIntent.IsValid() && fgIntent.Kind == KickKind.FieldGoal, "KickMeter FieldGoal intent must be valid.");
+
+            // Verify Scoreboard HUD text & Box Score Export
+            Require(!string.IsNullOrWhiteSpace(controller.Hud.ScoreboardSummary), "Scoreboard summary must be populated.");
+            ExhibitionBoxScore boxScore = controller.Stats.BuildBoxScore();
+            string json = GameReportExporter.ExportJson(boxScore, controller.Match.Snapshot,
+                controller.HomeTeam, controller.AwayTeam);
+            string summary = GameReportExporter.FormatSummaryText(boxScore, controller.Match.Snapshot,
+                controller.HomeTeam, controller.AwayTeam);
+            Require(json.Contains("\"schemaVersion\": 1", StringComparison.Ordinal), "ExportJson must contain schemaVersion 1.");
+            Require(summary.Contains("OpenGridiron Exhibition Box Score", StringComparison.Ordinal),
+                "FormatSummaryText must contain header.");
+
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_EXHIBITION_HUMAN_FLOW_OK plays={controller.Match.Snapshot.PlayNumber} " +
+                $"hud=\"{controller.Hud.ScoreboardSummary}\""));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+
+        // 4. Verify complete AI-vs-AI match reaching Final + Postgame UI + Rematch cleanly!
+        var aiConfig = new ExhibitionConfig(
+            HomeTeamId: catalog.Teams[1].Id,
+            AwayTeamId: catalog.Teams[0].Id,
+            HomeControl: ControlMode.Ai,
+            AwayControl: ControlMode.Ai,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 77,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: false);
+
+        var aiController = new ExhibitionController(aiConfig, GameplayFeelConfig.Default);
+        host.AddChild(aiController);
+        try
+        {
+            const int maxTicks = 50000;
+            int ticks = 0;
+            while (aiController.Match.Snapshot.Phase != ExhibitionPhase.Final && ticks < maxTicks)
+            {
+                if (aiController.Match.Snapshot.Phase == ExhibitionPhase.Halftime)
+                {
+                    aiController.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
+                }
+
+                aiController.AdvanceOneAuthoritativeTick();
+                ticks++;
+            }
+
+            ExhibitionSnapshot finalSnap = aiController.Match.Snapshot;
+            Require(finalSnap.Phase == ExhibitionPhase.Final,
+                $"AI-vs-AI match did not reach Final within {maxTicks} ticks (stopped at {finalSnap.Phase} Q{finalSnap.GameClock.Quarter}).");
+            Require(aiController.Hud.IsPostgameVisible, "Postgame Box Score modal must be visible at Final.");
+
+            MatchId previousMatchId = finalSnap.MatchId;
+            Require(aiController.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.Rematch),
+                "Rematch command must be admitted at Final.");
+            aiController.AdvanceOneAuthoritativeTick();
+            ExhibitionSnapshot rematchSnap = aiController.Match.Snapshot;
+            Require(rematchSnap.MatchId.Value == previousMatchId.Value + 1, "Rematch must increment MatchId.");
+            Require(rematchSnap.Score.HomeScore == 0 && rematchSnap.Score.AwayScore == 0,
+                "Rematch must reset scores to 0-0.");
+
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_EXHIBITION_FINAL_OK ticks={ticks} final={finalSnap.Score.AwayScore}-{finalSnap.Score.HomeScore} rematchMatchId={rematchSnap.MatchId.Value}"));
+        }
+        finally
+        {
+            host.RemoveChild(aiController);
+            aiController.QueueFree();
+        }
+
+        GD.Print("OPENGRIDIRON_EXHIBITION_OK");
+    }
+
+    private static void StepUntil(ExhibitionController controller, Func<ExhibitionSnapshot, bool> predicate,
+        int maxTicks, string label)
+    {
+        for (int i = 0; i < maxTicks; i++)
+        {
+            if (predicate(controller.Match.Snapshot))
+            {
+                return;
+            }
+
+            controller.AdvanceOneAuthoritativeTick();
+        }
+
+        throw new InvalidOperationException(
+            $"Timed out waiting for '{label}' after {maxTicks} ticks (current phase: {controller.Match.Snapshot.Phase}).");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+}
