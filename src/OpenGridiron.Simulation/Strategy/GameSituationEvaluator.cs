@@ -81,7 +81,42 @@ public sealed record GameSituationAssessment(
     FourthDownDecision FourthDownDecision,
     TryOption TryDecision,
     bool ShouldAttemptOnsideKick,
-    bool ShouldCallTimeout);
+    bool ShouldCallTimeout)
+{
+    /// <summary>True when offense should use legal no-huddle / hurry-up tempo on the next snap.</summary>
+    public bool ShouldUseHurryUp { get; init; }
+
+    /// <summary>Deterministic reason label explaining the 4th-down decision.</summary>
+    public string FourthDownReason { get; init; } = string.Empty;
+
+    /// <summary>Deterministic reason label explaining the timeout decision.</summary>
+    public string TimeoutReason { get; init; } = string.Empty;
+
+    /// <summary>Deterministic reason label explaining the tempo / hurry-up decision.</summary>
+    public string TempoReason { get; init; } = string.Empty;
+
+    /// <summary>Deterministic reason label explaining any clock-play override (kneel/spike).</summary>
+    public string ClockPlayReason { get; init; } = string.Empty;
+}
+
+/// <summary>Structured, deterministic trace of one situational coaching decision.</summary>
+public sealed record SituationalDecisionTrace(
+    SimulationTick Tick,
+    TeamSide Team,
+    bool IsOffense,
+    string Category,
+    string Decision,
+    string Reason,
+    SituationalMode Mode,
+    int ScoreDifferential,
+    int Quarter,
+    float QuarterSecondsRemaining,
+    int Down,
+    float YardsToGain,
+    float YardsFromOwnGoal,
+    int TeamTimeouts,
+    int OpponentTimeouts,
+    bool ClockRunning);
 
 /// <summary>
 /// Pure situational football evaluator. Computes down-and-distance buckets, field zones, clock-management
@@ -149,39 +184,50 @@ public static class GameSituationEvaluator
             Math.Abs(scoreDiff) <= 7;
 
         bool isLateHalfOrGame = clock.Quarter == 2 || clock.Quarter >= 4 || clock.IsOvertime;
+        bool isQ4OrOt = clock.Quarter >= 4 || clock.IsOvertime;
+        bool isQ2 = clock.Quarter == 2 && !clock.IsOvertime;
         bool isTwoMinuteOffense = isOffense &&
             !down.IsKickoff &&
             !down.IsTryAttempt &&
             isLateHalfOrGame &&
             quarterSeconds <= 120f &&
-            scoreDiff <= 0;
+            (scoreDiff <= 0 || (isQ2 && los >= 38f && quarterSeconds <= 90f && (teamTimeouts >= 1 || tendencies.Aggression >= 0.50f)));
 
         bool isDesperation = isOffense &&
             !down.IsKickoff &&
             !down.IsTryAttempt &&
-            (clock.Quarter >= 4 || clock.IsOvertime) &&
+            isQ4OrOt &&
             scoreDiff < 0 &&
             (quarterSeconds <= 60f || (scoreDiff <= -9 && quarterSeconds <= 180f));
+
+        int timeoutDeficit = Math.Max(0, 3 - teamTimeouts);
+        bool isLateTrailingHurryUp = isOffense &&
+            !down.IsKickoff &&
+            !down.IsTryAttempt &&
+            ((isQ4OrOt && scoreDiff is >= -8 and < 0 && quarterSeconds <= 180f + timeoutDeficit * 15f) ||
+             (isQ4OrOt && scoreDiff <= -9 && quarterSeconds <= 420f) ||
+             (clock.Quarter >= 3 && scoreDiff <= -15) ||
+             (clock.Quarter >= 3 && scoreDiff < 0 && tendencies.Tempo >= 0.72f));
 
         bool isHurryUp = isOffense &&
             !down.IsKickoff &&
             !down.IsTryAttempt &&
-            (isTwoMinuteOffense ||
-             isDesperation ||
-             ((clock.Quarter >= 4 || clock.IsOvertime) && scoreDiff <= -9 && quarterSeconds <= 360f) ||
-             (clock.Quarter >= 3 && scoreDiff <= -15) ||
-             (clock.Quarter >= 3 && scoreDiff < 0 && tendencies.Tempo >= 0.72f));
+            !(isQ4OrOt && scoreDiff > 0) &&
+            (isTwoMinuteOffense || isDesperation || isLateTrailingHurryUp);
 
         bool isFourMinuteClockControl = isOffense &&
             !down.IsKickoff &&
             !down.IsTryAttempt &&
-            (clock.Quarter >= 4 || clock.IsOvertime) &&
+            isQ4OrOt &&
             scoreDiff > 0 &&
             quarterSeconds <= 300f;
 
         bool shouldKneel = EvaluateKneel(snapshot, isOffense, scoreDiff, oppTimeouts, quarterSeconds, los);
         bool shouldSpike = !shouldKneel &&
-            EvaluateSpike(snapshot, isOffense, scoreDiff, teamTimeouts, quarterSeconds);
+            EvaluateSpike(snapshot, isOffense, scoreDiff, teamTimeouts, quarterSeconds, los);
+        string clockPlayReason = shouldKneel ? "victory-kneel-clinch"
+            : shouldSpike ? "two-minute-spike-zero-timeouts"
+            : "none";
 
         bool isPreventDefense = !isOffense &&
             !down.IsKickoff &&
@@ -201,14 +247,35 @@ public static class GameSituationEvaluator
         float maxFgRange = EstimateMaxFieldGoalRangeYards(activeKicker);
         float fgMakeProb = EstimateFieldGoalMakeProbability(fgDistance, activeKicker);
 
-        FourthDownDecision fourthDown = EvaluateFourthDown(
-            snapshot, scoreDiff, quarterSeconds, los, down.YardsToGain,
+        (FourthDownDecision fourthDown, string fourthDownReason) = EvaluateFourthDown(
+            snapshot, scoreDiff, teamTimeouts, oppTimeouts, quarterSeconds, los, down.YardsToGain,
             tendencies, activeKicker, fgDistance, maxFgRange, fgMakeProb);
 
         TryOption tryDecision = EvaluateTryOption(snapshot, scoreDiff, quarterSeconds, tendencies);
         bool shouldOnside = EvaluateOnsideKick(snapshot, team, scoreDiff, quarterSeconds);
-        bool shouldTimeout = EvaluateTimeout(
-            snapshot, team, isOffense, scoreDiff, teamTimeouts, quarterSeconds, fgDistance, maxFgRange);
+        (bool shouldTimeout, string timeoutReason) = EvaluateTimeout(
+            snapshot, team, isOffense, scoreDiff, teamTimeouts, quarterSeconds, los,
+            fgDistance, maxFgRange, shouldKneel);
+
+        bool fourthDownWantsKick = down.Down == 4 && fourthDown != FourthDownDecision.Go;
+        bool shouldUseHurryUp = isOffense &&
+            !down.IsKickoff &&
+            !down.IsTryAttempt &&
+            clock.Running &&
+            clock.RemainingTicks > 0 &&
+            !shouldKneel &&
+            !shouldTimeout &&
+            !fourthDownWantsKick &&
+            (shouldSpike || isHurryUp);
+
+        string tempoReason = shouldKneel ? "victory-kneel"
+            : shouldUseHurryUp && shouldSpike ? "clock-spike-hurry-up"
+            : shouldUseHurryUp && isDesperation ? "desperation-hurry-up"
+            : shouldUseHurryUp && isTwoMinuteOffense ? "two-minute-drill-hurry-up"
+            : shouldUseHurryUp ? "trailing-late-hurry-up"
+            : isFourMinuteClockControl ? "four-minute-clock-control"
+            : !clock.Running && isHurryUp ? "clock-stopped-huddle-allowed"
+            : "standard";
 
         return new GameSituationAssessment(
             team,
@@ -242,7 +309,14 @@ public static class GameSituationEvaluator
             fourthDown,
             tryDecision,
             shouldOnside,
-            shouldTimeout);
+            shouldTimeout)
+        {
+            ShouldUseHurryUp = shouldUseHurryUp,
+            FourthDownReason = fourthDownReason,
+            TimeoutReason = timeoutReason,
+            TempoReason = tempoReason,
+            ClockPlayReason = clockPlayReason
+        };
     }
 
     /// <summary>Determines whether <paramref name="team"/> should call a timeout in the current state.</summary>
@@ -261,6 +335,24 @@ public static class GameSituationEvaluator
         CoachingTendencies activeTendencies = tendencies ?? new CoachingTendencies();
         KickerAttributes activeKicker = kicker ?? KickerAttributes.Reference;
         return Evaluate(snapshot, team, activeTendencies, activeKicker).ShouldCallTimeout;
+    }
+
+    /// <summary>Determines whether <paramref name="team"/> should use no-huddle / hurry-up tempo.</summary>
+    public static bool ShouldUseHurryUp(
+        ExhibitionSnapshot snapshot,
+        TeamSide team,
+        CoachingTendencies? tendencies = null,
+        KickerAttributes? kicker = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!Enum.IsDefined(team))
+        {
+            throw new ArgumentOutOfRangeException(nameof(team));
+        }
+
+        CoachingTendencies activeTendencies = tendencies ?? new CoachingTendencies();
+        KickerAttributes activeKicker = kicker ?? KickerAttributes.Reference;
+        return Evaluate(snapshot, team, activeTendencies, activeKicker).ShouldUseHurryUp;
     }
 
     /// <summary>Classifies yards-to-gain into short (&lt;= 2.5), medium (2.5–6.5), or long (&gt; 6.5).</summary>
@@ -329,7 +421,7 @@ public static class GameSituationEvaluator
     {
         DownDistanceState down = snapshot.DownDistance;
         GameClockState clock = snapshot.GameClock;
-        if (!isOffense || down.IsKickoff || down.IsTryAttempt || scoreDiff <= 0 || los < 3f)
+        if (!isOffense || down.IsKickoff || down.IsTryAttempt || scoreDiff <= 0 || down.Down >= 4)
         {
             return false;
         }
@@ -339,12 +431,22 @@ public static class GameSituationEvaluator
             return false;
         }
 
-        if (!clock.Running || down.Down >= 4)
+        int kneelsAvailable = Math.Max(0, 4 - down.Down);
+        if (los < MathF.Max(3f, 2f + kneelsAvailable * 1.75f))
         {
             return false;
         }
 
-        int kneelsAvailable = Math.Max(0, 4 - down.Down);
+        int twoMinSeconds = snapshot.Config.Ruleset.TwoMinuteWarningSeconds;
+        int twoMinTicks = twoMinSeconds * ExhibitionMatch.TickRateHz;
+        bool warningPending = !clock.TwoMinuteWarningTriggered &&
+            clock.QuarterLengthTicks > twoMinTicks &&
+            quarterSeconds > twoMinSeconds;
+        if (warningPending)
+        {
+            return false;
+        }
+
         int burnableKneels = Math.Max(0, kneelsAvailable - opponentTimeouts);
         if (burnableKneels <= 0)
         {
@@ -352,7 +454,8 @@ public static class GameSituationEvaluator
         }
 
         int playClockSeconds = Math.Max(1, snapshot.Config.Ruleset.StandardPlayClockSeconds);
-        return quarterSeconds <= burnableKneels * playClockSeconds;
+        int safeSecondsPerKneel = clock.Running ? playClockSeconds : Math.Max(1, playClockSeconds - 2);
+        return quarterSeconds <= burnableKneels * safeSecondsPerKneel;
     }
 
     private static bool EvaluateSpike(
@@ -360,17 +463,25 @@ public static class GameSituationEvaluator
         bool isOffense,
         int scoreDiff,
         int teamTimeouts,
-        float quarterSeconds)
+        float quarterSeconds,
+        float los)
     {
         DownDistanceState down = snapshot.DownDistance;
         GameClockState clock = snapshot.GameClock;
-        if (!isOffense || down.IsKickoff || down.IsTryAttempt || scoreDiff > 0)
+        if (!isOffense || down.IsKickoff || down.IsTryAttempt)
         {
             return false;
         }
 
-        bool isClockQuarter = clock.Quarter == 2 || clock.Quarter >= 4 || clock.IsOvertime;
-        return isClockQuarter &&
+        bool isQ2 = clock.Quarter == 2 && !clock.IsOvertime;
+        bool isQ4OrOt = clock.Quarter >= 4 || clock.IsOvertime;
+        if (!isQ2 && !isQ4OrOt)
+        {
+            return false;
+        }
+
+        bool validScoreForSpike = scoreDiff <= 0 || (isQ2 && los >= 50f && quarterSeconds <= 22f);
+        return validScoreForSpike &&
             clock.Running &&
             teamTimeouts == 0 &&
             down.Down < 4 &&
@@ -400,9 +511,11 @@ public static class GameSituationEvaluator
         return false;
     }
 
-    private static FourthDownDecision EvaluateFourthDown(
+    private static (FourthDownDecision Decision, string Reason) EvaluateFourthDown(
         ExhibitionSnapshot snapshot,
         int scoreDiff,
+        int teamTimeouts,
+        int oppTimeouts,
         float quarterSeconds,
         float los,
         float yardsToGain,
@@ -414,30 +527,54 @@ public static class GameSituationEvaluator
     {
         GameClockState clock = snapshot.GameClock;
         bool isQ4OrOt = clock.Quarter >= 4 || clock.IsOvertime;
+        int timeoutDeficit = Math.Max(0, 3 - teamTimeouts);
 
-        // Late-game trailing overrides.
+        // Late-game trailing overrides weighted by score margin and remaining timeouts.
         if (isQ4OrOt && scoreDiff < 0)
         {
-            if (scoreDiff is >= -3 and <= -1 && quarterSeconds <= 150f)
+            if (scoreDiff is >= -3 and <= -1 && quarterSeconds <= 150f + timeoutDeficit * 20f)
             {
-                // A field goal ties or takes the lead.
-                return fgDistance <= maxFgRange + 2f ? FourthDownDecision.FieldGoal : FourthDownDecision.Go;
-            }
-
-            if (scoreDiff is >= -8 and <= -4 && quarterSeconds <= 180f)
-            {
-                // A field goal neither ties nor takes the lead; must go for it.
-                return FourthDownDecision.Go;
-            }
-
-            if (scoreDiff <= -9 && quarterSeconds <= 240f)
-            {
-                if (scoreDiff >= -11 && quarterSeconds >= 90f && fgDistance <= maxFgRange - 2f)
+                if (fgDistance <= maxFgRange + 2f)
                 {
-                    return FourthDownDecision.FieldGoal;
+                    return (FourthDownDecision.FieldGoal, "late-trailing-fg-ties-or-leads");
                 }
 
-                return FourthDownDecision.Go;
+                if (los < 30f && yardsToGain > 7f && teamTimeouts >= 2 && quarterSeconds > 150f)
+                {
+                    return (FourthDownDecision.Punt, "late-trailing-punt-with-timeouts");
+                }
+
+                return (FourthDownDecision.Go, "late-trailing-go-out-of-fg-range");
+            }
+
+            if (scoreDiff is >= -8 and <= -4 && quarterSeconds <= 180f + timeoutDeficit * 25f)
+            {
+                if (los < 30f && yardsToGain > 8f && teamTimeouts >= 2 && quarterSeconds > 180f)
+                {
+                    return (FourthDownDecision.Punt, "late-trailing-punt-with-timeouts");
+                }
+
+                // A field goal neither ties nor takes the lead; must go for it.
+                return (FourthDownDecision.Go, "late-trailing-go-need-td");
+            }
+
+            if (scoreDiff is >= -11 and <= -9 && quarterSeconds <= 300f)
+            {
+                float minTimeForSecondPossession = 75f + Math.Max(0, 2 - teamTimeouts) * 18f;
+                if (quarterSeconds >= minTimeForSecondPossession && fgDistance <= maxFgRange - 1f)
+                {
+                    return (FourthDownDecision.FieldGoal, "late-trailing-two-score-fg");
+                }
+
+                if (quarterSeconds <= 240f)
+                {
+                    return (FourthDownDecision.Go, "late-trailing-two-score-go");
+                }
+            }
+
+            if (scoreDiff <= -12 && (quarterSeconds <= 300f || (scoreDiff <= -15 && quarterSeconds <= 360f)))
+            {
+                return (FourthDownDecision.Go, "late-trailing-multi-score-go");
             }
         }
 
@@ -446,26 +583,33 @@ public static class GameSituationEvaluator
         {
             if (fgDistance <= maxFgRange + 2f)
             {
-                return FourthDownDecision.FieldGoal;
+                return (FourthDownDecision.FieldGoal, "late-tied-walkoff-fg");
             }
 
             if (los >= 55f && yardsToGain <= 4f)
             {
-                return FourthDownDecision.Go;
+                return (FourthDownDecision.Go, "late-tied-walkoff-go");
             }
         }
 
-        // End of first half (Q2 <= 20s): take points or Hail Mary rather than punting.
-        if (clock.Quarter == 2 && !clock.IsOvertime && quarterSeconds <= 20f)
+        // End of first half (Q2): take points or Hail Mary rather than punting.
+        if (clock.Quarter == 2 && !clock.IsOvertime)
         {
-            if (fgDistance <= maxFgRange + 2f)
+            if (quarterSeconds <= 20f)
             {
-                return FourthDownDecision.FieldGoal;
-            }
+                if (fgDistance <= maxFgRange + 2f)
+                {
+                    return (FourthDownDecision.FieldGoal, "half-ending-fg");
+                }
 
-            if (los >= 48f)
+                if (los >= 48f)
+                {
+                    return (FourthDownDecision.Go, "half-ending-hail-mary-go");
+                }
+            }
+            else if (quarterSeconds <= 45f && fgDistance <= maxFgRange + 1f && fgMakeProb >= 0.45f)
             {
-                return FourthDownDecision.Go;
+                return (FourthDownDecision.FieldGoal, "half-ending-fg");
             }
         }
 
@@ -477,7 +621,10 @@ public static class GameSituationEvaluator
             : ExpectedPointsAtSpot(convertedSpot);
         float failEp = -ExpectedPointsAtSpot(100f - los);
         float aggressionBias = (tendencies.FourthDownAggression - 0.35f) * 1.15f;
-        float evGo = pConvert * successEp + (1f - pConvert) * failEp + aggressionBias;
+        bool sealWinGo = isQ4OrOt && scoreDiff is >= 1 and <= 8 &&
+            quarterSeconds <= 115f && oppTimeouts == 0 && yardsToGain <= 2f && los >= 50f;
+        float lateLeadGoAdjust = sealWinGo ? 2.20f : 0f;
+        float evGo = pConvert * successEp + (1f - pConvert) * failEp + aggressionBias + lateLeadGoAdjust;
 
         float evFg = float.NegativeInfinity;
         if (fgDistance <= maxFgRange + 1f && fgMakeProb >= 0.38f)
@@ -485,22 +632,23 @@ public static class GameSituationEvaluator
             float missOpponentSpot = Math.Clamp(100f - MathF.Max(0f, los - 7f), 20f, 99f);
             float fgMakeEp = snapshot.Config.Ruleset.FieldGoalPoints - KickoffOpponentExpectedPoints;
             float fgMissEp = -ExpectedPointsAtSpot(missOpponentSpot);
-            evFg = fgMakeProb * fgMakeEp + (1f - fgMakeProb) * fgMissEp;
+            float lateLeadFgBonus = isQ4OrOt && scoreDiff is >= 1 and <= 6 && quarterSeconds <= 180f ? 0.65f : 0f;
+            evFg = fgMakeProb * fgMakeEp + (1f - fgMakeProb) * fgMissEp + lateLeadFgBonus;
         }
 
         float evPunt = EstimatePuntExpectedValue(los, snapshot.Config.Ruleset.ScrimmageTouchbackYards);
 
         if (evFg >= evGo && evFg >= evPunt)
         {
-            return FourthDownDecision.FieldGoal;
+            return (FourthDownDecision.FieldGoal, "ev-fg");
         }
 
         if (evGo >= evPunt)
         {
-            return FourthDownDecision.Go;
+            return (FourthDownDecision.Go, sealWinGo ? "late-leading-seal-win-go" : "ev-go");
         }
 
-        return FourthDownDecision.Punt;
+        return (FourthDownDecision.Punt, "ev-punt");
     }
 
     private static float EstimateFourthDownConversionProbability(float yardsToGain, float los)
@@ -624,83 +772,120 @@ public static class GameSituationEvaluator
         return false;
     }
 
-    private static bool EvaluateTimeout(
+    private static (bool ShouldCall, string Reason) EvaluateTimeout(
         ExhibitionSnapshot snapshot,
         TeamSide team,
         bool isOffense,
         int scoreDiff,
         int teamTimeouts,
         float quarterSeconds,
+        float los,
         float fgDistance,
-        float maxFgRange)
+        float maxFgRange,
+        bool shouldKneel)
     {
-        if (teamTimeouts <= 0 ||
-            snapshot.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) ||
+        if (teamTimeouts <= 0)
+        {
+            return (false, "no-timeouts");
+        }
+
+        if (snapshot.Phase is not (ExhibitionPhase.BetweenPlays or ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) ||
             snapshot.DownDistance.IsKickoff ||
             snapshot.DownDistance.IsTryAttempt)
         {
-            return false;
+            return (false, "ineligible-phase");
         }
 
         GameClockState clock = snapshot.GameClock;
+        bool isQ4OrOt = clock.Quarter >= 4 || clock.IsOvertime;
+        bool isQ2 = clock.Quarter == 2 && !clock.IsOvertime;
 
-        // Avoid delay-of-game penalty in close late-game situations.
+        // Avoid delay-of-game penalty in close late-game or end-of-half situations.
         if (isOffense &&
+            !shouldKneel &&
             snapshot.PlayClock.Running &&
             snapshot.PlayClock.RemainingTicks is > 0 and <= 90 &&
-            (clock.Quarter >= 4 || clock.IsOvertime) &&
+            (isQ4OrOt || isQ2) &&
             Math.Abs(scoreDiff) <= 14)
         {
-            return true;
+            return (true, "offense-avoid-delay-of-game");
         }
 
         if (!clock.Running || quarterSeconds <= 2f)
         {
-            return false;
+            return (false, "clock-stopped");
         }
 
-        bool isQ4OrOt = clock.Quarter >= 4 || clock.IsOvertime;
-        bool isQ2 = clock.Quarter == 2 && !clock.IsOvertime;
+        // Conserve timeouts just before the two-minute warning, which provides a free stoppage at 2:00.
+        int twoMinSeconds = snapshot.Config.Ruleset.TwoMinuteWarningSeconds;
+        int twoMinTicks = twoMinSeconds * ExhibitionMatch.TickRateHz;
+        if ((isQ2 || isQ4OrOt) &&
+            !clock.TwoMinuteWarningTriggered &&
+            clock.QuarterLengthTicks > twoMinTicks &&
+            quarterSeconds > twoMinSeconds &&
+            quarterSeconds <= twoMinSeconds + 35f)
+        {
+            return (false, "conserve-before-two-minute-warning");
+        }
 
         if (!isOffense)
         {
             // Defense calls timeout late in Q4/OT when trailing within two scores to preserve clock.
             if (isQ4OrOt && scoreDiff < 0 && scoreDiff >= -16)
             {
-                float horizon = MathF.Min(240f, 120f + teamTimeouts * 45f);
-                return quarterSeconds <= horizon && quarterSeconds > 5f;
+                float horizon = scoreDiff >= -8
+                    ? MathF.Min(210f, 110f + teamTimeouts * 40f)
+                    : MathF.Min(270f, 150f + teamTimeouts * 40f);
+                return quarterSeconds <= horizon && quarterSeconds > 5f
+                    ? (true, "defense-stop-clock-late-trailing")
+                    : (false, "defense-conserve-timeout");
             }
 
-            // Defense calls timeout late in Q2 on 3rd/4th down to get the ball back before halftime.
+            // Defense calls timeout late in Q2 to get the ball back before halftime.
             if (isQ2 &&
-                scoreDiff <= 7 &&
-                quarterSeconds is >= 18f and <= 90f &&
-                snapshot.DownDistance.Down >= 3)
+                scoreDiff <= 10 &&
+                quarterSeconds is >= 18f and <= 110f &&
+                (snapshot.DownDistance.Down >= 3 ||
+                 (snapshot.DownDistance.Down == 2 && teamTimeouts >= 2 && quarterSeconds <= 75f)))
             {
-                return true;
+                return (true, "defense-q2-preserve-possession");
             }
 
-            return false;
+            return (false, "defense-conserve-timeout");
         }
 
-        // Offense in 2-minute drill: preserve time or stop clock for a late field goal.
-        if ((isQ2 || isQ4OrOt) && scoreDiff <= 0 && quarterSeconds <= 90f)
+        // Offense in Q2 or Q4/OT: stop clock to set up a field goal before time expires.
+        bool canKickLateFg = (isQ2 || (isQ4OrOt && scoreDiff <= 0 && (scoreDiff >= -3 || quarterSeconds <= 10f))) &&
+            fgDistance <= maxFgRange + 2f &&
+            quarterSeconds <= 18f &&
+            (snapshot.DownDistance.Down >= 3 || quarterSeconds <= 10f);
+        if (canKickLateFg)
         {
-            // Stop clock to set up a field goal before time expires.
-            if (fgDistance <= maxFgRange + 2f && quarterSeconds <= 18f &&
-                (snapshot.DownDistance.Down >= 3 || quarterSeconds <= 8f))
-            {
-                return true;
-            }
-
-            // General 2-minute clock conservation when trailing/tied and clock is running.
-            if (quarterSeconds <= 65f && (snapshot.DownDistance.Down >= 2 || quarterSeconds <= 40f))
-            {
-                return true;
-            }
+            return (true, "offense-fg-setup");
         }
 
-        return false;
+        // Save the clock on 4th down inside 20s when trailing/tied (or end of Q2).
+        if ((isQ2 || (isQ4OrOt && scoreDiff <= 0)) &&
+            snapshot.DownDistance.Down == 4 &&
+            quarterSeconds <= 20f)
+        {
+            return (true, "offense-fourth-down-clock-save");
+        }
+
+        // Two-minute drill clock expenditure vs hurry-up timeout conservation.
+        bool activeTwoMinuteDrive = (isQ4OrOt && scoreDiff <= 0) ||
+            (isQ2 && (scoreDiff <= 0 || (scoreDiff <= 7 && los >= 40f)));
+        if (activeTwoMinuteDrive && quarterSeconds <= 120f)
+        {
+            if (quarterSeconds <= 65f && (snapshot.DownDistance.Down >= 2 || quarterSeconds <= 35f))
+            {
+                return (true, "offense-two-minute-clock-stop");
+            }
+
+            return (false, "offense-conserve-timeout-for-hurry-up");
+        }
+
+        return (false, "offense-conserve-timeout");
     }
 
     private static float Lerp(float a, float b, float t) => a + (b - a) * Math.Clamp(t, 0f, 1f);

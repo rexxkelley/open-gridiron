@@ -26,12 +26,15 @@ public sealed class SituationalCoach : ISituationalAiCoach
     private readonly Dictionary<string, OffensePlayProfile> _offenseProfiles;
     private readonly Dictionary<string, DefensePlayProfile> _defenseProfiles;
     private readonly OpponentAdaptationTracker? _adaptationTracker;
+    private readonly bool _recordDecisionTraces;
+    private readonly List<SituationalDecisionTrace> _decisionTraces = [];
 
     public SituationalCoach(
         IReadOnlyDictionary<TeamSide, TeamDefinition> teams,
         IReadOnlyDictionary<string, PlayDefinition> offensePlaybook,
         IReadOnlyDictionary<string, PlayDefinition> defensePlaybook,
-        OpponentAdaptationTracker? adaptationTracker = null)
+        OpponentAdaptationTracker? adaptationTracker = null,
+        bool recordDecisionTraces = false)
     {
         ArgumentNullException.ThrowIfNull(teams);
         ArgumentNullException.ThrowIfNull(offensePlaybook);
@@ -72,6 +75,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
         }
 
         _adaptationTracker = adaptationTracker;
+        _recordDecisionTraces = recordDecisionTraces;
     }
 
     public SituationalCoach(
@@ -79,7 +83,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
         TeamDefinition awayTeam,
         IEnumerable<PlayDefinition> offensePlaybook,
         IEnumerable<PlayDefinition> defensePlaybook,
-        OpponentAdaptationTracker? adaptationTracker = null)
+        OpponentAdaptationTracker? adaptationTracker = null,
+        bool recordDecisionTraces = false)
         : this(
             new Dictionary<TeamSide, TeamDefinition>
             {
@@ -88,12 +93,31 @@ public sealed class SituationalCoach : ISituationalAiCoach
             },
             BuildPlayDictionary(offensePlaybook, nameof(offensePlaybook)),
             BuildPlayDictionary(defensePlaybook, nameof(defensePlaybook)),
-            adaptationTracker)
+            adaptationTracker,
+            recordDecisionTraces)
     {
     }
 
     /// <summary>Optional opponent adaptation tracker wired to this coach.</summary>
     public OpponentAdaptationTracker? AdaptationTracker => _adaptationTracker;
+
+    /// <summary>Ordered deterministic traces captured when trace recording is enabled.</summary>
+    public IReadOnlyList<SituationalDecisionTrace> DecisionTraces => _decisionTraces;
+
+    /// <summary>Clears recorded decision traces.</summary>
+    public void ClearDecisionTraces() => _decisionTraces.Clear();
+
+    /// <summary>Evaluates the current public situation for <paramref name="team"/>.</summary>
+    public GameSituationAssessment EvaluateSituation(ExhibitionSnapshot snapshot, TeamSide team)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!Enum.IsDefined(team))
+        {
+            throw new ArgumentOutOfRangeException(nameof(team));
+        }
+
+        return GameSituationEvaluator.Evaluate(snapshot, team, TeamOf(team).Tendencies, KickerOf(team));
+    }
 
     /// <summary>Forwards one committed tick to the attached adaptation tracker, if present.</summary>
     public void ObserveCommit(ExhibitionCommit commit)
@@ -130,9 +154,18 @@ public sealed class SituationalCoach : ISituationalAiCoach
         KickerAttributes kicker = KickerOf(team);
         GameSituationAssessment situation = GameSituationEvaluator.Evaluate(snapshot, team, teamDef.Tendencies, kicker);
 
-        return isOffense
+        string selected = isOffense
             ? SelectOffensePlay(snapshot, team, teamDef.Tendencies, situation, choices, seed)
             : SelectDefensePlay(snapshot, team, teamDef.Tendencies, situation, choices, seed);
+        if (_recordDecisionTraces)
+        {
+            string reason = isOffense
+                ? (situation.ClockPlayReason != "none" ? situation.ClockPlayReason : situation.TempoReason)
+                : (situation.IsPreventDefenseSituation ? "prevent-shell" : situation.FieldZone.ToString());
+            RecordTrace(snapshot, situation, isOffense ? "PlayOffense" : "PlayDefense", selected, reason);
+        }
+
+        return selected;
     }
 
     /// <inheritdoc />
@@ -162,7 +195,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
             if (situation.ShouldAttemptOnsideKick)
             {
                 float aimSign = (rng.Next() & 1) == 0 ? 1f : -1f;
-                return new KickIntent(KickKind.OnsideKick, 0.96f, aimSign * 0.11f, 0.16f);
+                var onside = new KickIntent(KickKind.OnsideKick, 0.96f, aimSign * 0.11f, 0.16f);
+                RecordTrace(snapshot, situation, "Kickoff", "OnsideKick", "late-trailing-onside");
+                return onside;
             }
 
             return BuildDynamicKickoffIntent(kicker, ref rng);
@@ -184,7 +219,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
         // Last-play field goal before half or game expires even on 1st-3rd down.
         bool isLastPlayHalfOrGame = (situation.Quarter == 2 || situation.Quarter >= 4 || situation.IsOvertime) &&
             situation.QuarterSecondsRemaining <= 5f &&
-            situation.ScoreDifferential is >= -3 and <= 0 &&
+            (situation.Quarter == 2 || situation.ScoreDifferential is >= -3 and <= 0) &&
             situation.EstimatedFieldGoalDistanceYards <= situation.MaxFieldGoalRangeYards + 2f;
 
         if (down.Down < 4 && !isLastPlayHalfOrGame)
@@ -194,15 +229,19 @@ public sealed class SituationalCoach : ISituationalAiCoach
 
         if (isLastPlayHalfOrGame || situation.FourthDownDecision == FourthDownDecision.FieldGoal)
         {
+            string fgReason = isLastPlayHalfOrGame ? "last-play-field-goal" : situation.FourthDownReason;
+            RecordTrace(snapshot, situation, "FourthDown", "FieldGoal", fgReason);
             return BuildFieldGoalIntent(situation.EstimatedFieldGoalDistanceYards);
         }
 
         if (situation.FourthDownDecision == FourthDownDecision.Punt)
         {
+            RecordTrace(snapshot, situation, "FourthDown", "Punt", situation.FourthDownReason);
             return BuildPuntIntent(situation.YardsFromOwnGoal, punter, ref rng);
         }
 
         // Go for it on 4th down.
+        RecordTrace(snapshot, situation, "FourthDown", "Go", situation.FourthDownReason);
         return null;
     }
 
@@ -217,7 +256,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
 
         TeamDefinition teamDef = TeamOf(team);
         KickerAttributes kicker = KickerOf(team);
-        return GameSituationEvaluator.Evaluate(snapshot, team, teamDef.Tendencies, kicker).TryDecision;
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(snapshot, team, teamDef.Tendencies, kicker);
+        RecordTrace(snapshot, situation, "Try", situation.TryDecision.ToString(), "try-chart");
+        return situation.TryDecision;
     }
 
     /// <summary>Clean deterministic timeout decision hook for exhibition hosts.</summary>
@@ -231,7 +272,58 @@ public sealed class SituationalCoach : ISituationalAiCoach
 
         TeamDefinition teamDef = TeamOf(team);
         KickerAttributes kicker = KickerOf(team);
-        return GameSituationEvaluator.ShouldCallTimeout(snapshot, team, teamDef.Tendencies, kicker);
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(snapshot, team, teamDef.Tendencies, kicker);
+        RecordTrace(snapshot, situation, "Timeout", situation.ShouldCallTimeout ? "CallTimeout" : "Hold",
+            situation.TimeoutReason);
+        return situation.ShouldCallTimeout;
+    }
+
+    /// <summary>Clean deterministic hurry-up / no-huddle tempo decision hook for exhibition hosts.</summary>
+    public bool ShouldUseHurryUp(ExhibitionSnapshot snapshot, TeamSide team)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (!Enum.IsDefined(team))
+        {
+            throw new ArgumentOutOfRangeException(nameof(team));
+        }
+
+        TeamDefinition teamDef = TeamOf(team);
+        KickerAttributes kicker = KickerOf(team);
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(snapshot, team, teamDef.Tendencies, kicker);
+        RecordTrace(snapshot, situation, "Tempo", situation.ShouldUseHurryUp ? "HurryUp" : "Huddle",
+            situation.TempoReason);
+        return situation.ShouldUseHurryUp;
+    }
+
+    private void RecordTrace(
+        ExhibitionSnapshot snapshot,
+        GameSituationAssessment situation,
+        string category,
+        string decision,
+        string reason)
+    {
+        if (!_recordDecisionTraces)
+        {
+            return;
+        }
+
+        _decisionTraces.Add(new SituationalDecisionTrace(
+            snapshot.GameTick,
+            situation.Team,
+            situation.IsOffense,
+            category,
+            decision,
+            reason,
+            situation.Mode,
+            situation.ScoreDifferential,
+            situation.Quarter,
+            situation.QuarterSecondsRemaining,
+            situation.Down,
+            situation.YardsToGain,
+            situation.YardsFromOwnGoal,
+            situation.TeamTimeouts,
+            situation.OpponentTimeouts,
+            snapshot.GameClock.Running));
     }
 
     private string SelectOffensePlay(

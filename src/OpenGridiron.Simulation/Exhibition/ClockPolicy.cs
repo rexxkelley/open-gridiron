@@ -48,6 +48,14 @@ public readonly record struct PeriodTransition(
     bool ResetsTimeouts,
     int TimeoutsPerSide);
 
+/// <summary>Result of evaluating accelerated-clock runoff between eligible plays.</summary>
+public readonly record struct AcceleratedClockResult(
+    GameClockState GameClock,
+    PlayClockState PlayClock,
+    int RunoffTicks,
+    bool TriggeredTwoMinuteWarning,
+    bool ReachedPeriodEnd);
+
 /// <summary>
 /// Pure timing rules for the configured football ruleset. The match host owns when a play
 /// starts and ends; this policy only describes the clock and play-clock consequences.
@@ -236,6 +244,99 @@ public sealed class ClockPolicy
 
     public int TimeoutAllotment(bool overtime) =>
         overtime ? _ruleset.OvertimeTimeouts : _ruleset.TimeoutsPerHalf;
+
+    /// <summary>
+    /// Computes deterministic accelerated-clock runoff down to <paramref name="floorSeconds"/> on
+    /// eligible running-clock transitions. Never runs in hurry-up, on stopped clocks, kickoffs/tries,
+    /// or untimed downs, and never bypasses a two-minute warning or period boundary.
+    /// </summary>
+    public AcceleratedClockResult ApplyAcceleratedClock(
+        GameClockState gameClock,
+        PlayClockState playClock,
+        int? floorSeconds,
+        bool isHurryUp,
+        bool isKickoffOrTry,
+        bool untimedDown)
+    {
+        if (floorSeconds is not int floor)
+        {
+            return new AcceleratedClockResult(gameClock, playClock, 0, false, false);
+        }
+
+        if (floor < 1 || floor >= _ruleset.StandardPlayClockSeconds)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(floorSeconds),
+                "Accelerated-clock floor must be between 1 and StandardPlayClockSeconds - 1.");
+        }
+
+        if (isHurryUp || isKickoffOrTry || untimedDown || !gameClock.Running || !playClock.Running ||
+            gameClock.RemainingTicks <= 0)
+        {
+            return new AcceleratedClockResult(gameClock, playClock, 0, false, false);
+        }
+
+        if (ShouldTriggerTwoMinuteWarning(gameClock))
+        {
+            return new AcceleratedClockResult(
+                TriggerTwoMinuteWarning(gameClock),
+                ResetPlayClock(ClockStopReason.TwoMinuteWarning),
+                0,
+                TriggeredTwoMinuteWarning: true,
+                ReachedPeriodEnd: false);
+        }
+
+        int floorTicks = floor * _tickRateHz;
+        int desiredRunoff = Math.Max(0, playClock.RemainingTicks - floorTicks);
+        if (desiredRunoff <= 0)
+        {
+            return new AcceleratedClockResult(gameClock, playClock, 0, false, false);
+        }
+
+        int candidateRemaining = gameClock.RemainingTicks - desiredRunoff;
+        if (CrossedTwoMinuteWarning(gameClock, candidateRemaining))
+        {
+            int warningRunoff = Math.Max(0, gameClock.RemainingTicks - TwoMinuteWarningTicks);
+            GameClockState warningClock = TriggerTwoMinuteWarning(
+                gameClock with { RemainingTicks = TwoMinuteWarningTicks });
+            return new AcceleratedClockResult(
+                warningClock,
+                ResetPlayClock(ClockStopReason.TwoMinuteWarning),
+                warningRunoff,
+                TriggeredTwoMinuteWarning: true,
+                ReachedPeriodEnd: false);
+        }
+
+        if (candidateRemaining <= 0)
+        {
+            int periodRunoff = gameClock.RemainingTicks;
+            GameClockState expiredClock = gameClock with { RemainingTicks = 0, Running = false };
+            PlayClockState expiredPlayClock = playClock with
+            {
+                RemainingTicks = Math.Max(0, playClock.RemainingTicks - periodRunoff),
+                Running = false
+            };
+            return new AcceleratedClockResult(
+                expiredClock,
+                expiredPlayClock,
+                periodRunoff,
+                TriggeredTwoMinuteWarning: false,
+                ReachedPeriodEnd: true);
+        }
+
+        GameClockState nextGameClock = gameClock with { RemainingTicks = candidateRemaining, Running = true };
+        PlayClockState nextPlayClock = playClock with
+        {
+            RemainingTicks = playClock.RemainingTicks - desiredRunoff,
+            Running = true
+        };
+        return new AcceleratedClockResult(
+            nextGameClock,
+            nextPlayClock,
+            desiredRunoff,
+            TriggeredTwoMinuteWarning: false,
+            ReachedPeriodEnd: false);
+    }
 
     /// <summary>
     /// Advances to the next regulation quarter, including halftime administration. A fourth

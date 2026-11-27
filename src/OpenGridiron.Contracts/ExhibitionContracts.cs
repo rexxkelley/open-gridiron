@@ -37,6 +37,13 @@ public sealed record ExhibitionConfig(
     RulesetDefinition Ruleset, ulong Seed = 42, int? QuarterLengthSeconds = null, bool OvertimeEnabled = true,
     string WeatherProfile = "clear")
 {
+    /// <summary>
+    /// Optional accelerated-clock play-clock floor in seconds (e.g., 15 or 20). When set, eligible
+    /// running-clock huddle transitions run the game and play clocks down to this floor without
+    /// bypassing two-minute warnings or period boundaries. Null disables accelerated clock.
+    /// </summary>
+    public int? AcceleratedClockFloorSeconds { get; init; }
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Ruleset);
@@ -44,7 +51,9 @@ public sealed record ExhibitionConfig(
         if (!ExhibitionValidation.IsId(HomeTeamId) || !ExhibitionValidation.IsId(AwayTeamId) ||
             StringComparer.Ordinal.Equals(HomeTeamId, AwayTeamId) || !Enum.IsDefined(HomeControl) ||
             !Enum.IsDefined(AwayControl) || QuarterLengthSeconds is < 120 or > 900 ||
-            !ExhibitionValidation.IsId(WeatherProfile))
+            !ExhibitionValidation.IsId(WeatherProfile) ||
+            (AcceleratedClockFloorSeconds is int floor &&
+             (floor < 1 || floor >= Ruleset.StandardPlayClockSeconds)))
         {
             throw new ArgumentException("Invalid exhibition configuration.", nameof(ExhibitionConfig));
         }
@@ -54,7 +63,8 @@ public sealed record ExhibitionConfig(
 public enum ExhibitionCommandKind
 {
     ChooseCoinToss, SelectOffensePlay, SelectDefensePlay, Audible, CallTimeout, Snap,
-    AcceptPenalty, DeclinePenalty, AdvancePhase, KickIntent, ChooseTryOption, Rematch
+    AcceptPenalty, DeclinePenalty, AdvancePhase, KickIntent, ChooseTryOption, Rematch,
+    RequestHurryUp
 }
 
 /// <summary>One game-level intent for the next exhibition tick. Player input uses CommandEnvelope on the active play.</summary>
@@ -67,7 +77,10 @@ public sealed record ExhibitionCommand(
         SchemaVersion == 1 && MatchId.Value > 0 && Sequence > 0 && IntendedTick.Value > 0 &&
         Enum.IsDefined(Team) && Enum.IsDefined(Kind) &&
         (Kind is ExhibitionCommandKind.SelectOffensePlay or ExhibitionCommandKind.SelectDefensePlay or ExhibitionCommandKind.Audible
-            ? ExhibitionValidation.IsId(PlayId) : PlayId is null) &&
+            ? ExhibitionValidation.IsId(PlayId)
+            : Kind == ExhibitionCommandKind.RequestHurryUp
+                ? PlayId is null || ExhibitionValidation.IsId(PlayId)
+                : PlayId is null) &&
         (Kind == ExhibitionCommandKind.ChooseCoinToss
             ? TossCall.HasValue && Enum.IsDefined(TossCall.Value) &&
               TossChoice.HasValue && Enum.IsDefined(TossChoice.Value)
@@ -81,7 +94,7 @@ public enum ExhibitionEventKind
     GameStarted, CoinTossResolved, PlaySelected, Snap, PlayRuled, FirstDown, Touchdown, FieldGoalGood, FieldGoalMissed,
     ExtraPointGood, ExtraPointMissed, TwoPointGood, TwoPointFailed, Safety, Touchback, Turnover, TurnoverOnDowns,
     PenaltyFlagged, PenaltyEnforced, PenaltyDeclined, TimeoutCalled, TwoMinuteWarning, QuarterEnded, Halftime,
-    OvertimeStarted, GameFinal
+    OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff
 }
 
 public sealed record ExhibitionEvent(
@@ -97,6 +110,8 @@ public sealed record ExhibitionSnapshot(
     int PlayNumber, int DriveNumber, TeamSide? Winner, bool IsTie, string StateHash)
 {
     public KickOutcomeSnapshot? LastKick { get; init; }
+    public bool HurryUpActive { get; init; }
+    public int AcceleratedClockRunoffTicks { get; init; }
 }
 
 internal static class ExhibitionValidation

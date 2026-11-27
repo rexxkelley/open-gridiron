@@ -62,6 +62,9 @@ public interface ISituationalAiCoach
     /// <summary>Optionally requests a team timeout when allowed by the rules.</summary>
     bool ShouldCallTimeout(ExhibitionSnapshot snapshot, TeamSide team) => false;
 
+    /// <summary>Optionally requests legal no-huddle / hurry-up tempo when allowed by the rules.</summary>
+    bool ShouldUseHurryUp(ExhibitionSnapshot snapshot, TeamSide team) => false;
+
     /// <summary>Observes committed public play outcomes for opponent adaptation.</summary>
     void ObserveCommit(ExhibitionCommit commit) { }
 }

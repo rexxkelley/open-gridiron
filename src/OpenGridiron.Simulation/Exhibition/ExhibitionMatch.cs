@@ -18,6 +18,8 @@ public sealed partial class ExhibitionMatch : IDisposable
 {
     public const int TickRateHz = 60;
     private const int AiReadyTicks = 2 * TickRateHz;
+    private const int AiHurryUpReadyTicks = 1 * TickRateHz;
+    private const int AiKneelSnapPlayClockTicks = 2 * TickRateHz;
     private static readonly JsonSerializerOptions HashOptions = new() { IncludeFields = true };
 
     private readonly object _gate = new();
@@ -67,6 +69,19 @@ public sealed partial class ExhibitionMatch : IDisposable
     private MatchRunner? _runner;
     private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
     private ImmutableArray<RosterPlayerDefinition> _activeDefenseLineup = [];
+    private ImmutableArray<RosterPlayerDefinition> _lastScrimmageOffenseLineup = [];
+    private ImmutableArray<RosterPlayerDefinition> _lastScrimmageDefenseLineup = [];
+    private ImmutableArray<RosterPlayerDefinition> _hurryUpOffenseLineup = [];
+    private ImmutableArray<RosterPlayerDefinition> _hurryUpDefenseLineup = [];
+    private string? _lastScrimmageOffenseId;
+    private string? _lastScrimmageDefenseId;
+    private TeamSide? _lastScrimmagePossession;
+    private bool _hurryUpActive;
+    private bool _hurryUpEligible;
+    private bool _hurryUpRequested;
+    private string? _hurryUpRequestedPlayId;
+    private int _lastAcceleratedClockRunoffTicks;
+    private bool _skipClockTickThisStep;
     private string? _playHash;
     private string? _historyHash;
     private PlayRuling? _pendingRuling;
@@ -124,6 +139,48 @@ public sealed partial class ExhibitionMatch : IDisposable
     public IReadOnlyDictionary<string, PlayDefinition> DefensePlaybook => _defense;
     public TeamDefinition? HomeTeam => _homeTeam;
     public TeamDefinition? AwayTeam => _awayTeam;
+    public ImmutableArray<RosterPlayerDefinition> ActiveOffenseLineup => _activeOffenseLineup;
+    public ImmutableArray<RosterPlayerDefinition> ActiveDefenseLineup => _activeDefenseLineup;
+    public bool CanRequestHurryUp
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return !_disposed && CanAdmitHurryUpRequest(playId: null);
+            }
+        }
+    }
+
+    /// <summary>Returns legal no-huddle offense play IDs compatible with the currently on-field personnel.</summary>
+    public ImmutableArray<string> GetHurryUpOffensePlayIds()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            string? referenceId = _hurryUpActive ? _offenseId :
+                _phase == ExhibitionPhase.DeadBall ? _offenseId : _lastScrimmageOffenseId;
+            return referenceId is not null && _offense.ContainsKey(referenceId)
+                ? GetCompatibleOffensePlayIds(referenceId)
+                : [];
+        }
+    }
+
+    /// <summary>True when <paramref name="candidate"/> can be called in no-huddle without offensive substitutions.</summary>
+    public static bool AreOffensePlaysPersonnelCompatible(PlayDefinition existing, PlayDefinition candidate)
+    {
+        ArgumentNullException.ThrowIfNull(existing);
+        ArgumentNullException.ThrowIfNull(candidate);
+        return HasSamePersonnel(existing, candidate) || IsUniversalClockPlay(candidate.Id);
+    }
+
+    /// <summary>True when <paramref name="candidate"/> can be checked to in no-huddle without defensive substitutions.</summary>
+    public static bool AreDefensePlaysPersonnelCompatible(PlayDefinition existing, PlayDefinition candidate)
+    {
+        ArgumentNullException.ThrowIfNull(existing);
+        ArgumentNullException.ThrowIfNull(candidate);
+        return HasSamePersonnel(existing, candidate);
+    }
 
     /// <summary>Admits at most one game-level command for the next tick, with per-team sequence numbers.</summary>
     public bool Submit(TeamSide authenticatedTeam, ExhibitionCommand command)
@@ -179,6 +236,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 ExhibitionSnapshot before = Snapshot;
                 _tickEvents.Clear();
                 _playCommit = null;
+                _skipClockTickThisStep = false;
                 if (_phase != ExhibitionPhase.Final || _queued is not null)
                 {
                     _tick = checked(_tick + 1);
@@ -187,7 +245,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                     if (command is not null)
                     {
                         Apply(command);
-                        if (_phase == before.Phase && command.Kind != ExhibitionCommandKind.CallTimeout)
+                        if (_phase == before.Phase && command.Kind != ExhibitionCommandKind.CallTimeout && !_skipClockTickThisStep)
                         {
                             TickClocks();
                         }
@@ -234,8 +292,11 @@ public sealed partial class ExhibitionMatch : IDisposable
             ExhibitionCommandKind.SelectOffensePlay => offense && CanSelectScrimmage() && _offense.ContainsKey(command.PlayId!),
             ExhibitionCommandKind.SelectDefensePlay => !offense && CanSelectScrimmage() && _defense.ContainsKey(command.PlayId!),
             ExhibitionCommandKind.Audible => offense && _phase == ExhibitionPhase.PreSnap &&
-                _runner is not null && _offense.ContainsKey(command.PlayId!),
-            ExhibitionCommandKind.CallTimeout => _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
+                _runner is not null && _offense.ContainsKey(command.PlayId!) &&
+                (!_hurryUpActive || (_offenseId is not null &&
+                    AreOffensePlaysPersonnelCompatible(_offense[_offenseId], _offense[command.PlayId!]))),
+            ExhibitionCommandKind.CallTimeout => _phase is ExhibitionPhase.BetweenPlays or
+                ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
                 !_down.IsKickoff && !_down.IsTryAttempt && Timeouts(command.Team) > 0,
             ExhibitionCommandKind.Snap => _phase == ExhibitionPhase.PreSnap &&
                 (offense && _runner is not null || command.Team == _kickingTeam && _down.IsKickoff && _specialTeams is null),
@@ -245,6 +306,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             ExhibitionCommandKind.ChooseTryOption => offense && _phase == ExhibitionPhase.PlaySelection &&
                 _down.IsTryAttempt && (_specialTeams is not null || command.Try == TryOption.TwoPoint),
             ExhibitionCommandKind.Rematch => _phase == ExhibitionPhase.Final && _matchId.Value < int.MaxValue,
+            ExhibitionCommandKind.RequestHurryUp => offense && CanAdmitHurryUpRequest(command.PlayId),
             _ => false
         };
     }
@@ -258,7 +320,12 @@ public sealed partial class ExhibitionMatch : IDisposable
         {
             case ExhibitionCommandKind.AdvancePhase: AdvancePhase(force: true); break;
             case ExhibitionCommandKind.ChooseCoinToss: ResolveToss(command.TossCall!.Value, command.TossChoice!.Value); break;
-            case ExhibitionCommandKind.SelectOffensePlay: SelectPlay(command.PlayId!, true); break;
+            case ExhibitionCommandKind.SelectOffensePlay:
+                _hurryUpEligible = false;
+                _hurryUpRequested = false;
+                _hurryUpRequestedPlayId = null;
+                SelectPlay(command.PlayId!, true);
+                break;
             case ExhibitionCommandKind.SelectDefensePlay: SelectPlay(command.PlayId!, false); break;
             case ExhibitionCommandKind.Audible:
                 SelectPlay(command.PlayId!, true);
@@ -282,6 +349,18 @@ public sealed partial class ExhibitionMatch : IDisposable
                 SetTryOption(command.Try!.Value);
                 break;
             case ExhibitionCommandKind.Rematch: Reset(new MatchId(_matchId.Value + 1)); break;
+            case ExhibitionCommandKind.RequestHurryUp:
+                if (_phase == ExhibitionPhase.DeadBall)
+                {
+                    _hurryUpRequested = true;
+                    _hurryUpRequestedPlayId = command.PlayId;
+                }
+                else
+                {
+                    EnterHurryUp(command.PlayId);
+                }
+
+                break;
         }
     }
 
@@ -426,14 +505,20 @@ public sealed partial class ExhibitionMatch : IDisposable
 
     private void AdministerTwoMinuteWarning(bool resetPlayClock)
     {
+        bool wasHurryUp = _hurryUpActive;
         _gameClock = ClockPolicy.TriggerTwoMinuteWarning(_gameClock);
         _restartOnReady = false;
+        ClearHurryUp();
         if (resetPlayClock)
         {
             _playClock = _clockPolicy.ResetPlayClock(ClockStopReason.TwoMinuteWarning);
         }
 
         Emit(ExhibitionEventKind.TwoMinuteWarning);
+        if (wasHurryUp && _phase == ExhibitionPhase.PreSnap)
+        {
+            EnterSelection();
+        }
     }
 
     private void SelectAiPlays()
@@ -477,6 +562,47 @@ public sealed partial class ExhibitionMatch : IDisposable
 
     private void PreparePlay()
     {
+        bool enteringFromHuddle = _phase == ExhibitionPhase.PlaySelection && !_hurryUpActive;
+        if (enteringFromHuddle && _config.AcceleratedClockFloorSeconds is int floorSeconds)
+        {
+            AcceleratedClockResult accel = _clockPolicy.ApplyAcceleratedClock(
+                _gameClock,
+                _playClock,
+                floorSeconds,
+                isHurryUp: _hurryUpActive,
+                isKickoffOrTry: _down.IsKickoff || _down.IsTryAttempt,
+                untimedDown: _untimed);
+            if (accel.RunoffTicks > 0 || accel.TriggeredTwoMinuteWarning || accel.ReachedPeriodEnd)
+            {
+                _gameClock = accel.GameClock;
+                _playClock = accel.PlayClock;
+                _lastAcceleratedClockRunoffTicks = accel.RunoffTicks;
+                if (accel.RunoffTicks > 0)
+                {
+                    Emit(ExhibitionEventKind.AcceleratedClockRunoff, _possession,
+                        accel.RunoffTicks.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+
+                if (accel.TriggeredTwoMinuteWarning)
+                {
+                    _restartOnReady = false;
+                    ClearHurryUp();
+                    _offenseId = null;
+                    _defenseId = null;
+                    ClearPlay();
+                    _skipClockTickThisStep = true;
+                    Emit(ExhibitionEventKind.TwoMinuteWarning);
+                    return;
+                }
+
+                if (accel.ReachedPeriodEnd)
+                {
+                    EndPeriod();
+                    return;
+                }
+            }
+        }
+
         ClearPlay();
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
         PlayDefinition offensePlay = _offense[_offenseId!];
@@ -490,15 +616,32 @@ public sealed partial class ExhibitionMatch : IDisposable
             TeamDefinition defenseTeam = _possession == TeamSide.Home ? _awayTeam : _homeTeam;
             FatigueTracker? offenseFatigue = _possession == TeamSide.Home ? _homeFatigue : _awayFatigue;
             FatigueTracker? defenseFatigue = _possession == TeamSide.Home ? _awayFatigue : _homeFatigue;
-            DepthChartResolution offenseLineup = DepthChartResolver.ResolveOffense(offenseTeam, offensePlay, offenseFatigue);
-            DepthChartResolution defenseLineup = DepthChartResolver.ResolveDefense(defenseTeam, defensePlay, defenseFatigue);
-            _activeOffenseLineup = offenseLineup.Lineup;
-            _activeDefenseLineup = defenseLineup.Lineup;
-            var combined = ImmutableArray.CreateBuilder<SlotAbilityOverride>(
-                offenseLineup.AbilityOverrides.Length + defenseLineup.AbilityOverrides.Length);
-            combined.AddRange(offenseLineup.AbilityOverrides);
-            combined.AddRange(defenseLineup.AbilityOverrides);
-            overrides = combined.MoveToImmutable();
+            if (_hurryUpActive && !_hurryUpOffenseLineup.IsDefaultOrEmpty && !_hurryUpDefenseLineup.IsDefaultOrEmpty)
+            {
+                (ImmutableArray<RosterPlayerDefinition> lockedOffense, ImmutableArray<SlotAbilityOverride> offenseOverrides) =
+                    BuildLockedLineupOverrides(offensePlay, _hurryUpOffenseLineup, offenseFatigue, slotOffset: 0);
+                (ImmutableArray<RosterPlayerDefinition> lockedDefense, ImmutableArray<SlotAbilityOverride> defenseOverrides) =
+                    BuildLockedLineupOverrides(defensePlay, _hurryUpDefenseLineup, defenseFatigue, slotOffset: 11);
+                _activeOffenseLineup = lockedOffense;
+                _activeDefenseLineup = lockedDefense;
+                var combined = ImmutableArray.CreateBuilder<SlotAbilityOverride>(
+                    offenseOverrides.Length + defenseOverrides.Length);
+                combined.AddRange(offenseOverrides);
+                combined.AddRange(defenseOverrides);
+                overrides = combined.MoveToImmutable();
+            }
+            else
+            {
+                DepthChartResolution offenseLineup = DepthChartResolver.ResolveOffense(offenseTeam, offensePlay, offenseFatigue);
+                DepthChartResolution defenseLineup = DepthChartResolver.ResolveDefense(defenseTeam, defensePlay, defenseFatigue);
+                _activeOffenseLineup = offenseLineup.Lineup;
+                _activeDefenseLineup = defenseLineup.Lineup;
+                var combined = ImmutableArray.CreateBuilder<SlotAbilityOverride>(
+                    offenseLineup.AbilityOverrides.Length + defenseLineup.AbilityOverrides.Length);
+                combined.AddRange(offenseLineup.AbilityOverrides);
+                combined.AddRange(defenseLineup.AbilityOverrides);
+                overrides = combined.MoveToImmutable();
+            }
         }
 
         var options = new PlayOptions(offensePlay, defensePlay, Seed: _playsRandom.Next(),
@@ -513,7 +656,21 @@ public sealed partial class ExhibitionMatch : IDisposable
 
     private void AdvancePreSnap()
     {
-        if (_tick - _preSnapTick < AiReadyTicks && _playClock.RemainingTicks > 1)
+        if (TryCallAiTimeout())
+        {
+            return;
+        }
+
+        if (Control(_possession) == ControlMode.Ai &&
+            string.Equals(_offenseId, "qb-kneel", StringComparison.Ordinal) &&
+            _gameClock.Running && _playClock.Running &&
+            _playClock.RemainingTicks > AiKneelSnapPlayClockTicks)
+        {
+            return;
+        }
+
+        int readyTicks = _hurryUpActive ? AiHurryUpReadyTicks : AiReadyTicks;
+        if (_tick - _preSnapTick < readyTicks && _playClock.RemainingTicks > 1)
         {
             return;
         }
@@ -760,7 +917,12 @@ public sealed partial class ExhibitionMatch : IDisposable
         var snapshot = new ExhibitionSnapshot(_matchId, new SimulationTick(_tick), _phase, _config, _possession,
             _kickingTeam, _score, _gameClock, _playClock, _down, null, _offenseId, _defenseId,
             _pendingRuling?.Penalties ?? _pendingFlags, _lastRuling, _playNumber, _driveNumber, winner,
-            final && winner is null, string.Empty) { LastKick = _lastKick };
+            final && winner is null, string.Empty)
+        {
+            LastKick = _lastKick,
+            HurryUpActive = _hurryUpActive,
+            AcceleratedClockRunoffTicks = _lastAcceleratedClockRunoffTicks
+        };
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
             Version = 1,
@@ -780,6 +942,20 @@ public sealed partial class ExhibitionMatch : IDisposable
             _warningAtWhistle,
             _restartOnReady,
             _resumeAfterBreak,
+            _hurryUpActive,
+            _hurryUpEligible,
+            _hurryUpRequested,
+            _hurryUpRequestedPlayId,
+            _lastScrimmageOffenseId,
+            _lastScrimmageDefenseId,
+            _lastScrimmagePossession,
+            _lastAcceleratedClockRunoffTicks,
+            HurryUpOffensePlayers = _hurryUpOffenseLineup.IsDefaultOrEmpty
+                ? Array.Empty<int>()
+                : _hurryUpOffenseLineup.Select(static p => p.PlayerId.Value).ToArray(),
+            HurryUpDefensePlayers = _hurryUpDefenseLineup.IsDefaultOrEmpty
+                ? Array.Empty<int>()
+                : _hurryUpDefenseLineup.Select(static p => p.PlayerId.Value).ToArray(),
             _pendingRuling,
             _pendingKick,
             Kickoff = _activeKickoff is { } kickoff
