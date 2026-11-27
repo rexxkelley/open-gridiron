@@ -716,7 +716,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         else
         {
             PenaltyFlag applied = ruling.Penalties.FirstOrDefault(static flag => flag.DeadBallFoul) ?? ruling.Penalties[0];
-            Emit(ExhibitionEventKind.PenaltyEnforced, applied.OffendingTeam, decision.ToString(), penalty: applied);
+            PenaltyFlag enforced = adjudicated.Penalties[ruling.Penalties.IndexOf(applied)];
+            Emit(ExhibitionEventKind.PenaltyEnforced, enforced.OffendingTeam, decision.ToString(), penalty: enforced);
             foreach (PenaltyFlag flag in ruling.Penalties)
             {
                 if (flag != applied)

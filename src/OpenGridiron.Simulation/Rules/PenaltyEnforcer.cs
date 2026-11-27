@@ -53,6 +53,26 @@ public static class PenaltyEnforcer
             };
         }
 
+        bool untimed = defensive && !flag.DeadBallFoul && clock.RemainingTicks == 0;
+        if (flag.Kind == PenaltyKind.DefensivePassInterference)
+        {
+            float previousOriented = previous * down.AttackSign;
+            float foulOriented = flag.SpotXMeters * down.AttackSign;
+            // End-zone interference is placed at the one, or halfway from inside the two.
+            float enforcedOriented = foulOriented >= ScrimmageSpots.Goal
+                ? previousOriented > ScrimmageSpots.WorldX(98, 1)
+                    ? previousOriented + (ScrimmageSpots.Goal - previousOriented) / 2f
+                    : ScrimmageSpots.WorldX(99, 1)
+                : MathF.Max(foulOriented, previousOriented);
+            PlayRuling enforced = Administration(ruling, down, offense, rules, enforcedOriented * down.AttackSign,
+                !down.IsTryAttempt, false, untimed, flag.Kind + " accepted.", clock);
+            return enforced with
+            {
+                Penalties = ruling.Penalties.SetItem(ruling.Penalties.IndexOf(flag),
+                    flag with { Yardage = enforced.YardsGained })
+            };
+        }
+
         float spot = flag.EnforcementSpot switch
         {
             PenaltyEnforcementSpot.SpotOfFoul => flag.SpotXMeters,
@@ -91,27 +111,14 @@ public static class PenaltyEnforcer
             };
         }
 
-        if (flag.Kind == PenaltyKind.DefensivePassInterference)
-        {
-            float previousOriented = previous * down.AttackSign;
-            orientedSpot = orientedSpot >= ScrimmageSpots.Goal
-                ? previousOriented >= ScrimmageSpots.Goal - 2 * ScrimmageSpots.Yard
-                    ? previousOriented + (ScrimmageSpots.Goal - previousOriented) / 2f
-                    : ScrimmageSpots.Goal - ScrimmageSpots.Yard
-                : MathF.Max(orientedSpot, previousOriented);
-        }
-        else
-        {
-            float direction = defensive ? 1 : -1;
-            float halfDistance = MathF.Max(0, (ScrimmageSpots.Goal - direction * orientedSpot) / 2f);
-            orientedSpot += direction * MathF.Min(flag.Yardage * ScrimmageSpots.Yard, halfDistance);
-        }
+        float direction = defensive ? 1 : -1;
+        float halfDistance = MathF.Max(0, (ScrimmageSpots.Goal - direction * orientedSpot) / 2f);
+        orientedSpot += direction * MathF.Min(flag.Yardage * ScrimmageSpots.Yard, halfDistance);
 
         bool firstDown = !down.IsTryAttempt && (flag.AutomaticFirstDown ||
             orientedSpot >= ScrimmageSpots.WorldX(down.LineToGainYardsFromOwnGoal, 1));
         return Administration(ruling, down, offense, rules, orientedSpot * down.AttackSign, firstDown, flag.LossOfDown,
-            defensive && !flag.DeadBallFoul && clock.RemainingTicks == 0,
-            flag.Kind + " accepted.", clock);
+            untimed, flag.Kind + " accepted.", clock);
     }
 
     public static bool HasOpposingLiveFouls(PlayRuling ruling) =>

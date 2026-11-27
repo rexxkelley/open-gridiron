@@ -54,6 +54,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly HBoxContainer _penaltyButtonsRow;
     private readonly Button _acceptPenaltyBtn;
     private readonly Button _declinePenaltyBtn;
+    private PlayRuling? _lastDisplayedDpiRuling;
 
     // Pause menu
     private readonly Control _pauseRoot;
@@ -267,6 +268,16 @@ public sealed partial class ExhibitionHud : CanvasLayer
             : snapshot.Phase == ExhibitionPhase.Halftime
                 ? "HALFTIME"
                 : ExhibitionPlayCallerUi.FormatSituation(snapshot);
+
+        if (snapshot is { Phase: ExhibitionPhase.BetweenPlays, LastRuling: { OutcomeKind: PlayOutcomeKind.NoPlay } ruling } &&
+            !ReferenceEquals(_lastDisplayedDpiRuling, ruling) &&
+            ruling.Penalties.FirstOrDefault(static flag =>
+                flag.Kind == PenaltyKind.DefensivePassInterference && flag.Yardage > 0) is { } dpi)
+        {
+            _lastDisplayedDpiRuling = ruling;
+            ShowBanner("DPI ACCEPTED", string.Create(CultureInfo.InvariantCulture, $"{dpi.Yardage:0.##} yds enforced"),
+                new Color("#ffd36e"));
+        }
     }
 
     public void ShowBanner(string title, string detail, Color accent, double durationSeconds = 2.2)
@@ -310,8 +321,10 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ArgumentNullException.ThrowIfNull(decidingTeam);
 
         _penaltyTitle.Text = $"FLAG ON THE PLAY · {flag.Kind} ({offendingTeam.Abbreviation})";
-        _penaltyDetail.Text = string.Create(CultureInfo.InvariantCulture,
-            $"{flag.Yardage:0} yds · {flag.Reason}");
+        string distance = flag.Kind == PenaltyKind.DefensivePassInterference
+            ? "Spot foul"
+            : flag.Yardage.ToString("0", CultureInfo.InvariantCulture) + " yds";
+        _penaltyDetail.Text = $"{distance} · {flag.Reason}";
         _penaltyButtonsRow.Visible = humanDecides;
         _penaltyPanel.Visible = true;
         if (humanDecides && IsInsideTree())
