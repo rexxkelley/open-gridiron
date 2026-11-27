@@ -1451,7 +1451,8 @@ internal sealed class ContactRuntime(
             };
         }
 
-        int eligibleCount = PopulateCatchSweepParticipants(previous, players, statuses, balances, step, excludeSlot: -1);
+        int exclude = tick.Value < state.TipCooldownUntilTick ? state.TipCooldownPlayerSlot : -1;
+        int eligibleCount = PopulateCatchSweepParticipants(previous, players, statuses, balances, step, exclude);
         ReadOnlySpan<ContactBody> prevParticipants = _previousCatchBodies.AsSpan(0, eligibleCount);
         ReadOnlySpan<ContactBody> participants = _catchBodies.AsSpan(0, eligibleCount);
         ReadOnlySpan<CatchAttributes> skills = _eligibleSkills.AsSpan(0, eligibleCount);
@@ -1461,12 +1462,12 @@ internal sealed class ContactRuntime(
 
         int count = ContestedCatching.Collect(step.SweepStart, step.SweepEnd, original.VelocityMetersPerSecond,
             prevParticipants, participants, skills, _eligibleDefenders.AsSpan(0, eligibleCount), _candidates);
-        count = InboundsCatchCount(count, prevParticipants, participants);
+        count = InboundsCatchCount(count, prevParticipants, participants, step.OutOfBounds || step.GroundContact);
         if (count > 0)
         {
             if (ShouldDeferClosingCatch(count, step, original.VelocityMetersPerSecond, participants, skills))
             {
-                return new BallAdvance(step.Ball, state.Pending, state.Deadline, passDiag, false, -1, -1, false);
+                return ContinueFlight(state, step.Ball, passDiag);
             }
 
             return ResolveAirborneContest(state, original, step, players, participants, skills, count,
@@ -1488,7 +1489,8 @@ internal sealed class ContactRuntime(
             Add(events, tick, SimulationEventKind.BallGrounded, ContactDrill.CarrierId);
             passDiag = passDiag with
             {
-                Outcome = PassOutcome.Incomplete,
+                Outcome = state.TipCooldownPlayerSlot >= 0 && diagnostics.LastContestOutcome == ContestOutcome.DroppedContest
+                    ? PassOutcome.Dropped : PassOutcome.Incomplete,
                 Reason = passDiag.Reason == CatchReason.None ? CatchReason.NoOpportunity : passDiag.Reason
             };
             if (playOffense is not null && !IsBackwardPass(passDiag))
@@ -1511,8 +1513,12 @@ internal sealed class ContactRuntime(
                 state.Pending, state.Deadline, passDiag, false, -1, -1, false);
         }
 
-        return new BallAdvance(step.Ball, state.Pending, state.Deadline, passDiag, false, -1, -1, false);
+        return ContinueFlight(state, step.Ball, passDiag);
     }
+
+    private static BallAdvance ContinueFlight(ContactState state, BallSnapshot ball, PassDiagnostics passDiag) =>
+        new(ball, state.Pending, state.Deadline, passDiag, false,
+            state.TipCooldownPlayerSlot, state.TipCooldownUntilTick, false);
 
     private BallAdvance ResolveAirborneContest(
         ContactState state, BallSnapshot original, BallStep step, PlayerSnapshot[] players,
@@ -1522,10 +1528,22 @@ internal sealed class ContactRuntime(
     {
         PlayerId firstContestant = _candidates[0].Player;
         CatchKind bestKind = _candidates[0].Opportunity.Kind;
+        bool liveForwardPass = playOffense is not null && !IsBackwardPass(passDiag);
+        BallSnapshot contestBall = step.Ball;
+        if (liveForwardPass && (step.GroundContact || step.OutOfBounds))
+        {
+            // The sweep has already applied the boundary stop or bounce at its end. The contest precedes it.
+            contestBall = contestBall with
+            {
+                VelocityMetersPerSecond = original.VelocityMetersPerSecond,
+                AngularVelocityRadiansPerSecond = original.AngularVelocityRadiansPerSecond
+            };
+        }
+
         ContestResolution contest = ContestedCatching.Resolve(_candidates.AsSpan(0, count), participants,
-            skills, step.Ball, _eligibleImpaired.AsSpan(0, participants.Length), ref rng,
+            skills, contestBall, _eligibleImpaired.AsSpan(0, participants.Length), ref rng,
             simultaneousCatchToOffense: scrimmage.HasValue && !IsBackwardPass(passDiag),
-            fullFieldContest: scrimmage.HasValue);
+            fullFieldContest: scrimmage.HasValue, sweepStart: liveForwardPass ? step.SweepStart : null);
         diagnostics = diagnostics with
         {
             LastContestWinner = contest.Winner.Value > 0 ? contest.Winner : null,
@@ -1598,12 +1616,13 @@ internal sealed class ContactRuntime(
                     Add(events, tick, SimulationEventKind.PassDefended, deflector);
                     passDiag = passDiag with
                     {
-                        Outcome = PassOutcome.Incomplete,
+                        Outcome = liveForwardPass ? PassOutcome.None : PassOutcome.Incomplete,
                         Reason = CatchReason.SkillError
                     };
-                    return new BallAdvance(step.Ball with
+                    return new BallAdvance(contestBall with
                     {
-                        Phase = BallPhase.Loose,
+                        Phase = liveForwardPass ? BallPhase.InFlight : BallPhase.Loose,
+                        PositionMeters = contest.DeflectionPositionMeters,
                         VelocityMetersPerSecond = contest.DeflectionVelocityMetersPerSecond
                     }, state.Pending, state.Deadline, passDiag, false,
                         TipCooldownPlayerSlot: deflector.Value - 1,
@@ -1613,6 +1632,27 @@ internal sealed class ContactRuntime(
 
             default:
                 Add(events, tick, SimulationEventKind.CatchFailed, firstContestant);
+                if (liveForwardPass && state.TipCooldownPlayerSlot >= 0)
+                {
+                    if (step.GroundContact || step.OutOfBounds)
+                    {
+                        Add(events, tick, step.OutOfBounds ? SimulationEventKind.BallOut : SimulationEventKind.BallGrounded,
+                            ContactDrill.CarrierId);
+                        return new BallAdvance(EndIncomplete(step.Ball, events, tick, ref diagnostics),
+                            state.Pending, state.Deadline, passDiag with
+                            {
+                                Outcome = step.OutOfBounds ? PassOutcome.OutOfBounds : PassOutcome.Dropped,
+                                Reason = CatchReason.SkillError
+                            }, false, -1, -1, false);
+                    }
+
+                    // A failed attempt leaves the deflected trajectory live. Keep its velocity so repeated
+                    // attempts cannot arrest gravity and keep the ball hovering inside a catch envelope.
+                    return new BallAdvance(step.Ball, state.Pending, state.Deadline,
+                        passDiag with { Reason = CatchReason.SkillError }, false,
+                        firstContestant.Value - 1, tick.Value + TipReCatchCooldownTicks, false);
+                }
+
                 passDiag = passDiag with
                 {
                     Outcome = PassOutcome.Dropped,
@@ -1790,30 +1830,10 @@ internal sealed class ContactRuntime(
             return new BallAdvance(step.Ball, state.Pending, state.Deadline, passDiag, false, tipSlot, tipUntil, false);
         }
 
-        // A tipped or dropped forward pass stays live in the air for a secondary catch/interception until
-        // first ground contact or out of bounds. Loose-ball ground recovery is reserved for fumbles.
+        // The ordinary failed-catch path still waits for the ball to become dead. Ground recovery is for fumbles.
         if (playOffense is not null && !IsBackwardPass(passDiag) && diagnostics.LastContestOutcome is
-            (ContestOutcome.PassDeflected or ContestOutcome.DroppedContest or ContestOutcome.ContactIncompletion))
+            (ContestOutcome.DroppedContest or ContestOutcome.ContactIncompletion))
         {
-            if (diagnostics.LastContestOutcome == ContestOutcome.PassDeflected &&
-                !step.GroundContact && !step.OutOfBounds && step.Ball.PositionMeters.Z > _ball.RadiusMeters + 0.15f)
-            {
-                int exclude = tick.Value < tipUntil ? tipSlot : -1;
-                int eligibleCount = PopulateCatchSweepParticipants(previous, players, statuses, balances, step, exclude);
-                ReadOnlySpan<ContactBody> prevParticipants = _previousCatchBodies.AsSpan(0, eligibleCount);
-                ReadOnlySpan<ContactBody> participants = _catchBodies.AsSpan(0, eligibleCount);
-                ReadOnlySpan<CatchAttributes> skills = _eligibleSkills.AsSpan(0, eligibleCount);
-                int tipCandidates = ContestedCatching.Collect(step.SweepStart, step.SweepEnd,
-                    original.VelocityMetersPerSecond, prevParticipants, participants, skills,
-                    _eligibleDefenders.AsSpan(0, eligibleCount), _candidates);
-                tipCandidates = InboundsCatchCount(tipCandidates, prevParticipants, participants);
-                if (tipCandidates > 0)
-                {
-                    return ResolveAirborneContest(state, original, step, players, participants, skills, tipCandidates,
-                        events, tick, ref rng, ref diagnostics, passDiag);
-                }
-            }
-
             if (step.OutOfBounds)
             {
                 Add(events, tick, SimulationEventKind.BallOut, ContactDrill.CarrierId);
@@ -1995,7 +2015,8 @@ internal sealed class ContactRuntime(
         scrimmage is { } frame && pass.ReleaseVelocityMetersPerSecond != default &&
         pass.ReleaseVelocityMetersPerSecond.X * frame.AttackSign <= 0;
 
-    private int InboundsCatchCount(int count, ReadOnlySpan<ContactBody> prior, ReadOnlySpan<ContactBody> current)
+    private int InboundsCatchCount(int count, ReadOnlySpan<ContactBody> prior, ReadOnlySpan<ContactBody> current,
+        bool deadAtSweepEnd)
     {
         if (!scrimmage.HasValue)
         {
@@ -2006,6 +2027,11 @@ internal sealed class ContactRuntime(
         for (int i = 0; i < count; i++)
         {
             CatchCandidate candidate = _candidates[i];
+            if (deadAtSweepEnd && candidate.Opportunity.Fraction >= 1f)
+            {
+                continue;
+            }
+
             for (int participant = 0; participant < current.Length; participant++)
             {
                 if (current[participant].Slot != candidate.Slot)

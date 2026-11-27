@@ -3,6 +3,7 @@
 using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Simulation.Rules;
 
@@ -49,12 +50,25 @@ public static class PenaltyDetector
         var seen = new HashSet<(PenaltyKind Kind, PlayerId Player)>();
         float los = ScrimmageSpots.WorldX(down.LineOfScrimmageYardsFromOwnGoal, down.AttackSign);
         int eventIndex = 0;
+        bool passTouched = false;
         for (int index = 0; index < history.Count; index++)
         {
             MatchSnapshot frame = history[index];
             while (eventIndex < events.Count && events[eventIndex].Tick.Value <= frame.Tick.Value)
             {
                 SimulationEvent fact = events[eventIndex++];
+                if (fact.Kind == SimulationEventKind.PassReleased)
+                {
+                    passTouched = false;
+                }
+                else if (fact.Kind is SimulationEventKind.PassDefended or SimulationEventKind.CatchCompleted or
+                         SimulationEventKind.Interception or SimulationEventKind.CatchFailed or
+                         SimulationEventKind.BallGrounded or SimulationEventKind.BallOut)
+                {
+                    // A contact in the same commit as a ball touch cannot prove that it preceded the touch.
+                    passTouched = true;
+                }
+
                 if (fact.Tick == frame.Tick && fact.Kind == SimulationEventKind.PassReleased &&
                     frame.Passing is { Diagnostics: var pass } && pass.ReleaseVelocityMetersPerSecond.X * down.AttackSign > 0 &&
                     Find(frame, fact.PlayerId) is { } passer &&
@@ -69,43 +83,10 @@ public static class PenaltyDetector
             }
 
             var tick = new SimulationTick(tickOffset + frame.Tick.Value);
-            PassingSnapshot? priorFlight = (index == 0 ? frame : history[index - 1]).Passing;
-            if (priorFlight is { Ball.Phase: BallPhase.InFlight, Diagnostics.Target: { } targetId } &&
-                Find(frame, targetId) is { } targetReceiver &&
-                (targetReceiver.PositionMeters.X - los) * down.AttackSign > 0.9144f &&
-                IsEarlyContact(priorFlight, targetReceiver, offense, offenseSlots, down.AttackSign))
+            if (!passTouched && index > 0 && frame.Contact is not null)
             {
-                float receiverBalance = BalanceOf(frame, targetId);
-                for (int p = 0; p < frame.Players.Count; p++)
-                {
-                    PlayerSnapshot candidate = frame.Players[p];
-                    if (candidate.TeamId == targetReceiver.TeamId)
-                    {
-                        continue;
-                    }
-
-                    Vector2 toReceiver = new(
-                        targetReceiver.PositionMeters.X - candidate.PositionMeters.X,
-                        targetReceiver.PositionMeters.Y - candidate.PositionMeters.Y);
-                    float dist = toReceiver.Length();
-                    if (dist > 0.72f || dist < 1e-4f)
-                    {
-                        continue;
-                    }
-
-                    Vector2 relVel = new(
-                        candidate.VelocityMetersPerSecond.X - targetReceiver.VelocityMetersPerSecond.X,
-                        candidate.VelocityMetersPerSecond.Y - targetReceiver.VelocityMetersPerSecond.Y);
-                    float closingIntoReceiver = Vector2.Dot(relVel, toReceiver / dist);
-                    if ((receiverBalance < 0.96f || closingIntoReceiver > 1.8f) &&
-                        seen.Add((PenaltyKind.DefensivePassInterference, candidate.PlayerId)))
-                    {
-                        flags.Add(Flag(tick, PenaltyKind.DefensivePassInterference, ScrimmageSpots.Other(possessingTeam),
-                            candidate.PlayerId, 0, targetReceiver.PositionMeters.X,
-                            "Defender initiated restrictive contact with the eligible target before a catchable pass arrived.",
-                            automatic: true, spot: PenaltyEnforcementSpot.SpotOfFoul));
-                    }
-                }
+                InspectPassRestriction(history[index - 1], frame, offense, offenseSlots, down.AttackSign, los,
+                    possessingTeam, tick, seen, flags);
             }
 
             if (frame.Contact is not { Engagements.Count: > 0 } contact)
@@ -132,18 +113,6 @@ public static class PenaltyDetector
                         blocker.PositionMeters.X, "Sustained engagement restrained a defender who beat the blocker's frame.",
                         spot: PenaltyEnforcementSpot.SpotOfFoul));
                 }
-
-                if (blocker.TeamId.Value == 2 && engagement.StartedTick == frame.Tick &&
-                    (defender.PositionMeters.X - los) * down.AttackSign > 0 &&
-                    (index == 0 ? frame : history[index - 1]).Passing is { } flight &&
-                    IsEarlyContact(flight, defender, offense, offenseSlots, down.AttackSign) &&
-                    seen.Add((PenaltyKind.DefensivePassInterference, blocker.PlayerId)))
-                {
-                    flags.Add(Flag(tick, PenaltyKind.DefensivePassInterference, ScrimmageSpots.Other(possessingTeam),
-                        blocker.PlayerId, 0, defender.PositionMeters.X,
-                        "Defender initiated restrictive contact with the eligible target before a catchable pass arrived.",
-                        automatic: true, spot: PenaltyEnforcementSpot.SpotOfFoul));
-                }
             }
         }
 
@@ -166,36 +135,129 @@ public static class PenaltyDetector
         return forward < 0.35f && separatingSpeed < 0.4f;
     }
 
-    private static bool IsEarlyContact(PassingSnapshot flight, PlayerSnapshot receiver, PlayDefinition offense,
-        PlaySlot[] slots, int attackSign)
+    private static void InspectPassRestriction(MatchSnapshot prior, MatchSnapshot frame, PlayDefinition offense,
+        PlaySlot[] slots, int attackSign, float los, TeamSide possessingTeam, SimulationTick tick,
+        HashSet<(PenaltyKind Kind, PlayerId Player)> seen, ImmutableArray<PenaltyFlag>.Builder flags)
     {
+        if (prior.Passing is not { Ball.Phase: BallPhase.InFlight, Diagnostics.Target: { } target } flight ||
+            frame.Passing?.Ball.Phase != BallPhase.InFlight ||
+            Find(prior, target) is not { } before || Find(frame, target) is not { TeamId.Value: 1 } receiver ||
+            (receiver.PositionMeters.X - los) * attackSign <= 0)
+        {
+            return;
+        }
+
         PassDiagnostics pass = flight.Diagnostics;
-        int slot = receiver.PlayerId.Value - 1;
-        if (flight.Ball.Phase != BallPhase.InFlight || pass.Target != receiver.PlayerId ||
-            pass.ReleaseVelocityMetersPerSecond.X * attackSign <= 0 || !pass.AimReachable ||
+        int slot = target.Value - 1;
+        if (pass.ReleaseVelocityMetersPerSecond.X * attackSign <= 0 || !pass.AimReachable ||
             slot < 0 || slot >= slots.Length || !AlignmentValidator.IsEligibleReceiver(offense, slots[slot]))
         {
-            return false;
+            return;
         }
 
-        Vector3 ball = flight.Ball.PositionMeters;
-        Vector2 remaining = new(pass.AimMeters.X - ball.X, pass.AimMeters.Y - ball.Y);
-        Vector2 velocity = new(flight.Ball.VelocityMetersPerSecond.X, flight.Ball.VelocityMetersPerSecond.Y);
-        float speedSquared = velocity.LengthSquared();
-        if (speedSquared < 1 || Vector2.Dot(remaining, velocity) <= 0)
+        ContactSnapshot contact = frame.Contact!;
+        Vector2 beforeVelocity = Planar(before.VelocityMetersPerSecond);
+        Vector2 lostVelocity = beforeVelocity - Planar(receiver.VelocityMetersPerSecond);
+        float balanceLost = BalanceOf(prior, target) - BalanceOf(frame, target);
+        if (balanceLost < 0.045f && contact.Engagements.Count == 0)
+        {
+            return;
+        }
+
+        bool lostRouteSpeed = Vector2.Dot(lostVelocity, beforeVelocity) > 1.2f * beforeVelocity.Length();
+        bool? earlyAndCatchable = null;
+        for (int i = 0; i < frame.Players.Count; i++)
+        {
+            PlayerSnapshot defender = frame.Players[i];
+            if (defender.TeamId == receiver.TeamId || seen.Contains((PenaltyKind.DefensivePassInterference, defender.PlayerId)))
+            {
+                continue;
+            }
+
+            bool restricting = RestrictiveEngagement(contact.Engagements, defender.PlayerId, target, lostRouteSpeed);
+            if (!restricting && (balanceLost < 0.045f || Find(prior, defender.PlayerId) is not { } priorDefender ||
+                !CausedRestrictiveCollision(before, receiver, priorDefender, defender, lostVelocity)))
+            {
+                continue;
+            }
+
+            earlyAndCatchable ??= IsEarlyCatchablePass(flight, before);
+            if (!earlyAndCatchable.Value)
+            {
+                return;
+            }
+
+            seen.Add((PenaltyKind.DefensivePassInterference, defender.PlayerId));
+            flags.Add(Flag(tick, PenaltyKind.DefensivePassInterference, ScrimmageSpots.Other(possessingTeam),
+                defender.PlayerId, 0, receiver.PositionMeters.X,
+                "Defender restricted the eligible target before a catchable forward pass arrived.",
+                automatic: true, spot: PenaltyEnforcementSpot.SpotOfFoul));
+        }
+    }
+
+    private static bool RestrictiveEngagement(IReadOnlyList<EngagementSnapshot> engagements, PlayerId blocker,
+        PlayerId receiver, bool lostRouteSpeed)
+    {
+        for (int i = 0; i < engagements.Count; i++)
+        {
+            EngagementSnapshot engagement = engagements[i];
+            if (engagement.Blocker == blocker && engagement.Defender == receiver &&
+                (engagement.Restrained || engagement.Leverage == EngagementLeverage.BlockerAdvantage && lostRouteSpeed))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool CausedRestrictiveCollision(PlayerSnapshot before, PlayerSnapshot receiver,
+        PlayerSnapshot priorDefender, PlayerSnapshot defender, Vector2 receiverVelocityLost)
+    {
+        // A committed near pair must exchange a substantial impulse, and the defender must be driving the contact.
+        Vector2 offset = Planar(before.PositionMeters - priorDefender.PositionMeters);
+        float distance = offset.Length();
+        if (distance is < 0.0001f or > 1.05f ||
+            Vector2.DistanceSquared(Planar(receiver.PositionMeters), Planar(defender.PositionMeters)) > 0.85f * 0.85f)
         {
             return false;
         }
 
-        float arrival = Vector2.Dot(remaining, velocity) / speedSquared;
-        Vector3 predicted = receiver.PositionMeters + receiver.VelocityMetersPerSecond * arrival;
-        float reach = 1.2f + Math.Min(2f, 2f * arrival);
-        float planarError = new Vector2(predicted.X - pass.AimMeters.X, predicted.Y - pass.AimMeters.Y).Length();
-        Vector3 catchPoint = receiver.PositionMeters + 1.5f * Vector3.UnitZ;
-        return arrival > 0.12f && planarError <= reach && pass.AimMeters.Z is >= 0.2f and <= 3.5f &&
-            MathF.Abs(pass.AimMeters.Y) < ScrimmageSpots.Sideline &&
-            Vector3.DistanceSquared(catchPoint, ball) > 0.65f * 0.65f;
+        Vector2 normal = offset / distance;
+        Vector2 approach = Planar(priorDefender.VelocityMetersPerSecond);
+        Vector2 routeVelocity = Planar(before.VelocityMetersPerSecond);
+        Vector2 defenderVelocityLost = approach - Planar(defender.VelocityMetersPerSecond);
+        return Vector2.Dot(approach, normal) >= 1.5f && Vector2.Dot(approach - routeVelocity, normal) >= 2.5f &&
+            Vector2.Dot(defenderVelocityLost, normal) >= 0.75f &&
+            Vector2.Dot(-receiverVelocityLost, normal) >= 1.5f &&
+            Vector2.Dot(normal, routeVelocity) <= 0.5f * routeVelocity.Length();
     }
+
+    private static bool IsEarlyCatchablePass(PassingSnapshot flight, PlayerSnapshot receiver)
+    {
+        Vector3 ball = flight.Ball.PositionMeters;
+        Vector3 velocity = flight.Ball.VelocityMetersPerSecond;
+        Vector2 planarVelocity = Planar(velocity);
+        float speedSquared = planarVelocity.LengthSquared();
+        float arrival = Vector2.Dot(Planar(flight.Diagnostics.AimMeters - ball), planarVelocity) / speedSquared;
+        Vector3 catchPoint = receiver.PositionMeters + 1.5f * Vector3.UnitZ;
+        if (speedSquared < 1 || arrival is not (> 0.12f and <= 3f) ||
+            Vector3.DistanceSquared(catchPoint, ball) <= 0.65f * 0.65f)
+        {
+            return false;
+        }
+
+        // Use the committed throw, including dispersion, and the receiver's pre-contact motion.
+        Vector3 arrivingBall = FootballPhysics.PredictPosition(ball, velocity, FootballProperties.Reference,
+            Contact.ContactGeometry.TickSeconds, arrival);
+        Vector2 predicted = Planar(receiver.PositionMeters + receiver.VelocityMetersPerSecond * arrival);
+        float reach = 1.2f + Math.Min(2f, 2f * arrival);
+        return Vector2.DistanceSquared(predicted, Planar(arrivingBall)) <= reach * reach &&
+            arrivingBall.Z is >= 0.18f and <= 2.8f && MathF.Abs(arrivingBall.Y) < ScrimmageSpots.Sideline &&
+            MathF.Abs(arrivingBall.X) < (float)FieldDimensions.Reference.EndLineXMeters;
+    }
+
+    private static Vector2 Planar(Vector3 value) => new(value.X, value.Y);
 
     private static float BalanceOf(MatchSnapshot frame, PlayerId id)
     {

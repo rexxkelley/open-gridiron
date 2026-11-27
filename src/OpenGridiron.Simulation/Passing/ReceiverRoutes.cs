@@ -15,6 +15,8 @@ internal readonly record struct RouteStep(MoveIntent Intent, int Index);
 /// </summary>
 internal static class ReceiverRoutes
 {
+    internal const float TippedPassPursuitRangeMeters = 7f;
+
     internal const float ArrivalRadiusMeters = 0.45f;
     private const float PositionEpsilonMeters = 0.0001f;
     private const float SpeedEpsilonMetersPerSecond = 0.0001f;

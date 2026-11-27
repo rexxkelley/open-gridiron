@@ -136,7 +136,8 @@ internal static class ContestedCatching
         ReadOnlySpan<bool> contactImpaired,
         ref SplitMix64 random,
         bool simultaneousCatchToOffense = false,
-        bool fullFieldContest = false)
+        bool fullFieldContest = false,
+        Vector3? sweepStart = null)
     {
         if (participants.Length != skills.Length)
         {
@@ -267,10 +268,14 @@ internal static class ContestedCatching
                 continue;
             }
 
+            BallSnapshot impact = sweepStart is { } start
+                ? ball with { PositionMeters = Vector3.Lerp(start, ball.PositionMeters, candidate.Opportunity.Fraction) }
+                : ball;
             Vector3 deflection = DeflectionVelocity(
-                ball, participants[participantIndex], candidate.Opportunity, residual);
+                impact, participants[participantIndex], candidate.Opportunity, residual);
             return new ContestResolution(
-                ContestOutcome.PassDeflected, default, candidate.Player, deflection, CatchReason.SkillError);
+                ContestOutcome.PassDeflected, default, candidate.Player, deflection, CatchReason.SkillError)
+                { DeflectionPositionMeters = impact.PositionMeters };
         }
 
         return new ContestResolution(

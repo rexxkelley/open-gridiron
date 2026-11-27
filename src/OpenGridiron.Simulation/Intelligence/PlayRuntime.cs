@@ -175,6 +175,7 @@ internal sealed class PlayRuntime
         ContactState contact = state.Contact;
         ImmutableArray<int>.Builder? routes = null;
         BallSnapshot ball = contact.Ball;
+        bool tippedPass = ball.Phase == BallPhase.InFlight && contact.TipCooldownPlayerSlot >= 0;
         if (_frame is { } playFrame)
         {
             previous = playFrame.ToPlay(previous);
@@ -282,7 +283,10 @@ internal sealed class PlayRuntime
                 }
 
                 PlayAssignment assignment = _rosterAssignments[slot];
-                bool trackingPass = ball.Phase == BallPhase.InFlight && contact.Pending.Receiver?.Value == slot + 1;
+                bool trackingPass = ball.Phase == BallPhase.InFlight && (tippedPass
+                    ? _rosterSlots[slot].Eligible && Vector3.DistanceSquared(ball.PositionMeters, player.PositionMeters) <=
+                        ReceiverRoutes.TippedPassPursuitRangeMeters * ReceiverRoutes.TippedPassPursuitRangeMeters
+                    : contact.Pending.Receiver?.Value == slot + 1);
                 // Check-release RB stays in to pick up an unblocked blitzer if AssignBlocks assigned one!
                 bool hasBlitzPickup = assignment.Kind == AssignmentKind.CheckRelease && blockTargets[slot] > 0;
                 bool runningRoute = assignment.Kind == AssignmentKind.PassRoute ||
@@ -334,7 +338,7 @@ internal sealed class PlayRuntime
                     _initialOffenseAlignments, previous, slot, _effectiveShell,
                     (int)tick.Value, _options.Seed, _physicals[slot], _intelligence[slot], _dt,
                     out PlayerDecisionDiagnostic defDiag, fullField: _frame.HasValue,
-                    deepZoneLane: _deepZoneLanes?[slot - OffenseCount]);
+                    deepZoneLane: _deepZoneLanes?[slot - OffenseCount], tippedPass: tippedPass);
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (captureDiagnostics)

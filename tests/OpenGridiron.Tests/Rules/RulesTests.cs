@@ -109,9 +109,12 @@ public sealed class RulesTests
     {
         PlayerSnapshot receiver = RulesFixture.Player(3, 1, 9, 0);
         PlayerSnapshot defender = RulesFixture.Player(12, 2, 9, 0.6f);
-        PassDiagnostics pass = RulesFixture.Pass(new PlayerId(3), reachable: reachable);
+        PassDiagnostics pass = RulesFixture.Pass(new PlayerId(3), reachable: reachable) with
+        {
+            ReleaseVelocityMetersPerSecond = new Vector3(15, 0, 3)
+        };
         var engagement = new EngagementSnapshot(defender.PlayerId, receiver.PlayerId,
-            EngagementLeverage.Neutral, new SimulationTick(101));
+            EngagementLeverage.Neutral, new SimulationTick(101)) { Restrained = true };
         MatchSnapshot before = RulesFixture.Frame(100, [receiver, defender], null, new Vector3(ballX, 0, 1.5f),
             phase: BallPhase.InFlight, pass: pass);
         MatchSnapshot after = RulesFixture.Frame(101, [receiver, defender], null, new Vector3(ballX, 0, 1.5f),

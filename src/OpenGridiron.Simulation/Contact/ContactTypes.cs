@@ -151,6 +151,8 @@ internal readonly record struct ContestResolution(
     CatchReason Reason,
     bool Simultaneous = false)
 {
+    internal Vector3 DeflectionPositionMeters { get; init; }
+
     public static ContestResolution None => new(
         ContestOutcome.None, default, null, Vector3.Zero, CatchReason.NoOpportunity);
 }

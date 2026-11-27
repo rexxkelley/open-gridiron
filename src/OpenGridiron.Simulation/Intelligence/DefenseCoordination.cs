@@ -41,7 +41,8 @@ internal static class DefenseCoordination
         float dt,
         out PlayerDecisionDiagnostic diagnostic,
         bool fullField = false,
-        (float MinY, float MaxY)? deepZoneLane = null)
+        (float MinY, float MaxY)? deepZoneLane = null,
+        bool tippedPass = false)
     {
         PlayerSnapshot self = previous.Players[playerSlot];
         Vector2 selfPos = Planar(self.PositionMeters);
@@ -63,8 +64,8 @@ internal static class DefenseCoordination
         }
 
         // 2. Bounded In-Flight Pass Break (reaction-delay & proximity/vision gated)
-        if (ball.Phase == BallPhase.InFlight &&
-            assignment.Kind is AssignmentKind.ManCover or AssignmentKind.ZoneCover or AssignmentKind.Pursue)
+        bool coverage = assignment.Kind is AssignmentKind.ManCover or AssignmentKind.ZoneCover or AssignmentKind.Pursue;
+        if (ball.Phase == BallPhase.InFlight && (coverage || tippedPass))
         {
             long flightTicks = previous.Tick.Value - previous.Passing.PhaseStartedTick.Value;
             int reactionDelay = fullField
@@ -72,7 +73,7 @@ internal static class DefenseCoordination
                 : Math.Clamp((int)MathF.Round(10f - 6f * profile.ReactionSpeed), 3, 10);
             if (flightTicks >= reactionDelay)
             {
-                float maxBreakRange = fullField
+                float maxBreakRange = !coverage ? ReceiverRoutes.TippedPassPursuitRangeMeters : fullField
                     ? (slot.Role == PositionRole.Safety ? 15.0f : 11.5f)
                     : (slot.Role == PositionRole.Safety ? 11.5f : 8.5f);
                 Vector2 ballPlanar = Planar(ball.PositionMeters);
