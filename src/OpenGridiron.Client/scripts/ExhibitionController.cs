@@ -162,10 +162,24 @@ public sealed partial class ExhibitionController : Node3D
     internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
+    internal Camera3D OverviewCameraForCheck => _overviewCamera;
+    internal ExhibitionKickPresentation? KickPresentationForCheck => _kickPresentation;
+    internal bool IsPresentingKickForCheck => _presentedKick is not null;
 
     /// <summary>Feeds one input event through the production live-play handler for the headless exhibition check.</summary>
     internal void HandleLivePlayInputForCheck(InputEvent @event) =>
         HandleLivePlayInput(@event, _bundle.Match.Snapshot);
+
+    internal ExhibitionCommit AdvanceOneTickPresentingForCheck() =>
+        AdvanceOneAuthoritativeTick(presentTransitions: true);
+
+    internal void StepKickPresentationForCheck(double seconds)
+    {
+        if (_presentedKick is not null)
+        {
+            AdvanceKickPresentation(seconds);
+        }
+    }
 
     public void ApplyFeelConfig(GameplayFeelConfig feel)
     {
@@ -720,9 +734,11 @@ public sealed partial class ExhibitionController : Node3D
         {
             EnsurePlayViewBound(snap, activeSnap);
         }
-        else if (_playWorldRoot is not null && snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss)
+        else if (_presentedKick is null && PreviewKickKind(snap) is null && _huddle is null &&
+                 snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
+                     ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak)
         {
-            _overviewCamera.Current = true;
+            PositionOverviewCamera(snap);
         }
 
         string uiKey = string.Create(CultureInfo.InvariantCulture,
@@ -1007,9 +1023,46 @@ public sealed partial class ExhibitionController : Node3D
         _presentedKick = null;
         _huddlePose = _kickPresentation!.CapturePoses();
         _huddlePoseOffense = _kickPresentation.Team;
-        _gatherWithKickActors = true;
+        _gatherWithKickActors = !commit.After.DownDistance.IsKickoff;
         _pendingGather = !commit.After.DownDistance.IsKickoff;
         SyncUiAndWorld(commit.After, force: true);
+        InitializeNextCameraAfterKick(commit.After);
+    }
+
+    private void InitializeNextCameraAfterKick(ExhibitionSnapshot after)
+    {
+        if (PreviewKickKind(after) is { } nextKick)
+        {
+            KickView(after).Preview(after, nextKick);
+            return;
+        }
+
+        if (after.DownDistance.IsKickoff)
+        {
+            _kickPresentation?.Hide();
+        }
+
+        if (after.ActivePlaySnapshot is null && _huddle is null)
+        {
+            PositionOverviewCamera(after);
+        }
+    }
+
+    private void PositionOverviewCamera(ExhibitionSnapshot snap)
+    {
+        if (snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
+            ExhibitionPhase.OvertimeCoinToss)
+        {
+            _overviewCamera.Fov = 75f;
+            _overviewCamera.LookAtFromPosition(new Vector3(0f, 34f, 44f), Vector3.Zero, Vector3.Up);
+        }
+        else
+        {
+            _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+        }
+
+        _overviewCamera.MakeCurrent();
     }
 
     private KickKind? PreviewKickKind(ExhibitionSnapshot snap)

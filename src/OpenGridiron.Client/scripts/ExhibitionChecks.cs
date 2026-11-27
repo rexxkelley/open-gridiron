@@ -349,6 +349,7 @@ internal static class ExhibitionChecks
 
         GD.Print("OPENGRIDIRON_EXHIBITION_PRESENTATION_OK huddle=22 kickFlight=bidirectional return=committedSpot");
         PlayCameraChecks.Run();
+        KickCameraChecks.Run(host, snapshot);
     }
 
     private static void Require(bool condition, string message)

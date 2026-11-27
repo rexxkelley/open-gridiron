@@ -7,6 +7,13 @@ using FieldPoint = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
 
+internal readonly record struct KickCameraPose(
+    Vector3 Position,
+    Vector3 LookTarget,
+    Basis Basis,
+    float FovDegrees,
+    float PitchDegrees);
+
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification =
     "The Godot scene tree owns the attached presentation nodes.")]
 internal sealed class ExhibitionKickPresentation
@@ -14,6 +21,8 @@ internal sealed class ExhibitionKickPresentation
     internal const float StrikeSeconds = 0.65f;
     private const float OutcomeSeconds = 0.85f;
     private const float Yard = (float)FootballUnits.MetersPerYard;
+    private const float UprightHeightMeters = 35f * (float)FootballUnits.MetersPerFoot;
+    private const float PostRadiusMeters = 0.055f;
     private readonly Node3D _root;
     private readonly Camera3D _camera;
     private readonly ContactActor[] _actors = new ContactActor[22];
@@ -25,6 +34,9 @@ internal sealed class ExhibitionKickPresentation
     private KickTrajectory _trajectory;
     private float _line;
     private int _direction;
+    private float _crossbarHeight = 3.048f;
+    private float _goalpostHalfWidth = 2.8194f;
+    private KickCameraPose _currentCameraPose;
     private float _elapsed;
     private bool _catchPlayed;
 
@@ -50,6 +62,8 @@ internal sealed class ExhibitionKickPresentation
     }
 
     public TeamSide Team { get; }
+    public Camera3D Camera => _camera;
+    public KickCameraPose CurrentCameraPose => _currentCameraPose;
     public bool Playing => _kick is not null;
     public bool Showing => _root.Visible;
     public bool OutcomeVisible => Playing && _elapsed >= ResolutionSeconds;
@@ -67,7 +81,10 @@ internal sealed class ExhibitionKickPresentation
         int direction = snapshot.DownDistance.IsKickoff ? -snapshot.DownDistance.AttackSign : snapshot.DownDistance.AttackSign;
         float line = IsTee(kind) ? (snapshot.Config.Ruleset.KickoffSpotYards - 50) * Yard * direction
             : ExhibitionHuddleTransition.LineX(snapshot.DownDistance);
-        if (Showing && !Playing && _kind == kind && _direction == direction && _line == line)
+        float crossbarHeight = snapshot.Config.Ruleset.CrossbarHeightMeters;
+        float halfWidth = snapshot.Config.Ruleset.WidthMeters * 0.5f;
+        if (Showing && !Playing && _kind == kind && _direction == direction && _line == line &&
+            _crossbarHeight == crossbarHeight && _goalpostHalfWidth == halfWidth)
         {
             return;
         }
@@ -77,6 +94,8 @@ internal sealed class ExhibitionKickPresentation
         _kind = kind;
         _line = line;
         _direction = direction;
+        _crossbarHeight = crossbarHeight;
+        _goalpostHalfWidth = halfWidth;
         _elapsed = 0;
         _kick = null;
         _catchPlayed = false;
@@ -192,13 +211,14 @@ internal sealed class ExhibitionKickPresentation
                     Y = Math.Clamp(kick.LandingSpotMeters.Y, -23, 23),
                     Z = 0
                 };
-                if (i == 21 && kick.ResultKind is KickResultKind.Returned or KickResultKind.FairCatch)
+                if (i == 21 && kick.ResultKind is KickResultKind.Returned or KickResultKind.FairCatch or
+                    KickResultKind.Touchback20 or KickResultKind.Touchback35)
                 {
                     point = FieldPoint.Lerp(point, landing, Math.Clamp(flightSeconds / _trajectory.HangTime, 0, 1));
                     point.X += (kick.FinalSpotXMeters - landing.X) * returnProgress;
                     if (flightSeconds >= _trajectory.HangTime)
                     {
-                        if (!_catchPlayed)
+                        if (!_catchPlayed && kick.ResultKind is KickResultKind.Returned or KickResultKind.FairCatch)
                         {
                             _actors[i].PlayCatch(Math.Max(0.5f, kick.LandingSpotMeters.Z));
                             _catchPlayed = true;
@@ -243,33 +263,317 @@ internal sealed class ExhibitionKickPresentation
             ? new Vector3(0, 0, tee ? Mathf.Pi / 2 * (1 - approach) : 0)
             : new Vector3(flightSeconds * (punt ? 19 : 4), 0, flightSeconds * (punt ? 0 : 19));
 
-        Vector3 focus = PracticeField.Point(origin) + Vector3.Up * 1.05f + Vector3.Right * (_direction * 3);
-        Vector3 offset = new(-_direction * 10, 4.0f, 3.2f);
-        if (flightSeconds > 0)
+        float aspect = 16f / 9f;
+        if (_camera.GetViewport() is { } viewport)
         {
-            float tracking = Mathf.SmoothStep(0, 0.65f, flightSeconds);
-            focus = focus.Lerp(PracticeField.Point(ball) + Vector3.Up * 0.12f, tracking);
-            offset = offset.Lerp(new Vector3(-_direction * 8, 2.8f, 3.2f), tracking);
-            // Keep the goalpost and the ball in the same shot as a place kick arrives.
-            if (placement)
+            Vector2 rectSize = viewport.GetVisibleRect().Size;
+            if (rectSize.X > 1f && rectSize.Y > 1f)
             {
-                offset.Y -= Math.Min(ball.Z * 0.40f, 8f);
-            }
-            else
-            {
-                offset.Y += 2.5f * tracking;
+                aspect = rectSize.X / rectSize.Y;
             }
         }
 
-        // Camera placement follows the shot, while its aim always keeps the ball in frame.
-        Vector3 cameraPoint = focus + offset;
-        cameraPoint.Y = Math.Max(cameraPoint.Y, 2f);
-        if (!snap)
+        KickCameraPose targetPose = SolveCameraPose(
+            _kind,
+            _direction,
+            origin,
+            ball,
+            _trajectory.CrossingPoint,
+            _poses[21].PositionMeters,
+            _kick?.LandingSpotMeters,
+            _kick?.ResultKind ?? KickResultKind.None,
+            _elapsed,
+            _trajectory.HangTime,
+            _trajectory.CrossingFraction,
+            _crossbarHeight,
+            _goalpostHalfWidth,
+            aspect);
+
+        if (snap || delta > 0.25f)
         {
-            cameraPoint = _camera.GlobalPosition.Lerp(cameraPoint, 1 - Mathf.Exp(-9 * delta));
+            _currentCameraPose = targetPose;
+        }
+        else
+        {
+            float alpha = 1f - Mathf.Exp(-14f * Math.Max(delta, 0f));
+            Vector3 cameraPoint = _currentCameraPose.Position.Lerp(targetPose.Position, alpha);
+            Vector3 lookTarget = _currentCameraPose.LookTarget.Lerp(targetPose.LookTarget, alpha);
+            float fov = Mathf.Lerp(_currentCameraPose.FovDegrees, targetPose.FovDegrees, alpha);
+            _currentCameraPose = BuildCameraPose(cameraPoint, lookTarget, fov);
         }
 
-        _camera.LookAtFromPosition(cameraPoint, focus, Vector3.Up);
+        _camera.Fov = _currentCameraPose.FovDegrees;
+        _camera.LookAtFromPosition(_currentCameraPose.Position, _currentCameraPose.LookTarget, Vector3.Up);
+    }
+
+    internal static KickCameraPose SolveCameraPose(
+        KickKind kind,
+        int direction,
+        FieldPoint origin,
+        FieldPoint ball,
+        FieldPoint? crossing,
+        FieldPoint? returner,
+        FieldPoint? landing,
+        KickResultKind resultKind,
+        float elapsedSeconds,
+        float hangTimeSeconds,
+        float crossingFraction,
+        float crossbarHeightMeters = 3.048f,
+        float goalpostHalfWidthMeters = 2.8194f,
+        float aspect = 16f / 9f)
+    {
+        int dir = direction < 0 ? -1 : 1;
+        float clampedAspect = float.IsFinite(aspect) && aspect > 0.25f ? aspect : 16f / 9f;
+        float flightSeconds = Math.Max(0f, elapsedSeconds - StrikeSeconds);
+        Vector3 originG = PracticeField.Point(origin);
+        Vector3 ballG = PracticeField.Point(ball);
+
+        if (kind is KickKind.FieldGoal or KickKind.ExtraPoint)
+        {
+            return SolvePlaceKickCamera(dir, originG, ballG, crossing, flightSeconds, hangTimeSeconds,
+                crossingFraction, crossbarHeightMeters, goalpostHalfWidthMeters, clampedAspect);
+        }
+
+        if (kind == KickKind.OnsideKick)
+        {
+            return SolveOnsideCamera(dir, originG, ballG, flightSeconds);
+        }
+
+        return SolveReturnKickCamera(kind, dir, originG, ballG, returner, landing, resultKind,
+            flightSeconds, hangTimeSeconds, clampedAspect);
+    }
+
+    internal static bool TryProjectToNdc(
+        in KickCameraPose pose,
+        Vector3 worldPoint,
+        float aspect,
+        out Vector2 ndc,
+        out float depth)
+    {
+        Vector3 delta = worldPoint - pose.Position;
+        Vector3 forward = -pose.Basis.Z;
+        Vector3 right = pose.Basis.X;
+        Vector3 up = pose.Basis.Y;
+        depth = delta.Dot(forward);
+        if (depth <= 0.001f)
+        {
+            ndc = default;
+            return false;
+        }
+
+        float halfTan = Mathf.Tan(Mathf.DegToRad(pose.FovDegrees * 0.5f));
+        float halfHeight = depth * halfTan;
+        float halfWidth = halfHeight * MathF.Max(0.25f, aspect);
+        ndc = new Vector2(delta.Dot(right) / halfWidth, delta.Dot(up) / halfHeight);
+        return true;
+    }
+
+    private static KickCameraPose SolvePlaceKickCamera(
+        int dir,
+        Vector3 originG,
+        Vector3 ballG,
+        FieldPoint? crossing,
+        float flightSeconds,
+        float hangTimeSeconds,
+        float crossingFraction,
+        float crossbarHeightMeters,
+        float goalpostHalfWidthMeters,
+        float aspect)
+    {
+        const float placeFov = 54f;
+        float postX = dir * (float)FieldDimensions.Reference.EndLineXMeters;
+        float postLateral = goalpostHalfWidthMeters + PostRadiusMeters;
+        float uprightTopY = crossbarHeightMeters + UprightHeightMeters;
+
+        var crossbarLeft = new Vector3(postX, crossbarHeightMeters, -dir * postLateral);
+        var crossbarRight = new Vector3(postX, crossbarHeightMeters, dir * postLateral);
+        var uprightLeftTop = new Vector3(postX, uprightTopY, -dir * postLateral);
+        var uprightRightTop = new Vector3(postX, uprightTopY, dir * postLateral);
+        var endzoneGoalLine = new Vector3(postX - dir * 9.144f, 0f, 0f);
+
+        Vector3 setupFocus = new(postX, crossbarHeightMeters + 0.45f, 0f);
+        Vector3 setupPos = new(originG.X - dir * 17.5f, 3.9f, 0f);
+        if (flightSeconds <= 0f)
+        {
+            return BuildCameraPose(setupPos, setupFocus, placeFov);
+        }
+
+        Vector3 framedBall = crossing is { } cross && (ballG.X - postX) * dir > 0f
+            ? PracticeField.Point(cross)
+            : ballG;
+
+        float crossingTime = Math.Max(0.45f, hangTimeSeconds * (crossing.HasValue ? crossingFraction : 1f));
+        float u = ExhibitionHuddleTransition.Ease(Math.Clamp(flightSeconds / crossingTime, 0f, 1f));
+
+        float targetZ = Math.Clamp(framedBall.Z * 0.35f, -4.5f, 4.5f);
+        float arrivalFocusY = Math.Clamp(Math.Max(5.8f, framedBall.Y * 0.38f + 3.2f), 5.6f, 8.2f);
+        Vector3 arrivalFocus = new(postX, arrivalFocusY, targetZ);
+        float arrivalCamY = Math.Clamp(arrivalFocusY + 0.75f, 6.4f, 9.0f);
+        Vector3 arrivalAimOrigin = new(postX - dir * 28f, arrivalCamY, targetZ * 0.5f);
+        Vector3 viewDir = (arrivalFocus - arrivalAimOrigin).Normalized();
+
+        float maxArrivalDist = Math.Max(46f, (postX - originG.X) * dir + 18f);
+        float arrivalDist = 23.5f;
+        arrivalDist = MathF.Max(arrivalDist, RequiredFramingDistance(arrivalFocus, viewDir, crossbarLeft, placeFov, aspect, 0.84f, 0.84f, 10f));
+        arrivalDist = MathF.Max(arrivalDist, RequiredFramingDistance(arrivalFocus, viewDir, crossbarRight, placeFov, aspect, 0.84f, 0.84f, 10f));
+        arrivalDist = MathF.Max(arrivalDist, RequiredFramingDistance(arrivalFocus, viewDir, uprightLeftTop, placeFov, aspect, 0.84f, 0.84f, 10f));
+        arrivalDist = MathF.Max(arrivalDist, RequiredFramingDistance(arrivalFocus, viewDir, uprightRightTop, placeFov, aspect, 0.84f, 0.84f, 10f));
+        arrivalDist = MathF.Max(arrivalDist, RequiredFramingDistance(arrivalFocus, viewDir, endzoneGoalLine, placeFov, aspect, 0.90f, 0.86f, 6f));
+        arrivalDist = MathF.Max(arrivalDist, RequiredFramingDistance(arrivalFocus, viewDir, framedBall, placeFov, aspect, 0.84f, 0.84f, 11f));
+        arrivalDist = Math.Clamp(arrivalDist, 23.5f, maxArrivalDist);
+
+        Vector3 arrivalPos = arrivalFocus - viewDir * arrivalDist;
+        Vector3 focus = setupFocus.Lerp(arrivalFocus, u);
+        Vector3 camPos = setupPos.Lerp(arrivalPos, u);
+
+        // Ensure mid-flight camera pull keeps both the soaring ball and goalpost references inside the frustum
+        // without pitching upward into black sky.
+        Vector3 curDir = (focus - camPos).Normalized();
+        float curDist = focus.DistanceTo(camPos);
+        float neededDist = curDist;
+        neededDist = MathF.Max(neededDist, RequiredFramingDistance(focus, curDir, crossbarLeft, placeFov, aspect, 0.86f, 0.86f, 10f));
+        neededDist = MathF.Max(neededDist, RequiredFramingDistance(focus, curDir, crossbarRight, placeFov, aspect, 0.86f, 0.86f, 10f));
+        neededDist = MathF.Max(neededDist, RequiredFramingDistance(focus, curDir, uprightLeftTop, placeFov, aspect, 0.86f, 0.86f, 10f));
+        neededDist = MathF.Max(neededDist, RequiredFramingDistance(focus, curDir, uprightRightTop, placeFov, aspect, 0.86f, 0.86f, 10f));
+        neededDist = MathF.Max(neededDist, RequiredFramingDistance(focus, curDir, endzoneGoalLine, placeFov, aspect, 0.90f, 0.86f, 6f));
+        neededDist = MathF.Max(neededDist, RequiredFramingDistance(focus, curDir, framedBall, placeFov, aspect, 0.84f, 0.84f, 9f));
+        if (neededDist > curDist)
+        {
+            camPos = focus - curDir * MathF.Min(neededDist, maxArrivalDist + 8f);
+        }
+
+        return BuildCameraPose(camPos, focus, placeFov);
+    }
+
+    private static KickCameraPose SolveReturnKickCamera(
+        KickKind kind,
+        int dir,
+        Vector3 originG,
+        Vector3 ballG,
+        FieldPoint? returner,
+        FieldPoint? landing,
+        KickResultKind resultKind,
+        float flightSeconds,
+        float hangTimeSeconds,
+        float aspect)
+    {
+        const float setupFov = 54f;
+        const float returnFov = 56f;
+        Vector3 setupPos = kind == KickKind.Kickoff
+            ? new Vector3(originG.X - dir * 18.5f, 5.4f, 0f)
+            : new Vector3(originG.X - dir * 13.5f, 5.0f, 0f);
+        Vector3 setupFocus = new(originG.X + dir * 14.0f, 1.0f, 0f);
+
+        if (flightSeconds <= 0f)
+        {
+            return BuildCameraPose(setupPos, setupFocus, setupFov);
+        }
+
+        if (kind == KickKind.Punt && resultKind == KickResultKind.Blocked)
+        {
+            float blockTrack = ExhibitionHuddleTransition.Ease(Math.Clamp(flightSeconds / 0.45f, 0f, 1f));
+            Vector3 blockFocus = setupFocus.Lerp(new Vector3(ballG.X + dir * 4f, 1.0f, Math.Clamp(ballG.Z * 0.4f, -5f, 5f)), blockTrack);
+            Vector3 blockPos = setupPos.Lerp(new Vector3(originG.X - dir * 14.5f, 5.8f, 0f), blockTrack);
+            return BuildCameraPose(blockPos, blockFocus, setupFov);
+        }
+
+        float fieldEnd = (float)FieldDimensions.Reference.EndLineXMeters - 1f;
+        Vector3 landingG = landing is { } land
+            ? new Vector3(Math.Clamp(land.X, -fieldEnd, fieldEnd), 0f, Math.Clamp(-land.Y, -23f, 23f))
+            : new Vector3(Math.Clamp(originG.X + dir * 45f, -fieldEnd, fieldEnd), 0f, 0f);
+        Vector3 returnerG = returner is { } ret
+            ? PracticeField.Point(ret) with { Y = 0f }
+            : landingG;
+
+        bool inFlight = flightSeconds < hangTimeSeconds;
+        Vector3 anchor = inFlight ? returnerG.Lerp(landingG, 0.35f) : returnerG;
+        anchor.Y = 0.9f;
+
+        Vector3 returnFocus = new(anchor.X - dir * 13.0f, 1.0f, anchor.Z * 0.90f);
+        Vector3 baseReturnPos = new(anchor.X + dir * 17.0f, 7.6f, anchor.Z);
+        Vector3 returnDir = (returnFocus - baseReturnPos).Normalized();
+        float returnDist = returnFocus.DistanceTo(baseReturnPos);
+
+        float settleTime = Math.Clamp(hangTimeSeconds * 0.62f, 0.70f, 2.0f);
+        float u = ExhibitionHuddleTransition.Ease(Math.Clamp(flightSeconds / settleTime, 0f, 1f));
+
+        if (inFlight)
+        {
+            float solvedDist = returnDist;
+            solvedDist = MathF.Max(solvedDist, RequiredFramingDistance(returnFocus, returnDir, anchor, returnFov, aspect, 0.86f, 0.86f, 12f));
+            solvedDist = MathF.Max(solvedDist, RequiredFramingDistance(returnFocus, returnDir, landingG, returnFov, aspect, 0.86f, 0.86f, 11f));
+            if (u >= 0.70f)
+            {
+                solvedDist = MathF.Max(solvedDist, RequiredFramingDistance(returnFocus, returnDir, ballG, returnFov, aspect, 0.84f, 0.84f, 9f));
+            }
+
+            returnDist = MathF.Min(solvedDist, returnDist + 10f);
+        }
+
+        Vector3 returnPos = returnFocus - returnDir * returnDist;
+        float arcSign = landingG.Z >= 0f ? -1f : 1f;
+        float arcWeight = MathF.Sin(u * MathF.PI);
+        Vector3 camPos = setupPos.Lerp(returnPos, u) + new Vector3(0f, 6.0f * arcWeight, arcSign * 22.0f * arcWeight);
+        Vector3 focus = setupFocus.Lerp(returnFocus, u);
+        float fov = Mathf.Lerp(setupFov, returnFov, u);
+        return BuildCameraPose(camPos, focus, fov);
+    }
+
+    private static KickCameraPose SolveOnsideCamera(int dir, Vector3 originG, Vector3 ballG, float flightSeconds)
+    {
+        Vector3 setupPos = new(originG.X - dir * 15.0f, 6.2f, 0f);
+        Vector3 setupFocus = new(originG.X + dir * 10.0f, 0.8f, 0f);
+        if (flightSeconds <= 0f)
+        {
+            return BuildCameraPose(setupPos, setupFocus, 54f);
+        }
+
+        float track = ExhibitionHuddleTransition.Ease(Math.Clamp(flightSeconds / 0.8f, 0f, 1f));
+        Vector3 ballFocus = new(ballG.X + dir * 4.0f, 0.8f, Math.Clamp(ballG.Z * 0.4f, -6f, 6f));
+        Vector3 trackPos = new(ballG.X - dir * 14.0f, 7.2f, Math.Clamp(ballG.Z * 0.35f, -5f, 5f));
+        return BuildCameraPose(setupPos.Lerp(trackPos, track), setupFocus.Lerp(ballFocus, track), 54f);
+    }
+
+    private static float RequiredFramingDistance(
+        Vector3 lookTarget,
+        Vector3 viewDir,
+        Vector3 subject,
+        float fovDegrees,
+        float aspect,
+        float horizontalMargin,
+        float verticalMargin,
+        float minSubjectDepth)
+    {
+        Vector3 right = viewDir.Cross(Vector3.Up);
+        if (right.LengthSquared() < 1e-6f)
+        {
+            right = Vector3.Right;
+        }
+        else
+        {
+            right = right.Normalized();
+        }
+
+        Vector3 up = right.Cross(viewDir).Normalized();
+        Vector3 delta = subject - lookTarget;
+        float depthFromTarget = delta.Dot(viewDir);
+        float lateral = MathF.Abs(delta.Dot(right));
+        float vertical = MathF.Abs(delta.Dot(up));
+
+        float halfTan = MathF.Tan(Mathf.DegToRad(fovDegrees * 0.5f));
+        float verticalSlope = MathF.Max(0.05f, halfTan * MathF.Max(0.1f, verticalMargin));
+        float horizontalSlope = MathF.Max(0.05f, halfTan * MathF.Max(0.25f, aspect) * MathF.Max(0.1f, horizontalMargin));
+        float neededDepth = MathF.Max(MathF.Max(vertical / verticalSlope, lateral / horizontalSlope), minSubjectDepth);
+        return neededDepth - depthFromTarget;
+    }
+
+    private static KickCameraPose BuildCameraPose(Vector3 position, Vector3 lookTarget, float fovDegrees)
+    {
+        Basis basis = new Transform3D(Basis.Identity, position).LookingAt(lookTarget, Vector3.Up).Basis;
+        Vector3 forward = (lookTarget - position).Normalized();
+        float horiz = MathF.Sqrt(forward.X * forward.X + forward.Z * forward.Z);
+        float pitchDegrees = Mathf.RadToDeg(MathF.Atan2(forward.Y, MathF.Max(1e-5f, horiz)));
+        return new KickCameraPose(position, lookTarget, basis, fovDegrees, pitchDegrees);
     }
 
     private void UpdateActor(int i, PlayerSnapshot pose, PracticeMotion motion, double delta, bool snap, bool lineStance)
@@ -379,6 +683,7 @@ internal readonly struct KickTrajectory
     public float HangTime { get; }
     public float CrossingFraction { get; }
     public float ApexFraction => _apexFraction;
+    public FieldPoint? CrossingPoint => _crossing;
 
     public FieldPoint Sample(float seconds)
     {
