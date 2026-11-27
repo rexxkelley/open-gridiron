@@ -94,15 +94,15 @@ internal sealed record PlayRepResult(
             decisive = SimulationEventKind.Interception;
             chip = "INTERCEPTION";
         }
-        else if (caught)
-        {
-            decisive = SimulationEventKind.CatchCompleted;
-            chip = "CATCH";
-        }
         else if (turnoverRecovery)
         {
             decisive = SimulationEventKind.BallRecovered;
             chip = "TURNOVER";
+        }
+        else if (caught)
+        {
+            decisive = SimulationEventKind.CatchCompleted;
+            chip = "CATCH";
         }
         else if (forced && recovered)
         {

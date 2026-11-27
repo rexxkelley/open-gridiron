@@ -35,11 +35,6 @@
         "resolved": "2.8.2",
         "contentHash": "vm1tbfXhFmjFMUmS4M0J0ASXz3/U5XvXBa6DOQUL3fEz4Vt6YPhv+ESCarx6M6D+9kJkJYZKCNvJMas1+nVfmQ=="
       },
-      "GodotSharp": {
-        "type": "Transitive",
-        "resolved": "4.7.2",
-        "contentHash": "EPvfayB7b7MrBNdASvy86jRS5AbM9dprkVivcRD80g+ngn2M8KAIrBQH4NhyQL+pwxni0xVnuqhD9AFpZeNQpw=="
-      },
       "Microsoft.CodeCoverage": {
         "type": "Transitive",
         "resolved": "17.14.1",
@@ -107,15 +102,6 @@
       "opengridiron.cli": {
         "type": "Project",
         "dependencies": {
-          "OpenGridiron.Client": "[1.0.0, )",
-          "OpenGridiron.Contracts": "[1.0.0, )",
-          "OpenGridiron.Simulation": "[1.0.0, )"
-        }
-      },
-      "opengridiron.client": {
-        "type": "Project",
-        "dependencies": {
-          "GodotSharp": "[4.7.2, )",
           "OpenGridiron.Contracts": "[1.0.0, )",
           "OpenGridiron.Simulation": "[1.0.0, )"
         }

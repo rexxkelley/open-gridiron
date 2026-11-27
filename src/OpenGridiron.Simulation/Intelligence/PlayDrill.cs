@@ -93,7 +93,7 @@ public static class PlayDrill
             double heading = offense ? 0 : -Math.PI;
             ControllerId? controller = offense
                 ? local == 0 || !options.ScriptedQuarterback && source.Eligible ? Controller : null
-                : !options.ScriptedQuarterback ? new ControllerId(2) : null;
+                : new ControllerId(2);
             roster[slot] = new PlayerInitialization(
                 new PlayerSnapshot(new EntityId(slot + 1), new PlayerId(slot + 1),
                     new TeamId(offense ? 1 : 2), position, Vector3.Zero, heading),

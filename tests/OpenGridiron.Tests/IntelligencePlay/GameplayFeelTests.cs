@@ -374,6 +374,48 @@ public sealed class GameplayFeelTests
             runner.ComputeStateHash(), detail);
     }
 
+    [Fact]
+    public void ManualDefense_WithScriptedQuarterback_QuarterbackThrowsWhileController2DrivesDefender()
+    {
+        PlayOptions options = Options("shotgun-slants", "cover1", CoverageShell.Man, seed: 42,
+            scriptedQuarterback: true);
+        using MatchRunner runner = PlayDrill.Create(options);
+        var commands = new Commands(runner);
+        var defenseController = new ControllerId(2);
+        var defender = new PlayerId(14);
+        int appliedDefenderTicks = 0;
+        bool passReleased = false;
+        bool repEnded = false;
+
+        for (int tick = 0; tick < 360 && !repEnded; tick++)
+        {
+            CommandReceipt receipt = commands.Submit(defenseController, defender,
+                new MoveIntent(-1f, 0f, Sprint: true));
+            Assert.True(receipt.IsScheduled, $"Expected DefenseController command to be admitted: {receipt.Rejection}");
+            StepResult step = runner.AdvanceOneTick();
+            if (step.AppliedCommands.Any(command =>
+                    command.ControllerId == defenseController && command.PlayerId == defender))
+            {
+                appliedDefenderTicks++;
+            }
+
+            foreach (SimulationEvent fact in step.Events)
+            {
+                if (fact.Kind == SimulationEventKind.PassReleased)
+                {
+                    passReleased = true;
+                }
+                else if (fact.Kind == SimulationEventKind.PracticeRepEnded)
+                {
+                    repEnded = true;
+                }
+            }
+        }
+
+        Assert.True(appliedDefenderTicks > 20, "Controller 2 must actively drive the chosen defender.");
+        Assert.True(passReleased, "Scripted opposing quarterback must still read and release a live pass while human drives defense.");
+    }
+
     private static PlayOptions Options(string offenseId, string defenseId, CoverageShell shell,
         ulong seed = 42, bool scriptedQuarterback = false)
     {

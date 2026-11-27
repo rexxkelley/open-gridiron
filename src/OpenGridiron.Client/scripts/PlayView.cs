@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
@@ -7,36 +8,80 @@ using OpenGridiron.Simulation.Intelligence;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// M4 film presentation. It composes the proven M3 contact view for actors, ball, contact clips and its
-/// three-dimensional debug overlay, then adds assignment labels, the quarterback read, leverage arrows and
-/// an ordered play log built only from committed snapshots and events.
+/// M4/M5 interactive 11v11 presentation. Composes the zero-allocation M3 contact view for actors, ball,
+/// contact clips, and context-aware camera, then adds pre-snap turf route previews, glowing controlled-player
+/// ring and defensive tackle-range cues, overhead receiver icon badges, procedural event-driven audio and
+/// haptics, broadcast HUD with color-coded outcome banner, and the optional All-22 film overlay.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification =
     "Godot owns the attached nodes through the scene tree and reference-counts mesh resources.")]
 internal sealed class PlayView
 {
+    private const int MaximumReceiverBadges = 5;
+    private static readonly Color OffenseAccent = new("#4ebaff");
+    private static readonly Color DefenseAccent = new("#ff9059");
+    private static readonly Color TackleNearColor = new("#ffdf5d");
+    private static readonly Color TackleReadyColor = new("#ff4d4d");
+    private static readonly Color TargetGold = new("#ffd36e");
+
     private readonly ContactView _world;
+    private readonly PlayAudio _audio;
+    private readonly PlayRoutePreview _routePreview;
     private PlayOptions _options;
     private ContactOptions _syntheticContact;
+    private GameplayFeelConfig _feel = GameplayFeelConfig.Default;
     private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals;
     private readonly Dictionary<PlayerId, Label3D> _assignmentLabels = [];
     private readonly Label3D _quarterbackLabel;
-    private readonly Label _status;
-    private readonly Label _page;
-    private readonly Label _session;
-    private readonly PanelContainer _sessionPanel;
-    private readonly Label _help;
+    private readonly List<(PlayerId Player, Label3D Label)> _receiverBadges = [];
+    private readonly Node3D _controlledIndicator;
+    private readonly StandardMaterial3D _controlledRingMaterial;
+    private readonly StandardMaterial3D _controlledChevronMaterial;
     private readonly MeshInstance3D _targetRing;
-    private PlayFrameState? _frame;
+    private readonly PanelContainer _statusPanel;
+    private readonly StyleBoxFlat _statusStyle;
+    private readonly Label _status;
+    private readonly PanelContainer _bannerPanel;
+    private readonly StyleBoxFlat _bannerStyle;
+    private readonly Label _banner;
+    private readonly Label _page;
+    private readonly PanelContainer _sessionPanel;
+    private readonly Label _session;
+    private readonly PanelContainer _helpPanel;
+    private readonly Label _help;
     private readonly MeshInstance3D _filmOverlay;
     private readonly ImmediateMesh _filmMesh = new();
     private readonly Material _leverageBlocker = PracticeField.Material(new Color("#6fd0ff"));
     private readonly Material _leverageDefender = PracticeField.Material(new Color("#ff8d7a"));
     private readonly Material _leverageNeutral = PracticeField.Material(new Color("#d0d7de"));
     private readonly List<string> _playLog = [];
+    private readonly List<PlayerId> _eligibleOrder = [];
     private MatchSnapshot _current;
+    private PlayFrameState? _frame;
     private PlayDebug _debug;
     private PlayerId _focus = PlayDrill.QuarterbackId;
+    private bool _controllingDefense;
+    private PracticeMotion _focusMotion;
+    private double _elapsedSeconds;
+    private double _midPlayBannerTimer;
+    private string _midPlayBannerText = string.Empty;
+    private Color _midPlayBannerBorder = TargetGold;
+    private Color _midPlayBannerBg = new("#2b210ee6");
+    private bool _assignmentLabelsDirty = true;
+    private bool _filmMeshDirty = true;
+    private long _filmMeshTick = -1;
+    private string _lastStatusText = string.Empty;
+    private string _lastHelpText = string.Empty;
+    private string _lastSessionText = string.Empty;
+    private string _lastPageText = string.Empty;
+    private string _lastBannerText = string.Empty;
+    private PlayRepResult? _lastBannerResult;
+    private bool _lastDefenseAccent;
+    private PlayPhase _lastBannerPhase = PlayPhase.PreSnap;
+    private long _lastHudTick = -1;
+    private bool _lastHudPaused;
+    private string _lastHudMessage = string.Empty;
+    private PlayFrameState? _lastHudFrame;
 
     public PlayView(Node3D scene, MatchSnapshot initial, SimulationConfiguration configuration, PlaySetup setup,
         PlayOptions options, Color homeUniform, Color awayUniform)
@@ -57,12 +102,47 @@ internal sealed class PlayView
         _world = new ContactView(scene, initial, configuration, _syntheticContact, ContactDebug.Off,
             Array.Empty<ContactBinding>(), homeUniform, awayUniform, profiles, manageHud: false);
         _world.SelectDriven(_focus);
+        _audio = new PlayAudio(scene);
+        _routePreview = new PlayRoutePreview(scene);
+
+        // Glowing controlled-player ground ring + directional facing chevron.
+        _controlledRingMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(OffenseAccent, 0.88f)
+        };
+        _controlledChevronMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            AlbedoColor = new Color(OffenseAccent, 0.95f)
+        };
+        _controlledIndicator = new Node3D { Name = "ControlledIndicator", Visible = false };
+        _controlledIndicator.AddChild(new MeshInstance3D
+        {
+            Name = "ControlledRing",
+            Mesh = new TorusMesh { InnerRadius = 0.56f, OuterRadius = 0.68f, Rings = 28, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = _controlledRingMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        _controlledIndicator.AddChild(new MeshInstance3D
+        {
+            Name = "ControlledChevron",
+            Mesh = BuildFacingChevronMesh(),
+            MaterialOverride = _controlledChevronMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+        scene.AddChild(_controlledIndicator);
 
         _targetRing = new MeshInstance3D
         {
             Name = "ReceiverTarget",
             Mesh = new TorusMesh { InnerRadius = 0.62f, OuterRadius = 0.77f, Rings = 24, RingSegments = 8 },
-            MaterialOverride = PracticeField.Material(new Color("#ffd36e")),
+            Scale = new Vector3(1f, 0.22f, 1f),
+            MaterialOverride = PracticeField.Material(TargetGold),
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
             Visible = false
         };
@@ -112,40 +192,151 @@ internal sealed class PlayView
 
         var hud = new CanvasLayer { Name = "PlayHud" };
         scene.AddChild(hud);
-        _status = AddLabel(hud, "PlayStatus", new Vector2(26, 18), 20);
-        _page = AddLabel(hud, "PlayPage", new Vector2(26, 124), 14);
+
+        // Top-left broadcast scorebug-style status bar.
+        _statusStyle = new StyleBoxFlat
+        {
+            BgColor = new Color("#0e1821e6"),
+            BorderColor = OffenseAccent,
+            BorderWidthLeft = 3,
+            CornerRadiusTopLeft = 6,
+            CornerRadiusTopRight = 6,
+            CornerRadiusBottomLeft = 6,
+            CornerRadiusBottomRight = 6,
+            ContentMarginLeft = 14,
+            ContentMarginRight = 16,
+            ContentMarginTop = 9,
+            ContentMarginBottom = 9
+        };
+        _statusPanel = new PanelContainer
+        {
+            Name = "PlayStatusPanel",
+            OffsetLeft = 20,
+            OffsetTop = 16,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _statusPanel.AddThemeStyleboxOverride("panel", _statusStyle);
+        hud.AddChild(_statusPanel);
+        _status = new Label { Name = "PlayStatus", Text = string.Empty };
+        _status.AddThemeFontSizeOverride("font_size", 17);
+        _status.AddThemeColorOverride("font_outline_color", new Color("#0c141a"));
+        _status.AddThemeConstantOverride("outline_size", 4);
+        _statusPanel.AddChild(_status);
+
+        // Centered color-coded outcome / impact banner.
+        _bannerStyle = new StyleBoxFlat
+        {
+            BgColor = new Color("#102a1be8"),
+            BorderColor = new Color("#2ea043"),
+            BorderWidthLeft = 3,
+            BorderWidthRight = 3,
+            BorderWidthTop = 2,
+            BorderWidthBottom = 2,
+            CornerRadiusTopLeft = 8,
+            CornerRadiusTopRight = 8,
+            CornerRadiusBottomLeft = 8,
+            CornerRadiusBottomRight = 8,
+            ContentMarginLeft = 22,
+            ContentMarginRight = 22,
+            ContentMarginTop = 10,
+            ContentMarginBottom = 10
+        };
+        _bannerPanel = new PanelContainer
+        {
+            Name = "OutcomeBanner",
+            AnchorLeft = 0.5f,
+            AnchorRight = 0.5f,
+            OffsetLeft = -190,
+            OffsetRight = 190,
+            OffsetTop = 18,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _bannerPanel.AddThemeStyleboxOverride("panel", _bannerStyle);
+        hud.AddChild(_bannerPanel);
+        _banner = new Label
+        {
+            Name = "OutcomeBannerLabel",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _banner.AddThemeFontSizeOverride("font_size", 22);
+        _banner.AddThemeColorOverride("font_outline_color", new Color("#0a1218"));
+        _banner.AddThemeConstantOverride("outline_size", 5);
+        _bannerPanel.AddChild(_banner);
+
+        _page = AddLabel(hud, "PlayPage", new Vector2(22, 120), 14);
+
+        // Compact top-right pre-snap / result panel sitting cleanly in the open deep-sideline corner so neither the right CB nor right WR is occluded.
         _sessionPanel = new PanelContainer
         {
+            Name = "PlaySessionPanel",
             AnchorLeft = 1,
             AnchorRight = 1,
-            OffsetLeft = -336,
-            OffsetRight = -22,
-            OffsetTop = 24,
+            AnchorTop = 0,
+            AnchorBottom = 0,
+            OffsetLeft = -274,
+            OffsetRight = -16,
+            OffsetTop = 14,
+            OffsetBottom = 40,
+            GrowVertical = Control.GrowDirection.End,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         _sessionPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color("#14232eee"),
+            BgColor = new Color("#0f1c26d8"),
             BorderColor = new Color("#3f5a66"),
             BorderWidthLeft = 2,
             CornerRadiusTopLeft = 6,
             CornerRadiusTopRight = 6,
             CornerRadiusBottomLeft = 6,
             CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 15,
-            ContentMarginRight = 15,
-            ContentMarginTop = 12,
-            ContentMarginBottom = 12
+            ContentMarginLeft = 11,
+            ContentMarginRight = 11,
+            ContentMarginTop = 7,
+            ContentMarginBottom = 7
         });
         hud.AddChild(_sessionPanel);
         _session = new Label { Name = "PlaySession" };
-        _session.AddThemeFontSizeOverride("font_size", 15);
+        _session.AddThemeFontSizeOverride("font_size", 11);
+        _session.AddThemeConstantOverride("line_spacing", -2);
         _session.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _sessionPanel.AddChild(_session);
-        _help = AddLabel(hud, "PlayHelp", new Vector2(26, -92), 14);
-        _help.AnchorTop = 1;
-        _help.AnchorBottom = 1;
-        _help.OffsetTop = -55;
+
+        // Sleek bottom-left controls strip pill.
+        _helpPanel = new PanelContainer
+        {
+            Name = "PlayHelpPanel",
+            AnchorTop = 1,
+            AnchorBottom = 1,
+            OffsetLeft = 20,
+            OffsetTop = -44,
+            OffsetBottom = -12,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _helpPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color("#0e1821cc"),
+            BorderColor = new Color("#2e4452"),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+            CornerRadiusTopLeft = 6,
+            CornerRadiusTopRight = 6,
+            CornerRadiusBottomLeft = 6,
+            CornerRadiusBottomRight = 6,
+            ContentMarginLeft = 12,
+            ContentMarginRight = 14,
+            ContentMarginTop = 5,
+            ContentMarginBottom = 5
+        });
+        hud.AddChild(_helpPanel);
+        _help = new Label { Name = "PlayHelp", Text = string.Empty };
+        _help.AddThemeFontSizeOverride("font_size", 13);
+        _help.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        _helpPanel.AddChild(_help);
+
+        RebuildReceiverBadges();
         Reset(initial);
     }
 
@@ -173,6 +364,33 @@ internal sealed class PlayView
     public string AssignmentLabelText(PlayerId player) =>
         _assignmentLabels.TryGetValue(player, out Label3D? label) ? label.Text : string.Empty;
 
+    public void ApplyFeelConfig(GameplayFeelConfig feel)
+    {
+        ArgumentNullException.ThrowIfNull(feel);
+        _feel = feel;
+        _audio.ApplySettings(new PlayAudioSettings(
+            feel.MasterVolume, feel.SfxVolume, feel.Muted, feel.HapticsEnabled, feel.HapticsIntensity));
+        _world.SetBallLandingReticleVisible(feel.ShowBallLandingReticle);
+        _routePreview.SetVisible(feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap);
+    }
+
+    public void OnSnapAudio() => _audio.OnSnap();
+
+    public void OnUiSound(PlayUiSound kind) => _audio.OnUiClick(kind);
+
+    /// <summary>Updates manual control focus and smoothly glides the camera without jarring teleports.</summary>
+    public void SetManualControl(PlayerId controlledPlayer, bool controllingDefense, bool smoothCamera = true)
+    {
+        bool changed = _focus != controlledPlayer || _controllingDefense != controllingDefense;
+        _focus = controlledPlayer;
+        _controllingDefense = controllingDefense;
+        _world.SelectDriven(_focus);
+        if (changed && _world.CameraMode == ContactCameraMode.Follow)
+        {
+            _world.FollowCamera(snap: !smoothCamera);
+        }
+    }
+
     /// <summary>M5 selection changes swap the playbook pair before tick zero is rebuilt.</summary>
     public void SetOptions(PlayOptions options)
     {
@@ -180,19 +398,44 @@ internal sealed class PlayView
         _options = options;
         _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
         _visuals = PlayVisuals.Build(options);
-        UpdateAssignmentLabels();
+        RebuildReceiverBadges();
+        _assignmentLabelsDirty = true;
+        if (FilmVisible)
+        {
+            UpdateAssignmentLabels();
+        }
     }
 
     public void SetFrame(PlayFrameState? frame)
     {
+        if (ReferenceEquals(_frame, frame) || (_frame is not null && _frame == frame))
+        {
+            return;
+        }
+
         _frame = frame;
         string panel = frame is null ? string.Empty : PlayHudText.Panel(frame);
-        if (_session.Text != panel)
+        if (_lastSessionText != panel)
         {
+            _lastSessionText = panel;
             _session.Text = panel;
         }
 
-        _sessionPanel.Visible = panel.Length > 0;
+        bool showPanel = panel.Length > 0;
+        if (_sessionPanel.Visible != showPanel)
+        {
+            _sessionPanel.Visible = showPanel;
+        }
+
+        if (_feel.ShowPreSnapRoutes && frame?.Phase == PlayPhase.PreSnap)
+        {
+            _routePreview.Rebuild(_options, frame.SelectedTarget);
+            _routePreview.SetVisible(true);
+        }
+        else
+        {
+            _routePreview.SetVisible(false);
+        }
     }
 
     public void Reset(MatchSnapshot initial)
@@ -200,66 +443,117 @@ internal sealed class PlayView
         _current = initial;
         _world.Reset(initial, _syntheticContact, Array.Empty<ContactBinding>());
         _focus = PlayDrill.QuarterbackId;
+        _controllingDefense = false;
+        _focusMotion = default;
+        _midPlayBannerTimer = 0;
+        _midPlayBannerText = string.Empty;
         _world.SelectDriven(_focus);
         _playLog.Clear();
         _filmMesh.ClearSurfaces();
         _filmOverlay.Visible = false;
+        _filmMeshDirty = true;
+        _filmMeshTick = -1;
+        _assignmentLabelsDirty = true;
+        _lastHudTick = -1;
+        _audio.StopAll();
         if (FilmVisible)
         {
             UpdateAssignmentLabels();
         }
+
+        _routePreview.Rebuild(_options, _frame?.SelectedTarget);
+        _routePreview.SetVisible(_feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap);
         UpdateFilmState();
     }
 
     public void Commit(StepResult result, MatchSnapshot previous,
         IReadOnlyDictionary<PlayerId, PracticeMotion> motions)
     {
-        _world.Commit(result, previous, motions, null);
+        _world.Commit(result, previous, motions, _frame?.ProtectBallHeld == true ? _focus : null);
+        _audio.OnCommit(result, previous, _focus);
         foreach (SimulationEvent fact in result.Events)
         {
             AddLogEvent(fact);
+            if (fact.Kind == SimulationEventKind.TackleBroken)
+            {
+                _midPlayBannerText = "BROKEN TACKLE!";
+                _midPlayBannerBorder = TargetGold;
+                _midPlayBannerBg = new Color("#2b210ee6");
+                _midPlayBannerTimer = 1.15;
+            }
+            else if (fact.Kind == SimulationEventKind.FumbleForced)
+            {
+                _midPlayBannerText = "FUMBLE!";
+                _midPlayBannerBorder = new Color("#ff6b6b");
+                _midPlayBannerBg = new Color("#2c1215e6");
+                _midPlayBannerTimer = 1.15;
+            }
         }
 
         _current = result.Snapshot;
-        UpdateAssignmentLabels();
+        if (motions.TryGetValue(_focus, out PracticeMotion motion))
+        {
+            _focusMotion = motion;
+        }
+
+        _assignmentLabelsDirty = true;
+        _filmMeshDirty = true;
+        if (FilmVisible)
+        {
+            UpdateAssignmentLabels();
+        }
     }
 
     public void Present(MatchSnapshot previous, MatchSnapshot current, float alpha,
         IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, CommandRejection rejection,
-        string message)
+        string message, PlayerId? protectPlayer = null)
     {
         _current = current;
         _world.SetDebug(ContactDebugFor(_debug));
-        PlayerId cameraFocus = _focus;
-        if (_focus == PlayDrill.QuarterbackId && current.Passing is { } passing)
+        bool playingDefense = _controllingDefense;
+        PlayerId drivenActor = _focus;
+        if (!playingDefense && _options.ScriptedQuarterback && _focus == PlayDrill.QuarterbackId && current.Passing is { } passing)
         {
-            cameraFocus = passing.Ball.Owner ?? (passing.Ball.Phase == BallPhase.InFlight
+            drivenActor = passing.Ball.Owner ?? (passing.Ball.Phase == BallPhase.InFlight
                 ? passing.Diagnostics.Target : null) ?? _focus;
         }
 
-        _world.Present(previous, current, alpha, motions, paused, cameraFocus, _frame?.SelectedTarget, null,
+        _world.Present(previous, current, alpha, motions, paused, drivenActor, _frame?.SelectedTarget, protectPlayer,
             rejection, message, default);
-        if (_frame?.SelectedTarget is { } target && _world.Actors.TryGetValue(target, out ContactActor? receiver))
-        {
-            _targetRing.Position = receiver.Root.Position + Vector3.Up * 0.075f;
-            _targetRing.Visible = true;
-        }
-        else
-        {
-            _targetRing.Visible = false;
-        }
 
+        UpdateCameraContext(current, playingDefense);
+        UpdateIndicators(current, playingDefense);
         UpdateFilmState();
         UpdateHud(current, paused, message);
     }
 
-    public void UpdateMotion(IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, bool snap) =>
+    public void UpdateMotion(IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, bool snap)
+    {
         _world.UpdateMotion(motions, paused, snap);
+        if (motions.TryGetValue(_focus, out PracticeMotion motion))
+        {
+            _focusMotion = motion;
+        }
+    }
 
     public void SetPaused(bool paused) => _world.SetPaused(paused);
 
-    public void TrackCamera(double seconds, float distance, float pitchDegrees, bool paused) =>
+    public void TrackCamera(double seconds, float distance, float pitchDegrees, bool paused)
+    {
+        double clamped = double.IsFinite(seconds) && seconds > 0 ? Math.Min(seconds, 0.1) : 0;
+        if (!paused)
+        {
+            _elapsedSeconds += clamped;
+            if (_midPlayBannerTimer > 0)
+            {
+                _midPlayBannerTimer = Math.Max(0, _midPlayBannerTimer - clamped);
+            }
+        }
+
+        bool live = (_frame?.Phase ?? PlayPhase.Live) == PlayPhase.Live;
+        _audio.UpdateFootsteps(clamped, _focusMotion, live, paused);
         _world.TrackCamera(seconds, distance, pitchDegrees, paused);
+    }
 
     public void CycleCamera() => _world.CycleCamera();
 
@@ -267,15 +561,24 @@ internal sealed class PlayView
 
     public void SetDebug(PlayDebug debug)
     {
+        if (_debug == debug)
+        {
+            return;
+        }
+
         _debug = debug;
-        UpdateAssignmentLabels();
+        _filmMeshDirty = true;
+        _lastHudTick = -1;
+        if (FilmVisible)
+        {
+            UpdateAssignmentLabels();
+        }
     }
 
     public void CycleDebug() => SetDebug(PlayOptionsParser.NextDebug(_debug));
 
     /// <summary>
-    /// Tab cycles the three practice focus targets: quarterback, the current ball carrier when it is not the
-    /// quarterback, and one defender. The defender is camera-only until the authority binds a controller.
+    /// Tab focus cycle for scripted film mode (QB -> carrier -> defender) and legacy callers.
     /// </summary>
     public PlayerId FocusNext()
     {
@@ -283,8 +586,9 @@ internal sealed class PlayView
         if (!_options.ScriptedQuarterback)
         {
             _focus = _focus.Value > offenseCount ? PlayDrill.QuarterbackId : NearestDefender(offenseCount);
+            _controllingDefense = _focus.Value > offenseCount;
             _world.SelectDriven(_focus);
-            _world.FollowCamera();
+            _world.FollowCamera(snap: false);
             return _focus;
         }
 
@@ -307,6 +611,160 @@ internal sealed class PlayView
         _focus = candidates[(index + 1) % candidates.Count];
         _world.SelectDriven(_focus);
         return _focus;
+    }
+
+    public string FocusLabel => PlayHudText.Focus(_focus, _options);
+
+    private void UpdateCameraContext(MatchSnapshot current, bool playingDefense)
+    {
+        BallSnapshot? ball = current.Passing?.Ball;
+        Vector3 ballPos = _world.Ball.Visible
+            ? _world.Ball.Root.Position
+            : ball is { } b ? PracticeField.Point(b.PositionMeters) : Vector3.Zero;
+        PlayerId? passTargetId = current.Passing?.Diagnostics.Target ?? _frame?.SelectedTarget;
+        Vector3? passTargetPos = passTargetId is { } tid && _world.Actors.TryGetValue(tid, out ContactActor? targetActor)
+            ? targetActor.Root.Position
+            : null;
+        bool isPreSnap = (_frame?.Phase ?? (current.Tick.Value == 0 ? PlayPhase.PreSnap : PlayPhase.Live)) == PlayPhase.PreSnap;
+        _world.SetPlayCameraContext(new PlayCameraContext(
+            IsPreSnap: isPreSnap,
+            PlayingDefense: playingDefense,
+            ControlledPlayer: _focus,
+            BallOwner: ball?.Owner,
+            BallPhase: ball?.Phase ?? BallPhase.Possessed,
+            BallPosition: ballPos,
+            PassTargetPosition: passTargetPos,
+            PreSnapDistance: _feel.PreSnapDistanceMeters,
+            PreSnapPitch: _feel.PreSnapPitchDegrees,
+            SmoothingHz: _feel.CameraSmoothingHz,
+            ShakeEnabled: _feel.CameraShakeEnabled,
+            ShakeIntensity: _feel.CameraShakeIntensity));
+    }
+
+    private void UpdateIndicators(MatchSnapshot current, bool playingDefense)
+    {
+        PlayPhase phase = _frame?.Phase ?? (current.Contact?.Diagnostics?.RepState == ContactRepState.Ended
+            ? PlayPhase.Result
+            : PlayPhase.Live);
+        BallSnapshot? ball = current.Passing?.Ball;
+
+        // 1. Controlled-player ground ring + directional chevron + defensive tackle-range cue.
+        if (_world.Actors.TryGetValue(_focus, out ContactActor? focusActor))
+        {
+            _controlledIndicator.Position = focusActor.Root.Position + Vector3.Up * 0.036f;
+            _controlledIndicator.Rotation = focusActor.Root.Rotation;
+            Color ringColor = playingDefense ? DefenseAccent : OffenseAccent;
+            float ringScale = 1f;
+            if (playingDefense && phase == PlayPhase.Live &&
+                ball is { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner } &&
+                owner.Value <= _options.Offense.Slots.Count &&
+                _world.Actors.TryGetValue(owner, out ContactActor? carrierActor))
+            {
+                Vector3 delta = carrierActor.Root.Position - focusActor.Root.Position;
+                float planarDist = Mathf.Sqrt(delta.X * delta.X + delta.Z * delta.Z);
+                float tackleReach = focusActor.CollisionRadius + carrierActor.CollisionRadius + 1.05f;
+                if (planarDist <= tackleReach * 1.08f)
+                {
+                    ringColor = TackleReadyColor;
+                    ringScale = 1.12f;
+                }
+                else if (planarDist <= tackleReach * 1.85f)
+                {
+                    ringColor = TackleNearColor;
+                    ringScale = 1.05f;
+                }
+            }
+
+            float pulse = 0.84f + 0.12f * Mathf.Sin((float)_elapsedSeconds * 5.5f);
+            _controlledRingMaterial.AlbedoColor = new Color(ringColor, pulse);
+            _controlledChevronMaterial.AlbedoColor = new Color(ringColor, 0.96f);
+            _controlledIndicator.Scale = Vector3.One * ringScale;
+            _controlledIndicator.Visible = true;
+        }
+        else
+        {
+            _controlledIndicator.Visible = false;
+        }
+
+        // 2. Selected receiver ground ring.
+        if (_frame?.SelectedTarget is { } target && _world.Actors.TryGetValue(target, out ContactActor? receiver))
+        {
+            float pulseScale = 1.0f + 0.05f * Mathf.Sin((float)_elapsedSeconds * 6.0f);
+            _targetRing.Position = receiver.Root.Position + Vector3.Up * 0.055f;
+            _targetRing.Scale = new Vector3(pulseScale, 0.22f, pulseScale);
+            _targetRing.Visible = true;
+        }
+        else
+        {
+            _targetRing.Visible = false;
+        }
+
+        // 3. Clean overhead 1-5 receiver icon badges while passing (hidden in Film overlay or Run plays).
+        bool showBadges = _feel.ShowReceiverBadges && !FilmVisible && !playingDefense &&
+            _options.Offense.Kind == PlayKind.Pass &&
+            (phase == PlayPhase.PreSnap ||
+             (phase == PlayPhase.Live && ball is { Phase: BallPhase.Possessed or BallPhase.Preparing or BallPhase.InFlight } liveBall &&
+              (liveBall.Phase == BallPhase.InFlight || liveBall.Owner == PlayDrill.QuarterbackId)));
+        PlayerId? selected = _frame?.SelectedTarget;
+        for (int index = 0; index < _receiverBadges.Count; index++)
+        {
+            (PlayerId player, Label3D badge) = _receiverBadges[index];
+            if (badge.Visible != showBadges)
+            {
+                badge.Visible = showBadges;
+            }
+
+            if (showBadges)
+            {
+                bool isSelected = selected == player;
+                badge.Modulate = isSelected ? TargetGold : new Color("#e8f4ff");
+                badge.FontSize = isSelected ? 46 : 36;
+            }
+        }
+    }
+
+    private void RebuildReceiverBadges()
+    {
+        for (int i = 0; i < _receiverBadges.Count; i++)
+        {
+            _receiverBadges[i].Label.QueueFree();
+        }
+
+        _receiverBadges.Clear();
+        _eligibleOrder.Clear();
+        foreach (PlaySlot slot in _options.Offense.Slots)
+        {
+            if (slot.Slot > 0 && slot.Eligible)
+            {
+                _eligibleOrder.Add(new PlayerId(slot.Slot + 1));
+            }
+        }
+
+        _eligibleOrder.Sort(static (a, b) => a.Value.CompareTo(b.Value));
+        int count = Math.Min(_eligibleOrder.Count, MaximumReceiverBadges);
+        for (int index = 0; index < count; index++)
+        {
+            PlayerId player = _eligibleOrder[index];
+            if (!_world.Actors.TryGetValue(player, out ContactActor? actor))
+            {
+                continue;
+            }
+
+            var badge = new Label3D
+            {
+                Name = $"ReceiverBadge{index + 1}",
+                Text = (index + 1).ToString(CultureInfo.InvariantCulture),
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                PixelSize = 0.0115f,
+                FontSize = 36,
+                OutlineSize = 9,
+                Modulate = new Color("#e8f4ff"),
+                Position = new Vector3(0, actor.Height + 1.18f, 0),
+                Visible = false
+            };
+            actor.Root.AddChild(badge);
+            _receiverBadges.Add((player, badge));
+        }
     }
 
     private PlayerId NearestDefender(int offenseCount)
@@ -332,8 +790,6 @@ internal sealed class PlayView
         return closest;
     }
 
-    public string FocusLabel => PlayHudText.Focus(_focus, _options);
-
     private static ContactDebug ContactDebugFor(PlayDebug debug) => debug switch
     {
         PlayDebug.Contact or PlayDebug.All => ContactDebug.Contact,
@@ -349,6 +805,8 @@ internal sealed class PlayView
             SimulationEventKind.CatchOpportunity or SimulationEventKind.PassDefended => "contest",
             SimulationEventKind.CatchCompleted or SimulationEventKind.CatchFailed => "catch",
             SimulationEventKind.Interception => "interception",
+            SimulationEventKind.QuarterbackSacked => "sack",
+            SimulationEventKind.HandoffCompleted => "handoff",
             SimulationEventKind.CarrierDowned => "down",
             SimulationEventKind.PracticeRepEnded => "rep end",
             SimulationEventKind.FumbleForced => "fumble",
@@ -370,6 +828,12 @@ internal sealed class PlayView
 
     private void UpdateAssignmentLabels()
     {
+        if (!_assignmentLabelsDirty)
+        {
+            return;
+        }
+
+        _assignmentLabelsDirty = false;
         if (_current.Intelligence is not { } intelligence)
         {
             foreach (Label3D label in _assignmentLabels.Values)
@@ -414,18 +878,36 @@ internal sealed class PlayView
         bool film = FilmVisible;
         foreach (Label3D label in _assignmentLabels.Values)
         {
-            label.Visible = film;
+            if (label.Visible != film)
+            {
+                label.Visible = film;
+            }
         }
 
-        _quarterbackLabel.Visible = film;
-        _filmMesh.ClearSurfaces();
+        if (_quarterbackLabel.Visible != film)
+        {
+            _quarterbackLabel.Visible = film;
+        }
+
         if (!film || _debug == PlayDebug.All)
         {
-            // The contact page already draws the committed engagement leverage.
-            _filmOverlay.Visible = false;
+            if (_filmOverlay.Visible)
+            {
+                _filmMesh.ClearSurfaces();
+                _filmOverlay.Visible = false;
+            }
+
             return;
         }
 
+        if (!_filmMeshDirty && _filmMeshTick == _current.Tick.Value)
+        {
+            return;
+        }
+
+        _filmMeshDirty = false;
+        _filmMeshTick = _current.Tick.Value;
+        _filmMesh.ClearSurfaces();
         foreach (EngagementSnapshot engagement in _current.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>())
         {
             if (!_world.Actors.TryGetValue(engagement.Blocker, out ContactActor? blocker) ||
@@ -472,14 +954,27 @@ internal sealed class PlayView
 
     private void UpdateHud(MatchSnapshot current, bool paused, string message)
     {
+        PlayPhase phase = _frame?.Phase ?? (current.Contact?.Diagnostics?.RepState == ContactRepState.Ended
+            ? PlayPhase.Result
+            : PlayPhase.Live);
+        UpdateOutcomeBanner(phase);
+
+        if (_lastHudTick == current.Tick.Value && _lastHudPaused == paused &&
+            ReferenceEquals(_lastHudFrame, _frame) && _lastHudMessage == message)
+        {
+            return;
+        }
+
+        _lastHudTick = current.Tick.Value;
+        _lastHudPaused = paused;
+        _lastHudFrame = _frame;
+        _lastHudMessage = message;
+
         DecisionTrace decision = current.Intelligence?.BallDecision ?? DecisionTrace.None;
         PlayerId? target = current.Passing?.Diagnostics.Target;
         string targetText = target is { } selected ? $"P{selected.Value}" : "-";
         string ballPhase = current.Passing?.Ball.Phase.ToString() ?? "-";
         string owner = current.Passing?.Ball.Owner is { } ballOwner ? $" P{ballOwner.Value}" : string.Empty;
-        PlayPhase phase = _frame?.Phase ?? (current.Contact?.Diagnostics?.RepState == ContactRepState.Ended
-            ? PlayPhase.Result
-            : PlayPhase.Live);
         int playNumber = (_frame?.Session?.PlayIndex ?? 0) + 1;
         int limit = _frame?.Session?.MaxPlays ?? 0;
         string bound = limit > 0 ? FormattableString.Invariant($"/{limit}") : string.Empty;
@@ -489,29 +984,143 @@ internal sealed class PlayView
             PlayPhase.Result or PlayPhase.Summary => "FINAL",
             _ => "LIVE"
         };
-        string nextTarget = _frame?.SelectedTarget is { } selectedTarget ? $"  ·  Target P{selectedTarget.Value}" : "";
+        CoverageShell activeShell = _options.Defense.Shell ?? _options.Shell;
+        string styleTag = _options.Offense.Kind == PlayKind.Pass && !_options.ScriptedQuarterback
+            ? $"  ·  {_frame?.PassStyleLabel ?? "Auto"}"
+            : string.Empty;
+        string chargeTag = _frame is { ThrowChargeFraction: > 0.01f } charging
+            ? charging.ThrowChargeFraction >= 0.95f ? " [BULLET]"
+            : charging.ThrowChargeFraction >= 0.50f ? " [TOUCH]"
+            : " [LOB]"
+            : string.Empty;
+        string muteTag = _frame?.Muted == true ? "  ·  MUTED" : string.Empty;
+        string nextTarget = _frame?.SelectedTarget is { } selectedTarget ? $"  ·  Target P{selectedTarget.Value}" : string.Empty;
         string qb = _options.ScriptedQuarterback ? $"QB AI {decision}" : "QB Manual";
-        bool playingDefense = !_options.ScriptedQuarterback && _focus.Value > _options.Offense.Slots.Count;
+        bool playingDefense = _controllingDefense;
         bool runningAfterCatch = current.Passing?.Ball.Owner is { Value: > 1 } runner &&
             runner.Value <= _options.Offense.Slots.Count && !playingDefense;
-        string control = playingDefense ? $"Defense P{_focus.Value}" : runningAfterCatch ? $"Ball carrier ({qb})" : qb;
-        _status.Text = FormattableString.Invariant($"Play drill  {playNumber}{bound}  ·  {phaseText}\n{_options.Offense.Name}  /  {_options.Defense.Name}\n{control}  ·  Ball {ballPhase}{owner}{nextTarget}");
-        _help.Text = phase switch
-        {
-            PlayPhase.PreSnap => "Enter/A  Snap     [ ]  Offense     Shift+[ ]  Defense     Q/E  Target",
-            PlayPhase.Live when playingDefense =>
-                "WASD / Stick  Move     Shift/LB  Sprint     Space/A  Tackle     Tab  Switch",
-            PlayPhase.Live when runningAfterCatch => "WASD / Stick  Run     Shift/LB  Sprint     Tab  Switch",
-            PlayPhase.Live when current.Passing?.Ball.Phase == BallPhase.InFlight =>
-                "Tab  Switch     C / X  Camera     V / Y  Film",
-            PlayPhase.Live => "WASD / Stick  Move     Shift/LB  Sprint     Space/A  Throw     Q/E  Target     Tab  Switch",
-            _ => "R / Back  Next rep     C / X  Camera     V / Y  Film"
-        };
+        string protectTag = _frame?.ProtectBallHeld == true ? "  ·  PROTECT" : string.Empty;
+        string control = playingDefense
+            ? $"Defense P{_focus.Value} ({qb})"
+            : runningAfterCatch
+                ? $"Ball carrier P{current.Passing!.Ball.Owner!.Value.Value} ({qb})"
+                : qb;
+        string yardsTag = phase is PlayPhase.Result or PlayPhase.Summary && _frame?.Result is { } finalResult
+            ? $"  ·  {finalResult.FormattedYards}"
+            : phase == PlayPhase.Live && current.Passing is { } passSnap
+                ? FormattableString.Invariant($"  ·  {passSnap.Ball.PositionMeters.X / (float)FootballUnits.MetersPerYard:+0.0;-0.0;0.0} YDS")
+                : string.Empty;
 
-        _page.Visible = _debug != PlayDebug.Off;
-        if (_page.Visible)
+        if (_lastDefenseAccent != playingDefense)
         {
-            _page.Text = BuildPage(current, decision, targetText) + "\n" + message;
+            _lastDefenseAccent = playingDefense;
+            _statusStyle.BorderColor = playingDefense ? DefenseAccent : OffenseAccent;
+        }
+
+        string statusText = FormattableString.Invariant(
+            $"Play drill  {playNumber}{bound}  ·  {phaseText}  ·  {activeShell}{styleTag}{chargeTag}{muteTag}\n{_options.Offense.Name}  vs  {_options.Defense.Name}\n{control}  ·  Ball {ballPhase}{owner}{nextTarget}{protectTag}{yardsTag}");
+        if (_lastStatusText != statusText)
+        {
+            _lastStatusText = statusText;
+            _status.Text = statusText;
+        }
+
+        string helpText = phase switch
+        {
+            PlayPhase.PreSnap =>
+                "Enter/A Snap   [ ] Offense   Shift+[ ] Defense   1-5/Q/E Target   F Style   O Side   M Mute",
+            PlayPhase.Live when playingDefense =>
+                "WASD/Stick Move   Shift/RT Sprint   Space/A Shed/Tackle   Tab Switch Def   O Side",
+            PlayPhase.Live when runningAfterCatch =>
+                "WASD/Stick Run   Shift/RT Sprint   X/RB Protect Ball   O Side",
+            PlayPhase.Live when current.Passing?.Ball.Phase == BallPhase.InFlight =>
+                "Tab Switch   C/X Camera   V/Y Film",
+            PlayPhase.Live =>
+                "WASD Move   Shift/RT Sprint   1-5/Space Throw (Tap Lob/Hold Bullet)   I/J/K/L Lead   F Style   O Side",
+            _ => "Enter/R Next play   Backspace Replay same   C/X Camera   V/Y Film   M Mute"
+        };
+        if (_lastHelpText != helpText)
+        {
+            _lastHelpText = helpText;
+            _help.Text = helpText;
+        }
+
+        bool showPage = _debug != PlayDebug.Off;
+        if (_page.Visible != showPage)
+        {
+            _page.Visible = showPage;
+        }
+
+        if (showPage)
+        {
+            string pageText = BuildPage(current, decision, targetText) + "\n" + message;
+            if (_lastPageText != pageText)
+            {
+                _lastPageText = pageText;
+                _page.Text = pageText;
+            }
+        }
+    }
+
+    private void UpdateOutcomeBanner(PlayPhase phase)
+    {
+        if (phase is PlayPhase.Result or PlayPhase.Summary && _frame?.Result is { } result)
+        {
+            if (ReferenceEquals(_lastBannerResult, result) && _lastBannerPhase == phase && _bannerPanel.Visible)
+            {
+                return;
+            }
+
+            string headline = result.IsTouchdownOrEndZone
+                ? FormattableString.Invariant($"END ZONE!  {result.FormattedYards}")
+                : result.Chip switch
+                {
+                    "CATCH" => FormattableString.Invariant($"COMPLETE  {result.FormattedYards}"),
+                    "SACK" => FormattableString.Invariant($"SACK  {result.FormattedYards}"),
+                    "INTERCEPTION" => "INTERCEPTION!",
+                    "TURNOVER" => "TURNOVER!",
+                    "INCOMPLETE" => "INCOMPLETE",
+                    _ => FormattableString.Invariant($"{result.Chip}  {result.FormattedYards}")
+                };
+            _lastBannerResult = result;
+            _lastBannerText = headline;
+            _lastBannerPhase = phase;
+            _banner.Text = headline;
+            (Color border, Color bg) = result.IsTouchdownOrEndZone
+                ? (TargetGold, new Color("#2b210ee8"))
+                : result.Chip switch
+                {
+                    "CATCH" => (new Color("#2ea043"), new Color("#102a1be8")),
+                    "SACK" or "INTERCEPTION" or "TURNOVER" => (new Color("#da3633"), new Color("#2c1215e8")),
+                    "BROKEN TACKLE" => (TargetGold, new Color("#2b210ee8")),
+                    _ => (new Color("#58a6ff"), new Color("#13202ee8"))
+                };
+            _bannerStyle.BorderColor = border;
+            _bannerStyle.BgColor = bg;
+            _bannerPanel.Visible = true;
+            return;
+        }
+
+        _lastBannerResult = null;
+
+        if (phase == PlayPhase.Live && _midPlayBannerTimer > 0 && _midPlayBannerText.Length > 0)
+        {
+            if (_lastBannerText != _midPlayBannerText || !_bannerPanel.Visible)
+            {
+                _lastBannerText = _midPlayBannerText;
+                _banner.Text = _midPlayBannerText;
+                _bannerStyle.BorderColor = _midPlayBannerBorder;
+                _bannerStyle.BgColor = _midPlayBannerBg;
+                _bannerPanel.Visible = true;
+            }
+
+            return;
+        }
+
+        if (_bannerPanel.Visible)
+        {
+            _bannerPanel.Visible = false;
+            _lastBannerText = string.Empty;
         }
     }
 
@@ -598,6 +1207,23 @@ internal sealed class PlayView
     {
         _filmMesh.SurfaceAddVertex(from);
         _filmMesh.SurfaceAddVertex(to);
+    }
+
+    private static ArrayMesh BuildFacingChevronMesh()
+    {
+        // Local +Z is the model forward axis in Godot (see FieldCoordinates.ToGodotModelYawRadians).
+        var mesh = new ArrayMesh();
+        var vertices = new Vector3[]
+        {
+            new(-0.20f, 0.01f, 0.72f),
+            new(0.20f, 0.01f, 0.72f),
+            new(0.0f, 0.01f, 1.04f)
+        };
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
     }
 
     private static Label AddLabel(CanvasLayer hud, string name, Vector2 position, int fontSize)

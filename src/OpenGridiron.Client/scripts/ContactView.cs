@@ -64,6 +64,8 @@ internal sealed class ContactView
     private Vector3 _cameraFocus;
     private Vector3 _cameraOffset;
     private Vector3 _cameraLookAhead;
+    private Basis _unshakenCameraBasis = Basis.Identity;
+    private bool _cameraStepAdvance;
     private float _poseAlpha = 1;
     private float _shakeTrauma;
     private float _shakeTime;
@@ -77,6 +79,7 @@ internal sealed class ContactView
     private bool _snapCamera = true;
     private bool _snapBall = true;
     private bool _capsuleMode;
+    private bool _showBallLandingReticle = true;
 
     public ContactView(Node3D scene, MatchSnapshot initial, SimulationConfiguration configuration,
         ContactOptions options, ContactDebug debug, IReadOnlyList<ContactBinding> bindings, Color homeUniform,
@@ -189,7 +192,7 @@ internal sealed class ContactView
 
     public IReadOnlyDictionary<PlayerId, ContactActor> Actors => _actors;
     public PassingBallVisual Ball => _ball;
-    public Basis CameraBasis => _camera.Basis;
+    public Basis CameraBasis => _unshakenCameraBasis;
     public ContactCameraMode CameraMode => _cameraMode;
     public ContactDebug DebugMode => _debugMode;
     public PlayerId? DrivenPlayer => _drivenPlayer;
@@ -249,6 +252,7 @@ internal sealed class ContactView
     {
         _previous = previous;
         _current = result.Snapshot;
+        _cameraStepAdvance = true;
         _protectPlayer = ActiveProtector(protectPlayer, _current);
         _hudDirty = true;
         _snapBall = previous.Tick.Value + 1 != result.Snapshot.Tick.Value;
@@ -303,7 +307,8 @@ internal sealed class ContactView
             _ball.SetSnap();
         }
 
-        _ball.Update(previous.Passing?.Ball, current.Passing?.Ball, alpha);
+        _ball.Update(previous.Passing?.Ball, current.Passing?.Ball, alpha,
+            current.Passing?.Diagnostics.PredictedLandingMeters, _showBallLandingReticle);
         _snapBall = false;
         var hud = (current.Tick.Value, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
         if (_manageHud && (_hudDirty || _lastHud != hud))
@@ -425,6 +430,8 @@ internal sealed class ContactView
         }
     }
 
+    public void SetBallLandingReticleVisible(bool visible) => _showBallLandingReticle = visible;
+
     public void SetPlayCameraContext(PlayCameraContext context)
     {
         _playCameraContext = context;
@@ -444,10 +451,21 @@ internal sealed class ContactView
 
     public void TrackCamera(double seconds, float distance, float pitchDegrees, bool paused)
     {
-        if (paused)
+        float elapsed = (float)Math.Clamp(seconds, 0, 0.1);
+        if (!paused)
+        {
+            for (int index = 0; index < _rosterActors.Length; index++)
+            {
+                _rosterActors[index]?.AdvanceTransitions(elapsed);
+            }
+        }
+        else
         {
             _shakeTrauma = 0;
         }
+
+        bool stepAdvance = _cameraStepAdvance;
+        _cameraStepAdvance = false;
 
         if (_cameraMode == ContactCameraMode.Overhead)
         {
@@ -456,6 +474,8 @@ internal sealed class ContactView
             _camera.Size = Math.Max(_halfExtents.Y, _halfExtents.X * viewport.Y / Math.Max(1, viewport.X)) * 2.12f;
             _camera.Position = new Vector3(0, Math.Max(85, _halfExtents.Length()), 0);
             _camera.LookAt(Vector3.Zero, Vector3.Forward);
+            _unshakenCameraBasis = _camera.Basis;
+            _snapCamera = false;
             return;
         }
 
@@ -487,21 +507,26 @@ internal sealed class ContactView
 
         float pitch = Mathf.DegToRad(pitchDegrees);
         Vector3 offset = new(-Mathf.Cos(pitch) * distance, Mathf.Sin(pitch) * distance, 0);
-        float elapsed = (float)Math.Clamp(seconds, 0, 0.1);
-        float smoothing = _snapCamera ? 1 : 1 - Mathf.Exp(-smoothingHz * elapsed);
-        _cameraFocus = _cameraFocus.Lerp(target, smoothing);
-        _cameraOffset = _cameraOffset.Lerp(offset, contextual ? smoothing : 1);
-        _cameraLookAhead = _cameraLookAhead.Lerp(lookAhead, contextual ? smoothing : 1);
-        if (clampFlightFocus)
+        if (!paused || _snapCamera || stepAdvance)
         {
-            _cameraFocus.Z = Mathf.Clamp(_cameraFocus.Z, -14.5f, 14.5f);
+            float smoothing = _snapCamera || stepAdvance ? 1 : 1 - Mathf.Exp(-smoothingHz * elapsed);
+            _cameraFocus = _cameraFocus.Lerp(target, smoothing);
+            _cameraOffset = _cameraOffset.Lerp(offset, contextual ? smoothing : 1);
+            _cameraLookAhead = _cameraLookAhead.Lerp(lookAhead, contextual ? smoothing : 1);
+            if (clampFlightFocus)
+            {
+                _cameraFocus.Z = Mathf.Clamp(_cameraFocus.Z, -14.5f, 14.5f);
+            }
         }
 
-        Vector3 shake = CameraShake(elapsed);
+        Vector3 unshakenPosition = _cameraFocus + _cameraOffset;
+        Vector3 lookTarget = _cameraFocus + _cameraLookAhead;
+        _unshakenCameraBasis = new Transform3D(Basis.Identity, unshakenPosition).LookingAt(lookTarget, Vector3.Up).Basis;
+        Vector3 shake = paused ? Vector3.Zero : CameraShake(elapsed);
         _camera.Projection = Camera3D.ProjectionType.Perspective;
         _camera.Fov = fov;
-        _camera.Position = _cameraFocus + _cameraOffset + shake;
-        _camera.LookAt(_cameraFocus + _cameraLookAhead, Vector3.Up);
+        _camera.Position = unshakenPosition + shake;
+        _camera.LookAt(lookTarget, Vector3.Up);
         _snapCamera = false;
     }
 
@@ -690,11 +715,11 @@ internal sealed class ContactView
 
                 break;
             case SimulationEventKind.QuarterbackSacked:
-                // The committed Downed state starts FallForward and holds Grounded on the QB.
+                ActorFor(simulationEvent.PlayerId)?.PlaySackFall();
                 AddCameraShake(0.75f);
                 break;
             case SimulationEventKind.HandoffCompleted:
-                ActorFor(simulationEvent.PlayerId)?.PlayCatch(1.0f);
+                ActorFor(simulationEvent.PlayerId)?.PlayHandoffTuck();
                 break;
             case SimulationEventKind.ContactEngaged:
                 ActorFor(simulationEvent.PlayerId)?.PlayBlockEngage();

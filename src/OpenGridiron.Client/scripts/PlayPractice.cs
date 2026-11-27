@@ -75,6 +75,7 @@ public partial class PlayPractice : Node3D
         new Dictionary<PlayerId, PlayVisual>();
     private PlaySetup _setup = null!;
     private PlaySession? _session;
+    private PlayOptions _baseOptions = null!;
     private PlayOptions _options = null!;
     private MatchRunner? _authority;
     private PracticeDriver _driver = null!;
@@ -89,14 +90,19 @@ public partial class PlayPractice : Node3D
     private PlayerId? _defaultTarget;
     private ReadOnlyCollection<PlayerId> _receiverTargets = Array.AsReadOnly(Array.Empty<PlayerId>());
     private PassStyleMode _passStyle;
+    private bool _spectatorAutoQb;
     private bool _handoffPlay;
-    private bool _handoffRequested;
+    private int _handoffBufferTicks;
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
     private bool _controllingDefense;
     private PlayerId _controlledDefender;
     private int _defenseInputTicks;
     private PlayRepResult? _displayedResult;
+    private PlayFrameState? _cachedFrame;
+    private PlayerId _lastFocusPlayer;
+    private PlayOptions? _lastFocusOptions;
+    private string _lastFocusLabel = string.Empty;
     private PlayPhase _phase = PlayPhase.PreSnap;
     private CheckMode _checkMode;
     private int _ticks;
@@ -115,10 +121,16 @@ public partial class PlayPractice : Node3D
     internal string Message => _message;
     internal GameplayFeelConfig FeelConfig => _feel;
     internal bool ControllingDefense => _controllingDefense;
-    internal PlayerId ControlledPlayer => _options.ScriptedQuarterback ? _view.FocusPlayer :
+    internal PlayerId ControlledPlayer => _spectatorAutoQb ? _view.FocusPlayer :
         _controllingDefense ? _controlledDefender : OffensiveCarrier ?? PlayDrill.QuarterbackId;
     internal IReadOnlyList<PlayerId> ReceiverTargets => _receiverTargets;
-    internal string PassStyleLabel => _passStyle.ToString();
+    internal string PassStyleLabel => _passStyle switch
+    {
+        PassStyleMode.Bullet => "Bullet",
+        PassStyleMode.Touch => "Touch",
+        PassStyleMode.Lob => "Lob",
+        _ => "Auto"
+    };
     internal bool ProtectBallHeld => _phase == PlayPhase.Live && OffensiveCarrier.HasValue && _protectBallHeld;
     internal float ThrowChargeFraction => _throwGesture is { } gesture
         ? Math.Clamp((_ticks - gesture.StartTick) / (float)(_feel.TouchMaxHoldTicks + 1), 0, 1)
@@ -159,6 +171,7 @@ public partial class PlayPractice : Node3D
         try
         {
             _setup = PlayOptionsParser.Parse(args);
+            _spectatorAutoQb = _setup.Options.ScriptedQuarterback;
             _feel = ResolveFeelConfig();
             _submitHeldInput = SubmitHeldInput;
             _commit = Commit;
@@ -183,6 +196,7 @@ public partial class PlayPractice : Node3D
         AddChild(PracticeField.Create(Host.Configuration.Field, Host.Configuration.PracticeRunoffMeters,
             practicePresentation: true));
         _view = new PlayView(this, _current, Host.Configuration, _setup, _options, HomeUniform, AwayUniform);
+        _view.ApplyFeelConfig(_feel);
         _view.SetOptions(_options);
         _view.UpdateMotion(_motions, _driver.Paused, snap: true);
         ApplyAudioSettings();
@@ -229,17 +243,7 @@ public partial class PlayPractice : Node3D
         return feel.Validate();
     }
 
-    private void ApplyAudioSettings()
-    {
-        const int master = 0;
-        AudioServer.SetBusVolumeLinear(master, _feel.MasterVolume);
-        AudioServer.SetBusMute(master, _feel.Muted);
-        int sfx = AudioServer.GetBusIndex("SFX");
-        if (sfx >= 0)
-        {
-            AudioServer.SetBusVolumeLinear(sfx, _feel.SfxVolume);
-        }
-    }
+    private void ApplyAudioSettings() => _view?.ApplyFeelConfig(_feel);
 
     public override void _Process(double delta)
     {
@@ -273,7 +277,7 @@ public partial class PlayPractice : Node3D
             return false;
         }
 
-        if (_phase != PlayPhase.Live || _controllingDefense || _options.ScriptedQuarterback ||
+        if (_phase != PlayPhase.Live || _controllingDefense || _spectatorAutoQb ||
             !OffensiveCarrier.HasValue || @event is not InputEventKey { PhysicalKeycode: Key.X })
         {
             bool throwButton = command == PlayCommand.PassBlockHint || (command == PlayCommand.Snap && joypad.HasValue);
@@ -322,36 +326,45 @@ public partial class PlayPractice : Node3D
     private void BeginPlay(PlayOptions options, bool keepResult)
     {
         ArgumentNullException.ThrowIfNull(options);
+        _baseOptions = options;
+        if (!_controllingDefense)
+        {
+            _spectatorAutoQb = options.ScriptedQuarterback;
+        }
+
+        PlayOptions effective = !_spectatorAutoQb && _controllingDefense
+            ? options with { ScriptedQuarterback = true }
+            : options;
         MatchRunner runner;
         try
         {
-            runner = PlayDrill.Create(options);
+            runner = PlayDrill.Create(effective);
         }
         catch (ArgumentException error)
         {
             throw new ArgumentException(
-                $"Invalid play options for '{options.Offense.Id}' vs '{options.Defense.Id}': {error.Message}", error);
+                $"Invalid play options for '{effective.Offense.Id}' vs '{effective.Defense.Id}': {error.Message}", error);
         }
 
         _authority?.Dispose();
         _authority = runner;
         _driver = new PracticeDriver(runner);
         _submitter = new PlayController(runner);
-        _options = options;
+        _options = effective;
         _previous = _current = runner.Snapshot;
-        _visuals = PlayVisuals.Build(options);
+        _visuals = PlayVisuals.Build(effective);
         _playEvents.Clear();
         _ticks = 0;
         ClearLiveInput();
         _humanThrowTarget = null;
         _targetOverride = null;
         _qbScrambleLatched = false;
-        _handoffPlay = options.Offense.Kind == PlayKind.Run && options.Offense.Assignments.Any(
+        _handoffPlay = effective.Offense.Kind == PlayKind.Run && effective.Offense.Assignments.Any(
             static assignment => assignment is { Slot: 1, Kind: AssignmentKind.Carry });
-        _receiverTargets = Array.AsReadOnly(options.Offense.Slots
+        _receiverTargets = Array.AsReadOnly(effective.Offense.Slots
             .Where(static slot => slot.Slot > 0 && slot.Eligible)
             .OrderBy(static slot => slot.Slot).Select(static slot => new PlayerId(slot.Slot + 1)).ToArray());
-        _defaultTarget = _receiverTargets.FirstOrDefault(target => options.Offense.Assignments.Any(
+        _defaultTarget = _receiverTargets.FirstOrDefault(target => effective.Offense.Assignments.Any(
             assignment => assignment.Slot == target.Value - 1 && assignment.Kind == AssignmentKind.PassRoute));
         if (_defaultTarget == default(PlayerId))
         {
@@ -365,13 +378,13 @@ public partial class PlayPractice : Node3D
 
         _message = string.Empty;
         RefreshMotion(snap: true);
-        _view?.SetOptions(options);
+        _view?.SetOptions(effective);
         _view?.Reset(_current);
         _view?.UpdateMotion(_motions, _driver.Paused, snap: true);
         _view?.SetPaused(_driver.Paused);
         if (_controllingDefense)
         {
-            _controllingDefense = !options.ScriptedQuarterback;
+            _controllingDefense = !_spectatorAutoQb;
             if (_controllingDefense)
             {
                 SelectDefender(switching: false);
@@ -424,9 +437,10 @@ public partial class PlayPractice : Node3D
         _targetOverride ??= _defaultTarget;
         _displayedResult = null;
         _message = "Snap";
+        _view?.OnSnapAudio();
     }
 
-    private void RefreshMotion(bool snap)
+    private void RefreshMotion(bool snap, bool pushToView = true)
     {
         _motions.Clear();
         for (int index = 0; index < _current.Players.Count; index++)
@@ -440,7 +454,10 @@ public partial class PlayPractice : Node3D
                 PracticeMotion.From(previous, current, Host.Configuration.StepSeconds, physical);
         }
 
-        _view?.UpdateMotion(_motions, _driver.Paused, snap);
+        if (pushToView)
+        {
+            _view?.UpdateMotion(_motions, _driver.Paused, snap);
+        }
     }
 
     private void Commit(StepResult result)
@@ -449,7 +466,12 @@ public partial class PlayPractice : Node3D
         _current = result.Snapshot;
         _ticks++;
         _playEvents.AddRange(result.Events);
-        RefreshMotion(snap: false);
+        RefreshMotion(snap: false, pushToView: false);
+        if (!_spectatorAutoQb && !_controllingDefense)
+        {
+            _view?.SetManualControl(ControlledPlayer, controllingDefense: false, smoothCamera: true);
+        }
+
         _view?.Commit(result, _previous, _motions);
         foreach (SimulationEvent fact in result.Events)
         {
@@ -472,6 +494,7 @@ public partial class PlayPractice : Node3D
                     _defenseInputTicks = 0;
                     break;
                 case SimulationEventKind.HandoffCompleted:
+                    _handoffBufferTicks = 0;
                     _message = FormattableString.Invariant($"Handoff P{fact.PlayerId.Value}");
                     break;
                 case SimulationEventKind.PracticeRepEnded:
@@ -508,18 +531,66 @@ public partial class PlayPractice : Node3D
     {
         _view.SetFrame(BuildFrame());
         _view.Present(_previous, _current, _phase == PlayPhase.Live ? _driver.PoseAlpha : 1f, _motions,
-            _driver.Paused, CommandRejection.None, _message);
+            _driver.Paused, CommandRejection.None, _message,
+            protectPlayer: ProtectBallHeld ? ControlledPlayer : null);
         bool preSnap = _phase == PlayPhase.PreSnap;
         _view.TrackCamera(delta, preSnap ? _feel.PreSnapDistanceMeters : _feel.FollowDistanceMeters,
             preSnap ? _feel.PreSnapPitchDegrees : _feel.FollowPitchDegrees, _driver.Paused);
     }
 
-    private PlayFrameState BuildFrame() => new(_phase, _options, _session, _options.ScriptedQuarterback
-        ? _view.FocusLabel : PlayHudText.Focus(ControlledPlayer, _options),
-        _humanThrowTarget, _displayedResult)
+    private string CachedFocusLabel(PlayerId player)
     {
-        SelectedTarget = !_controllingDefense && (_phase == PlayPhase.PreSnap || CanThrow()) ? SelectedTarget() : null
-    };
+        if (_lastFocusPlayer == player && ReferenceEquals(_lastFocusOptions, _options))
+        {
+            return _lastFocusLabel;
+        }
+
+        _lastFocusPlayer = player;
+        _lastFocusOptions = _options;
+        _lastFocusLabel = PlayHudText.Focus(player, _options);
+        return _lastFocusLabel;
+    }
+
+    private PlayFrameState BuildFrame()
+    {
+        PlayerId? selectedTarget = !_controllingDefense && (_phase == PlayPhase.PreSnap || CanThrow())
+            ? SelectedTarget()
+            : null;
+        string focusLabel = _spectatorAutoQb
+            ? _view.FocusLabel
+            : CachedFocusLabel(ControlledPlayer);
+        string passStyleLabel = PassStyleLabel;
+        bool protectHeld = ProtectBallHeld;
+        float throwCharge = ThrowChargeFraction;
+        bool muted = _feel.Muted;
+        if (_cachedFrame is { } existing &&
+            existing.Phase == _phase &&
+            ReferenceEquals(existing.Options, _options) &&
+            ReferenceEquals(existing.Session, _session) &&
+            existing.FocusLabel == focusLabel &&
+            existing.HumanThrowTarget == _humanThrowTarget &&
+            ReferenceEquals(existing.Result, _displayedResult) &&
+            existing.SelectedTarget == selectedTarget &&
+            existing.PassStyleLabel == passStyleLabel &&
+            existing.ControllingDefense == _controllingDefense &&
+            existing.ProtectBallHeld == protectHeld &&
+            MathF.Abs(existing.ThrowChargeFraction - throwCharge) < 0.001f &&
+            existing.Muted == muted)
+        {
+            return existing;
+        }
+
+        _cachedFrame = new PlayFrameState(_phase, _options, _session, focusLabel, _humanThrowTarget, _displayedResult)
+        {
+            SelectedTarget = selectedTarget,
+            PassStyleLabel = passStyleLabel,
+            ControllingDefense = _controllingDefense,
+            ProtectBallHeld = protectHeld,
+            ThrowChargeFraction = throwCharge,
+            Muted = muted
+        };
+        return _cachedFrame;
+    }
 
     private PlayerId? OffensiveCarrier => _current.Passing?.Ball is
         { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner } &&
@@ -529,7 +600,7 @@ public partial class PlayPractice : Node3D
 
     private void SubmitHeldInput()
     {
-        if (_options.ScriptedQuarterback || _phase != PlayPhase.Live)
+        if (_spectatorAutoQb || _phase != PlayPhase.Live)
         {
             return;
         }
@@ -562,6 +633,14 @@ public partial class PlayPractice : Node3D
             {
                 ball = ReadQuarterbackAction(movement);
             }
+            else
+            {
+                _handoffBufferTicks = 0;
+            }
+        }
+        else
+        {
+            _handoffBufferTicks = 0;
         }
 
         _protectBallHeld = (!quarterback || _qbScrambleLatched || _options.Offense.Kind == PlayKind.Run) &&
@@ -588,11 +667,17 @@ public partial class PlayPractice : Node3D
 
         BallIntent pass = _pendingPass;
         _pendingPass = default;
-        bool manualHandoff = _handoffRequested;
-        _handoffRequested = false;
         if (pass.Kind == BallActionKind.Pass)
         {
+            _handoffBufferTicks = 0;
             return pass;
+        }
+
+        bool manualHandoff = false;
+        if (_handoffBufferTicks > 0)
+        {
+            _handoffBufferTicks--;
+            manualHandoff = true;
         }
 
         // Check the upcoming authority tick. Sprint during the mesh lets the quarterback keep the ball.
@@ -667,7 +752,7 @@ public partial class PlayPractice : Node3D
         }
         else if (CanThrow() && _handoffPlay)
         {
-            _handoffRequested = true;
+            _handoffBufferTicks = _feel.InputBufferTicks;
             _message = "Handoff queued";
         }
         else
@@ -781,6 +866,7 @@ public partial class PlayPractice : Node3D
     {
         _targetOverride = _receiverTargets[index];
         _message = FormattableString.Invariant($"Throw target P{_targetOverride.Value}");
+        _view?.OnUiSound(PlayUiSound.Target);
     }
 
     private PlayerId? SelectedTarget() => _targetOverride ??
@@ -794,7 +880,7 @@ public partial class PlayPractice : Node3D
     {
         _pendingPass = default;
         _throwGesture = null;
-        _handoffRequested = false;
+        _handoffBufferTicks = 0;
         _defenseInputTicks = 0;
         _protectBallHeld = false;
     }
@@ -805,7 +891,7 @@ public partial class PlayPractice : Node3D
 
     private void ToggleSide()
     {
-        if (_options.ScriptedQuarterback)
+        if (_spectatorAutoQb)
         {
             _message = "The authority controls both sides in film mode.";
             return;
@@ -815,16 +901,29 @@ public partial class PlayPractice : Node3D
         {
             ClearLiveInput();
             _controllingDefense = false;
-            if (_view.FocusPlayer != PlayDrill.QuarterbackId)
+            if (_phase == PlayPhase.PreSnap && _options.ScriptedQuarterback)
             {
-                _view.FocusNext();
+                BeginPlay(_baseOptions, keepResult: _displayedResult is not null);
+            }
+            else
+            {
+                _view?.SetManualControl(ControlledPlayer, controllingDefense: false, smoothCamera: true);
             }
 
+            _view?.OnUiSound(PlayUiSound.Switch);
             _message = FormattableString.Invariant($"Offense control P{ControlledPlayer.Value}");
         }
         else
         {
-            SelectDefender(switching: false);
+            if (_phase == PlayPhase.PreSnap && !_options.ScriptedQuarterback)
+            {
+                _controllingDefense = true;
+                BeginPlay(_baseOptions, keepResult: _displayedResult is not null);
+            }
+            else
+            {
+                SelectDefender(switching: false);
+            }
         }
     }
 
@@ -886,12 +985,8 @@ public partial class PlayPractice : Node3D
         ClearLiveInput();
         _controllingDefense = true;
         _controlledDefender = best;
-        // The existing view can enter defender focus. Exact switched focus is published via ControlledPlayer.
-        if (!switching && _view?.FocusPlayer == PlayDrill.QuarterbackId)
-        {
-            _view.FocusNext();
-        }
-
+        _view?.SetManualControl(best, controllingDefense: true, smoothCamera: _phase == PlayPhase.Live);
+        _view?.OnUiSound(PlayUiSound.Switch);
         _message = FormattableString.Invariant($"Defense control P{best.Value}");
     }
 
@@ -911,7 +1006,7 @@ public partial class PlayPractice : Node3D
 
                 break;
             case PlayCommand.ReplaySamePlay:
-                BeginPlay(_options, keepResult: false);
+                BeginPlay(_baseOptions, keepResult: false);
                 _message = "Replay same play";
                 break;
             case PlayCommand.Snap:
@@ -956,6 +1051,7 @@ public partial class PlayPractice : Node3D
                 break;
             case PlayCommand.CyclePassStyle:
                 _passStyle = _passStyle == PassStyleMode.Lob ? PassStyleMode.Auto : _passStyle + 1;
+                _view?.OnUiSound(PlayUiSound.Select);
                 _message = $"Pass style {PassStyleLabel}";
                 break;
             case PlayCommand.ToggleSide:
@@ -963,7 +1059,7 @@ public partial class PlayPractice : Node3D
                 break;
             case PlayCommand.ToggleMute:
                 _feel = _feel with { Muted = !_feel.Muted };
-                AudioServer.SetBusMute(0, _feel.Muted);
+                _view?.ApplyFeelConfig(_feel);
                 _message = _feel.Muted ? "Sound muted" : "Sound on";
                 break;
             case PlayCommand.Camera:
@@ -983,11 +1079,16 @@ public partial class PlayPractice : Node3D
                 StepWhilePaused();
                 break;
             case PlayCommand.FocusNext:
-                if (_options.ScriptedQuarterback)
+                if (_spectatorAutoQb)
                 {
                     PlayerId focus = _view.FocusNext();
                     _message = FormattableString.Invariant(
                         $"Film focus P{focus.Value} ({_view.FocusLabel})");
+                }
+                else if (!_controllingDefense && _phase == PlayPhase.PreSnap && !_options.ScriptedQuarterback)
+                {
+                    _controllingDefense = true;
+                    BeginPlay(_baseOptions, keepResult: _displayedResult is not null);
                 }
                 else
                 {
@@ -1015,6 +1116,7 @@ public partial class PlayPractice : Node3D
         _session.SelectOffense(delta);
         PlayOptions options = _session.CurrentOptions;
         BeginPlay(options, keepResult: true);
+        _view?.OnUiSound(PlayUiSound.Select);
         _message = FormattableString.Invariant($"Offense {options.Offense.Id} · seed {options.Seed}");
     }
 
@@ -1029,6 +1131,7 @@ public partial class PlayPractice : Node3D
         _session.SelectDefense(delta);
         PlayOptions options = _session.CurrentOptions;
         BeginPlay(options, keepResult: true);
+        _view?.OnUiSound(PlayUiSound.Select);
         _message = FormattableString.Invariant(
             $"Defense {options.Defense.Id} · {options.Shell} · seed {options.Seed}");
     }
@@ -1103,6 +1206,8 @@ public partial class PlayPractice : Node3D
 
     private void CheckManualInput()
     {
+        _controllingDefense = false;
+        _spectatorAutoQb = false;
         GameplayFeelConfig feel = GameplayFeelConfig.Default;
         _feel = feel;
         PlayOptions passing = PlayOptionsParser.Parse(["--play", "--seed", "42"]).Options;

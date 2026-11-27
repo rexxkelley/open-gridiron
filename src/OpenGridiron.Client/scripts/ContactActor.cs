@@ -293,7 +293,10 @@ internal sealed class ContactActor
         }
     }
 
-    public void PlayHandoffTuck() => _rig?.PlayOneShot(ContactAnimationPlan.CarryProtect, 0.08f, 0.08);
+    public void PlayHandoffTuck() => _rig?.PlayOneShot(ContactAnimationPlan.CarryProtect, 0.08f, 0.08,
+        holdSeconds: 0.28f);
+
+    public void AdvanceTransitions(double delta) => _rig?.AdvanceTransitions(delta);
 
     public void PlaySackFall()
     {
@@ -472,6 +475,7 @@ internal sealed class ContactRig
     private float _stateSpeed = 1;
     private string? _oneShot;
     private float? _oneShotExitSeconds;
+    private double _oneShotHoldRemainingSeconds;
     private string? _playing;
     private string? _transition;
     private float _sprintEnterSpeed;
@@ -686,6 +690,7 @@ internal sealed class ContactRig
         _stateSpeed = 1;
         _oneShot = null;
         _oneShotExitSeconds = null;
+        _oneShotHoldRemainingSeconds = 0;
         _playing = null;
         _transition = null;
         _sprintEnterSpeed = 0;
@@ -710,6 +715,43 @@ internal sealed class ContactRig
         {
             _oneShot = null;
             _oneShotExitSeconds = null;
+            _oneShotHoldRemainingSeconds = 0;
+        }
+    }
+
+    public void AdvanceTransitions(double delta)
+    {
+        if (_paused || _oneShot is null)
+        {
+            return;
+        }
+
+        if (_oneShotHoldRemainingSeconds > 0)
+        {
+            _oneShotHoldRemainingSeconds = Math.Max(0, _oneShotHoldRemainingSeconds - Math.Max(0, delta));
+            if (_oneShotHoldRemainingSeconds <= 0)
+            {
+                _oneShot = null;
+                _oneShotExitSeconds = null;
+                _playing = null;
+                if (_stateClip is { } heldState)
+                {
+                    PlayLoop(heldState, 0.14, playbackScale: _stateSpeed);
+                }
+            }
+
+            return;
+        }
+
+        if (!_player.IsPlaying())
+        {
+            _oneShot = null;
+            _oneShotExitSeconds = null;
+            _playing = null;
+            if (_stateClip is { } state)
+            {
+                PlayLoop(state, 0.15, playbackScale: _stateSpeed);
+            }
         }
     }
 
@@ -736,7 +778,7 @@ internal sealed class ContactRig
 
         if (_oneShot is not null)
         {
-            if (_paused)
+            if (_paused || _oneShotHoldRemainingSeconds > 0)
             {
                 return;
             }
@@ -851,7 +893,7 @@ internal sealed class ContactRig
     }
 
     public void PlayOneShot(string clip, float seekSeconds = 0, double blend = 0.1f,
-        float playbackScale = 1, bool restart = false, float? earlyExitSeconds = null)
+        float playbackScale = 1, bool restart = false, float? earlyExitSeconds = null, float? holdSeconds = null)
     {
         if (!_clips.TryGetValue(clip, out StringName? maybeAnimation) || maybeAnimation is not { } animation)
         {
@@ -872,12 +914,23 @@ internal sealed class ContactRig
         LastStartedClip = clip;
         if (isLoop)
         {
-            _oneShot = null;
-            _oneShotExitSeconds = null;
+            if (holdSeconds is > 0)
+            {
+                _oneShot = clip;
+                _oneShotExitSeconds = null;
+                _oneShotHoldRemainingSeconds = holdSeconds.Value;
+            }
+            else
+            {
+                _oneShot = null;
+                _oneShotExitSeconds = null;
+                _oneShotHoldRemainingSeconds = 0;
+            }
         }
         else
         {
             _oneShot = clip;
+            _oneShotHoldRemainingSeconds = 0;
             _oneShotExitSeconds = earlyExitSeconds ??
                 (OneShotEarlyExitSeconds.TryGetValue(clip, out float configuredExit) ? configuredExit : null);
         }
