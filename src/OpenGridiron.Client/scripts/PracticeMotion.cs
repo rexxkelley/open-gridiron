@@ -6,18 +6,22 @@ using OpenGridiron.Contracts;
 namespace OpenGridiron.Client;
 
 internal readonly record struct PracticeMotion(float Speed, float SpeedChangePerSecond, float ForwardShare,
-    float LateralShare, float SprintThreshold, Vector2 Lean)
+    float LateralShare, float SprintThreshold, Vector2 Lean, float YawRateRadiansPerSecond = 0f)
 {
     public static PracticeMotion From(PlayerSnapshot previous, PlayerSnapshot current, double stepSeconds,
         PlayerPhysicalProperties physical)
     {
+        float deltaHeading = (float)FieldCoordinates.NormalizeHeadingRadians(
+            current.HeadingRadians - previous.HeadingRadians);
+        float yawRate = stepSeconds > 0 ? deltaHeading / (float)stepSeconds : 0f;
+
         Vector3 velocity = PracticeField.Point(current.VelocityMetersPerSecond);
         float speed = velocity.Length();
         Vector3 previousVelocity = PracticeField.Point(previous.VelocityMetersPerSecond);
         float speedChange = (speed - previousVelocity.Length()) / (float)stepSeconds;
         if (speed < 0.15f)
         {
-            return new(speed, speedChange, 0, 0, 0, Vector2.Zero);
+            return new(speed, speedChange, 0, 0, 0, Vector2.Zero, yawRate);
         }
 
         float yaw = (float)FieldCoordinates.ToGodotModelYawRadians(current.HeadingRadians);
@@ -28,20 +32,28 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
         float sprintThreshold = Mathf.Lerp(physical.MaxSpeedMetersPerSecond, physical.MaxSprintSpeedMetersPerSecond, 0.25f);
 
         Vector3 acceleration = (velocity - previousVelocity) / (float)stepSeconds;
-        float thrust = physical.AccelerationMetersPerSecondSquared * physical.GroundTraction;
-        float brake = physical.BrakingMetersPerSecondSquared * physical.GroundTraction;
-        // Ignore abrupt velocity changes from boundaries and contact. They have their own presentation.
+        float thrust = MathF.Max(0.1f, physical.AccelerationMetersPerSecondSquared * physical.GroundTraction);
+        float brake = MathF.Max(0.1f, physical.BrakingMetersPerSecondSquared * physical.GroundTraction);
+        // Ignore abrupt velocity spikes from boundaries and collisions; they have their own presentation.
         Vector2 lean = Vector2.Zero;
         float accelerationLimit = Mathf.Max(thrust, brake) + 0.05f;
         if (acceleration.LengthSquared() <= accelerationLimit * accelerationLimit)
         {
             float weight = Mathf.Clamp((speed - 0.15f) / 1.5f, 0, 1);
-            float pitch = 4 * Mathf.Clamp(speedChange / brake, -1, 0) * forwardShare;
-            float roll = -8 * Mathf.Clamp(acceleration.Dot(left) / thrust, -1, 1);
+            // Braking leans backward; forward acceleration and forward sprinting pitch the torso forward.
+            float brakePitch = 5.0f * Mathf.Clamp(speedChange / brake, -1, 0) * forwardShare;
+            float forwardDrive = Mathf.SmoothStep(0.35f, 0.85f, forwardShare);
+            float accelPitch = 5.5f * Mathf.Clamp(speedChange / thrust, 0, 1) * forwardDrive;
+            // Steady-state forward run/sprint lean applies only when running predominantly forward, not lateral strafing.
+            float forwardAlignment = Mathf.SmoothStep(0.68f, 0.92f, forwardShare);
+            float speedFactor = Mathf.SmoothStep(2.0f, MathF.Max(sprintThreshold, 5.5f), speed);
+            float sprintPitch = 6.5f * speedFactor * forwardAlignment;
+            float pitch = Mathf.Clamp(brakePitch + accelPitch + sprintPitch, -6.0f, 10.5f);
+            float roll = -11.0f * Mathf.Clamp(acceleration.Dot(left) / thrust, -1, 1);
             lean = new Vector2(Mathf.DegToRad(pitch), Mathf.DegToRad(roll)) * weight;
         }
 
-        return new(speed, speedChange, forwardShare, lateralShare, sprintThreshold, lean);
+        return new(speed, speedChange, forwardShare, lateralShare, sprintThreshold, lean, yawRate);
     }
 
     public string SelectGait(string? current = null)

@@ -11,6 +11,7 @@ internal enum ContactGrip { None, Block, Wrap, Dive }
 internal sealed partial class PlayerHands : SkeletonModifier3D
 {
     private static readonly Vector3 PalmOffset = new(0, 0.055f, 0);
+    private const float HandoffTuckDurationSeconds = 0.28f;
     private Skeleton3D _skeleton = null!;
     private AnimationPlayer _player = null!;
     private Node3D _actor = null!;
@@ -27,6 +28,12 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private float _contactWeight;
     private bool _contactRequested;
     private bool _fitTacklePose;
+    private ContactActor? _handoffPartner;
+    private bool _handoffIsGiver;
+    private float _handoffTargetWeight;
+    private float _handoffWeight;
+    private Vector3? _handoffTuckOrigin;
+    private float _handoffTuckElapsed;
     private bool _alignmentActive;
 
     public Skeleton3D Skeleton => _skeleton;
@@ -97,6 +104,56 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         RefreshActive();
     }
 
+    public void SetHandoffGive(ContactActor? partner, float weight)
+    {
+        float clamped = partner is not null ? Mathf.Clamp(weight, 0f, 1f) : 0f;
+        if (clamped > 0.001f)
+        {
+            _handoffPartner = partner;
+            _handoffIsGiver = true;
+            _handoffTargetWeight = clamped;
+        }
+        else if (_handoffIsGiver)
+        {
+            _handoffTargetWeight = 0f;
+        }
+
+        RefreshActive();
+    }
+
+    public void SetHandoffReceive(ContactActor? giver, float weight)
+    {
+        float clamped = giver is not null ? Mathf.Clamp(weight, 0f, 1f) : 0f;
+        if (clamped > 0.001f)
+        {
+            _handoffPartner = giver;
+            _handoffIsGiver = false;
+            _handoffTargetWeight = clamped;
+        }
+        else if (!_handoffIsGiver)
+        {
+            _handoffTargetWeight = 0f;
+        }
+
+        RefreshActive();
+    }
+
+    public void ClearHandoff()
+    {
+        _handoffTargetWeight = 0f;
+        RefreshActive();
+    }
+
+    public void StartHandoffTuck(Vector3? handoffPoint)
+    {
+        _handoffTargetWeight = 0f;
+        _handoffWeight = 0f;
+        _handoffPartner = null;
+        _handoffTuckOrigin = handoffPoint;
+        _handoffTuckElapsed = 0f;
+        RefreshActive();
+    }
+
     public void ResetAlignment()
     {
         _ballGrip = BallGrip.None;
@@ -105,12 +162,19 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         _contactRequested = false;
         _contactGrip = ContactGrip.None;
         _contactWeight = 0;
+        _handoffPartner = null;
+        _handoffIsGiver = false;
+        _handoffTargetWeight = 0f;
+        _handoffWeight = 0f;
+        _handoffTuckOrigin = null;
+        _handoffTuckElapsed = 0f;
         RefreshActive();
     }
 
     private void RefreshActive()
     {
-        bool active = _ballGrip != BallGrip.None || _contactRequested || _contactWeight > 0;
+        bool active = _ballGrip != BallGrip.None || _contactRequested || _contactWeight > 0 ||
+            _handoffTargetWeight > 0 || _handoffWeight > 0 || _handoffTuckOrigin.HasValue;
         if (_alignmentActive != active)
         {
             _alignmentActive = active;
@@ -134,7 +198,19 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     {
         Vector3 position = Palm(right: true);
         Vector3 axis = _actor.GlobalBasis.Z.Normalized();
-        if (_ballGrip == BallGrip.TwoHands)
+        if (_handoffIsGiver && _handoffWeight > 0.01f)
+        {
+            Vector3 midpoint = position.Lerp(Palm(right: false), 0.5f);
+            position = (position + TuckOffset()).Lerp(midpoint, _handoffWeight);
+        }
+        else if (_handoffTuckOrigin.HasValue)
+        {
+            float t = Mathf.Clamp(_handoffTuckElapsed / HandoffTuckDurationSeconds, 0f, 1f);
+            float twoHand = 1f - Mathf.SmoothStep(0.35f, 0.95f, t);
+            Vector3 midpoint = position.Lerp(Palm(right: false), 0.5f);
+            position = (position + TuckOffset()).Lerp(midpoint, twoHand);
+        }
+        else if (_ballGrip == BallGrip.TwoHands)
         {
             Vector3 midpoint = position.Lerp(Palm(right: false), 0.5f);
             position = (position + TuckOffset()).Lerp(midpoint, _twoHandMix);
@@ -167,13 +243,54 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             return;
         }
 
+        float dt = (float)Math.Clamp(delta, 0.0, 0.1);
+        float handoffRate = _player.Active ? 1f - Mathf.Exp(-18f * dt) : 0f;
+        _handoffWeight = Mathf.Lerp(_handoffWeight, _handoffTargetWeight, handoffRate);
+        if (_handoffTargetWeight <= 0f && _handoffWeight < 0.015f)
+        {
+            _handoffWeight = 0f;
+            _handoffPartner = null;
+        }
+
+        if (_handoffTuckOrigin.HasValue && _player.Active)
+        {
+            _handoffTuckElapsed += dt;
+            if (_handoffTuckElapsed >= HandoffTuckDurationSeconds)
+            {
+                _handoffTuckOrigin = null;
+            }
+        }
+
+        if (_handoffTuckOrigin is { } tuckOrigin && _ballGrip is BallGrip.AuthoredTuck or BallGrip.Carry)
+        {
+            AlignHandoffTuck(tuckOrigin);
+            RefreshActive();
+            return;
+        }
+
+        if (_handoffPartner is { } handoffPartner && _handoffWeight > 0.01f &&
+            GodotObject.IsInstanceValid(handoffPartner.Root))
+        {
+            if (_handoffIsGiver)
+            {
+                AlignHandoffGive(handoffPartner, _handoffWeight);
+            }
+            else if (_ballGrip == BallGrip.None)
+            {
+                AlignHandoffReceive(handoffPartner, _handoffWeight);
+            }
+
+            RefreshActive();
+            return;
+        }
+
         if (_ballGrip != BallGrip.None)
         {
             AlignBallHands();
             return;
         }
 
-        float weight = _player.Active ? 1 - Mathf.Exp(-24 * (float)Math.Clamp(delta, 0, 0.1)) : 0;
+        float weight = _player.Active ? 1 - Mathf.Exp(-24 * dt) : 0;
         _contactWeight = Mathf.Lerp(_contactWeight, _contactRequested ? 1 : 0, weight);
         if (!_contactRequested && _contactWeight < 0.015f)
         {
@@ -185,15 +302,86 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
         if (_partner is { } partner && ContactTargets(partner, _contactGrip) is { } targets)
         {
-            float contactWeight = targets.Weight * _contactWeight;
-            if (_fitTacklePose)
+            float phaseGate = _contactGrip switch
             {
-                FitTacklePose(targets.Right.Lerp(targets.Left, 0.5f), contactWeight);
-            }
+                ContactGrip.Dive => Mathf.SmoothStep(0.16f, 0.34f, (float)ClipSeconds),
+                ContactGrip.Wrap => Mathf.SmoothStep(0.04f, 0.16f, (float)ClipSeconds),
+                _ => 1f
+            };
+            float contactWeight = targets.Weight * _contactWeight * phaseGate;
+            if (contactWeight > 0.005f)
+            {
+                if (_fitTacklePose)
+                {
+                    FitTacklePose(targets.Right.Lerp(targets.Left, 0.5f), contactWeight);
+                }
 
-            AlignPalm(_right, targets.Right, 0.42f, contactWeight);
-            AlignPalm(_left, targets.Left, 0.42f, contactWeight);
+                AlignPalm(_right, targets.Right, 0.42f, contactWeight);
+                AlignPalm(_left, targets.Left, 0.42f, contactWeight);
+            }
         }
+    }
+
+    private void AlignHandoffGive(ContactActor receiver, float weight)
+    {
+        Vector3 chestWorld = _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(_chest).Origin);
+        Vector3 receiverBelly = receiver.Root.GlobalPosition + Vector3.Up * (receiver.Height * 0.54f);
+        Vector3 toReceiver = receiverBelly - chestWorld;
+        Vector3 planar = new(toReceiver.X, 0f, toReceiver.Z);
+        float planarDist = planar.Length();
+        Vector3 direction = planarDist > 0.05f ? planar / planarDist : _actor.GlobalBasis.Z.Normalized();
+        // Pull back slightly to the receiver's near belly plane and clamp reach to natural arm extension.
+        float targetReach = Mathf.Clamp(planarDist - receiver.CollisionRadius * 0.45f, 0.28f, 0.58f);
+        Vector3 exchangeCenter = chestWorld + direction * targetReach;
+        exchangeCenter.Y = Mathf.Lerp(chestWorld.Y - 0.16f, receiverBelly.Y, 0.65f);
+        Vector3 side = Vector3.Up.Cross(direction).Normalized();
+        if (side.LengthSquared() < 0.0001f)
+        {
+            side = _actor.GlobalBasis.X.Normalized();
+        }
+
+        Vector3 rightGoal = exchangeCenter - side * 0.072f;
+        Vector3 leftGoal = exchangeCenter + side * 0.072f;
+        AlignPalm(_right, rightGoal, 0.48f, weight, refine: true);
+        AlignPalm(_left, leftGoal, 0.48f, weight, refine: true);
+    }
+
+    private void AlignHandoffReceive(ContactActor giver, float weight)
+    {
+        Transform3D chest = _skeleton.GetBoneGlobalPose(_chest);
+        Vector3 chestWorld = _skeleton.ToGlobal(chest.Origin);
+        Vector3 forward = _actor.GlobalBasis.Z.Normalized();
+        Vector3 toGiver = giver.Root.GlobalPosition - _actor.GlobalPosition;
+        toGiver.Y = 0f;
+        if (toGiver.LengthSquared() > 0.01f)
+        {
+            forward = forward.Lerp(toGiver.Normalized(), 0.35f).Normalized();
+        }
+
+        Vector3 side = Vector3.Up.Cross(forward).Normalized();
+        if (side.LengthSquared() < 0.0001f)
+        {
+            side = _actor.GlobalBasis.X.Normalized();
+        }
+
+        // Open receiving pocket at the RB's midsection (one arm slightly above, one below, ready to clamp).
+        Vector3 pocket = chestWorld + forward * 0.30f - Vector3.Up * 0.16f;
+        AlignPalm(_right, pocket - side * 0.11f - Vector3.Up * 0.045f, 0.38f, weight * 0.85f);
+        AlignPalm(_left, pocket + side * 0.11f + Vector3.Up * 0.045f, 0.38f, weight * 0.85f);
+    }
+
+    private void AlignHandoffTuck(Vector3 origin)
+    {
+        float settle = Mathf.SmoothStep(0f, 1f, Mathf.Clamp(_handoffTuckElapsed / HandoffTuckDurationSeconds, 0f, 1f));
+        Vector3 tucked = CarryPalm();
+        // Clamp origin near the RB's midsection so fast movement cannot over-extend the arms.
+        Vector3 clampedOrigin = tucked + (origin - tucked).LimitLength(0.45f);
+        Vector3 ballGoal = clampedOrigin.Lerp(tucked, settle);
+        Vector3 side = _actor.GlobalBasis.X.Normalized();
+        float spread = Mathf.Lerp(0.080f, 0.040f, settle);
+        float leftWeight = 1f - Mathf.SmoothStep(0.55f, 1.0f, settle);
+        AlignPalm(_right, ballGoal - side * spread, 0.44f, 1f, refine: true);
+        AlignPalm(_left, ballGoal + side * spread, 0.44f, leftWeight, refine: true);
     }
 
     public (Vector3 Right, Vector3 Left, float Weight)? ContactTargets(ContactActor partner, ContactGrip grip)
@@ -201,21 +389,23 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         Vector3 difference = _actor.GlobalPosition - partner.Root.GlobalPosition;
         difference.Y = 0;
         float distance = difference.Length();
-        if (distance < 0.12f || distance > 1.65f)
+        bool blocking = grip == ContactGrip.Block;
+        float maxDistance = blocking ? 1.65f : 2.05f;
+        if (distance < 0.12f || distance > maxDistance)
         {
             return null;
         }
 
         Vector3 towardAttacker = difference / distance;
         Vector3 side = Vector3.Up.Cross(towardAttacker);
-        bool blocking = grip == ContactGrip.Block;
         Vector3 center = partner.Hands?.ContactCenter(grip) ??
             partner.Root.GlobalPosition + Vector3.Up * partner.Height * (blocking ? 0.66f : 0.48f);
         float depth = partner.CollisionRadius * (blocking ? 0.61f : 0.27f);
         float width = partner.CollisionRadius * (blocking ? 0.48f : 0.76f);
         Vector3 near = center + towardAttacker * depth;
         float facing = _actor.GlobalBasis.Z.Normalized().Dot(-towardAttacker);
-        float weight = (1 - Mathf.SmoothStep(1.12f, 1.65f, distance)) * Mathf.SmoothStep(-0.15f, 0.65f, facing);
+        float fadeStart = blocking ? 1.12f : 1.35f;
+        float weight = (1 - Mathf.SmoothStep(fadeStart, maxDistance, distance)) * Mathf.SmoothStep(-0.15f, 0.65f, facing);
         return (near + side * width, near - side * width, weight);
     }
 

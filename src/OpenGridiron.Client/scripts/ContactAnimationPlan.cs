@@ -29,8 +29,9 @@ internal static class ContactAnimationPlan
     public const string PassBreakup = "PassBreakup";
     public const string CarryProtect = "CarryProtect";
 
-    // Authored contact phase markers from docs/milestones/M3-assets.md. A committed event starts the clip at
-    // the marker that matches the fact rather than at the clip's anticipatory first frame.
+    // Authored contact phase markers from docs/milestones/M3-assets.md.
+    public const float TackleWrapStartSeconds = 0.06f;
+    public const float TackleDiveStartSeconds = 0.16f;
     public const float TackleWrapImpactSeconds = 0.25f;
     public const float TackleDiveImpactSeconds = 0.483f;
     public const float StumbleImpactSeconds = 0.083f;
@@ -50,6 +51,10 @@ internal static class ContactAnimationPlan
 
     public static string TackleClip(bool dive) => dive ? TackleDive : TackleWrap;
 
+    /// <summary>Playback start time for live tackle clips so the lunge/dive windup visibly drives into contact.</summary>
+    public static float TackleStartSeconds(bool dive) => dive ? TackleDiveStartSeconds : TackleWrapStartSeconds;
+
+    /// <summary>Authored impact marker time for contact-alignment evaluation.</summary>
     public static float TackleSeekSeconds(bool dive) => dive ? TackleDiveImpactSeconds : TackleWrapImpactSeconds;
 
     public static string? ContestClip(SimulationEventKind kind) => kind switch

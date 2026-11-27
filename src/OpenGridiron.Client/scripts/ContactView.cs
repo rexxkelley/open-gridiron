@@ -50,6 +50,8 @@ internal sealed class ContactView
     private readonly int _tickRate;
     private readonly HashSet<PlayerId> _offensiveLine = [];
     private readonly HashSet<PlayerId> _defensiveLine = [];
+    private readonly HashSet<PlayerId> _quarterbacks = [];
+    private readonly HashSet<PlayerId> _runningBacks = [];
     private readonly List<string> _log = [];
     private MatchSnapshot _previous;
     private MatchSnapshot _current;
@@ -61,6 +63,9 @@ internal sealed class ContactView
     private PlayerId? _explicitTarget;
     private PlayerId? _protectPlayer;
     private (PlayerId Tackler, PlayerId Carrier)? _confirmedTackle;
+    private (PlayerId Giver, PlayerId Receiver, float RemainingSeconds, float DurationSeconds)? _handoffFollowThrough;
+    private PlayerId? _lastReleasedOwner;
+    private bool _handoffCompletedThisRep;
     private bool _repEnded;
     private PlayCameraContext? _playCameraContext;
     private Vector3 _cameraFocus;
@@ -142,6 +147,14 @@ internal sealed class ContactView
             else if (presentation is not null && role is "DE" or "DT")
             {
                 _defensiveLine.Add(pose.PlayerId);
+            }
+            else if (role == "QB")
+            {
+                _quarterbacks.Add(pose.PlayerId);
+            }
+            else if (role is "RB" or "FB")
+            {
+                _runningBacks.Add(pose.PlayerId);
             }
 
             var actor = new ContactActor(scene, pose,
@@ -225,6 +238,9 @@ internal sealed class ContactView
         _repEnded = initial.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         _protectPlayer = null;
         _confirmedTackle = null;
+        _handoffFollowThrough = null;
+        _lastReleasedOwner = null;
+        _handoffCompletedThisRep = false;
         _snapBall = true;
         _snapCamera = true;
         _playCameraContext = null;
@@ -261,8 +277,14 @@ internal sealed class ContactView
         _snapBall = previous.Tick.Value + 1 != result.Snapshot.Tick.Value;
         IndexContactStates();
         ObserveTackle(result.Events);
+        _lastReleasedOwner = previous.Passing?.Ball.Owner;
         foreach (SimulationEvent simulationEvent in result.Events)
         {
+            if (simulationEvent.Kind == SimulationEventKind.PossessionReleased)
+            {
+                _lastReleasedOwner = simulationEvent.PlayerId;
+            }
+
             ProcessEvent(simulationEvent, result.Snapshot);
         }
 
@@ -311,10 +333,12 @@ internal sealed class ContactView
             _ball.SetSnap();
         }
 
+        (PlayerId Giver, PlayerId Receiver, float Intensity)? activeHandoff = PresentHandoffHands();
         ContactActor? owner = current.Passing?.Ball.Owner is { } ownerId ? ActorFor(ownerId) : null;
         _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, 1.0 / _tickRate,
             owner?.Hands, owner?.PlayingClip, owner?.Height ?? 0, _showBallLandingReticle);
         PresentContactHands();
+        PresentBodyPolish(activeHandoff);
         _snapBall = false;
         var hud = (current.Tick.Value, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
         if (_manageHud && (_hudDirty || _lastHud != hud))
@@ -460,6 +484,14 @@ internal sealed class ContactView
         float elapsed = (float)Math.Clamp(seconds, 0, 0.1);
         if (!paused)
         {
+            if (_handoffFollowThrough is { } follow)
+            {
+                float remaining = follow.RemainingSeconds - elapsed;
+                _handoffFollowThrough = remaining > 0f
+                    ? follow with { RemainingSeconds = remaining }
+                    : null;
+            }
+
             for (int index = 0; index < _rosterActors.Length; index++)
             {
                 _rosterActors[index]?.AdvanceAnimation(elapsed);
@@ -705,8 +737,11 @@ internal sealed class ContactView
             case SimulationEventKind.TackleAttempted:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? tackler))
                 {
-                    tackler.PlayTackle(ContactAnimationPlan.UseDiveTackle(snapshot, simulationEvent.PlayerId,
-                        snapshot.Passing?.Ball.Owner));
+                    bool dive = ContactAnimationPlan.UseDiveTackle(snapshot, simulationEvent.PlayerId,
+                        snapshot.Passing?.Ball.Owner);
+                    bool missed = snapshot.Contact?.Diagnostics is { LastTackler: { } lastTackler,
+                        LastTackleOutcome: TackleOutcome.Missed } && lastTackler == simulationEvent.PlayerId;
+                    tackler.PlayTackle(dive, protectFullClip: !missed);
                 }
 
                 break;
@@ -719,6 +754,13 @@ internal sealed class ContactView
 
                 break;
             case SimulationEventKind.CarrierDowned:
+                ActorFor(simulationEvent.PlayerId)?.PlayTakedownFall();
+                if (_confirmedTackle is { } downedPair && downedPair.Carrier == simulationEvent.PlayerId &&
+                    ActorFor(downedPair.Tackler) is { PlayingClip: ContactAnimationPlan.TackleDive } diveTackler)
+                {
+                    diveTackler.MarkTackleDiveSettle(true);
+                }
+
                 float closingSpeed = snapshot.Contact?.Diagnostics?.LastClosingSpeedMetersPerSecond ?? 0;
                 if (closingSpeed >= 4)
                 {
@@ -731,8 +773,27 @@ internal sealed class ContactView
                 AddCameraShake(0.75f);
                 break;
             case SimulationEventKind.HandoffCompleted:
-                ActorFor(simulationEvent.PlayerId)?.PlayHandoffTuck();
-                break;
+                {
+                    ContactActor? receiver = ActorFor(simulationEvent.PlayerId);
+                    ContactActor? giver = _lastReleasedOwner is { } giverId && giverId != simulationEvent.PlayerId
+                        ? ActorFor(giverId)
+                        : null;
+                    Vector3? handoffPoint = _ball.Visible
+                        ? _ball.Root.GlobalPosition
+                        : giver is not null && receiver is not null
+                            ? (giver.Root.GlobalPosition + Vector3.Up * (giver.Height * 0.56f))
+                                .Lerp(receiver.Root.GlobalPosition + Vector3.Up * (receiver.Height * 0.54f), 0.5f)
+                            : null;
+                    receiver?.PlayHandoffTuck(handoffPoint);
+                    if (giver is not null)
+                    {
+                        giver.PlayHandoffGive();
+                        _handoffFollowThrough = (giver.PlayerId, simulationEvent.PlayerId, 0.40f, 0.40f);
+                    }
+
+                    _handoffCompletedThisRep = true;
+                    break;
+                }
             case SimulationEventKind.ContactEngaged:
                 ActorFor(simulationEvent.PlayerId)?.PlayBlockEngage();
                 int blocker = RosterIndex(simulationEvent.PlayerId);
@@ -854,7 +915,8 @@ internal sealed class ContactView
         {
             foreach (SimulationEvent ev in events)
             {
-                if (ev.Kind == SimulationEventKind.CarrierDowned && ev.PlayerId != tackler)
+                if (ev.Kind is SimulationEventKind.CarrierDowned or SimulationEventKind.QuarterbackSacked &&
+                    ev.PlayerId != tackler)
                 {
                     _confirmedTackle = (tackler, ev.PlayerId);
                     return;
@@ -883,27 +945,165 @@ internal sealed class ContactView
         return index >= 0 ? _contacts[index].Status : ContactStatus.Open;
     }
 
+    private (PlayerId Giver, PlayerId Receiver, float Intensity)? PresentHandoffHands()
+    {
+        (PlayerId Giver, PlayerId Receiver, float Intensity)? active = ResolveActiveHandoff();
+        for (int index = 0; index < _rosterActors.Length; index++)
+        {
+            if (_rosterActors[index] is not { Hands: { } hands } actor)
+            {
+                continue;
+            }
+
+            if (active is { } handoff && handoff.Giver == actor.PlayerId)
+            {
+                hands.SetHandoffGive(ActorFor(handoff.Receiver), handoff.Intensity);
+            }
+            else if (active is { } receive && receive.Receiver == actor.PlayerId && !_handoffCompletedThisRep)
+            {
+                hands.SetHandoffReceive(ActorFor(receive.Giver), receive.Intensity);
+            }
+            else
+            {
+                hands.ClearHandoff();
+            }
+        }
+
+        return active;
+    }
+
+    private (PlayerId Giver, PlayerId Receiver, float Intensity)? ResolveActiveHandoff()
+    {
+        if (_handoffFollowThrough is { RemainingSeconds: > 0f } follow)
+        {
+            float normalized = Mathf.Clamp(follow.RemainingSeconds / MathF.Max(0.01f, follow.DurationSeconds), 0f, 1f);
+            return (follow.Giver, follow.Receiver, Mathf.SmoothStep(0f, 1f, normalized));
+        }
+
+        if (!_playMode || _handoffCompletedThisRep || _current.Tick.Value <= 0 ||
+            _current.Passing?.Ball is not { Phase: BallPhase.Possessed, Owner: { } owner } ||
+            !_quarterbacks.Contains(owner) || ContactStatusFor(owner) == ContactStatus.Downed)
+        {
+            return null;
+        }
+
+        PlayerId? receiverId = FindPreHandoffReceiver(owner);
+        if (receiverId is not { } targetId || ContactStatusFor(targetId) == ContactStatus.Downed ||
+            ActorFor(owner) is not { } qbActor || ActorFor(targetId) is not { } rbActor)
+        {
+            return null;
+        }
+
+        Vector3 delta = rbActor.Root.GlobalPosition - qbActor.Root.GlobalPosition;
+        delta.Y = 0f;
+        float distance = delta.Length();
+        if (distance > 2.25f)
+        {
+            return null;
+        }
+
+        float intensity = Mathf.Lerp(0.30f, 1f, 1f - Mathf.SmoothStep(1.05f, 2.25f, distance));
+        return (owner, targetId, intensity);
+    }
+
+    private PlayerId? FindPreHandoffReceiver(PlayerId qbId)
+    {
+        if (_current.Intelligence is not { } intelligence)
+        {
+            return null;
+        }
+
+        bool isHandoffDecision = intelligence.BallDecision == DecisionTrace.Handoff;
+        PlayerId? carryBack = null;
+        TeamId? qbTeam = PoseFor(_current, qbId)?.TeamId;
+        for (int i = 0; i < intelligence.Players.Count; i++)
+        {
+            PlayerAssignmentSnapshot row = intelligence.Players[i];
+            if (row.Player == qbId && row.Decision == DecisionTrace.Handoff)
+            {
+                isHandoffDecision = true;
+            }
+            else if (row.Player != qbId && row.Kind == AssignmentKind.Carry &&
+                     PoseFor(_current, row.Player)?.TeamId == qbTeam)
+            {
+                carryBack = row.Player;
+            }
+        }
+
+        if (carryBack is not null)
+        {
+            return carryBack;
+        }
+
+        if (!isHandoffDecision || ActorFor(qbId) is not { } qbActor)
+        {
+            return null;
+        }
+
+        PlayerId? nearest = null;
+        float nearestDistSq = float.PositiveInfinity;
+        foreach (PlayerId backId in _runningBacks)
+        {
+            if (backId == qbId || PoseFor(_current, backId)?.TeamId != qbTeam || ActorFor(backId) is not { } backActor)
+            {
+                continue;
+            }
+
+            float distSq = qbActor.Root.GlobalPosition.DistanceSquaredTo(backActor.Root.GlobalPosition);
+            if (distSq < nearestDistSq)
+            {
+                nearestDistSq = distSq;
+                nearest = backId;
+            }
+        }
+
+        return nearest;
+    }
+
     private void PresentContactHands()
     {
-        foreach (ContactActor actor in _actors.Values)
+        PlayerId? carrierId = _current.Passing?.Ball.Owner;
+        for (int index = 0; index < _rosterActors.Length; index++)
         {
-            if (actor.Hands is not { } hands)
+            if (_rosterActors[index] is not { } actor)
             {
                 continue;
             }
 
-            if (_confirmedTackle is { } tackle && tackle.Tackler == actor.PlayerId &&
+            PlayerHands? hands = actor.Hands;
+            ContactStatus status = ContactStatusFor(actor.PlayerId);
+            bool isConfirmedTackler = _confirmedTackle is { } tackle && tackle.Tackler == actor.PlayerId &&
                 (actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive ||
-                 ContactStatusFor(actor.PlayerId) == ContactStatus.Wrapping))
+                 status == ContactStatus.Wrapping);
+            ContactActor? tackleTarget = isConfirmedTackler
+                ? ActorFor(_confirmedTackle!.Value.Carrier)
+                : status == ContactStatus.Wrapping && carrierId is { } liveCarrier && liveCarrier != actor.PlayerId
+                    ? ActorFor(liveCarrier)
+                    : null;
+
+            if (tackleTarget is not null)
             {
-                ContactGrip grip = actor.PlayingClip == ContactAnimationPlan.TackleDive ? ContactGrip.Dive : ContactGrip.Wrap;
-                hands.SetContact(ActorFor(tackle.Carrier), grip,
-                    fitTacklePose: actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive);
+                // Square the tackler's visual rig toward the carrier during wrap/dive without mutating Root.
+                actor.SetVisualYawTarget(VisualYawOffsetToward(actor, tackleTarget.Root.GlobalPosition, 0.60f));
+                if (hands is not null)
+                {
+                    ContactGrip grip = actor.PlayingClip == ContactAnimationPlan.TackleDive
+                        ? ContactGrip.Dive
+                        : ContactGrip.Wrap;
+                    hands.SetContact(tackleTarget, grip,
+                        fitTacklePose: actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive);
+                }
+
                 continue;
             }
 
-            int index = RosterIndex(actor.PlayerId);
-            EngagementSnapshot? engagement = index >= 0 ? _engagements[index] : null;
+            actor.SetVisualYawTarget(0f);
+            if (hands is null)
+            {
+                continue;
+            }
+
+            EngagementSnapshot? engagement = _engagements[index];
             if (engagement is { } pair && actor.PlayingClip is
                 ContactAnimationPlan.BlockEngage or ContactAnimationPlan.BlockDrive or
                 ContactAnimationPlan.BullRush or ContactAnimationPlan.BullRushDrive)
@@ -916,6 +1116,87 @@ internal sealed class ContactView
                 hands.SetContact(null, ContactGrip.None);
             }
         }
+    }
+
+    private void PresentBodyPolish((PlayerId Giver, PlayerId Receiver, float Intensity)? activeHandoff)
+    {
+        PlayerId? ballOwner = _current.Passing?.Ball.Owner;
+        Vector3? ballWorld = _ball.Visible ? _ball.Root.GlobalPosition : null;
+        for (int index = 0; index < _rosterActors.Length; index++)
+        {
+            if (_rosterActors[index] is not { BodyPolish: { } polish } actor)
+            {
+                continue;
+            }
+
+            // 1. Handoff giver (QB): pivot upper body and lean into the RB's midsection, eyes on RB.
+            if (activeHandoff is { } handoff && handoff.Giver == actor.PlayerId &&
+                ActorFor(handoff.Receiver) is { } rbActor)
+            {
+                Vector3 rbBelly = rbActor.Root.GlobalPosition + Vector3.Up * (rbActor.Height * 0.56f);
+                polish.SetUpperBodyFocus(rbBelly, Mathf.DegToRad(38f), Mathf.DegToRad(14f), handoff.Intensity);
+                polish.SetHeadLookTarget(rbActor.Root.GlobalPosition + Vector3.Up * (rbActor.Height * 0.72f),
+                    handoff.Intensity);
+                continue;
+            }
+
+            // 2. Pre-handoff receiver (RB): glance toward QB/ball before exchange.
+            if (activeHandoff is { } receive && receive.Receiver == actor.PlayerId && !_handoffCompletedThisRep &&
+                ActorFor(receive.Giver) is { } qbActor)
+            {
+                polish.SetUpperBodyFocus(null, 0f, 0f, 0f);
+                polish.SetHeadLookTarget(qbActor.Root.GlobalPosition + Vector3.Up * (qbActor.Height * 0.65f),
+                    0.75f * receive.Intensity);
+                continue;
+            }
+
+            // 3. Active tackler wrap: square shoulders and keep eyes on the carrier.
+            if (_confirmedTackle is { } tackle && tackle.Tackler == actor.PlayerId &&
+                (actor.PlayingClip == ContactAnimationPlan.TackleWrap ||
+                 ContactStatusFor(actor.PlayerId) == ContactStatus.Wrapping) &&
+                ActorFor(tackle.Carrier) is { } carrierActor)
+            {
+                Vector3 carrierTorso = carrierActor.Root.GlobalPosition + Vector3.Up * (carrierActor.Height * 0.60f);
+                polish.SetUpperBodyFocus(carrierTorso, Mathf.DegToRad(26f), Mathf.DegToRad(6f), 0.85f);
+                polish.SetHeadLookTarget(carrierTorso, 0.90f);
+                continue;
+            }
+
+            polish.SetUpperBodyFocus(null, 0f, 0f, 0f);
+
+            // 4. General athletic awareness: ball carrier scans movement lane; others track the football.
+            if (ballOwner == actor.PlayerId)
+            {
+                PlayerSnapshot? pose = PoseFor(_current, actor.PlayerId);
+                Vector3 vel = pose is not null ? PracticeField.Point(pose.VelocityMetersPerSecond) : Vector3.Zero;
+                Vector3 aheadDir = vel.LengthSquared() > 0.25f
+                    ? vel.Normalized()
+                    : actor.Root.GlobalBasis.Z.Normalized();
+                Vector3 laneLook = actor.Root.GlobalPosition + aheadDir * 6f + Vector3.Up * (actor.Height * 0.82f);
+                polish.SetHeadLookTarget(laneLook, 0.55f);
+            }
+            else if (ballWorld is { } ballPoint)
+            {
+                polish.SetHeadLookTarget(ballPoint, 0.68f);
+            }
+            else
+            {
+                polish.SetHeadLookTarget(null, 0f);
+            }
+        }
+    }
+
+    private static float VisualYawOffsetToward(ContactActor actor, Vector3 worldTarget, float maxRadians)
+    {
+        Vector3 toTarget = worldTarget - actor.Root.GlobalPosition;
+        toTarget.Y = 0f;
+        if (toTarget.LengthSquared() < 0.01f)
+        {
+            return 0f;
+        }
+
+        Vector3 local = actor.Root.GlobalBasis.Inverse() * toTarget;
+        return Mathf.Clamp(Mathf.Atan2(local.X, local.Z), -maxRadians, maxRadians);
     }
 
     private void ApplyContactStates(IReadOnlyDictionary<PlayerId, PracticeMotion>? motions)

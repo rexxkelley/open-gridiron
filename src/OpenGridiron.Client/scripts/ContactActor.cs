@@ -31,6 +31,7 @@ internal sealed class ContactActor
     private bool _debugVisible;
     private bool _downed;
     private bool _stumbleLatch;
+    private bool _wasWrapped;
     private ContactStatus _status = ContactStatus.Open;
     private float _balance = 1;
     private ContactStatus _lastDebugStatus = (ContactStatus)(-1);
@@ -68,7 +69,7 @@ internal sealed class ContactActor
             },
             Position = new Vector3(0, 1.35f, 0.36f)
         });
-        _rig = allowRig ? ContactRig.Attach(_root, uniform) : null;
+        _rig = allowRig ? ContactRig.Attach(_root, uniform, initial.PlayerId.Value) : null;
         _rig?.SetDimensions(_height, collisionRadius);
         _label = new Label3D
         {
@@ -131,6 +132,7 @@ internal sealed class ContactActor
     public bool HasRig => _rig is not null;
     public bool ShowingRig => _rig?.Visible == true;
     public PlayerHands? Hands => _capsuleMode ? null : _rig?.Hands;
+    public BodyPolishModifier? BodyPolish => _capsuleMode ? null : _rig?.BodyPolish;
     public string RigSource => _rig?.Source ?? "capsule";
     public string? PlayingClip => _rig?.Playing;
     public string? LastStartedClip => _rig?.LastStartedClip;
@@ -168,6 +170,7 @@ internal sealed class ContactActor
     {
         _downed = false;
         _stumbleLatch = false;
+        _wasWrapped = false;
         _status = ContactStatus.Open;
         _balance = 1;
         _lastDebugStatus = (ContactStatus)(-1);
@@ -182,6 +185,9 @@ internal sealed class ContactActor
         _status = contact.Status;
         _balance = Mathf.Clamp(contact.Balance, 0, 1);
         bool downed = contact.Status == ContactStatus.Downed;
+        bool wrapping = contact.Status == ContactStatus.Wrapping;
+        bool wrapped = contact.Status == ContactStatus.Wrapped;
+        _rig?.SetWrappingSustain(wrapping);
         if (engagement is null && _rig?.ActiveOneShot == ContactAnimationPlan.BlockEngage)
         {
             _rig.CancelOneShot(ContactAnimationPlan.BlockEngage);
@@ -192,7 +198,7 @@ internal sealed class ContactActor
             if (!_downed)
             {
                 _downed = true;
-                _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0, 0.1f);
+                _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0, 0.08f);
             }
 
             _rig?.SetState(ContactAnimationPlan.Grounded);
@@ -207,7 +213,7 @@ internal sealed class ContactActor
 
             string? state = null;
             float stateSpeed = 1;
-            if (isCarrier && (protect || contact.Status is ContactStatus.Wrapped or ContactStatus.Wrapping))
+            if (isCarrier && (protect || wrapped || wrapping))
             {
                 state = ContactAnimationPlan.CarryProtect;
             }
@@ -248,6 +254,21 @@ internal sealed class ContactActor
             _rig?.SetState(state, stateSpeed);
         }
 
+        // Trigger an immediate visible wrap-contact reaction when the carrier is first wrapped.
+        if (isCarrier && !downed && wrapped && !_wasWrapped)
+        {
+            _wasWrapped = true;
+            if (_rig?.HasActiveOneShot != true)
+            {
+                _rig?.PlayOneShot(ContactAnimationPlan.Stumble, ContactAnimationPlan.StumbleImpactSeconds, 0.06f,
+                    earlyExitSeconds: 0.38f);
+            }
+        }
+        else if (!wrapped)
+        {
+            _wasWrapped = false;
+        }
+
         if (isCarrier && !downed && _balance < 0.5f && !_stumbleLatch && _rig?.HasActiveOneShot != true)
         {
             _stumbleLatch = true;
@@ -262,8 +283,25 @@ internal sealed class ContactActor
         UpdateDebugText();
     }
 
-    public void PlayTackle(bool dive) => _rig?.PlayOneShot(ContactAnimationPlan.TackleClip(dive),
-        ContactAnimationPlan.TackleSeekSeconds(dive), 0.1f);
+    public void SetVisualYawTarget(float radians) => _rig?.SetVisualYawTarget(radians);
+
+    public void PlayTackle(bool dive, bool protectFullClip = false) =>
+        _rig?.PlayOneShot(ContactAnimationPlan.TackleClip(dive),
+            ContactAnimationPlan.TackleStartSeconds(dive), 0.08f,
+            allowEarlyExit: !protectFullClip);
+
+    public void MarkTackleDiveSettle(bool settleToGrounded) => _rig?.MarkTackleDiveSettle(settleToGrounded);
+
+    public void PlayTakedownFall()
+    {
+        if (!_downed)
+        {
+            _downed = true;
+            _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0f, 0.08f);
+        }
+
+        _rig?.SetState(ContactAnimationPlan.Grounded);
+    }
 
     public void PlayBrokenTackle() => _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
         ContactAnimationPlan.BrokenTackleBreakSeconds, 0.1f);
@@ -296,8 +334,13 @@ internal sealed class ContactActor
         }
     }
 
-    public void PlayHandoffTuck() => _rig?.PlayOneShot(ContactAnimationPlan.CarryProtect, 0.08f, 0.08,
-        holdSeconds: 0.28f);
+    public void PlayHandoffTuck(Vector3? handoffPoint = null)
+    {
+        _rig?.PlayOneShot(ContactAnimationPlan.CarryProtect, 0.04f, 0.10, holdSeconds: 0.34f);
+        Hands?.StartHandoffTuck(handoffPoint);
+    }
+
+    public void PlayHandoffGive() => _rig?.CancelOneShot("Throw");
 
     public void AdvanceAnimation(double delta) => _rig?.AdvanceAnimation(delta);
 
@@ -459,25 +502,33 @@ internal sealed class ContactRig
     private readonly AnimationPlayer _player;
     private readonly Dictionary<string, StringName> _clips;
     private readonly LocomotionPlayback _locomotion;
+    private readonly float _stancePhaseOffset;
     private string? _stateClip;
     private float _stateSpeed = 1;
     private string? _oneShot;
     private float? _oneShotExitSeconds;
+    private bool _oneShotAllowEarlyExit = true;
+    private bool _wrappingSustain;
+    private bool _tackleDiveSettleToGrounded;
     private double _oneShotHoldRemainingSeconds;
     private string? _playing;
     private bool _paused;
 
-    private ContactRig(Node3D model, AnimationPlayer player, Dictionary<string, StringName> clips, string source)
+    private ContactRig(Node3D model, AnimationPlayer player, Dictionary<string, StringName> clips, string source,
+        int playerId)
     {
         _model = model;
         _player = player;
         _clips = clips;
-        _locomotion = new LocomotionPlayback(model, player, clips);
+        _stancePhaseOffset = BodyPolishModifier.PhaseOffsetFor(playerId);
+        BodyPolish = BodyPolishModifier.Attach(model, player, playerId);
+        _locomotion = new LocomotionPlayback(model, player, clips, playerId);
         Hands = PlayerHands.Attach(model, player);
         Source = source;
     }
 
     public PlayerHands? Hands { get; }
+    public BodyPolishModifier? BodyPolish { get; }
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
     public string Source { get; }
     public string? Playing => _playing;
@@ -491,7 +542,7 @@ internal sealed class ContactRig
         .Select(pair => pair.Key)
         .ToArray();
 
-    public static ContactRig? Attach(Node3D parent, Color teamColor)
+    public static ContactRig? Attach(Node3D parent, Color teamColor, int playerId = 0)
     {
         if (!TryInstantiateContact(out Node3D model, out AnimationPlayer player, out var clips))
         {
@@ -513,7 +564,7 @@ internal sealed class ContactRig
 
         TintUniform(model, teamColor);
         parent.AddChild(model);
-        return new ContactRig(model, player, clips, "M3");
+        return new ContactRig(model, player, clips, "M3", playerId);
     }
 
     private static bool TryInstantiateContact(out Node3D model, out AnimationPlayer player,
@@ -679,18 +730,42 @@ internal sealed class ContactRig
         _stateSpeed = 1;
         _oneShot = null;
         _oneShotExitSeconds = null;
+        _oneShotAllowEarlyExit = true;
+        _wrappingSustain = false;
+        _tackleDiveSettleToGrounded = false;
         _oneShotHoldRemainingSeconds = 0;
         _playing = null;
         _locomotion.ResetMotion();
         Hands?.ResetAlignment();
+        BodyPolish?.Reset();
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
             _player.Play(idle, 0);
+            if (_stancePhaseOffset > 0f)
+            {
+                _player.Seek(_stancePhaseOffset * _player.CurrentAnimationLength, update: false);
+            }
+
             _player.SpeedScale = 1;
             _playing = "Idle";
+            BodyPolish?.SetClip(_playing);
         }
     }
+
+    public void SetVisualYawTarget(float radians) => _locomotion.SetVisualYawTarget(radians);
+
+    public void SetWrappingSustain(bool wrapping)
+    {
+        if (_wrappingSustain && !wrapping && _oneShot == ContactAnimationPlan.TackleWrap && _player.IsPlaying())
+        {
+            _player.SpeedScale = 1f;
+        }
+
+        _wrappingSustain = wrapping;
+    }
+
+    public void MarkTackleDiveSettle(bool settleToGrounded) => _tackleDiveSettleToGrounded = settleToGrounded;
 
     public void SetState(string? clip, float speedScale = 1)
     {
@@ -704,6 +779,7 @@ internal sealed class ContactRig
         {
             _oneShot = null;
             _oneShotExitSeconds = null;
+            _oneShotAllowEarlyExit = true;
             _oneShotHoldRemainingSeconds = 0;
         }
     }
@@ -728,21 +804,46 @@ internal sealed class ContactRig
             {
                 _oneShot = null;
                 _oneShotExitSeconds = null;
+                _oneShotAllowEarlyExit = true;
                 _playing = null;
                 if (_stateClip is { } heldState)
                 {
-                    PlayLoop(heldState, 0.14, playbackScale: _stateSpeed);
+                    PlayLoop(heldState, 0.16, playbackScale: _stateSpeed);
                 }
             }
 
             return;
         }
 
+        // While actively wrapping/dragging a carrier, hold the wrap squeeze segment instead of dropping to walk/run.
+        if (_wrappingSustain && _oneShot == ContactAnimationPlan.TackleWrap &&
+            (!_player.IsPlaying() || _player.CurrentAnimationPosition >= 0.62f))
+        {
+            if (!_player.IsPlaying() && _clips.TryGetValue(ContactAnimationPlan.TackleWrap, out StringName? wrapAnim))
+            {
+                _player.Play(wrapAnim, 0.08);
+            }
+
+            _player.Seek(ContactAnimationPlan.TackleWrapImpactSeconds, update: false);
+            _player.SpeedScale = 0.85f;
+            return;
+        }
+
         if (!_player.IsPlaying())
         {
+            string finished = _oneShot;
             _oneShot = null;
             _oneShotExitSeconds = null;
+            _oneShotAllowEarlyExit = true;
             _playing = null;
+            if (finished == ContactAnimationPlan.TackleDive && _tackleDiveSettleToGrounded)
+            {
+                _tackleDiveSettleToGrounded = false;
+                _stateClip = ContactAnimationPlan.Grounded;
+                PlayLoop(ContactAnimationPlan.Grounded, 0.14, playbackScale: 1f);
+                return;
+            }
+
             if (_stateClip is { } state)
             {
                 PlayLoop(state, 0.15, playbackScale: _stateSpeed);
@@ -765,6 +866,7 @@ internal sealed class ContactRig
         _player.SpeedScale = 1.0f;
         _oneShot = "Throw";
         _oneShotExitSeconds = earlyExitSeconds;
+        _oneShotAllowEarlyExit = true;
         LastStartedClip = "Throw";
         return true;
     }
@@ -778,23 +880,40 @@ internal sealed class ContactRig
 
         if (_oneShot is not null)
         {
+            BodyPolish?.UpdateMotion(motion, _playing);
             if (_paused || _oneShotHoldRemainingSeconds > 0)
+            {
+                return;
+            }
+
+            if (_wrappingSustain && _oneShot is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive)
             {
                 return;
             }
 
             if (!_player.IsPlaying())
             {
+                string finished = _oneShot;
                 _oneShot = null;
                 _oneShotExitSeconds = null;
+                _oneShotAllowEarlyExit = true;
                 _playing = null;
+                if (finished == ContactAnimationPlan.TackleDive && _tackleDiveSettleToGrounded)
+                {
+                    _tackleDiveSettleToGrounded = false;
+                    _stateClip = ContactAnimationPlan.Grounded;
+                    PlayLoop(ContactAnimationPlan.Grounded, 0.14, playbackScale: 1f);
+                    return;
+                }
             }
-            else if (_oneShotExitSeconds is { } exitSeconds &&
+            else if (_oneShotAllowEarlyExit &&
+                     _oneShotExitSeconds is { } exitSeconds &&
                      _player.CurrentAnimationPosition >= exitSeconds &&
                      (motion.Speed >= 0.35f || _stateClip is not null))
             {
                 _oneShot = null;
                 _oneShotExitSeconds = null;
+                _oneShotAllowEarlyExit = true;
             }
             else
             {
@@ -804,11 +923,17 @@ internal sealed class ContactRig
 
         if (_stateClip is { } state)
         {
-            PlayLoop(state, 0.15, playbackScale: _stateSpeed);
+            double stateBlend = state is ContactAnimationPlan.OffensiveLineStance or
+                ContactAnimationPlan.DefensiveLineStance or ContactAnimationPlan.CarryProtect
+                ? 0.18
+                : 0.15;
+            PlayLoop(state, stateBlend, playbackScale: _stateSpeed);
+            BodyPolish?.UpdateMotion(motion, _playing);
             return;
         }
 
         _playing = _locomotion.Play(motion, _playing, snap);
+        BodyPolish?.UpdateMotion(motion, _playing);
     }
 
     private void PlayLoop(string clip, double blend, float playbackScale)
@@ -821,15 +946,23 @@ internal sealed class ContactRig
         if (_playing != clip || !_player.IsPlaying())
         {
             _player.Play(animation, blend);
+            if (_stancePhaseOffset > 0f && clip is "Idle" or "PreSnap" or
+                ContactAnimationPlan.OffensiveLineStance or ContactAnimationPlan.DefensiveLineStance)
+            {
+                _player.Seek(_stancePhaseOffset * _player.CurrentAnimationLength, update: false);
+            }
+
             _playing = clip;
         }
 
         _locomotion.ClearMotion();
         _player.SpeedScale = Mathf.Clamp(playbackScale, 0.5f, 1.5f);
+        BodyPolish?.SetClip(_playing);
     }
 
     public void PlayOneShot(string clip, float seekSeconds = 0, double blend = 0.1f,
-        float playbackScale = 1, bool restart = false, float? earlyExitSeconds = null, float? holdSeconds = null)
+        float playbackScale = 1, bool restart = false, float? earlyExitSeconds = null, float? holdSeconds = null,
+        bool allowEarlyExit = true)
     {
         if (!_clips.TryGetValue(clip, out StringName? maybeAnimation) || maybeAnimation is not { } animation)
         {
@@ -839,6 +972,11 @@ internal sealed class ContactRig
         bool isLoop = LoopClips.Contains(clip);
         if (!isLoop && !restart && _oneShot == clip && _player.IsPlaying())
         {
+            if (!allowEarlyExit)
+            {
+                _oneShotAllowEarlyExit = false;
+            }
+
             return;
         }
 
@@ -849,18 +987,21 @@ internal sealed class ContactRig
         _player.SpeedScale = playbackScale;
         _playing = clip;
         LastStartedClip = clip;
+        BodyPolish?.SetClip(_playing);
         if (isLoop)
         {
             if (holdSeconds is > 0)
             {
                 _oneShot = clip;
                 _oneShotExitSeconds = null;
+                _oneShotAllowEarlyExit = false;
                 _oneShotHoldRemainingSeconds = holdSeconds.Value;
             }
             else
             {
                 _oneShot = null;
                 _oneShotExitSeconds = null;
+                _oneShotAllowEarlyExit = true;
                 _oneShotHoldRemainingSeconds = 0;
             }
         }
@@ -868,8 +1009,11 @@ internal sealed class ContactRig
         {
             _oneShot = clip;
             _oneShotHoldRemainingSeconds = 0;
-            _oneShotExitSeconds = earlyExitSeconds ??
-                (OneShotEarlyExitSeconds.TryGetValue(clip, out float configuredExit) ? configuredExit : null);
+            _oneShotAllowEarlyExit = allowEarlyExit;
+            _oneShotExitSeconds = allowEarlyExit
+                ? earlyExitSeconds ??
+                  (OneShotEarlyExitSeconds.TryGetValue(clip, out float configuredExit) ? configuredExit : null)
+                : null;
         }
     }
 
