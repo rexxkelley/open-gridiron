@@ -1,0 +1,33 @@
+{
+  "id": "goal-line-bear",
+  "schemaVersion": 1,
+  "name": "Goal Line Bear Front",
+  "shotgun": false,
+  "shell": "Man",
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 0.8, "y": -3.6 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.8, "y": -1.8 }, "eligible": false },
+    { "slot": 2, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.8, "y": 0 }, "eligible": false },
+    { "slot": 3, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.8, "y": 1.8 }, "eligible": false },
+    { "slot": 4, "role": "End", "alignmentMeters": { "x": 0.8, "y": 3.6 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 2.6, "y": -2.5 }, "eligible": false },
+    { "slot": 6, "role": "Linebacker", "alignmentMeters": { "x": 3.2, "y": 0 }, "eligible": false },
+    { "slot": 7, "role": "Linebacker", "alignmentMeters": { "x": 2.8, "y": 3.5 }, "eligible": false },
+    { "slot": 8, "role": "Cornerback", "alignmentMeters": { "x": 3.5, "y": -14 }, "eligible": false },
+    { "slot": 9, "role": "Cornerback", "alignmentMeters": { "x": 3.5, "y": 14 }, "eligible": false },
+    { "slot": 10, "role": "Safety", "alignmentMeters": { "x": 6, "y": 0 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "Rush" },
+    { "slot": 4, "kind": "Rush" },
+    { "slot": 5, "kind": "Rush" },
+    { "slot": 6, "kind": "ManCover", "targetSlot": 1 },
+    { "slot": 7, "kind": "ManCover", "targetSlot": 4 },
+    { "slot": 8, "kind": "ManCover", "targetSlot": 2 },
+    { "slot": 9, "kind": "ManCover", "targetSlot": 3 },
+    { "slot": 10, "kind": "ManCover", "targetSlot": 5 }
+  ]
+}
