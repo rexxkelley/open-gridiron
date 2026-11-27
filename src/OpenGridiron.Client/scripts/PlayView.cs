@@ -346,6 +346,7 @@ internal sealed class PlayView
     }
 
     public Basis CameraBasis => _world.CameraBasis;
+    internal CameraInputFrame CameraInputFrame => _world.CameraInputFrame;
     internal Camera3D Camera => _world.Camera;
     public int ActorCount => _world.Actors.Count;
     public int AssignmentLabelCount => _assignmentLabels.Count;
@@ -362,6 +363,9 @@ internal sealed class PlayView
     public ContactCameraMode CameraMode => _world.CameraMode;
     internal float PlayArtPullbackBlend => _world.PlayCameraRig.PullbackBlend;
     internal bool PassTrackingActive => _world.PlayCameraRig.PassTrackingActive;
+    internal int CameraEffectiveDirectionSign => _world.PlayCameraRig.EffectiveDirectionSign;
+    internal bool TurnoverSwingActive => _world.PlayCameraRig.TurnoverSwingActive;
+    internal int TurnoverTransitionCount => _world.PlayCameraRig.TurnoverTransitionCount;
     public PlayDebug DebugMode => _debug;
     public int ContactRigCount => _world.ContactRigCount;
     public int UnboundClipCount => _world.UnboundClipCount;
@@ -751,6 +755,7 @@ internal sealed class PlayView
         bool isDeadBall = !isPreSnap && (phase is PlayPhase.Result or PlayPhase.Summary ||
             current.Contact?.Diagnostics?.RepState == ContactRepState.Ended ||
             ball is { Phase: BallPhase.Dead or BallPhase.Grounded });
+        bool ballOwnerIsDefense = ball?.Owner is { } ballOwner && IsDefensePlayer(current, ballOwner);
         _world.SetPlayCameraContext(new PlayCameraContext(
             IsPreSnap: isPreSnap,
             PlayingDefense: playingDefense,
@@ -771,7 +776,27 @@ internal sealed class PlayView
             PassOutcome: passing?.Diagnostics.Outcome ?? PassOutcome.None,
             PassLandingPosition: passLandingPos,
             PlayArtPullbackDistance: _feel.PlayArtPullbackDistanceMeters,
-            PlayArtPullbackPitch: _feel.PlayArtPullbackPitchDegrees));
+            PlayArtPullbackPitch: _feel.PlayArtPullbackPitchDegrees,
+            BallOwnerIsDefense: ballOwnerIsDefense));
+    }
+
+    private bool IsDefensePlayer(MatchSnapshot snapshot, PlayerId playerId)
+    {
+        int index = playerId.Value - 1;
+        if (index >= 0 && index < snapshot.Players.Count && snapshot.Players[index].PlayerId == playerId)
+        {
+            return snapshot.Players[index].TeamId.Value == 2;
+        }
+
+        for (int i = 0; i < snapshot.Players.Count; i++)
+        {
+            if (snapshot.Players[i].PlayerId == playerId)
+            {
+                return snapshot.Players[i].TeamId.Value == 2;
+            }
+        }
+
+        return playerId.Value > _options.Offense.Slots.Count;
     }
 
     private void UpdateIndicators(MatchSnapshot current, bool playingDefense)

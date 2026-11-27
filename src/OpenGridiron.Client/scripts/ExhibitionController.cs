@@ -90,6 +90,7 @@ public sealed partial class ExhibitionController : Node3D
     private bool _protectBallHeld;
     private PlayerId _controlledDefender = new(12);
     private int _defenseInputTicks;
+    private readonly CameraRelativeInputStabilizer _inputStabilizer = new();
 
     public ExhibitionController(ExhibitionConfig config, GameplayFeelConfig? feel = null)
     {
@@ -1341,6 +1342,16 @@ public sealed partial class ExhibitionController : Node3D
         };
         bool controllingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
             ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+        if (controllingDefense && phase == PlayPhase.Live && DefensiveCarrier(_currentPlaySnapshot) is { } defensiveCarrier)
+        {
+            _controlledDefender = defensiveCarrier;
+        }
+
+        if (phase != PlayPhase.Live)
+        {
+            _inputStabilizer.Reset();
+        }
+
         PlayerId controlled = controllingDefense
             ? _controlledDefender
             : OffensiveCarrier(_currentPlaySnapshot) ?? PlayDrill.QuarterbackId;
@@ -1573,7 +1584,7 @@ public sealed partial class ExhibitionController : Node3D
 
         if (humanOffense && OffensiveCarrier(playSnap) is { } carrier)
         {
-            MoveIntent move = PracticeInput.Read(_playView.CameraBasis, locomotion: true, _feel);
+            MoveIntent move = PracticeInput.Read(_playView.CameraInputFrame, _inputStabilizer, locomotion: true, _feel);
             bool qb = carrier == PlayDrill.QuarterbackId;
             BallIntent ball = default;
             if (qb)
@@ -1598,9 +1609,16 @@ public sealed partial class ExhibitionController : Node3D
 
         if (humanDefense && !humanOffense)
         {
-            MoveIntent move = PracticeInput.Read(_playView.CameraBasis, locomotion: true, _feel);
+            MoveIntent move = PracticeInput.Read(_playView.CameraInputFrame, _inputStabilizer, locomotion: true, _feel);
             ContactIntent contact = default;
-            if (_defenseInputTicks > 0)
+            if (DefensiveCarrier(playSnap) is { } defensiveReturner)
+            {
+                _controlledDefender = defensiveReturner;
+                _defenseInputTicks = 0;
+                _protectBallHeld = PracticeInput.IsProtectBallHeld();
+                contact = _protectBallHeld ? ContactIntent.ProtectBall() : default;
+            }
+            else if (_defenseInputTicks > 0)
             {
                 _defenseInputTicks--;
                 if (BlockerFor(playSnap, _controlledDefender) is { } blocker)
@@ -1738,6 +1756,7 @@ public sealed partial class ExhibitionController : Node3D
         _handoffBufferTicks = 0;
         _defenseInputTicks = 0;
         _protectBallHeld = false;
+        _inputStabilizer.Reset();
     }
 
     private void CycleTarget(int delta)
@@ -1773,6 +1792,13 @@ public sealed partial class ExhibitionController : Node3D
         _activePlayOptions is not null &&
         playSnap.Passing?.Ball is { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner } &&
         owner.Value <= _activePlayOptions.Offense.Slots.Count
+            ? owner
+            : null;
+
+    private PlayerId? DefensiveCarrier(MatchSnapshot playSnap) =>
+        _activePlayOptions is not null &&
+        playSnap.Passing?.Ball is { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner } &&
+        owner.Value > _activePlayOptions.Offense.Slots.Count
             ? owner
             : null;
 

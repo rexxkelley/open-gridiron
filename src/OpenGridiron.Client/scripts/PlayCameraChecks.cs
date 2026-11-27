@@ -7,9 +7,10 @@ using OpenGridiron.Contracts;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// Pure-math verification suite for Issues #1, #2, and #3:
+/// Pure-math verification suite for Issues #1, #2, #3, and #4:
 /// behind-offense framing and play-art pullback, stable between-play framing without orbit,
-/// and damped pass-flight tracking through the catch window and dead ball.
+/// damped pass-flight tracking through the catch window and dead ball, and live turnover
+/// camera/input reorientation across interceptions, fumble recoveries, immediate tackles, and penalties.
 /// </summary>
 internal static class PlayCameraChecks
 {
@@ -21,7 +22,10 @@ internal static class PlayCameraChecks
         CheckBehindOffenseFramingAndPullback();
         CheckStableBetweenPlayFraming();
         CheckPassTrackingThroughCatchWindowAndDeadBall();
-        GD.Print("OPENGRIDIRON_CAMERA_CHECKS_OK behind_offense=True pullback=True stable_between_play=True pass_tracking=True");
+        CheckTurnoverInterceptionAndFumbleRecovery();
+        CheckTurnoverImmediateTackleAndPenaltyReset();
+        CheckTurnoverCameraRelativeInputContinuity();
+        GD.Print("OPENGRIDIRON_CAMERA_CHECKS_OK behind_offense=True pullback=True stable_between_play=True pass_tracking=True turnover_reorientation=True");
     }
 
     private static void CheckBehindOffenseFramingAndPullback()
@@ -370,6 +374,579 @@ internal static class PlayCameraChecks
         offense.CopyTo(combined, 0);
         defense.CopyTo(combined, offense.Length);
         return combined;
+    }
+
+    private static void CheckTurnoverInterceptionAndFumbleRecovery()
+    {
+        GameplayFeelConfig feel = GameplayFeelConfig.Default;
+
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            int returnSign = -attackSign;
+            foreach (float lateralStart in new[] { 14.0f, -14.0f })
+            {
+                foreach (bool playingDefense in new[] { false, true })
+                {
+                    // 1. Live Interception (including tipped/loose deflection before pick):
+                    //    must NOT flip while airborne/loose, then smoothly orbit 180 deg across open center field once picked.
+                    float los = -8f * attackSign;
+                    Vector3 qbPos = new(los - 5.5f * attackSign, 1.1f, 0f);
+                    Vector3 pickSpot = new(los + 18f * attackSign, 1.1f, lateralStart);
+                    Vector3[] formation = BuildFormationSubjects(los, attackSign, 18f);
+                    Vector3[] subjects = [qbPos, pickSpot];
+                    PlayerId interceptor = new(18);
+                    PlayerId controlled = playingDefense ? interceptor : new PlayerId(1);
+
+                    var rig = new PlayCameraRig();
+                    PlayCameraContext pocket = new(
+                        IsPreSnap: false,
+                        PlayingDefense: playingDefense,
+                        ControlledPlayer: controlled,
+                        BallOwner: new PlayerId(1),
+                        BallPhase: BallPhase.Possessed,
+                        BallPosition: qbPos,
+                        PassTargetPosition: pickSpot,
+                        PreSnapDistance: feel.PreSnapDistanceMeters,
+                        PreSnapPitch: feel.PreSnapPitchDegrees,
+                        SmoothingHz: feel.CameraSmoothingHz,
+                        ShakeEnabled: false,
+                        ShakeIntensity: 0f,
+                        LineOfScrimmageX: los,
+                        AttackSign: attackSign,
+                        BallOwnerIsDefense: false);
+                    rig.Step(pocket, playingDefense ? pickSpot : qbPos, qbPos, formation, subjects,
+                        feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+
+                    // Fly and tip ball loose: still zero turnover transitions.
+                    for (int frame = 1; frame <= 36; frame++)
+                    {
+                        float t = frame / 36f;
+                        Vector3 ball = qbPos.Lerp(pickSpot, t);
+                        ball.Y = 1.8f + 3.0f * 4f * t * (1f - t);
+                        PlayCameraContext inFlight = pocket with
+                        {
+                            BallOwner = null,
+                            BallPhase = BallPhase.InFlight,
+                            BallPosition = ball,
+                            PassLandingPosition = pickSpot
+                        };
+                        rig.Step(inFlight, playingDefense ? pickSpot : qbPos, null, formation, subjects,
+                            feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+                    }
+
+                    PlayCameraContext tippedLoose = pocket with
+                    {
+                        BallOwner = null,
+                        BallPhase = BallPhase.Loose,
+                        BallPosition = pickSpot + new Vector3(0.5f * attackSign, 1.4f, 0f),
+                        BallOwnerIsDefense = false
+                    };
+                    for (int frame = 0; frame < 10; frame++)
+                    {
+                        rig.Step(tippedLoose, playingDefense ? pickSpot : qbPos, null, formation, subjects,
+                            feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+                    }
+
+                    Require(rig.TurnoverTransitionCount == 0 && rig.EffectiveDirectionSign == attackSign && !rig.TurnoverSwingActive,
+                        $"Airborne/tipped pass must not trigger turnover reorientation (sign={attackSign}).");
+
+                    // Committed live interception -> returner runs in returnSign (-attackSign).
+                    PlayCameraPose previousPose = default;
+                    bool sawMidpointOpenField = false;
+                    float maxPerFrameYawRad = 0f;
+                    float minHorizontalDist = float.MaxValue;
+                    Vector3 returner = pickSpot;
+                    for (int frame = 0; frame < 75; frame++)
+                    {
+                        returner += new Vector3(returnSign * 7.8f * StepDt, 0f, 0f);
+                        PlayCameraContext intReturn = pocket with
+                        {
+                            ControlledPlayer = playingDefense ? interceptor : new PlayerId(1),
+                            BallOwner = interceptor,
+                            BallPhase = BallPhase.Possessed,
+                            BallPosition = returner,
+                            PassOutcome = PassOutcome.Caught,
+                            IsDeadBall = false,
+                            BallOwnerIsDefense = true
+                        };
+                        PlayCameraPose pose = rig.Step(intReturn, playingDefense ? returner : qbPos, returner,
+                            formation, subjects, feel.FollowDistanceMeters, feel.FollowPitchDegrees,
+                            Aspect16x9, StepDt, snap: false, paused: false);
+
+                        Vector3 horizontalOffset = new(pose.Position.X - pose.LookTarget.X, 0f, pose.Position.Z - pose.LookTarget.Z);
+                        minHorizontalDist = MathF.Min(minHorizontalDist, horizontalOffset.Length());
+
+                        if (frame > 0)
+                        {
+                            Vector2 prevFwd = new Vector2(-previousPose.UnshakenBasis.Z.X, -previousPose.UnshakenBasis.Z.Z).Normalized();
+                            Vector2 currFwd = new Vector2(-pose.UnshakenBasis.Z.X, -pose.UnshakenBasis.Z.Z).Normalized();
+                            float yawDelta = MathF.Acos(Mathf.Clamp(prevFwd.Dot(currFwd), -1f, 1f));
+                            maxPerFrameYawRad = MathF.Max(maxPerFrameYawRad, yawDelta);
+                        }
+
+                        if (pose.TurnoverSwingActive && pose.TurnoverSwingProgress is >= 0.40f and <= 0.60f)
+                        {
+                            // Camera must orbit through open center field (opposite the carrier's sideline sign).
+                            float offsetZ = pose.Position.Z - pose.LookTarget.Z;
+                            Require(offsetZ * lateralStart < -6f,
+                                string.Create(CultureInfo.InvariantCulture,
+                                    $"Turnover swing must orbit across open center field (lateral={lateralStart:F1}, offsetZ={offsetZ:F2})."));
+                            sawMidpointOpenField = true;
+                        }
+
+                        RequireInFrame(pose, returner, Aspect16x9, 0.94f, 0.92f, $"IntReturnFrame{frame}");
+                        previousPose = pose;
+                    }
+
+                    Require(rig.TurnoverTransitionCount == 1,
+                        $"Interception must trigger exactly one camera transition (got {rig.TurnoverTransitionCount}).");
+                    Require(sawMidpointOpenField,
+                        "Interception return must smoothly pass through the open-field orbital arc.");
+                    Require(!rig.TurnoverSwingActive && rig.EffectiveDirectionSign == returnSign,
+                        "Interception camera swing must settle behind the new return direction.");
+                    Require(minHorizontalDist > 9f,
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"Turnover orbit must never collapse overhead (minHoriz={minHorizontalDist:F2}m)."));
+                    Require(maxPerFrameYawRad < Mathf.DegToRad(11f),
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"Turnover swing per-frame yaw must stay smooth (max={Mathf.RadToDeg(maxPerFrameYawRad):F2} deg)."));
+                    Require((previousPose.Position.X - returner.X) * returnSign < -10f,
+                        "Settled interception camera must sit behind the returner in the new return direction.");
+                    RequireCameraRelativeControls(previousPose.UnshakenBasis, returnSign, "SettledInterceptionReturn");
+                }
+            }
+
+            // 2. Live Fumble Recovery:
+            //    a) offense recovers own fumble -> zero transitions
+            //    b) defense recovers live fumble -> single smooth transition to -attackSign
+            //    c) defense later fumbles and offense recovers live -> second transition back to +attackSign
+            float runLos = -4f * attackSign;
+            Vector3 runner = new(runLos + 6f * attackSign, 1.1f, -6f);
+            Vector3[] runFormation = BuildFormationSubjects(runLos, attackSign, 18f);
+            Vector3[] runSubjects = [runner];
+            var fumbleRig = new PlayCameraRig();
+            PlayCameraContext carry = new(
+                IsPreSnap: false,
+                PlayingDefense: false,
+                ControlledPlayer: new PlayerId(2),
+                BallOwner: new PlayerId(2),
+                BallPhase: BallPhase.Possessed,
+                BallPosition: runner,
+                PassTargetPosition: null,
+                PreSnapDistance: feel.PreSnapDistanceMeters,
+                PreSnapPitch: feel.PreSnapPitchDegrees,
+                SmoothingHz: feel.CameraSmoothingHz,
+                ShakeEnabled: false,
+                ShakeIntensity: 0f,
+                LineOfScrimmageX: runLos,
+                AttackSign: attackSign,
+                BallOwnerIsDefense: false);
+            fumbleRig.Step(carry, runner, runner, runFormation, runSubjects,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+
+            // Loose fumble -> offense recovers own fumble: must NOT flip!
+            PlayCameraContext looseFumble = carry with { BallOwner = null, BallPhase = BallPhase.Loose, BallOwnerIsDefense = false };
+            for (int i = 0; i < 12; i++)
+            {
+                fumbleRig.Step(looseFumble, runner, null, runFormation, runSubjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            PlayCameraContext offenseRecover = carry with { BallOwner = new PlayerId(3), BallPhase = BallPhase.Possessed, BallOwnerIsDefense = false };
+            for (int i = 0; i < 12; i++)
+            {
+                fumbleRig.Step(offenseRecover, runner, runner, runFormation, runSubjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Require(fumbleRig.TurnoverTransitionCount == 0 && fumbleRig.EffectiveDirectionSign == attackSign,
+                "Offense recovering its own fumble must not trigger a turnover camera flip.");
+
+            // Second fumble -> defense recovers live!
+            for (int i = 0; i < 10; i++)
+            {
+                fumbleRig.Step(looseFumble, runner, null, runFormation, runSubjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Vector3 defReturner = runner;
+            PlayCameraPose settledFumblePose = default;
+            for (int frame = 0; frame < 75; frame++)
+            {
+                defReturner += new Vector3(returnSign * 7.2f * StepDt, 0f, 0f);
+                PlayCameraContext defenseRecover = carry with
+                {
+                    BallOwner = new PlayerId(15),
+                    BallPhase = BallPhase.Possessed,
+                    BallPosition = defReturner,
+                    BallOwnerIsDefense = true
+                };
+                settledFumblePose = fumbleRig.Step(defenseRecover, runner, defReturner, runFormation, runSubjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Require(fumbleRig.TurnoverTransitionCount == 1 && !fumbleRig.TurnoverSwingActive &&
+                fumbleRig.EffectiveDirectionSign == returnSign,
+                $"Live defensive fumble recovery must transition once behind returnSign={returnSign}.");
+            Require((settledFumblePose.Position.X - defReturner.X) * returnSign < -10f,
+                "Settled fumble recovery camera must sit behind the defensive returner.");
+            RequireCameraRelativeControls(settledFumblePose.UnshakenBasis, returnSign, "SettledFumbleReturn");
+
+            // Double turnover in same live play: defense fumbles and offense recovers live!
+            PlayCameraContext doubleLoose = carry with
+            {
+                BallOwner = null,
+                BallPhase = BallPhase.Loose,
+                BallPosition = defReturner,
+                BallOwnerIsDefense = false
+            };
+            for (int i = 0; i < 8; i++)
+            {
+                fumbleRig.Step(doubleLoose, defReturner, null, runFormation, runSubjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Require(fumbleRig.TurnoverTransitionCount == 1 && fumbleRig.EffectiveDirectionSign == returnSign,
+                "Loose fumble after defensive return must not flip until recovered by offense.");
+
+            Vector3 offReRecoverer = defReturner;
+            PlayCameraPose reRecoveredPose = default;
+            for (int frame = 0; frame < 75; frame++)
+            {
+                offReRecoverer += new Vector3(attackSign * 7.2f * StepDt, 0f, 0f);
+                PlayCameraContext offReRecover = carry with
+                {
+                    BallOwner = new PlayerId(4),
+                    BallPhase = BallPhase.Possessed,
+                    BallPosition = offReRecoverer,
+                    BallOwnerIsDefense = false
+                };
+                reRecoveredPose = fumbleRig.Step(offReRecover, offReRecoverer, offReRecoverer, runFormation, runSubjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Require(fumbleRig.TurnoverTransitionCount == 2 && !fumbleRig.TurnoverSwingActive &&
+                fumbleRig.EffectiveDirectionSign == attackSign,
+                "Double turnover live recovery by offense must smoothly transition back once (total=2).");
+            RequireCameraRelativeControls(reRecoveredPose.UnshakenBasis, attackSign, "SettledDoubleTurnover");
+        }
+    }
+
+    private static void CheckTurnoverImmediateTackleAndPenaltyReset()
+    {
+        GameplayFeelConfig feel = GameplayFeelConfig.Default;
+
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            int returnSign = -attackSign;
+            float los = 0f;
+            Vector3 qbPos = new(-5.5f * attackSign, 1.1f, 0f);
+            Vector3 pickSpot = new(14f * attackSign, 1.1f, 5f);
+            Vector3[] formation = BuildFormationSubjects(los, attackSign, 18f);
+            Vector3[] subjects = [qbPos, pickSpot];
+
+            // Case A: Same-tick immediate tackle (IsDeadBall == true on turnover tick) -> zero swing, zero whip.
+            var sameTickRig = new PlayCameraRig();
+            PlayCameraContext baseLive = new(
+                IsPreSnap: false,
+                PlayingDefense: false,
+                ControlledPlayer: new PlayerId(1),
+                BallOwner: new PlayerId(1),
+                BallPhase: BallPhase.Possessed,
+                BallPosition: qbPos,
+                PassTargetPosition: pickSpot,
+                PreSnapDistance: feel.PreSnapDistanceMeters,
+                PreSnapPitch: feel.PreSnapPitchDegrees,
+                SmoothingHz: feel.CameraSmoothingHz,
+                ShakeEnabled: false,
+                ShakeIntensity: 0f,
+                LineOfScrimmageX: los,
+                AttackSign: attackSign,
+                BallOwnerIsDefense: false);
+            PlayCameraPose beforePick = sameTickRig.Step(baseLive, qbPos, qbPos, formation, subjects,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+            PlayCameraContext deadOnPick = baseLive with
+            {
+                BallOwner = new PlayerId(18),
+                BallPhase = BallPhase.Possessed,
+                BallPosition = pickSpot,
+                BallOwnerIsDefense = true,
+                IsDeadBall = true
+            };
+            PlayCameraPose afterSameTickDead = beforePick;
+            for (int frame = 0; frame < 30; frame++)
+            {
+                afterSameTickDead = sameTickRig.Step(deadOnPick, qbPos, pickSpot, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Require(sameTickRig.TurnoverTransitionCount == 0 && !sameTickRig.TurnoverSwingActive,
+                "Same-tick dead-ball turnover must not start a camera swing.");
+            RequireCameraRelativeControls(afterSameTickDead.UnshakenBasis, attackSign, "SameTickDeadTurnover");
+
+            // Case B: Immediate tackle 4 ticks (~67ms) after live turnover -> stays completely stable, no whip or double-transition.
+            var immediateTackleRig = new PlayCameraRig();
+            PlayCameraPose preTurnPose = immediateTackleRig.Step(baseLive, qbPos, qbPos, formation, subjects,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+            Vector2 initialFwd = new Vector2(-preTurnPose.UnshakenBasis.Z.X, -preTurnPose.UnshakenBasis.Z.Z).Normalized();
+            PlayCameraContext livePick = baseLive with
+            {
+                BallOwner = new PlayerId(18),
+                BallPhase = BallPhase.Possessed,
+                BallPosition = pickSpot,
+                BallOwnerIsDefense = true,
+                IsDeadBall = false
+            };
+            for (int frame = 0; frame < 4; frame++)
+            {
+                immediateTackleRig.Step(livePick, qbPos, pickSpot, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            PlayCameraContext immediatelyTackled = livePick with { IsDeadBall = true };
+            PlayCameraPose deadPose = preTurnPose;
+            for (int frame = 0; frame < 45; frame++)
+            {
+                deadPose = immediateTackleRig.Step(immediatelyTackled, qbPos, pickSpot, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+                Require(!immediateTackleRig.TurnoverSwingActive,
+                    "Dead ball after immediate tackle must stop the turnover swing immediately.");
+            }
+
+            Vector2 finalFwd = new Vector2(-deadPose.UnshakenBasis.Z.X, -deadPose.UnshakenBasis.Z.Z).Normalized();
+            float driftDegrees = Mathf.RadToDeg(MathF.Acos(Mathf.Clamp(initialFwd.Dot(finalFwd), -1f, 1f)));
+            Require(immediateTackleRig.TurnoverTransitionCount == 1 && driftDegrees < 1.5f,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Immediate tackle after turnover must stay stable without whip (transitions={immediateTackleRig.TurnoverTransitionCount}, drift={driftDegrees:F2} deg)."));
+
+            // Case C: Mid-swing tackle (24 ticks / 400ms after turnover) -> coasts smoothly to a stop, no whip or double-transition.
+            var midSwingRig = new PlayCameraRig();
+            midSwingRig.Step(baseLive, qbPos, qbPos, formation, subjects,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+            PlayCameraPose atTackle = default;
+            for (int frame = 0; frame < 24; frame++)
+            {
+                atTackle = midSwingRig.Step(livePick, qbPos, pickSpot, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            PlayCameraPose prevDead = atTackle;
+            float maxDeadStepDeg = 0f;
+            for (int frame = 0; frame < 45; frame++)
+            {
+                PlayCameraPose nextDead = midSwingRig.Step(immediatelyTackled, qbPos, pickSpot, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+                Vector2 f0 = new Vector2(-prevDead.UnshakenBasis.Z.X, -prevDead.UnshakenBasis.Z.Z).Normalized();
+                Vector2 f1 = new Vector2(-nextDead.UnshakenBasis.Z.X, -nextDead.UnshakenBasis.Z.Z).Normalized();
+                maxDeadStepDeg = MathF.Max(maxDeadStepDeg, Mathf.RadToDeg(MathF.Acos(Mathf.Clamp(f0.Dot(f1), -1f, 1f))));
+                prevDead = nextDead;
+            }
+
+            Require(midSwingRig.TurnoverTransitionCount == 1 && !midSwingRig.TurnoverSwingActive && maxDeadStepDeg < 9f,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Mid-swing tackle must coast smoothly without whip or double-transition (transitions={midSwingRig.TurnoverTransitionCount}, maxStep={maxDeadStepDeg:F2} deg)."));
+
+            // Case D: Full live turnover return followed by a penalty that later negates the turnover:
+            //         camera transitions ONCE during the live return, holds steady during dead-ball / penalty prompt,
+            //         and resets cleanly on the between-play transition back to the original offense attackSign!
+            var penaltyRig = new PlayCameraRig();
+            penaltyRig.Step(baseLive, qbPos, qbPos, formation, subjects,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+            Vector3 returner = pickSpot;
+            for (int frame = 0; frame < 72; frame++)
+            {
+                returner += new Vector3(returnSign * 7.0f * StepDt, 0f, 0f);
+                penaltyRig.Step(livePick with { BallPosition = returner }, qbPos, returner, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Require(penaltyRig.TurnoverTransitionCount == 1 && penaltyRig.EffectiveDirectionSign == returnSign,
+                "Penalty-negated turnover must transition once during the committed live return.");
+
+            // Hold through DeadBall + PenaltyEnforcement (90 frames / 1.5s): zero jitter, zero extra transitions.
+            PlayCameraContext penaltyHold = livePick with { BallPosition = returner, IsDeadBall = true };
+            PlayCameraPose holdStart = penaltyRig.Step(penaltyHold, qbPos, returner, formation, subjects,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            PlayCameraPose holdEnd = holdStart;
+            for (int frame = 0; frame < 90; frame++)
+            {
+                holdEnd = penaltyRig.Step(penaltyHold, qbPos, returner, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+            }
+
+            Require(penaltyRig.TurnoverTransitionCount == 1 && penaltyRig.EffectiveDirectionSign == returnSign,
+                "Dead-ball / penalty enforcement must hold without extra transitions.");
+            RequireCameraRelativeControls(holdEnd.UnshakenBasis, returnSign, "PenaltyEnforcementHold");
+
+            // Between-play reset after accepted defensive penalty (original offense keeps ball in attackSign).
+            penaltyRig.Reset();
+            var nextDown = new DownDistanceState(1, 10f, 50f, 60f, IsGoalToGo: false, attackSign, IsTryAttempt: false, IsKickoff: false);
+            Transform3D betweenPlayCam = ExhibitionHuddleTransition.CameraAt(nextDown);
+            Require((betweenPlayCam.Origin.X - ExhibitionHuddleTransition.LineX(nextDown)) * attackSign < -15f,
+                "Post-penalty between-play camera must align cleanly behind the retaining offense.");
+
+            PlayCameraContext nextPreSnap = baseLive with
+            {
+                IsPreSnap = true,
+                BallOwner = new PlayerId(1),
+                BallOwnerIsDefense = false,
+                BallPhase = BallPhase.Possessed,
+                IsDeadBall = false
+            };
+            PlayCameraPose resetPose = penaltyRig.Step(nextPreSnap, qbPos, qbPos, formation, subjects,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+            Require(penaltyRig.TurnoverTransitionCount == 0 && !penaltyRig.TurnoverSwingActive &&
+                penaltyRig.EffectiveDirectionSign == attackSign,
+                "Between-play reset after penalty-negated turnover must clear turnover state cleanly.");
+            RequireCameraRelativeControls(resetPose.UnshakenBasis, attackSign, "PostPenaltyNextPreSnap");
+        }
+    }
+
+    private static void CheckTurnoverCameraRelativeInputContinuity()
+    {
+        GameplayFeelConfig feel = GameplayFeelConfig.Default;
+
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            int returnSign = -attackSign;
+            Vector3 qbPos = new(-5.5f * attackSign, 1.1f, 0f);
+            Vector3 pickSpot = new(14f * attackSign, 1.1f, 8f);
+            Vector3[] formation = BuildFormationSubjects(0f, attackSign, 18f);
+            Vector3[] subjects = [qbPos, pickSpot];
+
+            PlayCameraContext offenseCarry = new(
+                IsPreSnap: false,
+                PlayingDefense: true,
+                ControlledPlayer: new PlayerId(18),
+                BallOwner: new PlayerId(1),
+                BallPhase: BallPhase.Possessed,
+                BallPosition: qbPos,
+                PassTargetPosition: pickSpot,
+                PreSnapDistance: feel.PreSnapDistanceMeters,
+                PreSnapPitch: feel.PreSnapPitchDegrees,
+                SmoothingHz: feel.CameraSmoothingHz,
+                ShakeEnabled: false,
+                ShakeIntensity: 0f,
+                LineOfScrimmageX: 0f,
+                AttackSign: attackSign,
+                BallOwnerIsDefense: false);
+
+            // 1. Continuous stick hold across the entire 180-degree swing: ZERO mid-hold axis inversion or sideline veer!
+            foreach (Vector2 heldStick in new[] { new Vector2(0f, 1f), new Vector2(0f, -1f), new Vector2(0.707f, 0.707f) })
+            {
+                var rig = new PlayCameraRig();
+                var stabilizer = new CameraRelativeInputStabilizer();
+                rig.Step(offenseCarry, pickSpot, qbPos, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+
+                MoveIntent initialMove = stabilizer.Resolve(heldStick, rig.CurrentInputFrame, sprint: true, keepFacing: false);
+                var initialVec = new Vector2(initialMove.Longitudinal, initialMove.Lateral).Normalized();
+
+                Vector3 returner = pickSpot;
+                for (int frame = 0; frame < 80; frame++)
+                {
+                    returner += new Vector3(returnSign * 7.5f * StepDt, 0f, 0f);
+                    rig.Step(offenseCarry with
+                    {
+                        BallOwner = new PlayerId(18),
+                        BallOwnerIsDefense = true,
+                        BallPosition = returner
+                    }, returner, returner, formation, subjects,
+                        feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+
+                    MoveIntent during = stabilizer.Resolve(heldStick, rig.CurrentInputFrame, sprint: true, keepFacing: false);
+                    var duringVec = new Vector2(during.Longitudinal, during.Lateral).Normalized();
+                    float alignment = initialVec.Dot(duringVec);
+                    Require(alignment > 0.995f,
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"Held stick {heldStick} must never invert or veer mid-hold during swing (frame={frame}, dot={alignment:F3})."));
+                }
+
+                // Release to neutral -> latch clears -> fresh stick UP/RIGHT aligns cleanly with NEW returnSign!
+                stabilizer.Resolve(Vector2.Zero, rig.CurrentInputFrame, sprint: false, keepFacing: false);
+                Require(!stabilizer.IsLatched, "Releasing stick to neutral must release the movement basis latch.");
+
+                MoveIntent postUp = stabilizer.Resolve(new Vector2(0f, 1f), rig.CurrentInputFrame, sprint: false, keepFacing: false);
+                MoveIntent postRight = stabilizer.Resolve(new Vector2(1f, 0f), rig.CurrentInputFrame, sprint: false, keepFacing: false);
+                Require(postUp.Longitudinal * returnSign > 0.99f && MathF.Abs(postUp.Lateral) < 0.02f,
+                    $"After releasing stick post-swing, UP must push downfield in returnSign={returnSign}.");
+                Require(postRight.Lateral * -returnSign > 0.99f && MathF.Abs(postRight.Longitudinal) < 0.02f,
+                    $"After releasing stick post-swing, RIGHT must push screen-right in returnSign={returnSign}.");
+            }
+
+            // 2. Deliberate thumb flip (holding DOWN toward return endzone, then flipping thumb to UP past midpoint):
+            //    must re-anchor cleanly onto the new return basis so player keeps running in returnSign without reversing!
+            {
+                var rig = new PlayCameraRig();
+                var stabilizer = new CameraRelativeInputStabilizer();
+                rig.Step(offenseCarry, pickSpot, qbPos, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+                MoveIntent downBefore = stabilizer.Resolve(new Vector2(0f, -1f), rig.CurrentInputFrame, sprint: true, keepFacing: false);
+                Require(downBefore.Longitudinal * returnSign > 0.99f,
+                    "Pre-turnover DOWN should point in the return direction.");
+
+                Vector3 returner = pickSpot;
+                bool verifiedThumbFlip = false;
+                for (int frame = 0; frame < 75; frame++)
+                {
+                    returner += new Vector3(returnSign * 7.5f * StepDt, 0f, 0f);
+                    PlayCameraPose pose = rig.Step(offenseCarry with
+                    {
+                        BallOwner = new PlayerId(18),
+                        BallOwnerIsDefense = true,
+                        BallPosition = returner
+                    }, returner, returner, formation, subjects,
+                        feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+
+                    Vector2 stick = pose.TurnoverSwingProgress >= 0.55f || !pose.TurnoverSwingActive
+                        ? new Vector2(0f, 1f)
+                        : new Vector2(0f, -1f);
+                    MoveIntent move = stabilizer.Resolve(stick, rig.CurrentInputFrame, sprint: true, keepFacing: false);
+                    Require(move.Longitudinal * returnSign > 0.99f && MathF.Abs(move.Lateral) < 0.02f,
+                        string.Create(CultureInfo.InvariantCulture,
+                            $"Thumb flip from DOWN to UP past swing midpoint must stay aligned with returnSign={returnSign} (frame={frame}, move=({move.Longitudinal:F2}, {move.Lateral:F2}))."));
+                    if (stick.Y > 0f)
+                    {
+                        verifiedThumbFlip = true;
+                    }
+                }
+
+                Require(verifiedThumbFlip, "Expected thumb-flip transition to execute past midpoint.");
+            }
+
+            // 3. Fresh stick UP push from neutral past swing midpoint -> immediately runs straight in returnSign.
+            {
+                var rig = new PlayCameraRig();
+                var stabilizer = new CameraRelativeInputStabilizer();
+                rig.Step(offenseCarry, pickSpot, qbPos, formation, subjects,
+                    feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+                stabilizer.Resolve(Vector2.Zero, rig.CurrentInputFrame, sprint: false, keepFacing: false);
+
+                Vector3 returner = pickSpot;
+                for (int frame = 0; frame < 75; frame++)
+                {
+                    returner += new Vector3(returnSign * 7.5f * StepDt, 0f, 0f);
+                    PlayCameraPose pose = rig.Step(offenseCarry with
+                    {
+                        BallOwner = new PlayerId(18),
+                        BallOwnerIsDefense = true,
+                        BallPosition = returner
+                    }, returner, returner, formation, subjects,
+                        feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: false, paused: false);
+
+                    if (pose.TurnoverSwingActive && pose.TurnoverSwingProgress >= 0.55f)
+                    {
+                        MoveIntent freshUp = stabilizer.Resolve(new Vector2(0f, 1f), rig.CurrentInputFrame, sprint: true, keepFacing: false);
+                        Require(freshUp.Longitudinal * returnSign > 0.99f && MathF.Abs(freshUp.Lateral) < 0.02f,
+                            "Fresh UP push past swing midpoint must run straight downfield in returnSign.");
+                    }
+                    else if (pose.TurnoverSwingActive)
+                    {
+                        stabilizer.Resolve(Vector2.Zero, rig.CurrentInputFrame, sprint: false, keepFacing: false);
+                    }
+                }
+            }
+        }
     }
 
     private static void RequireInFrame(in PlayCameraPose pose, Vector3 worldPoint, float aspect,

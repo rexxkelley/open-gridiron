@@ -26,7 +26,8 @@ internal readonly record struct PlayCameraContext(
     PassOutcome PassOutcome = PassOutcome.None,
     Vector3? PassLandingPosition = null,
     float PlayArtPullbackDistance = 7.5f,
-    float PlayArtPullbackPitch = 8.5f);
+    float PlayArtPullbackPitch = 8.5f,
+    bool BallOwnerIsDefense = false);
 
 /// <summary>Solved perspective camera pose produced by <see cref="PlayCameraRig"/>.</summary>
 internal readonly record struct PlayCameraPose(
@@ -35,12 +36,16 @@ internal readonly record struct PlayCameraPose(
     Basis UnshakenBasis,
     float FovDegrees,
     float PullbackBlend,
-    bool PassTrackingActive);
+    bool PassTrackingActive,
+    int EffectiveDirectionSign = 1,
+    bool TurnoverSwingActive = false,
+    float TurnoverSwingProgress = 0f);
 
 /// <summary>
 /// Pure-math behind-offense gameplay camera rig supporting low readable offense/defense framing,
-/// smooth play-art inspection pullback with release/snap ease-in, and damped pass-flight tracking
-/// through the catch window and dead-ball resolution without premature snap-back to the quarterback.
+/// smooth play-art inspection pullback with release/snap ease-in, damped pass-flight tracking
+/// through the catch window and dead-ball resolution without premature snap-back to the quarterback,
+/// and smooth open-field orbital reorientation behind the new return direction on committed live turnovers.
 /// Presentation-only: consumes immutable snapshots/positions and never mutates simulation state.
 /// </summary>
 internal sealed class PlayCameraRig
@@ -49,10 +54,14 @@ internal sealed class PlayCameraRig
     internal const float PlayArtPullbackFovDegrees = 61f;
     internal const float LiveFollowFovDegrees = 56f;
     internal const float PassFlightFovDegrees = 57f;
+    internal const float TurnoverConfirmDelaySeconds = 0.08f;
+    internal const float TurnoverSwingArcSeconds = 0.72f;
+    internal const float TurnoverSwingTotalSeconds = TurnoverConfirmDelaySeconds + TurnoverSwingArcSeconds;
 
     private const float PullbackEaseHz = 7.5f;
     private const float PassFocusMaxHz = 5.0f;
     private const float PassOffsetMaxHz = 4.2f;
+    private const float DeadBallYawDampHz = 16.0f;
     private const float PassNearbyRadiusMeters = 8.5f;
     private const float PassLateralLimitMeters = 21.5f;
     private const float MaxPreSnapDistanceMeters = 30.0f;
@@ -62,17 +71,35 @@ internal sealed class PlayCameraRig
 
     private Vector3 _aimPoint;
     private Vector3 _offset;
+    private float _distance = GameplayFeelConfig.Default.PreSnapDistanceMeters;
+    private float _pitch = GameplayFeelConfig.Default.PreSnapPitchDegrees;
     private float _fov = StandardPreSnapFovDegrees;
     private float _pullbackBlend;
     private bool _passTrackingActive;
     private Vector3 _passCatchAnchor;
     private Vector3 _lastLiveAimPoint;
     private bool _hasLiveAimPoint;
+    private int _effectiveDirectionSign = 1;
+    private bool _committedDefensePossession;
+    private int _turnoverTransitionCount;
+    private bool _turnoverSwingActive;
+    private float _turnoverSwingElapsed;
+    private float _swingStartYaw;
+    private float _swingTargetYaw;
+    private float _orbitYaw;
+    private float _orbitYawVelocity;
+    private Basis _preSwingBasis = Basis.Identity;
+    private CameraInputFrame _currentInputFrame = new(Basis.Identity, Basis.Identity, Basis.Identity, false, 0f);
     private bool _initialized;
 
     public bool PassTrackingActive => _passTrackingActive;
     public float PullbackBlend => _pullbackBlend;
     public Vector3 PassCatchAnchor => _passCatchAnchor;
+    public int EffectiveDirectionSign => _effectiveDirectionSign;
+    public bool TurnoverSwingActive => _turnoverSwingActive;
+    public float TurnoverSwingProgress => _turnoverSwingActive ? SwingArcProgress() : 0f;
+    public int TurnoverTransitionCount => _turnoverTransitionCount;
+    public CameraInputFrame CurrentInputFrame => _currentInputFrame;
 
     public void Reset()
     {
@@ -81,6 +108,17 @@ internal sealed class PlayCameraRig
         _passCatchAnchor = Vector3.Zero;
         _lastLiveAimPoint = Vector3.Zero;
         _hasLiveAimPoint = false;
+        _effectiveDirectionSign = 1;
+        _committedDefensePossession = false;
+        _turnoverTransitionCount = 0;
+        _turnoverSwingActive = false;
+        _turnoverSwingElapsed = 0f;
+        _swingStartYaw = 0f;
+        _swingTargetYaw = 0f;
+        _orbitYaw = 0f;
+        _orbitYawVelocity = 0f;
+        _preSwingBasis = Basis.Identity;
+        _currentInputFrame = new CameraInputFrame(Basis.Identity, Basis.Identity, Basis.Identity, false, 0f);
         _initialized = false;
     }
 
@@ -101,7 +139,7 @@ internal sealed class PlayCameraRig
         bool snap,
         bool paused)
     {
-        int sign = context.AttackSign < 0 ? -1 : 1;
+        int playAttackSign = context.AttackSign < 0 ? -1 : 1;
         float clampedAspect = float.IsFinite(aspect) && aspect > 0.25f ? aspect : 16f / 9f;
         float dt = float.IsFinite(elapsedSeconds) && elapsedSeconds > 0f ? MathF.Min(elapsedSeconds, 0.1f) : 0f;
         float baseFollowDist = ClampSetting(followDistanceMeters, GameplayFeelConfig.Default.FollowDistanceMeters, 6f, 25f);
@@ -124,11 +162,11 @@ internal sealed class PlayCameraRig
             }
         }
 
-        if (context.IsPreSnap)
-        {
-            _passTrackingActive = false;
-            _hasLiveAimPoint = false;
-        }
+        UpdateTurnoverOrientation(context, ballOwnerFocus, playAttackSign, dt, snap, paused);
+
+        int viewSign = _effectiveDirectionSign;
+        float swingArc = _turnoverSwingActive ? SwingArcProgress() : 1f;
+        Vector3 orbitForward = new(MathF.Cos(_orbitYaw), 0f, MathF.Sin(_orbitYaw));
 
         Vector3 desiredAim;
         float desiredDistance;
@@ -145,7 +183,7 @@ internal sealed class PlayCameraRig
                 formationSubjects,
                 allSubjects,
                 clampedAspect,
-                sign,
+                playAttackSign,
                 out desiredAim,
                 out desiredDistance,
                 out desiredPitch,
@@ -160,7 +198,7 @@ internal sealed class PlayCameraRig
                 baseFollowDist,
                 baseFollowPitch,
                 clampedAspect,
-                sign,
+                viewSign,
                 dt,
                 paused,
                 out desiredAim,
@@ -195,7 +233,11 @@ internal sealed class PlayCameraRig
                 baseFollowDist,
                 baseFollowPitch,
                 clampedAspect,
-                sign,
+                viewSign,
+                orbitForward,
+                _committedDefensePossession,
+                _turnoverSwingActive,
+                swingArc,
                 out desiredAim,
                 out desiredDistance,
                 out desiredPitch,
@@ -204,12 +246,12 @@ internal sealed class PlayCameraRig
             _hasLiveAimPoint = true;
         }
 
-        Vector3 desiredOffset = OffsetFor(desiredDistance, desiredPitch, sign);
-
         if (!_initialized || snap)
         {
             _aimPoint = desiredAim;
-            _offset = desiredOffset;
+            _distance = desiredDistance;
+            _pitch = desiredPitch;
+            _offset = OffsetForYaw(_distance, _pitch, _orbitYaw);
             _fov = desiredFov;
             _initialized = true;
         }
@@ -218,13 +260,34 @@ internal sealed class PlayCameraRig
             float aimAlpha = 1f - MathF.Exp(-aimHz * dt);
             float offsetAlpha = 1f - MathF.Exp(-offsetHz * dt);
             _aimPoint = _aimPoint.Lerp(desiredAim, aimAlpha);
-            _offset = _offset.Lerp(desiredOffset, offsetAlpha);
+            _distance = Mathf.Lerp(_distance, desiredDistance, offsetAlpha);
+            _pitch = Mathf.Lerp(_pitch, desiredPitch, offsetAlpha);
+            _offset = OffsetForYaw(_distance, _pitch, _orbitYaw);
             _fov = Mathf.Lerp(_fov, desiredFov, offsetAlpha);
         }
 
         Vector3 position = _aimPoint + _offset;
-        Basis basis = new Transform3D(Basis.Identity, position).LookingAt(_aimPoint, Vector3.Up).Basis;
-        return new PlayCameraPose(position, _aimPoint, basis, _fov, _pullbackBlend, _passTrackingActive);
+        Basis basis = LookingAtSafe(position, _aimPoint);
+        float exposedSwingProgress = _turnoverSwingActive ? SwingArcProgress() : 0f;
+        Vector3 settledOffset = OffsetForYaw(_distance, _pitch, YawForSign(_effectiveDirectionSign));
+        Basis settledBasis = _turnoverSwingActive ? LookingAtSafe(_aimPoint + settledOffset, _aimPoint) : basis;
+        _currentInputFrame = new CameraInputFrame(
+            LiveBasis: basis,
+            PreSwingBasis: _turnoverSwingActive ? _preSwingBasis : basis,
+            SettledBasis: settledBasis,
+            SwingActive: _turnoverSwingActive,
+            SwingProgress: exposedSwingProgress);
+
+        return new PlayCameraPose(
+            position,
+            _aimPoint,
+            basis,
+            _fov,
+            _pullbackBlend,
+            _passTrackingActive,
+            _effectiveDirectionSign,
+            _turnoverSwingActive,
+            exposedSwingProgress);
     }
 
     /// <summary>
@@ -482,6 +545,121 @@ internal sealed class PlayCameraRig
         _hasLiveAimPoint = true;
     }
 
+    private void UpdateTurnoverOrientation(
+        in PlayCameraContext context,
+        Vector3? ballOwnerFocus,
+        int playAttackSign,
+        float dt,
+        bool snap,
+        bool paused)
+    {
+        if (context.IsPreSnap)
+        {
+            _passTrackingActive = false;
+            _hasLiveAimPoint = false;
+            _committedDefensePossession = false;
+            _effectiveDirectionSign = playAttackSign;
+            _turnoverTransitionCount = 0;
+            _turnoverSwingActive = false;
+            _turnoverSwingElapsed = 0f;
+            _orbitYaw = YawForSign(playAttackSign);
+            _swingStartYaw = _orbitYaw;
+            _swingTargetYaw = _orbitYaw;
+            _orbitYawVelocity = 0f;
+            return;
+        }
+
+        if (!_initialized || snap)
+        {
+            bool initialDefense = context.BallOwner.HasValue &&
+                context.BallPhase is BallPhase.Possessed or BallPhase.Preparing &&
+                context.BallOwnerIsDefense;
+            _committedDefensePossession = initialDefense;
+            _effectiveDirectionSign = initialDefense ? -playAttackSign : playAttackSign;
+            _turnoverSwingActive = false;
+            _turnoverSwingElapsed = 0f;
+            _orbitYaw = YawForSign(_effectiveDirectionSign);
+            _swingStartYaw = _orbitYaw;
+            _swingTargetYaw = _orbitYaw;
+            _orbitYawVelocity = 0f;
+            return;
+        }
+
+        bool livePossessed = !context.IsDeadBall &&
+            context.BallOwner.HasValue &&
+            context.BallPhase is BallPhase.Possessed or BallPhase.Preparing;
+
+        if (livePossessed && context.BallOwnerIsDefense != _committedDefensePossession)
+        {
+            _committedDefensePossession = context.BallOwnerIsDefense;
+            int newSign = _committedDefensePossession ? -playAttackSign : playAttackSign;
+            _effectiveDirectionSign = newSign;
+            _turnoverTransitionCount++;
+            _passTrackingActive = false;
+            _preSwingBasis = LookingAtSafe(_aimPoint + _offset, _aimPoint);
+            float normalizedCurrent = NormalizeAngle(_orbitYaw);
+            Vector3 pivotFocus = ballOwnerFocus ?? ClampBallGroundPoint(context.BallPosition);
+            _swingStartYaw = normalizedCurrent;
+            _swingTargetYaw = ChooseOpenFieldTargetYaw(normalizedCurrent, newSign, pivotFocus.Z);
+            _orbitYaw = normalizedCurrent;
+            _turnoverSwingElapsed = 0f;
+            _turnoverSwingActive = true;
+            _orbitYawVelocity = 0f;
+        }
+
+        if (paused || dt <= 0f)
+        {
+            return;
+        }
+
+        if (context.IsDeadBall)
+        {
+            // Immediate tackle or whistle during a swing: stop advancing and damp any residual yaw smoothly
+            // so the camera never whips 180 degrees or snaps back after the play is dead.
+            if (_turnoverSwingActive)
+            {
+                _turnoverSwingActive = false;
+            }
+
+            if (MathF.Abs(_orbitYawVelocity) > 0.001f)
+            {
+                _orbitYaw = NormalizeAngle(_orbitYaw + _orbitYawVelocity * dt);
+                _orbitYawVelocity *= MathF.Exp(-DeadBallYawDampHz * dt);
+                if (MathF.Abs(_orbitYawVelocity) < 0.005f)
+                {
+                    _orbitYawVelocity = 0f;
+                }
+            }
+
+            return;
+        }
+
+        if (_turnoverSwingActive)
+        {
+            _turnoverSwingElapsed += dt;
+            float arcT = SwingArcProgress();
+            float eased = SmootherStep01(arcT);
+            float previousYaw = _orbitYaw;
+            float nextYaw = Mathf.Lerp(_swingStartYaw, _swingTargetYaw, eased);
+            _orbitYawVelocity = dt > 0.0001f ? (nextYaw - previousYaw) / dt : 0f;
+            _orbitYaw = nextYaw;
+            if (arcT >= 1f)
+            {
+                _orbitYaw = NormalizeAngle(_swingTargetYaw);
+                _orbitYawVelocity = 0f;
+                _turnoverSwingActive = false;
+            }
+        }
+        else
+        {
+            _orbitYaw = YawForSign(_effectiveDirectionSign);
+            _orbitYawVelocity = 0f;
+        }
+    }
+
+    private float SwingArcProgress() =>
+        Mathf.Clamp((_turnoverSwingElapsed - TurnoverConfirmDelaySeconds) / TurnoverSwingArcSeconds, 0f, 1f);
+
     private static void SolveLiveFollow(
         in PlayCameraContext context,
         Vector3 controlledFocus,
@@ -490,6 +668,10 @@ internal sealed class PlayCameraRig
         float baseFollowPitch,
         float aspect,
         int sign,
+        Vector3 orbitForward,
+        bool committedDefensePossession,
+        bool turnoverSwingActive,
+        float swingArcProgress,
         out Vector3 aimPoint,
         out float distance,
         out float pitch,
@@ -497,14 +679,14 @@ internal sealed class PlayCameraRig
     {
         fov = LiveFollowFovDegrees;
 
-        if (context.PlayingDefense)
+        if (context.PlayingDefense && !committedDefensePossession)
         {
             Vector3 ballFocus = ballOwnerFocus ?? ClampBallGroundPoint(context.BallPosition);
             float separation = controlledFocus.DistanceTo(ballFocus);
             // Weight more heavily toward a downfield ball carrier if the user defender is far behind the play.
             float ballWeight = Mathf.Lerp(0.50f, 0.75f, Mathf.Clamp((separation - 8f) / 16f, 0f, 1f));
             Vector3 midpoint = controlledFocus.Lerp(ballFocus, ballWeight);
-            aimPoint = midpoint + new Vector3(2.2f * sign, 0.1f, 0f);
+            aimPoint = midpoint + orbitForward * 2.2f + new Vector3(0f, 0.1f, 0f);
             pitch = Mathf.Clamp(baseFollowPitch + 1.5f, 20f, 42f);
             distance = baseFollowDist + Mathf.Clamp(separation * 0.35f, 0f, 5.0f);
             distance = MathF.Max(distance,
@@ -517,11 +699,19 @@ internal sealed class PlayCameraRig
             return;
         }
 
-        Vector3 carrierFocus = ballOwnerFocus ?? controlledFocus;
-        bool inPocket = context.BallOwner is { Value: 1 } &&
+        Vector3 carrierFocus = ballOwnerFocus ??
+            (context.BallPhase == BallPhase.Loose ? ClampBallGroundPoint(context.BallPosition) : controlledFocus);
+        bool inPocket = !committedDefensePossession && context.BallOwner is { Value: 1 } &&
             (carrierFocus.X - context.LineOfScrimmageX) * sign < 0.25f;
-        float lookAheadX = inPocket ? 5.6f * sign : 4.4f * sign;
-        aimPoint = carrierFocus + new Vector3(lookAheadX, 0.2f, 0f);
+        float lookAheadMeters = inPocket ? 5.6f : 4.4f;
+        if (turnoverSwingActive)
+        {
+            // Keep the new returner centered during the mid-arc orbital swing, then smoothly extend downfield look-ahead.
+            float lookAheadScale = Mathf.Lerp(0.25f, 1.0f, MathF.Abs(MathF.Cos(swingArcProgress * MathF.PI)));
+            lookAheadMeters *= lookAheadScale;
+        }
+
+        aimPoint = carrierFocus + orbitForward * lookAheadMeters + new Vector3(0f, 0.2f, 0f);
         pitch = inPocket ? baseFollowPitch + 0.5f : baseFollowPitch;
         distance = inPocket ? baseFollowDist + 2.8f : baseFollowDist;
     }
@@ -555,16 +745,59 @@ internal sealed class PlayCameraRig
             float.IsFinite(ballPosition.Y) ? Mathf.Clamp(ballPosition.Y, 0.8f, 2.2f) : 1.0f,
             float.IsFinite(ballPosition.Z) ? ballPosition.Z : 0f);
 
-    private static Vector3 OffsetFor(float distance, float pitchDegrees, int attackSign)
+    private static Vector3 OffsetForYaw(float distance, float pitchDegrees, float orbitYaw)
     {
         float pitch = Mathf.DegToRad(Mathf.Clamp(pitchDegrees, 10f, 80f));
-        return new Vector3(-Mathf.Cos(pitch) * distance * attackSign, Mathf.Sin(pitch) * distance, 0f);
+        float horizontal = Mathf.Cos(pitch) * distance;
+        return new Vector3(-MathF.Cos(orbitYaw) * horizontal, Mathf.Sin(pitch) * distance, -MathF.Sin(orbitYaw) * horizontal);
+    }
+
+    private static Basis LookingAtSafe(Vector3 position, Vector3 target) =>
+        position.DistanceSquaredTo(target) > 0.0001f
+            ? new Transform3D(Basis.Identity, position).LookingAt(target, Vector3.Up).Basis
+            : Basis.Identity;
+
+    private static float YawForSign(int directionSign) => directionSign < 0 ? MathF.PI : 0f;
+
+    private static float ChooseOpenFieldTargetYaw(float normalizedCurrentYaw, int targetSign, float carrierZ)
+    {
+        float canonicalTarget = YawForSign(targetSign);
+        float shortest = NormalizeAngle(canonicalTarget - normalizedCurrentYaw);
+        if (MathF.Abs(MathF.Abs(shortest) - MathF.PI) < 0.25f)
+        {
+            // Swing across open center field rather than outside the nearest sideline.
+            float desiredMid = carrierZ >= 0f ? MathF.PI * 0.5f : -MathF.PI * 0.5f;
+            float posTarget = normalizedCurrentYaw + MathF.PI;
+            float negTarget = normalizedCurrentYaw - MathF.PI;
+            float posMidErr = MathF.Abs(NormalizeAngle((normalizedCurrentYaw + posTarget) * 0.5f - desiredMid));
+            float negMidErr = MathF.Abs(NormalizeAngle((normalizedCurrentYaw + negTarget) * 0.5f - desiredMid));
+            return posMidErr <= negMidErr ? posTarget : negTarget;
+        }
+
+        return normalizedCurrentYaw + shortest;
+    }
+
+    private static float NormalizeAngle(float radians)
+    {
+        float wrapped = (radians + MathF.PI) % (2f * MathF.PI);
+        if (wrapped <= 0f)
+        {
+            wrapped += 2f * MathF.PI;
+        }
+
+        return wrapped - MathF.PI;
     }
 
     private static float SmoothStep01(float t)
     {
         float x = Mathf.Clamp(t, 0f, 1f);
         return x * x * (3f - 2f * x);
+    }
+
+    private static float SmootherStep01(float t)
+    {
+        float x = Mathf.Clamp(t, 0f, 1f);
+        return x * x * x * (x * (6f * x - 15f) + 10f);
     }
 
     private static float ClampSetting(float value, float fallback, float minimum, float maximum) =>

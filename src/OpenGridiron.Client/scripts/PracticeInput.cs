@@ -5,6 +5,107 @@ using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Client;
 
+/// <summary>
+/// Camera orientation state for resolving camera-relative movement smoothly across live turnover swings.
+/// Presentation-only; carries no simulation state.
+/// </summary>
+internal readonly record struct CameraInputFrame(
+    Basis LiveBasis,
+    Basis PreSwingBasis,
+    Basis SettledBasis,
+    bool SwingActive,
+    float SwingProgress);
+
+/// <summary>
+/// Preserves camera-relative stick/key movement continuity across live 180-degree turnover camera swings
+/// so a held direction never inverts or veers sideways mid-hold, then cleanly adopts the new return-direction
+/// basis once the player releases to neutral or deliberately redirects input.
+/// </summary>
+internal sealed class CameraRelativeInputStabilizer
+{
+    private const float ActiveInputThresholdSq = 0.04f * 0.04f;
+    private const float RedirectDotThreshold = 0.5f;
+
+    private bool _latched;
+    private Basis _latchedBasis = Basis.Identity;
+    private Vector2 _latchedStickDir;
+    private bool _wasSwinging;
+    private bool _hadPreviousBasis;
+    private Basis _previousStableBasis = Basis.Identity;
+
+    public bool IsLatched => _latched;
+    public Basis EffectiveBasis => _latched ? _latchedBasis : _previousStableBasis;
+
+    public void Reset()
+    {
+        _latched = false;
+        _latchedBasis = Basis.Identity;
+        _latchedStickDir = Vector2.Zero;
+        _wasSwinging = false;
+        _hadPreviousBasis = false;
+        _previousStableBasis = Basis.Identity;
+    }
+
+    public MoveIntent Resolve(Vector2 rawDirection, in CameraInputFrame camera, bool sprint, bool keepFacing)
+    {
+        Basis basis = ResolveBasis(rawDirection, camera);
+        return PracticeInput.CameraRelative(rawDirection, basis, sprint, keepFacing);
+    }
+
+    public Basis ResolveBasis(Vector2 rawDirection, in CameraInputFrame camera)
+    {
+        float lenSq = rawDirection.LengthSquared();
+        bool hasInput = float.IsFinite(lenSq) && lenSq > ActiveInputThresholdSq;
+        Vector2 stickDir = hasInput ? rawDirection / MathF.Sqrt(lenSq) : Vector2.Zero;
+
+        if (camera.SwingActive && !_wasSwinging && hasInput)
+        {
+            _latched = true;
+            _latchedBasis = _hadPreviousBasis ? _previousStableBasis : camera.PreSwingBasis;
+            _latchedStickDir = stickDir;
+        }
+
+        _wasSwinging = camera.SwingActive;
+
+        if (_latched)
+        {
+            if (!hasInput)
+            {
+                _latched = false;
+            }
+            else if ((!camera.SwingActive || camera.SwingProgress >= 0.5f) &&
+                     stickDir.Dot(_latchedStickDir) < RedirectDotThreshold)
+            {
+                _latched = false;
+                if (camera.SwingActive)
+                {
+                    _latched = true;
+                    _latchedBasis = camera.SettledBasis;
+                    _latchedStickDir = stickDir;
+                }
+            }
+        }
+        else if (camera.SwingActive && hasInput)
+        {
+            _latched = true;
+            _latchedBasis = camera.SwingProgress < 0.5f ? camera.PreSwingBasis : camera.SettledBasis;
+            _latchedStickDir = stickDir;
+        }
+
+        if (!camera.SwingActive)
+        {
+            _previousStableBasis = camera.LiveBasis;
+            _hadPreviousBasis = true;
+        }
+
+        return _latched
+            ? _latchedBasis
+            : camera.SwingActive
+                ? (camera.SwingProgress < 0.5f ? camera.PreSwingBasis : camera.SettledBasis)
+                : camera.LiveBasis;
+    }
+}
+
 internal static class PracticeInput
 {
     public const float DefaultStickDeadzone = 0.2f;
@@ -34,6 +135,24 @@ internal static class PracticeInput
 
     public static MoveIntent Read(Basis camera, bool locomotion, GameplayFeelConfig feel)
     {
+        (Vector2 direction, bool sprint, bool keepFacing) = ReadRawFeelInput(feel);
+        return locomotion
+            ? CameraRelative(direction, camera, sprint, keepFacing)
+            : new MoveIntent(direction.X, direction.Y, sprint);
+    }
+
+    public static MoveIntent Read(in CameraInputFrame camera, CameraRelativeInputStabilizer stabilizer,
+        bool locomotion, GameplayFeelConfig feel)
+    {
+        ArgumentNullException.ThrowIfNull(stabilizer);
+        (Vector2 direction, bool sprint, bool keepFacing) = ReadRawFeelInput(feel);
+        return locomotion
+            ? stabilizer.Resolve(direction, camera, sprint, keepFacing)
+            : new MoveIntent(direction.X, direction.Y, sprint);
+    }
+
+    private static (Vector2 Direction, bool Sprint, bool KeepFacing) ReadRawFeelInput(GameplayFeelConfig feel)
+    {
         int right = Axis(Key.D, Key.Right);
         int left = Axis(Key.A, Key.Left);
         int up = Axis(Key.W, Key.Up);
@@ -53,10 +172,7 @@ internal static class PracticeInput
             keepFacing |= Input.IsJoyButtonPressed(pad, JoyButton.LeftStick);
         }
 
-        direction = direction.LimitLength();
-        return locomotion
-            ? CameraRelative(direction, camera, sprint, keepFacing)
-            : new MoveIntent(direction.X, direction.Y, sprint);
+        return (direction.LimitLength(), sprint, keepFacing);
     }
 
     public static System.Numerics.Vector2 ReadPassLead(Basis camera, GameplayFeelConfig feel)

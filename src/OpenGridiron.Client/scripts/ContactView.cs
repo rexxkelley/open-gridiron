@@ -68,6 +68,7 @@ internal sealed class ContactView
     private Vector3 _cameraOffset;
     private Vector3 _cameraLookAhead;
     private Basis _unshakenCameraBasis = Basis.Identity;
+    private CameraInputFrame _cameraInputFrame = new(Basis.Identity, Basis.Identity, Basis.Identity, false, 0f);
     private bool _cameraStepAdvance;
     private float _poseAlpha = 1;
     private float _shakeTrauma;
@@ -206,6 +207,7 @@ internal sealed class ContactView
     public IReadOnlyDictionary<PlayerId, ContactActor> Actors => _actors;
     public PassingBallVisual Ball => _ball;
     public Basis CameraBasis => _unshakenCameraBasis;
+    internal CameraInputFrame CameraInputFrame => _cameraInputFrame;
     internal Camera3D Camera => _camera;
     internal PlayCameraRig PlayCameraRig => _playCameraRig;
     public ContactCameraMode CameraMode => _cameraMode;
@@ -245,6 +247,7 @@ internal sealed class ContactView
         _snapCamera = true;
         _playCameraContext = null;
         _playCameraRig.Reset();
+        _cameraInputFrame = new CameraInputFrame(Basis.Identity, Basis.Identity, Basis.Identity, false, 0f);
         _shakeTrauma = 0;
         _shakeTime = 0;
         _debugMeshDirty = true;
@@ -514,6 +517,7 @@ internal sealed class ContactView
             _camera.Position = new Vector3(0, Math.Max(85, _halfExtents.Length()), 0);
             _camera.LookAt(Vector3.Zero, Vector3.Forward);
             _unshakenCameraBasis = _camera.Basis;
+            _cameraInputFrame = new CameraInputFrame(_unshakenCameraBasis, _unshakenCameraBasis, _unshakenCameraBasis, false, 0f);
             _snapCamera = false;
             return;
         }
@@ -549,6 +553,9 @@ internal sealed class ContactView
 
             Vector3 controlledFocus = FollowFocus(context.ControlledPlayer, paused);
             Vector3? ballOwnerFocus = context.BallOwner is { } owner ? FollowFocus(owner, paused) : null;
+            bool stepWhilePaused = paused && stepAdvance;
+            float rigElapsed = stepWhilePaused ? 1f / Math.Max(1, _tickRate) : elapsed;
+            bool rigPaused = paused && !stepWhilePaused;
             PlayCameraPose pose = _playCameraRig.Step(
                 context,
                 controlledFocus,
@@ -558,14 +565,15 @@ internal sealed class ContactView
                 distance,
                 pitchDegrees,
                 CameraAspect(),
-                elapsed,
-                snap: _snapCamera || stepAdvance,
-                paused: paused);
+                rigElapsed,
+                snap: _snapCamera,
+                paused: rigPaused);
 
             _cameraFocus = pose.LookTarget;
             _cameraOffset = pose.Position - pose.LookTarget;
             _cameraLookAhead = Vector3.Zero;
             _unshakenCameraBasis = pose.UnshakenBasis;
+            _cameraInputFrame = _playCameraRig.CurrentInputFrame;
             Vector3 playShake = paused ? Vector3.Zero : CameraShake(elapsed);
             _camera.Projection = Camera3D.ProjectionType.Perspective;
             _camera.Fov = pose.FovDegrees;
@@ -603,6 +611,7 @@ internal sealed class ContactView
         Vector3 unshakenPosition = _cameraFocus + _cameraOffset;
         Vector3 lookTarget = _cameraFocus + _cameraLookAhead;
         _unshakenCameraBasis = new Transform3D(Basis.Identity, unshakenPosition).LookingAt(lookTarget, Vector3.Up).Basis;
+        _cameraInputFrame = new CameraInputFrame(_unshakenCameraBasis, _unshakenCameraBasis, _unshakenCameraBasis, false, 0f);
         Vector3 shake = paused ? Vector3.Zero : CameraShake(elapsed);
         _camera.Projection = Camera3D.ProjectionType.Perspective;
         _camera.Fov = fov;
@@ -641,7 +650,8 @@ internal sealed class ContactView
             ShakeIntensity: 0,
             IsDeadBall: _repEnded || passing.Ball.Phase is BallPhase.Dead or BallPhase.Grounded,
             PassOutcome: passing.Diagnostics.Outcome,
-            PassLandingPosition: landing);
+            PassLandingPosition: landing,
+            BallOwnerIsDefense: passing.Ball.Owner is { } ballOwner && PoseFor(_current, ballOwner)?.TeamId.Value == 2);
     }
 
     private float CameraAspect()

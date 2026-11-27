@@ -52,6 +52,7 @@ internal static class PlayChecks
         Transcript headlessReplay = Execute(presentation.Options);
         CheckTranscript(presentation, headlessReplay);
         CheckPlayViewPullback(view, setup);
+        CheckPlayViewTurnoverReorientation(view, setup);
         CheckView(practice, view);
         CheckShotgunSnapVisual(view, setup);
         return passes;
@@ -471,6 +472,109 @@ internal static class PlayChecks
 
         Require(view.PlayArtPullbackBlend < 0.10f && MathF.Abs(view.Camera.Position.Y - baseY) < 1.2f,
             "Releasing PlayView play-art inspect must ease the camera back to standard pre-snap framing.");
+    }
+
+    private static void CheckPlayViewTurnoverReorientation(PlayView view, PlaySetup setup)
+    {
+        PlayDefinition offense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "shotgun-slants.offense.json"));
+        PlayDefinition defense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "cover1.defense.json"));
+        GameplayFeelConfig feel = GameplayFeelConfig.Default;
+
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            int returnSign = -attackSign;
+            var options = new PlayOptions(offense, defense, CoverageShell.Man, Seed: 42, ScriptedQuarterback: true,
+                LineOfScrimmageXMeters: -9.144f * attackSign, AttackSign: attackSign, FullField: true);
+
+            // Run authoritative full-field play twice: once with PlayView presentation/camera active and once headless.
+            Transcript headless = Execute(options);
+            Transcript presented = Execute(options);
+            CheckTranscript(headless, presented);
+
+            view.SetOptions(options);
+            view.Reset(presented.Initial);
+            var motions = new Dictionary<PlayerId, PracticeMotion>();
+            view.SetFrame(new PlayFrameState(PlayPhase.Live, options, null, string.Empty, null, null));
+            MatchSnapshot baseLive = presented.Steps[Math.Min(10, presented.Steps.Count - 1)].Snapshot;
+            view.Present(presented.Initial, baseLive, 1f, motions, paused: false, CommandRejection.None, "turnover-base");
+            view.TrackCamera(1.0 / 60.0, feel.FollowDistanceMeters, feel.FollowPitchDegrees, paused: false);
+            Require(view.CameraEffectiveDirectionSign == attackSign && view.TurnoverTransitionCount == 0,
+                $"PlayView must start aligned to attackSign={attackSign}.");
+
+            // Feed a committed defensive live-possession snapshot (TeamId 2 owner, live play) through PlayView.
+            PlayerId interceptor = new(offense.Slots.Count + 2);
+            PlayerSnapshot defenderSnap = baseLive.Players.First(p => p.PlayerId == interceptor);
+            var stabilizer = new CameraRelativeInputStabilizer();
+            MoveIntent preHold = stabilizer.Resolve(new Vector2(0f, 1f), view.CameraInputFrame, sprint: true, keepFacing: false);
+            Require(preHold.Longitudinal * attackSign > 0.99f,
+                $"Pre-turnover PlayView UP input must align with attackSign={attackSign}.");
+
+            MatchSnapshot prevSnap = baseLive;
+            for (int tick = 1; tick <= 65; tick++)
+            {
+                System.Numerics.Vector3 movedPos = defenderSnap.PositionMeters +
+                    new System.Numerics.Vector3(returnSign * 7.5f * (tick / 60f), 0f, 0f);
+                var updatedPlayers = baseLive.Players
+                    .Select(p => p.PlayerId == interceptor
+                        ? new PlayerSnapshot(p.EntityId, p.PlayerId, p.TeamId, movedPos,
+                            new System.Numerics.Vector3(returnSign * 7.5f, 0f, 0f), returnSign > 0 ? 0.0 : -Math.PI)
+                        : p)
+                    .ToList();
+                BallSnapshot turnBall = baseLive.Passing!.Ball with
+                {
+                    Phase = BallPhase.Possessed,
+                    Owner = interceptor,
+                    PositionMeters = movedPos + new System.Numerics.Vector3(0f, 0f, 1.1f),
+                    VelocityMetersPerSecond = new System.Numerics.Vector3(returnSign * 7.5f, 0f, 0f)
+                };
+                PassingSnapshot turnPassing = baseLive.Passing with
+                {
+                    Ball = turnBall,
+                    Diagnostics = baseLive.Passing.Diagnostics with { Outcome = PassOutcome.Caught }
+                };
+                MatchSnapshot turnSnap = new(
+                    baseLive.MatchId,
+                    new SimulationTick(baseLive.Tick.Value + tick),
+                    updatedPlayers,
+                    turnPassing,
+                    baseLive.Contact,
+                    baseLive.Intelligence);
+                var step = new StepResult(turnSnap, Array.Empty<SimulationEvent>(), Array.Empty<CommandEnvelope>());
+                view.Commit(step, prevSnap, motions);
+                view.Present(prevSnap, turnSnap, 1f, motions, paused: false, CommandRejection.None, "turnover-live");
+                view.TrackCamera(1.0 / 60.0, feel.FollowDistanceMeters, feel.FollowPitchDegrees, paused: false);
+
+                // Held stick must remain continuous throughout the live PlayView camera swing (even with Commit() called every tick!).
+                MoveIntent heldDuring = stabilizer.Resolve(new Vector2(0f, 1f), view.CameraInputFrame, sprint: true, keepFacing: false);
+                Require(heldDuring.Longitudinal * attackSign > 0.99f,
+                    $"PlayView held stick must not invert mid-swing at tick {tick} (sign={attackSign}).");
+                prevSnap = turnSnap;
+            }
+
+            Require(view.TurnoverTransitionCount == 1 && !view.TurnoverSwingActive &&
+                view.CameraEffectiveDirectionSign == returnSign,
+                $"PlayView must smoothly complete one turnover transition to returnSign={returnSign}.");
+
+            // Release stick -> new UP input aligns cleanly with returnSign.
+            stabilizer.Resolve(Vector2.Zero, view.CameraInputFrame, sprint: false, keepFacing: false);
+            MoveIntent postTurnoverUp = stabilizer.Resolve(new Vector2(0f, 1f), view.CameraInputFrame, sprint: false, keepFacing: false);
+            Require(postTurnoverUp.Longitudinal * returnSign > 0.99f,
+                $"Post-turnover PlayView UP input must push downfield in returnSign={returnSign}.");
+
+            // Between-play reset clears turnover state back to attackSign cleanly.
+            view.Reset(presented.Initial);
+            view.SetFrame(new PlayFrameState(PlayPhase.PreSnap, options, null, string.Empty, null, null));
+            view.Present(presented.Initial, presented.Initial, 1f, motions, paused: false, CommandRejection.None, "turnover-reset");
+            view.TrackCamera(1.0 / 60.0, feel.PreSnapDistanceMeters, feel.PreSnapPitchDegrees, paused: false);
+            Require(view.TurnoverTransitionCount == 0 && !view.TurnoverSwingActive &&
+                view.CameraEffectiveDirectionSign == attackSign,
+                $"PlayView between-play reset must restore attackSign={attackSign}.");
+
+            // Authoritative replay remains bit-exact after running PlayView turnover presentation.
+            CheckTranscript(headless, Execute(options));
+        }
     }
 
     private static void CheckShotgunSnapVisual(PlayView view, PlaySetup setup)
