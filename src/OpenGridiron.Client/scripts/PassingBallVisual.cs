@@ -16,6 +16,10 @@ internal sealed class PassingBallVisual
     private readonly StandardMaterial3D _shadowMaterial;
     private readonly MeshInstance3D _landingReticle;
     private bool _snap = true;
+    private bool _snapFlightActive;
+    private Vector3 _snapFlightStart;
+    private Vector3 _snapFlightEnd;
+    private float _snapFlightProgress;
     private PlayerHands? _heldHands;
     private PlayerHands? _releaseHands;
     private PlayerId? _displayOwner;
@@ -88,8 +92,25 @@ internal sealed class PassingBallVisual
     public string Source => HasAsset ? "football.glb" : "procedural";
     public bool Visible => _root.Visible;
 
+    /// <summary>
+    /// Presentation-only shotgun snap override. While active the ball is drawn on the authored path from the
+    /// center's snap spot to the quarterback's hand; the authoritative ball snapshot is untouched.
+    /// </summary>
+    public void SetSnapFlight(Vector3 start, Vector3 end, float progress)
+    {
+        _snapFlightActive = true;
+        _snapFlightStart = start;
+        _snapFlightEnd = end;
+        _snapFlightProgress = float.IsFinite(progress) ? Mathf.Clamp(progress, 0, 1) : 0;
+    }
+
+    public void ClearSnapFlight() => _snapFlightActive = false;
+
+    public bool SnapFlightActive => _snapFlightActive;
+
     public void Reset()
     {
+        ClearSnapFlight();
         BindHands(null);
         ClearReleaseHands();
         _displayOwner = null;
@@ -171,7 +192,39 @@ internal sealed class PassingBallVisual
             _landingReticle.Visible = false;
         }
 
+        ApplySnapFlight();
         _snap = false;
+    }
+
+    private void ApplySnapFlight()
+    {
+        if (!_snapFlightActive)
+        {
+            return;
+        }
+
+        Vector3 control = (_snapFlightStart + _snapFlightEnd) * 0.5f + Vector3.Up * 0.24f;
+        float t = _snapFlightProgress;
+        Vector3 first = _snapFlightStart.Lerp(control, t);
+        Vector3 second = control.Lerp(_snapFlightEnd, t);
+        Vector3 point = first.Lerp(second, t);
+        Vector3 tangent = (control - _snapFlightStart).Lerp(_snapFlightEnd - control, t);
+        _root.GlobalPosition = point;
+        if (tangent.LengthSquared() > 0.000001f)
+        {
+            System.Numerics.Vector3 simulation = System.Numerics.Vector3.Normalize(
+                FieldCoordinates.FromGodot(new System.Numerics.Vector3(tangent.X, tangent.Y, tangent.Z)));
+            var orientation = System.Numerics.Quaternion.CreateFromAxisAngle(
+                System.Numerics.Vector3.UnitZ, MathF.Atan2(simulation.Y, simulation.X));
+            _root.GlobalBasis = new Basis(PassingVisualMath.ToGodot(orientation));
+        }
+        else
+        {
+            _root.GlobalBasis = new Basis(PassingVisualMath.ToGodot(System.Numerics.Quaternion.Identity));
+        }
+
+        UpdateGroundShadow();
+        _landingReticle.Visible = false;
     }
 
     private void BindHands(PlayerHands? hands)
@@ -265,6 +318,11 @@ internal sealed class PassingBallVisual
 
     private void UpdateHeldPose()
     {
+        if (_snapFlightActive)
+        {
+            return;
+        }
+
         if (!GodotObject.IsInstanceValid(_root) || _heldHands is not { } hands || !hands.IsVisibleInTree())
         {
             return;

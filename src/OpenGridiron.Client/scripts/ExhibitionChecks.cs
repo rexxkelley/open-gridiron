@@ -137,6 +137,40 @@ internal static class ExhibitionChecks
             }
 
             StepUntil(controller, static s => s.Phase == ExhibitionPhase.LivePlay, 180, "LivePlay");
+            if (controller.Match.Snapshot.Possession == TeamSide.Away)
+            {
+                Require(controller.IsHumanOffenseForCheck && controller.IsShotgunPlayForCheck,
+                    "The human shotgun offense must own the live play.");
+                Require(controller.ReceiverTargetCountForCheck > 0,
+                    "Shotgun offenses must publish selectable receiver icons.");
+                Require(controller.CanHumanThrowForCheck,
+                    "The human quarterback must be able to throw while he holds the shotgun snap.");
+                controller.HandleLivePlayInputForCheck(new InputEventKey
+                {
+                    PhysicalKeycode = Key.Key1,
+                    Pressed = true
+                });
+                controller.HandleLivePlayInputForCheck(new InputEventKey
+                {
+                    PhysicalKeycode = Key.Key1,
+                    Pressed = false
+                });
+                bool released = false;
+                for (int tick = 0; tick < 90 && !released; tick++)
+                {
+                    controller.AdvanceOneAuthoritativeTick();
+                    MatchSnapshot? live = controller.Match.Snapshot.ActivePlaySnapshot;
+                    released = live?.Passing is { } passing &&
+                        (passing.Ball.Phase == BallPhase.InFlight || passing.Diagnostics.Outcome != PassOutcome.None);
+                    if (controller.Match.Snapshot.Phase != ExhibitionPhase.LivePlay)
+                    {
+                        break;
+                    }
+                }
+
+                Require(released, "A human pass key on a shotgun play must release a pass.");
+            }
+
             StepUntil(controller, static s => s.Phase != ExhibitionPhase.LivePlay, 600, "PostLivePlay");
             Require(controller.Match.Snapshot.PlayNumber >= 2, "At least kickoff + 1 scrimmage play must be completed.");
 

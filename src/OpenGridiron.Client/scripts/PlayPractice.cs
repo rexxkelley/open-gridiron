@@ -873,6 +873,7 @@ public partial class PlayPractice : Node3D
             _defaultTarget ?? (_receiverTargets.Count > 0 ? _receiverTargets[0] : null));
 
     private bool CanThrow() => _phase == PlayPhase.Live && !_options.ScriptedQuarterback && !_controllingDefense &&
+        _current.Contact?.Diagnostics?.RepState != ContactRepState.Ended &&
         _current.Passing?.Ball is { Phase: BallPhase.Possessed, Owner: { } owner } && owner == PlayDrill.QuarterbackId;
 
     private void ClearLiveInput()

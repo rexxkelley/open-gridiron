@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
@@ -26,6 +27,7 @@ internal static class PlayChecks
         CheckControls();
         CheckOptions(setup);
         CheckVisualProfiles(setup);
+        CheckRoutePreviewGeometry(setup);
 
         var transcripts = new List<Transcript>(3);
         foreach (CoverageShell shell in new[] { CoverageShell.Man, CoverageShell.Cover2, CoverageShell.Cover3 })
@@ -46,6 +48,7 @@ internal static class PlayChecks
             transcripts[0];
         PresentTranscript(view, presentation);
         CheckView(practice, view);
+        CheckShotgunSnapVisual(view, setup);
         return passes;
     }
 
@@ -325,6 +328,158 @@ internal static class PlayChecks
         Require(PlayVisuals.RoleLabel(PositionRole.TightEnd) == "TE" &&
             PlayVisuals.RoleLabel(PositionRole.Cornerback) == "CB", "Role labels stay compact.");
         Require(PlayDrill.BackendId == "m4-play-v3", "The client targets the revised 11v11 practice backend.");
+    }
+
+    private static void CheckRoutePreviewGeometry(PlaySetup setup)
+    {
+        PlayDefinition verticals = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "shotgun-verticals.offense.json"));
+        PlayDefinition insideZone = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "shotgun-inside-zone.offense.json"));
+        PlayDefinition defense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "cover1.defense.json"));
+        PlaySlot outSlot = verticals.Slots.First(static slot => slot.Slot == 5);
+        PlayAssignment outRoute = verticals.Assignments.First(static assignment => assignment.Slot == 5);
+        Require(outRoute.Kind == AssignmentKind.PassRoute && outRoute.Route == RouteKind.Out,
+            "The route-preview fixture must author the slot 5 out route.");
+
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            foreach (float yardsFromOwnGoal in new[] { 25f, 80f })
+            {
+                float lineOfScrimmage = (yardsFromOwnGoal - 50f) * (float)FootballUnits.MetersPerYard * attackSign;
+                var options = new PlayOptions(verticals, defense, CoverageShell.Man, 42, true, null, false,
+                    lineOfScrimmage, attackSign, true);
+                using MatchRunner runner = PlayDrill.Create(options);
+                MatchSnapshot initial = runner.Snapshot;
+                PlayerSnapshot receiver = initial.Players.First(
+                    player => player.PlayerId == new PlayerId(outSlot.Slot + 1));
+                Vector3 anchor = PracticeField.Point(receiver.PositionMeters);
+                Vector3[] path = PlayRouteGeometry.RouteWorldPoints(options, outSlot, outRoute, initial);
+                Require(path.Length == 4, "The out route preview must publish its authored polyline.");
+                Require(Near(path[0], anchor), string.Create(CultureInfo.InvariantCulture,
+                    $"Route preview must start on the receiver at LOS {lineOfScrimmage:R}m sign {attackSign}."));
+
+                System.Numerics.Vector3 anchorSimulation = FieldCoordinates.FromGodot(
+                    new System.Numerics.Vector3(anchor.X, anchor.Y, anchor.Z));
+                for (int index = 1; index < path.Length; index++)
+                {
+                    System.Numerics.Vector3 world = FieldCoordinates.FromGodot(
+                        new System.Numerics.Vector3(path[index].X, path[index].Y, path[index].Z));
+                    Require((world.X - lineOfScrimmage) * attackSign > 0.5f, string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"Route waypoint {index} must point downfield of LOS {lineOfScrimmage:R}m sign {attackSign}."));
+                    Require(MathF.Abs(world.X) <= (float)FieldDimensions.Reference.EndLineXMeters,
+                        "Route preview waypoints must stay inside the end lines.");
+                }
+
+                System.Numerics.Vector3 end = FieldCoordinates.FromGodot(
+                    new System.Numerics.Vector3(path[^1].X, path[^1].Y, path[^1].Z));
+                Require((end.Y - anchorSimulation.Y) * attackSign > 1f, string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Out-route lateral offset must mirror with attack sign {attackSign} at LOS {lineOfScrimmage:R}m."));
+
+                Vector3[] fallback = PlayRouteGeometry.RouteWorldPoints(options, outSlot, outRoute, null);
+                var expected = PracticeField.Point(new System.Numerics.Vector3(
+                    lineOfScrimmage + attackSign * outSlot.AlignmentMeters.X,
+                    attackSign * outSlot.AlignmentMeters.Y, 0));
+                Require(Near(fallback[0], expected),
+                    "Without a snapshot the preview must fall back to the scrimmage-frame alignment.");
+            }
+        }
+
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            float lineOfScrimmage = (25f - 50f) * (float)FootballUnits.MetersPerYard * attackSign;
+            var options = new PlayOptions(insideZone, defense, CoverageShell.Man, 42, true, null, false,
+                lineOfScrimmage, attackSign, true);
+            using MatchRunner runner = PlayDrill.Create(options);
+            MatchSnapshot initial = runner.Snapshot;
+            PlayerSnapshot carrier = initial.Players.First(static player => player.PlayerId == new PlayerId(2));
+            Vector3 carrierWorld = PracticeField.Point(carrier.PositionMeters);
+            Require(PlayRouteGeometry.TryRunPreview(options, insideZone, initial, out Vector3 start,
+                    out Vector3 landmark, out Vector3 end, out Vector3? handoffStart, out Vector3? handoffEnd),
+                "The inside-zone preview must publish the run lane.");
+            Require(Near(start, carrierWorld), "The run lane must start at the running back's feet.");
+            Require(PlayRouteGeometry.IsBackHandoff(insideZone), "Inside zone hands the ball to the running back.");
+            PlayerSnapshot quarterback = initial.Players.First(
+                static player => player.PlayerId == PlayDrill.QuarterbackId);
+            Require(handoffStart is { } lineStart && handoffEnd is { } lineEnd &&
+                Near(lineStart, PracticeField.Point(quarterback.PositionMeters)) && Near(lineEnd, carrierWorld),
+                "The handoff preview must connect the quarterback to the running back.");
+            System.Numerics.Vector3 startSimulation = FieldCoordinates.FromGodot(
+                new System.Numerics.Vector3(start.X, start.Y, start.Z));
+            System.Numerics.Vector3 endSimulation = FieldCoordinates.FromGodot(
+                new System.Numerics.Vector3(end.X, end.Y, end.Z));
+            Require((endSimulation.X - lineOfScrimmage) * attackSign >
+                (startSimulation.X - lineOfScrimmage) * attackSign,
+                "The run lane must extend downfield from the back's alignment.");
+            Require((endSimulation.Y - startSimulation.Y) * attackSign > 0.5f,
+                "The run lane lateral cut must mirror with the attack sign.");
+            Require(Near(landmark, start) || (FieldCoordinates.FromGodot(
+                    new System.Numerics.Vector3(landmark.X, landmark.Y, landmark.Z)).X - lineOfScrimmage) * attackSign > 0,
+                "The run lane landmark must be at or beyond the line of scrimmage.");
+        }
+    }
+
+    private static bool Near(Vector3 first, Vector3 second, float tolerance = 0.01f) =>
+        first.DistanceTo(second) <= tolerance;
+
+    private static void CheckShotgunSnapVisual(PlayView view, PlaySetup setup)
+    {
+        PlayDefinition offense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "shotgun-slants.offense.json"));
+        PlayDefinition defense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "cover1.defense.json"));
+        var options = new PlayOptions(offense, defense, CoverageShell.Man, 42);
+        using MatchRunner runner = PlayDrill.Create(options);
+        MatchSnapshot preSnap = runner.Snapshot;
+        view.SetOptions(options);
+        view.Reset(preSnap);
+        var motions = new Dictionary<PlayerId, PracticeMotion>();
+        view.SetFrame(new PlayFrameState(PlayPhase.PreSnap, options, null, string.Empty, null, null));
+        view.Present(preSnap, preSnap, 1, motions, paused: false, CommandRejection.None, "snap check");
+        Require(view.ShotgunSnapFlightActive, "Shotgun pre-snap must hold the ball at the center.");
+
+        PlayerSnapshot center = preSnap.Players.First(player => player.PlayerId ==
+            new PlayerId(offense.Slots.First(static slot => slot.Role == PositionRole.Center).Slot + 1));
+        Vector3 centerWorld = PracticeField.Point(center.PositionMeters);
+        Vector3 ball = view.BallVisualPosition;
+        Require(MathF.Abs(ball.X - centerWorld.X) < 0.05f && MathF.Abs(ball.Z - centerWorld.Z) < 0.05f,
+            "The pre-snap shotgun football must rest on the center's snap spot.");
+        Require(MathF.Abs(ball.Y - 0.11f) < 0.04f, "The pre-snap shotgun football must rest on the turf.");
+
+        StepResult previous = runner.AdvanceOneTick();
+        StepResult current = previous;
+        for (int tick = 0; tick < 23; tick++)
+        {
+            previous = current;
+            current = runner.AdvanceOneTick();
+        }
+
+        view.SetFrame(new PlayFrameState(PlayPhase.Live, options, null, string.Empty, null, null));
+        view.Present(previous.Snapshot, current.Snapshot, 1, motions, paused: false, CommandRejection.None,
+            "snap flight check");
+        Require(!view.ShotgunSnapFlightActive,
+            "The presentation-only shotgun snap must settle into the quarterback grip after 0.35 s.");
+        PlayerSnapshot quarterback = current.Snapshot.Players.First(
+            static player => player.PlayerId == PlayDrill.QuarterbackId);
+        Vector3 quarterbackWorld = PracticeField.Point(quarterback.PositionMeters);
+        Vector3 settled = view.BallVisualPosition;
+        Require(new Vector2(settled.X - quarterbackWorld.X, settled.Z - quarterbackWorld.Z).Length() < 1.4f,
+            "The settled shotgun football must stay in the quarterback's hands.");
+
+        PlayDefinition runOffense = PlaybookLoader.LoadFile(
+            Path.Combine(setup.PlaysRoot, "shotgun-inside-zone.offense.json"));
+        var runOptions = new PlayOptions(runOffense, defense, CoverageShell.Man, 42);
+        using MatchRunner runRunner = PlayDrill.Create(runOptions);
+        view.SetOptions(runOptions);
+        view.Reset(runRunner.Snapshot);
+        view.SetFrame(new PlayFrameState(PlayPhase.PreSnap, runOptions, null, string.Empty, null, null));
+        view.Present(runRunner.Snapshot, runRunner.Snapshot, 1, motions, paused: false, CommandRejection.None,
+            "run badge check");
+        Require(view.VisibleReceiverBadgeCount == 5,
+            "Shotgun run plays must keep all five receiver icons visible while the quarterback holds the ball.");
     }
 
     private static void RequireThrows(Action action, string message)
