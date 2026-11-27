@@ -39,6 +39,8 @@ public sealed partial class ExhibitionMatch
         _resumeAfterBreak = false;
         _overtimeCompleted = 0;
         _overtimeOpeningReceiver = null;
+        _homeFatigue?.Reset();
+        _awayFatigue?.Reset();
         Array.Clear(_sequences);
         Volatile.Write(ref _events, []);
         _score = new ScoreState(0, 0, [0, 0, 0, 0], [0, 0, 0, 0],
@@ -137,6 +139,8 @@ public sealed partial class ExhibitionMatch
         _restartOnReady = false;
         _preSnapTick = _tick;
         _playClock = NewPlayClock(_config.Ruleset.AdministrativePlayClockSeconds);
+        _homeFatigue?.RecoverTimeout();
+        _awayFatigue?.RecoverTimeout();
         Emit(ExhibitionEventKind.TimeoutCalled, team);
     }
 
@@ -214,6 +218,8 @@ public sealed partial class ExhibitionMatch
         _pendingKick = null;
         _pendingFlags = [];
         _phase = ExhibitionPhase.BetweenPlays;
+        _homeFatigue?.RecoverBetweenPlays();
+        _awayFatigue?.RecoverBetweenPlays();
         _playClock = NewPlayClock(ruling.PlayClockResetSeconds);
         bool runningBetweenPlays = _gameClock.Running && !_down.IsTryAttempt && !_down.IsKickoff;
         bool bothAi = _config.HomeControl == ControlMode.Ai && _config.AwayControl == ControlMode.Ai;
@@ -339,6 +345,8 @@ public sealed partial class ExhibitionMatch
         _resumeAfterBreak = false;
         if (halftime)
         {
+            _homeFatigue?.RecoverHalftime();
+            _awayFatigue?.RecoverHalftime();
             _score = _score with
             {
                 HomeTimeouts = _config.Ruleset.TimeoutsPerHalf,
@@ -348,6 +356,8 @@ public sealed partial class ExhibitionMatch
         }
         else
         {
+            _homeFatigue?.RecoverQuarterBreak();
+            _awayFatigue?.RecoverQuarterBreak();
             _down = _down with { AttackSign = Direction(_possession) };
         }
 

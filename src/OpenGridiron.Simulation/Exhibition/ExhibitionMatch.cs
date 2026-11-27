@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -8,6 +9,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Simulation.Exhibition;
 
@@ -29,6 +31,10 @@ public sealed partial class ExhibitionMatch : IDisposable
     private readonly ISpecialTeamsResolver? _specialTeams;
     private readonly ISituationalAiCoach? _coach;
     private readonly IExhibitionStatsRecorder? _stats;
+    private readonly TeamDefinition? _homeTeam;
+    private readonly TeamDefinition? _awayTeam;
+    private readonly FatigueTracker? _homeFatigue;
+    private readonly FatigueTracker? _awayFatigue;
     private readonly List<MatchSnapshot> _history = [];
     private readonly List<SimulationEvent> _simulationEvents = [];
     private readonly List<ExhibitionEvent> _tickEvents = [];
@@ -58,6 +64,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     private string? _defenseId;
     private TryOption _tryOption;
     private MatchRunner? _runner;
+    private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
+    private ImmutableArray<RosterPlayerDefinition> _activeDefenseLineup = [];
     private string? _playHash;
     private string? _historyHash;
     private PlayRuling? _pendingRuling;
@@ -76,12 +84,22 @@ public sealed partial class ExhibitionMatch : IDisposable
     public ExhibitionMatch(ExhibitionConfig config, IEnumerable<PlayDefinition> offense,
         IEnumerable<PlayDefinition> defense, MatchId? matchId = null, IGameProgression? progression = null,
         ISpecialTeamsResolver? specialTeams = null, ISituationalAiCoach? coach = null,
-        IExhibitionStatsRecorder? stats = null)
+        IExhibitionStatsRecorder? stats = null, TeamDefinition? homeTeam = null, TeamDefinition? awayTeam = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Validate();
         RulesetCatalog.Validate(config.Ruleset);
+        homeTeam?.Validate();
+        awayTeam?.Validate();
         _config = config;
+        _homeTeam = homeTeam;
+        _awayTeam = awayTeam;
+        if (homeTeam is not null && awayTeam is not null)
+        {
+            _homeFatigue = new FatigueTracker();
+            _awayFatigue = new FatigueTracker();
+        }
+
         _offense = FreezePlaybook(offense, offenseBook: true);
         _defense = FreezePlaybook(defense, offenseBook: false);
         _offenseIds = [.. _offense.Keys];
@@ -100,6 +118,10 @@ public sealed partial class ExhibitionMatch : IDisposable
     public ImmutableList<ExhibitionEvent> Events => Volatile.Read(ref _events);
     public ImmutableArray<string> OffensePlayIds => _offenseIds;
     public ImmutableArray<string> DefensePlayIds => _defenseIds;
+    public IReadOnlyDictionary<string, PlayDefinition> OffensePlaybook => _offense;
+    public IReadOnlyDictionary<string, PlayDefinition> DefensePlaybook => _defense;
+    public TeamDefinition? HomeTeam => _homeTeam;
+    public TeamDefinition? AwayTeam => _awayTeam;
 
     /// <summary>Admits at most one game-level command for the next tick, with per-team sequence numbers.</summary>
     public bool Submit(TeamSide authenticatedTeam, ExhibitionCommand command)
@@ -441,8 +463,31 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         ClearPlay();
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        var options = new PlayOptions(_offense[_offenseId!], _defense[_defenseId!], Seed: _playsRandom.Next(),
-            ScriptedQuarterback: Control(_possession) == ControlMode.Ai, LineOfScrimmageXMeters: los,
+        PlayDefinition offensePlay = _offense[_offenseId!];
+        PlayDefinition defensePlay = _defense[_defenseId!];
+        IReadOnlyList<SlotAbilityOverride>? overrides = null;
+        _activeOffenseLineup = [];
+        _activeDefenseLineup = [];
+        if (_homeTeam is not null && _awayTeam is not null)
+        {
+            TeamDefinition offenseTeam = _possession == TeamSide.Home ? _homeTeam : _awayTeam;
+            TeamDefinition defenseTeam = _possession == TeamSide.Home ? _awayTeam : _homeTeam;
+            FatigueTracker? offenseFatigue = _possession == TeamSide.Home ? _homeFatigue : _awayFatigue;
+            FatigueTracker? defenseFatigue = _possession == TeamSide.Home ? _awayFatigue : _homeFatigue;
+            DepthChartResolution offenseLineup = DepthChartResolver.ResolveOffense(offenseTeam, offensePlay, offenseFatigue);
+            DepthChartResolution defenseLineup = DepthChartResolver.ResolveDefense(defenseTeam, defensePlay, defenseFatigue);
+            _activeOffenseLineup = offenseLineup.Lineup;
+            _activeDefenseLineup = defenseLineup.Lineup;
+            var combined = ImmutableArray.CreateBuilder<SlotAbilityOverride>(
+                offenseLineup.AbilityOverrides.Length + defenseLineup.AbilityOverrides.Length);
+            combined.AddRange(offenseLineup.AbilityOverrides);
+            combined.AddRange(defenseLineup.AbilityOverrides);
+            overrides = combined.MoveToImmutable();
+        }
+
+        var options = new PlayOptions(offensePlay, defensePlay, Seed: _playsRandom.Next(),
+            ScriptedQuarterback: Control(_possession) == ControlMode.Ai,
+            AbilityOverrides: overrides, LineOfScrimmageXMeters: los,
             AttackSign: _down.AttackSign, FullField: true);
         _runner = PlayDrill.Create(options, new MatchId(checked(++_playIdentity)));
         _playHash = _runner.ComputeStateHash();
@@ -503,11 +548,19 @@ public sealed partial class ExhibitionMatch : IDisposable
 
     private void AdvancePlay()
     {
-        StepResult result = _runner!.AdvanceOneTick();
+        MatchSnapshot previousSnap = _runner!.Snapshot;
+        StepResult result = _runner.AdvanceOneTick();
         _history.Add(result.Snapshot);
         _simulationEvents.AddRange(result.Events);
         _playHash = _runner.ComputeStateHash();
         _historyHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(_historyHash + _playHash)));
+        RecordLiveFatigue(previousSnap, result.Snapshot);
+
+        if (TryResolveClockPlay(result.Snapshot))
+        {
+            return;
+        }
+
         if (result.Snapshot.Contact?.Diagnostics?.RepState != ContactRepState.Ended)
         {
             return;
@@ -518,6 +571,99 @@ public sealed partial class ExhibitionMatch : IDisposable
             _offense[_offenseId!], _down, _possession, _playTickOffset);
         SetPendingRuling(PlayOfficiating.Rule(_history, _simulationEvents, _config.Ruleset,
             _down, _possession, _gameClock, _pendingFlags.AddRange(live)), _pendingFlags.Length);
+    }
+
+    private void RecordLiveFatigue(MatchSnapshot previous, MatchSnapshot current)
+    {
+        if (_homeFatigue is null || _awayFatigue is null ||
+            _activeOffenseLineup.IsDefaultOrEmpty || _activeDefenseLineup.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        FatigueTracker offenseFatigue = _possession == TeamSide.Home ? _homeFatigue : _awayFatigue;
+        FatigueTracker defenseFatigue = _possession == TeamSide.Home ? _awayFatigue : _homeFatigue;
+        int offenseCount = Math.Min(_activeOffenseLineup.Length, current.Players.Count);
+        int defenseCount = Math.Min(_activeDefenseLineup.Length, Math.Max(0, current.Players.Count - 11));
+        for (int index = 0; index < offenseCount; index++)
+        {
+            AccumulatePlayerFatigue(offenseFatigue, _activeOffenseLineup[index].PlayerId,
+                previous.Players[index], current.Players[index], current);
+        }
+
+        for (int index = 0; index < defenseCount; index++)
+        {
+            int slot = 11 + index;
+            AccumulatePlayerFatigue(defenseFatigue, _activeDefenseLineup[index].PlayerId,
+                previous.Players[slot], current.Players[slot], current);
+        }
+    }
+
+    private static void AccumulatePlayerFatigue(FatigueTracker tracker, PlayerId rosterId,
+        PlayerSnapshot previous, PlayerSnapshot current, MatchSnapshot snapshot)
+    {
+        float dist = Math.Clamp(Vector3.Distance(previous.PositionMeters, current.PositionMeters), 0f, 5f);
+        float speed = Math.Clamp(current.VelocityMetersPerSecond.Length(), 0f, 15f);
+        bool sprinting = speed >= 5.5f;
+        bool contact = false;
+        if (snapshot.Contact is { } contactSnap)
+        {
+            for (int index = 0; index < contactSnap.Players.Count; index++)
+            {
+                if (contactSnap.Players[index].Player == current.PlayerId)
+                {
+                    contact = contactSnap.Players[index].Status != ContactStatus.Open;
+                    break;
+                }
+            }
+        }
+
+        tracker.RecordLiveTick(rosterId, dist, speed, sprinting, contact);
+    }
+
+    private bool TryResolveClockPlay(MatchSnapshot current)
+    {
+        if (string.Equals(_offenseId, "qb-spike", StringComparison.Ordinal) && current.Tick.Value >= 18)
+        {
+            _warningAtWhistle = CheckWarning();
+            float losX = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
+            bool turnoverOnDowns = _down.Down >= 4 && !_down.IsTryAttempt;
+            TeamSide nextTeam = turnoverOnDowns ? ScrimmageSpots.Other(_possession) : _possession;
+            var ruling = new PlayRuling(
+                turnoverOnDowns ? PlayOutcomeKind.TurnoverOnDowns : PlayOutcomeKind.IncompletePass,
+                ScoringKind.None, null, 0, DeadBallReason.IncompletePass,
+                new Vector3(losX, 0f, 0f), losX, 0f, turnoverOnDowns, nextTeam, false,
+                ClockStops: true, ClockRestartsOnReady: false, ClockRestartsOnSnap: true,
+                PlayClockResetSeconds: turnoverOnDowns
+                    ? _config.Ruleset.AdministrativePlayClockSeconds
+                    : _config.Ruleset.StandardPlayClockSeconds,
+                UntimedDown: false, _pendingFlags, "Quarterback spike stops the clock.");
+            SetPendingRuling(ruling, _pendingFlags.Length);
+            return true;
+        }
+
+        if (string.Equals(_offenseId, "qb-kneel", StringComparison.Ordinal) && current.Tick.Value >= 45)
+        {
+            _warningAtWhistle = CheckWarning();
+            float nextYards = Math.Clamp(_down.LineOfScrimmageYardsFromOwnGoal - 1.5f, 0.5f, 99.5f);
+            float spotX = ScrimmageSpots.WorldX(nextYards, _down.AttackSign);
+            float yardsGained = nextYards - _down.LineOfScrimmageYardsFromOwnGoal;
+            bool turnoverOnDowns = _down.Down >= 4 && !_down.IsTryAttempt;
+            TeamSide nextTeam = turnoverOnDowns ? ScrimmageSpots.Other(_possession) : _possession;
+            var ruling = new PlayRuling(
+                turnoverOnDowns ? PlayOutcomeKind.TurnoverOnDowns : PlayOutcomeKind.Run,
+                ScoringKind.None, null, 0, DeadBallReason.DownByContact,
+                new Vector3(spotX, 0f, 0f), spotX, yardsGained, turnoverOnDowns, nextTeam, false,
+                ClockStops: turnoverOnDowns, ClockRestartsOnReady: false, ClockRestartsOnSnap: turnoverOnDowns,
+                PlayClockResetSeconds: turnoverOnDowns
+                    ? _config.Ruleset.AdministrativePlayClockSeconds
+                    : _config.Ruleset.StandardPlayClockSeconds,
+                UntimedDown: false, _pendingFlags, "Quarterback kneel down.");
+            SetPendingRuling(ruling, _pendingFlags.Length);
+            return true;
+        }
+
+        return false;
     }
 
     private void SetPendingRuling(PlayRuling ruling, int previouslyFlagged = 0)

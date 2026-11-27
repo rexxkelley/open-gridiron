@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Immutable;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
+using OpenGridiron.Simulation.Kicking;
+using OpenGridiron.Simulation.Stats;
+using OpenGridiron.Simulation.Teams;
+
+namespace OpenGridiron.Simulation.Exhibition;
+
+/// <summary>Complete wired exhibition session combining match authority, team identities, and live statistics.</summary>
+public sealed record ExhibitionSessionBundle(
+    ExhibitionMatch Match,
+    ExhibitionStatsRecorder Stats,
+    TeamDefinition HomeTeam,
+    TeamDefinition AwayTeam) : IDisposable
+{
+    public void Dispose() => Match.Dispose();
+}
+
+/// <summary>
+/// Authoritative builder that assembles a complete exhibition match from checked-in fictional teams,
+/// playbooks, progression/clock policy, ballistic kicking resolver, fatigue/depth charts, and event-driven statistics.
+/// </summary>
+public static class ExhibitionFactory
+{
+    private static readonly HashSet<string> KickFormationIds = new(StringComparer.Ordinal)
+    {
+        "kickoff-dynamic",
+        "kickoff-return",
+        "punt-standard",
+        "punt-return",
+        "field-goal",
+        "field-goal-block"
+    };
+
+    public static ExhibitionSessionBundle Create(
+        ExhibitionConfig config,
+        ISituationalAiCoach? coach = null,
+        string? contentBaseDirectory = null,
+        MatchId? matchId = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        config.Validate();
+
+        string baseDir = contentBaseDirectory is { Length: > 0 }
+            ? Path.GetFullPath(contentBaseDirectory)
+            : FindDefaultContentBaseDirectory();
+        string teamsDir = Path.Combine(baseDir, "teams");
+        string playsDir = Path.Combine(baseDir, "plays");
+
+        TeamCatalog catalog = TeamCatalog.LoadDirectory(teamsDir);
+        TeamDefinition homeTeam = catalog.Get(config.HomeTeamId);
+        TeamDefinition awayTeam = catalog.Get(config.AwayTeamId);
+
+        (ImmutableArray<PlayDefinition> offense, ImmutableArray<PlayDefinition> defense) =
+            LoadScrimmagePlaybooks(playsDir);
+
+        KickerAttributes homeKicker = DepthChartResolver.SelectKickerPlayer(homeTeam).Kicker!;
+        KickerAttributes awayKicker = DepthChartResolver.SelectKickerPlayer(awayTeam).Kicker!;
+        KickerAttributes homePunter = DepthChartResolver.SelectPunterPlayer(homeTeam).Kicker!;
+        KickerAttributes awayPunter = DepthChartResolver.SelectPunterPlayer(awayTeam).Kicker!;
+
+        var progression = new ExhibitionGameProgression(config.Ruleset, ExhibitionMatch.TickRateHz);
+        var specialTeams = new SpecialTeamsResolver(
+            config.Ruleset,
+            team => team == TeamSide.Home ? homeKicker : awayKicker,
+            team => team == TeamSide.Home ? homePunter : awayPunter);
+        var stats = new ExhibitionStatsRecorder();
+
+        var match = new ExhibitionMatch(
+            config,
+            offense,
+            defense,
+            matchId: matchId,
+            progression: progression,
+            specialTeams: specialTeams,
+            coach: coach,
+            stats: stats,
+            homeTeam: homeTeam,
+            awayTeam: awayTeam);
+
+        return new ExhibitionSessionBundle(match, stats, homeTeam, awayTeam);
+    }
+
+    public static (ImmutableArray<PlayDefinition> Offense, ImmutableArray<PlayDefinition> Defense) LoadScrimmagePlaybooks(
+        string playsDirectory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(playsDirectory);
+        var offense = ImmutableArray.CreateBuilder<PlayDefinition>();
+        var defense = ImmutableArray.CreateBuilder<PlayDefinition>();
+
+        foreach (string path in Directory.GetFiles(playsDirectory, "*.offense.json").OrderBy(static p => p, StringComparer.Ordinal))
+        {
+            PlayDefinition play = PlaybookLoader.LoadOffenseFile(path);
+            if (!KickFormationIds.Contains(play.Id))
+            {
+                offense.Add(play);
+            }
+        }
+
+        foreach (string path in Directory.GetFiles(playsDirectory, "*.defense.json").OrderBy(static p => p, StringComparer.Ordinal))
+        {
+            PlayDefinition play = PlaybookLoader.LoadFile(path);
+            if (!KickFormationIds.Contains(play.Id))
+            {
+                defense.Add(play);
+            }
+        }
+
+        return (offense.ToImmutable(), defense.ToImmutable());
+    }
+
+    public static string FindDefaultContentBaseDirectory()
+    {
+        string?[] roots = [AppContext.BaseDirectory, Directory.GetCurrentDirectory()];
+        foreach (string? start in roots)
+        {
+            if (string.IsNullOrWhiteSpace(start))
+            {
+                continue;
+            }
+
+            var directory = new DirectoryInfo(start);
+            while (directory is not null)
+            {
+                string candidate = Path.Combine(directory.FullName, "content", "base");
+                if (Directory.Exists(Path.Combine(candidate, "teams")) &&
+                    Directory.Exists(Path.Combine(candidate, "plays")))
+                {
+                    return candidate;
+                }
+
+                directory = directory.Parent;
+            }
+        }
+
+        throw new DirectoryNotFoundException("Could not locate 'content/base' containing teams and plays.");
+    }
+}
