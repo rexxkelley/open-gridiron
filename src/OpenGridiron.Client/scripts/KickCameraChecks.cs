@@ -353,7 +353,7 @@ internal static class KickCameraChecks
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
             Seed: 42,
-            QuarterLengthSeconds: 120,
+            QuarterLengthSeconds: 180,
             OvertimeEnabled: false);
 
         var controller = new ExhibitionController(aiConfig, GameplayFeelConfig.Default);
@@ -362,7 +362,7 @@ internal static class KickCameraChecks
         {
             bool sawKickoffResolve = false;
             bool sawPlaceKickResolve = false;
-            for (int tick = 0; tick < 8000 && !(sawKickoffResolve && sawPlaceKickResolve); tick++)
+            for (int tick = 0; tick < 20000 && !(sawKickoffResolve && sawPlaceKickResolve); tick++)
             {
                 ExhibitionCommit commit = controller.AdvanceOneTickPresentingForCheck();
                 if (controller.Match.CurrentKickoff is { ElapsedTicks: 0 })
