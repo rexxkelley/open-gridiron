@@ -21,7 +21,7 @@ namespace OpenGridiron.Cli;
 internal static class CalibrateCli
 {
     private const string ReportFormat = "opengridiron.calibrate";
-    private const int ReportFormatVersion = 1;
+    private const int ReportFormatVersion = 2;
     private const int TickRate = 60;
     private const int MaximumTicks = 1600;
     private const int MaximumSeeds = 500;
@@ -41,11 +41,18 @@ internal static class CalibrateCli
         "shotgun-slants",
         "shotgun-verticals",
         "shotgun-levels",
+        "shotgun-mesh",
         "shotgun-qb-draw",
-        "shotgun-qb-sweep"
+        "shotgun-qb-sweep",
+        "shotgun-inside-zone",
+        "shotgun-outside-zone"
     ];
 
-    private static readonly string[] DefaultDefensePool = ["cover1", "cover2", "cover3"];
+    private static readonly string[] DefaultDefensePool =
+        ["cover1", "cover2", "cover3", "cover1-blitz", "cover3-blitz"];
+
+    private static readonly string[] AbilityProfileNames =
+        ["default", "elite-offense", "elite-defense", "mismatch-wr-cb", "weak-ol"];
 
     public static int Run(IReadOnlyList<string> arguments, TextWriter stdout)
     {
@@ -56,9 +63,10 @@ internal static class CalibrateCli
             arguments,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--seeds", "--base-seed", "--offense-pool", "--defense-pool", "--plays-root", "--output"
+                "--seeds", "--base-seed", "--offense-pool", "--defense-pool", "--plays-root", "--output",
+                "--ability-profile"
             },
-            new HashSet<string>(StringComparer.Ordinal) { "--json" });
+            new HashSet<string>(StringComparer.Ordinal) { "--json", "--diagnostics" });
         if (args.Positionals.Count != 0)
         {
             throw new CliUsageException("calibrate accepts options only.");
@@ -78,6 +86,9 @@ internal static class CalibrateCli
         string[] defensePool = args.Optional("--defense-pool") is { } defenseText
             ? ParsePool(defenseText, "--defense-pool")
             : DefaultDefensePool;
+        string abilityProfile = ParseAbilityProfile(args.Optional("--ability-profile"));
+        List<SlotAbilityOverride>? abilityOverrides = BuildAbilityOverrides(abilityProfile);
+        bool includeDiagnostics = args.Has("--diagnostics");
 
         int cellCount = offensePool.Length * defensePool.Length;
         long totalRepetitions = (long)seeds * cellCount;
@@ -135,6 +146,7 @@ internal static class CalibrateCli
         var repetitions = new List<RepObservation>(checked((int)totalRepetitions));
         var matchups = new List<MatchupCalibration>(cellCount);
         var failures = new List<CalibrationFailure>();
+        var diagnostics = includeDiagnostics ? new DiagnosticAccumulator() : null;
         int cellIndex = 0;
         long wallStart = Stopwatch.GetTimestamp();
         long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
@@ -145,14 +157,17 @@ internal static class CalibrateCli
             for (int defenseIndex = 0; defenseIndex < defensePool.Length; defenseIndex++)
             {
                 string defenseId = defensePool[defenseIndex];
-                CoverageShell shell = ShellFor(defenseId);
+                PlayDefinition defense = defenses[defenseId];
+                CoverageShell shell = defense.Shell ?? ShellFor(defenseId);
+                string[] rosterRoles = BuildRosterRoles(offenses[offenseId], defense);
                 var cellRepetitions = new List<RepObservation>(seeds);
                 ulong seedStart = baseSeed + (ulong)(cellIndex * seeds);
                 for (int seedIndex = 0; seedIndex < seeds; seedIndex++)
                 {
                     ulong seed = seedStart + (ulong)seedIndex;
                     RepObservation repetition = RunRepetition(
-                        offenseId, defenseId, shell, offenses[offenseId], defenses[defenseId], seed);
+                        offenseId, defenseId, shell, offenses[offenseId], defense, seed, rosterRoles,
+                        abilityOverrides, diagnostics);
                     repetitions.Add(repetition);
                     cellRepetitions.Add(repetition);
                     totalTicks += repetition.Ticks;
@@ -245,6 +260,9 @@ internal static class CalibrateCli
                 OffensePool = offensePool,
                 DefensePool = defensePool,
                 PlaysRoot = root,
+                AbilityProfile = abilityProfile,
+                AbilityOverrideCount = abilityOverrides?.Count ?? 0,
+                IncludeDecisionDiagnostics = includeDiagnostics,
                 MatchupCount = cellCount,
                 MaximumTicks = MaximumTicks,
                 TickRateHz = TickRate
@@ -255,6 +273,7 @@ internal static class CalibrateCli
             ByOffense = [.. byOffense],
             ByShell = [.. byShell],
             Digest = digest,
+            Diagnostics = diagnostics?.Build(),
             Failures = failures.Count == 0 ? null : [.. failures]
         };
 
@@ -278,9 +297,16 @@ internal static class CalibrateCli
 
     private static RepObservation RunRepetition(
         string offenseId, string defenseId, CoverageShell shell,
-        PlayDefinition offense, PlayDefinition defense, ulong seed)
+        PlayDefinition offense, PlayDefinition defense, ulong seed, string[] rosterRoles,
+        IReadOnlyList<SlotAbilityOverride>? abilityOverrides, DiagnosticAccumulator? diagnostics)
     {
-        var options = new PlayOptions(offense, defense, shell, seed);
+        var options = new PlayOptions(
+            offense,
+            defense,
+            shell,
+            seed,
+            AbilityOverrides: abilityOverrides,
+            IncludeDecisionDiagnostics: diagnostics is not null);
         MatchRunner runner;
         try
         {
@@ -304,6 +330,10 @@ internal static class CalibrateCli
         int catchFailures = 0;
         int passDeflections = 0;
         int interceptions = 0;
+        int sackEvents = 0;
+        int handoffEvents = 0;
+        PassOutcome diagnosticsOutcome = PassOutcome.None;
+        CatchReason diagnosticsReason = CatchReason.None;
         int tackleAttempts = 0;
         int tackleBroken = 0;
         int tackleMissed = 0;
@@ -368,6 +398,12 @@ internal static class CalibrateCli
                             interceptions++;
                             arrivalNow = true;
                             break;
+                        case SimulationEventKind.QuarterbackSacked:
+                            sackEvents++;
+                            break;
+                        case SimulationEventKind.HandoffCompleted:
+                            handoffEvents++;
+                            break;
                         case SimulationEventKind.BallGrounded:
                             groundedNow = true;
                             break;
@@ -411,6 +447,25 @@ internal static class CalibrateCli
                 if (snapshot.Passing?.Diagnostics.Target is { } currentTarget)
                 {
                     target = currentTarget;
+                }
+
+                if (snapshot.Passing is { } passingDiagnostics &&
+                    passingDiagnostics.Diagnostics.Outcome != PassOutcome.None)
+                {
+                    diagnosticsOutcome = passingDiagnostics.Diagnostics.Outcome;
+                    diagnosticsReason = passingDiagnostics.Diagnostics.Reason;
+                }
+
+                if (diagnostics is not null && snapshot.Intelligence?.Diagnostics is { } decisionDiagnostics)
+                {
+                    foreach (PlayerDecisionDiagnostic diagnostic in decisionDiagnostics)
+                    {
+                        int slot = diagnostic.Player.Value - 1;
+                        if (slot >= 0 && slot < rosterRoles.Length)
+                        {
+                            diagnostics.Add(rosterRoles[slot], diagnostic.Reason);
+                        }
+                    }
                 }
 
                 if (preparingNow && quarterback is not null)
@@ -497,7 +552,8 @@ internal static class CalibrateCli
 
             int terminalTick = (int)snapshot.Tick.Value;
             double quarterbackFinalX = FindPlayer(snapshot, PlayDrill.QuarterbackId)?.PositionMeters.X ?? 0;
-            bool sack = !runPlay && quarterbackDowned && passReleasedTick < 0 && quarterbackFinalX < 0;
+            bool sack = !runPlay && (sackEvents > 0 ||
+                (quarterbackDowned && passReleasedTick < 0 && quarterbackFinalX < 0));
             bool scrambled = !runPlay && (decisionScramble || quarterbackCrossedLos);
             double? timeToThrow = passReleasedTick < 0 ? null : passReleasedTick / (double)TickRate;
             double? timeToPressure = firstPressureTick < 0 ? null : firstPressureTick / (double)TickRate;
@@ -567,6 +623,10 @@ internal static class CalibrateCli
                 PassDeflections = passDeflections,
                 Interceptions = interceptions,
                 Sack = sack,
+                SackEvents = sackEvents,
+                HandoffEvents = handoffEvents,
+                Outcome = diagnosticsOutcome,
+                Reason = diagnosticsReason,
                 Scrambled = scrambled,
                 CheckDown = checkDown,
                 ThrowDepthMeters = throwDepth,
@@ -641,6 +701,8 @@ internal static class CalibrateCli
         int passDeflections = 0;
         int interceptions = 0;
         int sacks = 0;
+        int sackEvents = 0;
+        int handoffs = 0;
         int scrambles = 0;
         int checkDowns = 0;
         int tackleAttempts = 0;
@@ -680,6 +742,8 @@ internal static class CalibrateCli
         var engagementSeconds = new List<double>();
         var terminalTickValues = new HashSet<int>();
         var yardageValues = new HashSet<long>();
+        var passOutcomeCounts = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var passReasonCounts = new SortedDictionary<string, int>(StringComparer.Ordinal);
 
         foreach (RepObservation repetition in repetitions)
         {
@@ -722,6 +786,20 @@ internal static class CalibrateCli
             catchFailures += repetition.CatchFailures;
             passDeflections += repetition.PassDeflections;
             interceptions += repetition.Interceptions;
+            sackEvents += repetition.SackEvents;
+            handoffs += repetition.HandoffEvents;
+            if (repetition.Outcome != PassOutcome.None)
+            {
+                string outcome = repetition.Outcome.ToString();
+                passOutcomeCounts[outcome] = passOutcomeCounts.GetValueOrDefault(outcome) + 1;
+            }
+
+            if (repetition.Reason != CatchReason.None)
+            {
+                string reason = repetition.Reason.ToString();
+                passReasonCounts[reason] = passReasonCounts.GetValueOrDefault(reason) + 1;
+            }
+
             if (repetition.Sack)
             {
                 sacks++;
@@ -851,6 +929,7 @@ internal static class CalibrateCli
                 Interceptions = interceptions,
                 InterceptionRatePerAttempt = Rate(interceptions, attempts),
                 Sacks = sacks,
+                SackEvents = sackEvents,
                 SackRatePerDropback = Rate(sacks, passPlays),
                 Scrambles = scrambles,
                 CheckDowns = checkDowns,
@@ -884,6 +963,17 @@ internal static class CalibrateCli
                     MeanNearestDefenderMeters = pressuredAttempts == 0 ? 0 : pressuredPressureSum / pressuredAttempts
                 }
             ],
+            PassOutcomes = [.. passOutcomeCounts.Select(pair => new PassOutcomeSummary
+            {
+                Outcome = pair.Key,
+                Count = pair.Value,
+                RatePerAttempt = Rate(pair.Value, attempts)
+            })],
+            PassReasons = [.. passReasonCounts.Select(pair => new PassReasonSummary
+            {
+                Reason = pair.Key,
+                Count = pair.Value
+            })],
             TimeToThrow = Distribution(timeToThrow),
             TimeToPressure = Distribution(timeToPressure),
             PocketDuration = Distribution(pocketDuration),
@@ -899,7 +989,8 @@ internal static class CalibrateCli
                 Stuffed = stuffed,
                 StuffedRate = Rate(stuffed, runPlays),
                 Explosive = explosiveRuns,
-                ExplosiveRate = Rate(explosiveRuns, runPlays)
+                ExplosiveRate = Rate(explosiveRuns, runPlays),
+                Handoffs = handoffs
             },
             PassingEfficiency = new PassingEfficiencySummary
             {
@@ -1107,6 +1198,269 @@ internal static class CalibrateCli
         return pool;
     }
 
+    private static string ParseAbilityProfile(string? text)
+    {
+        string profile = text ?? "default";
+        foreach (string candidate in AbilityProfileNames)
+        {
+            if (string.Equals(profile, candidate, StringComparison.Ordinal))
+            {
+                return profile;
+            }
+        }
+
+        throw new CliUsageException(
+            "Option '--ability-profile' must be one of default, elite-offense, elite-defense, mismatch-wr-cb or weak-ol.");
+    }
+
+    private static List<SlotAbilityOverride>? BuildAbilityOverrides(string profile) => profile switch
+    {
+        "default" => null,
+        "elite-offense" => BuildEliteOffense(),
+        "elite-defense" => BuildEliteDefense(),
+        "mismatch-wr-cb" => BuildMismatchWideReceiverCorner(),
+        "weak-ol" => BuildWeakOffensiveLine(),
+        _ => throw new InvalidOperationException($"Unknown ability profile '{profile}'.")
+    };
+
+    /// <summary>Upper-body skill contact for elite backs, tight ends and receivers.</summary>
+    private static ContactAttributes EliteSkillContact() => new(
+        Strength: 0.72f,
+        TackleTechnique: 0.62f,
+        BlockTechnique: 0.55f,
+        ShedTechnique: 0.58f,
+        Balance: 0.86f,
+        ContactStability: 0.84f,
+        TackleReachMeters: 1.12f,
+        Grip: 0.78f,
+        Anticipation: 0.78f,
+        BallSecurity: 0.86f,
+        MomentumRetention: 0.82f,
+        CollisionRadiusMeters: 0.38f);
+
+    /// <summary>Technique-led blocking for an elite offensive line or tight end.</summary>
+    private static ContactAttributes EliteBlockContact() => new(
+        Strength: 0.84f,
+        TackleTechnique: 0.55f,
+        BlockTechnique: 0.9f,
+        ShedTechnique: 0.5f,
+        Balance: 0.86f,
+        ContactStability: 0.86f,
+        TackleReachMeters: 1.1f,
+        Grip: 0.84f,
+        Anticipation: 0.74f,
+        BallSecurity: 0.82f,
+        MomentumRetention: 0.84f,
+        CollisionRadiusMeters: 0.4f);
+
+    private static List<SlotAbilityOverride> BuildEliteOffense()
+    {
+        var overrides = new List<SlotAbilityOverride>
+        {
+            new(0,
+                Physical: new PlayerPhysicalProperties(103, 6.2f, 8.4f, 5.8f, 7.2f, 7.1f, 1.91f),
+                Contact: new ContactAttributes(
+                    Strength: 0.62f, TackleTechnique: 0.5f, BlockTechnique: 0.5f, ShedTechnique: 0.5f,
+                    Balance: 0.78f, ContactStability: 0.78f, TackleReachMeters: 1.05f, Grip: 0.7f,
+                    Anticipation: 0.7f, BallSecurity: 0.84f, MomentumRetention: 0.76f,
+                    CollisionRadiusMeters: 0.36f),
+                Quarterback: new QuarterbackAttributes(
+                    MaximumThrowMetersPerSecond: 36, Accuracy: 0.95f, ReleaseSpeed: 0.92f, Footwork: 0.94f,
+                    Mechanics: 0.95f, MovingAccuracy: 0.86f, MovingStrength: 0.9f,
+                    OrientationSensitivity: 0.3f, Anticipation: 0.97f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.93f, ReactionSpeed: 0.91f, RiskTolerance: 0.55f, Vision: 0.95f,
+                    TechniqueDiscipline: 0.9f)),
+            new(1,
+                Physical: new PlayerPhysicalProperties(98, 7.1f, 9.8f, 7.8f, 9.2f, 8.8f, 1.78f, 1.1f),
+                Contact: EliteSkillContact(),
+                Catch: new CatchAttributes(Hands: 0.9f, ReachMeters: 0.96f, Tracking: 0.92f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.84f, ReactionSpeed: 0.86f, RiskTolerance: 0.58f, Vision: 0.85f,
+                    TechniqueDiscipline: 0.8f)),
+            new(4,
+                Physical: new PlayerPhysicalProperties(112, 6.5f, 8.8f, 6.6f, 8f, 7.6f, 1.92f, 1.02f),
+                Contact: EliteBlockContact(),
+                Catch: new CatchAttributes(Hands: 0.9f, ReachMeters: 0.97f, Tracking: 0.92f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.84f, ReactionSpeed: 0.84f, RiskTolerance: 0.5f, Vision: 0.85f,
+                    TechniqueDiscipline: 0.86f))
+        };
+
+        int[] receiverSlots = [2, 3, 5];
+        foreach (int slot in receiverSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(88, 7.4f, 10.2f, 7.2f, 8.4f, 8f, 1.88f),
+                Contact: EliteSkillContact(),
+                Catch: new CatchAttributes(Hands: 0.95f, ReachMeters: 0.99f, Tracking: 0.96f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.9f, ReactionSpeed: 0.92f, RiskTolerance: 0.55f, Vision: 0.93f,
+                    TechniqueDiscipline: 0.86f)));
+        }
+
+        int[] lineSlots = [6, 7, 8, 9, 10];
+        foreach (int slot in lineSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(slot, Contact: EliteBlockContact()));
+        }
+
+        overrides.Sort(static (left, right) => left.Slot.CompareTo(right.Slot));
+        return overrides;
+    }
+
+    private static List<SlotAbilityOverride> BuildEliteDefense()
+    {
+        var overrides = new List<SlotAbilityOverride>();
+        int[] rushSlots = [11, 12, 13, 14];
+        foreach (int slot in rushSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(128, 6.9f, 9.1f, 6.6f, 8f, 7.4f, 1.94f, 1.06f),
+                Contact: new ContactAttributes(
+                    Strength: 0.9f, TackleTechnique: 0.82f, BlockTechnique: 0.7f, ShedTechnique: 0.9f,
+                    Balance: 0.82f, ContactStability: 0.84f, TackleReachMeters: 1.1f, Grip: 0.82f,
+                    Anticipation: 0.82f, BallSecurity: 0.8f, MomentumRetention: 0.8f,
+                    CollisionRadiusMeters: 0.4f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.82f, ReactionSpeed: 0.85f, RiskTolerance: 0.55f, Vision: 0.82f,
+                    TechniqueDiscipline: 0.88f)));
+        }
+
+        int[] linebackerSlots = [15, 16];
+        foreach (int slot in linebackerSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(114, 6.8f, 9f, 6.8f, 8f, 7.8f, 1.9f, 1.05f),
+                Contact: new ContactAttributes(
+                    Strength: 0.88f, TackleTechnique: 0.9f, BlockTechnique: 0.65f, ShedTechnique: 0.85f,
+                    Balance: 0.82f, ContactStability: 0.84f, TackleReachMeters: 1.1f, Grip: 0.85f,
+                    Anticipation: 0.86f, BallSecurity: 0.82f, MomentumRetention: 0.82f,
+                    CollisionRadiusMeters: 0.39f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.88f, ReactionSpeed: 0.88f, RiskTolerance: 0.58f, Vision: 0.88f,
+                    TechniqueDiscipline: 0.9f)));
+        }
+
+        int[] coverageSlots = [17, 18, 19, 20, 21];
+        foreach (int slot in coverageSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(88, 7.4f, 10.1f, 7.4f, 8.6f, 8.4f, 1.88f),
+                Contact: new ContactAttributes(
+                    Strength: 0.62f, TackleTechnique: 0.78f, BlockTechnique: 0.5f, ShedTechnique: 0.58f,
+                    Balance: 0.82f, ContactStability: 0.8f, TackleReachMeters: 1.08f, Grip: 0.78f,
+                    Anticipation: 0.82f, BallSecurity: 0.8f, MomentumRetention: 0.78f,
+                    CollisionRadiusMeters: 0.36f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.9f, ReactionSpeed: 0.92f, RiskTolerance: 0.55f, Vision: 0.94f,
+                    TechniqueDiscipline: 0.88f)));
+        }
+
+        return overrides;
+    }
+
+    private static List<SlotAbilityOverride> BuildMismatchWideReceiverCorner()
+    {
+        var overrides = new List<SlotAbilityOverride>();
+        int[] receiverSlots = [2, 3, 5];
+        foreach (int slot in receiverSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(90, 7.6f, 10.4f, 7.6f, 8.8f, 8.4f, 1.9f),
+                Contact: EliteSkillContact(),
+                Catch: new CatchAttributes(Hands: 0.97f, ReachMeters: 1.02f, Tracking: 0.98f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.94f, ReactionSpeed: 0.94f, RiskTolerance: 0.6f, Vision: 0.96f,
+                    TechniqueDiscipline: 0.88f)));
+        }
+
+        int[] cornerSlots = [17, 18, 19];
+        foreach (int slot in cornerSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(82, 5.6f, 7f, 4.6f, 5.2f, 5.4f, 1.84f),
+                Contact: new ContactAttributes(
+                    Strength: 0.42f, TackleTechnique: 0.38f, BlockTechnique: 0.45f, ShedTechnique: 0.35f,
+                    Balance: 0.5f, ContactStability: 0.48f, TackleReachMeters: 0.95f, Grip: 0.45f,
+                    Anticipation: 0.45f, BallSecurity: 0.6f, MomentumRetention: 0.5f,
+                    CollisionRadiusMeters: 0.34f),
+                Intelligence: new PlayerIntelligenceProfile(
+                    Awareness: 0.48f, ReactionSpeed: 0.5f, RiskTolerance: 0.5f, Vision: 0.48f,
+                    TechniqueDiscipline: 0.45f)));
+        }
+
+        return overrides;
+    }
+
+    private static List<SlotAbilityOverride> BuildWeakOffensiveLine()
+    {
+        var overrides = new List<SlotAbilityOverride>();
+        int[] lineSlots = [6, 7, 8, 9, 10];
+        foreach (int slot in lineSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(124, 4.2f, 5.6f, 3.4f, 5f, 4.2f, 1.94f, 0.94f),
+                Contact: new ContactAttributes(
+                    Strength: 0.42f, TackleTechnique: 0.35f, BlockTechnique: 0.32f, ShedTechnique: 0.3f,
+                    Balance: 0.52f, ContactStability: 0.48f, TackleReachMeters: 0.98f, Grip: 0.42f,
+                    Anticipation: 0.45f, BallSecurity: 0.7f, MomentumRetention: 0.46f,
+                    CollisionRadiusMeters: 0.36f)));
+        }
+
+        int[] rushSlots = [11, 12, 13, 14];
+        foreach (int slot in rushSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(130, 6.8f, 8.7f, 6.2f, 7.6f, 7f, 1.94f, 1.06f),
+                Contact: new ContactAttributes(
+                    Strength: 0.92f, TackleTechnique: 0.85f, BlockTechnique: 0.7f, ShedTechnique: 0.92f,
+                    Balance: 0.84f, ContactStability: 0.86f, TackleReachMeters: 1.12f, Grip: 0.85f,
+                    Anticipation: 0.85f, BallSecurity: 0.8f, MomentumRetention: 0.82f,
+                    CollisionRadiusMeters: 0.4f)));
+        }
+
+        int[] linebackerSlots = [15, 16];
+        foreach (int slot in linebackerSlots)
+        {
+            overrides.Add(new SlotAbilityOverride(
+                slot,
+                Physical: new PlayerPhysicalProperties(116, 6.9f, 9.1f, 7f, 8.2f, 7.8f, 1.9f, 1.05f),
+                Contact: new ContactAttributes(
+                    Strength: 0.9f, TackleTechnique: 0.88f, BlockTechnique: 0.65f, ShedTechnique: 0.88f,
+                    Balance: 0.82f, ContactStability: 0.84f, TackleReachMeters: 1.1f, Grip: 0.86f,
+                    Anticipation: 0.86f, BallSecurity: 0.82f, MomentumRetention: 0.84f,
+                    CollisionRadiusMeters: 0.39f)));
+        }
+
+        return overrides;
+    }
+
+    /// <summary>Maps roster slots 0-21 onto the role names used by decision diagnostics.</summary>
+    private static string[] BuildRosterRoles(PlayDefinition offense, PlayDefinition defense)
+    {
+        var roles = new string[22];
+        for (int index = 0; index < offense.Slots.Count && index < 11; index++)
+        {
+            roles[index] = offense.Slots[index].Role.ToString();
+        }
+
+        for (int index = 0; index < defense.Slots.Count && index + 11 < roles.Length; index++)
+        {
+            roles[index + 11] = defense.Slots[index].Role.ToString();
+        }
+
+        return roles;
+    }
+
     private static CoverageShell ShellFor(string defenseId) => defenseId switch
     {
         "cover2" => CoverageShell.Cover2,
@@ -1131,6 +1485,7 @@ internal static class CalibrateCli
         stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"CALIBRATE {(report.Ok ? "OK" : "FAILED")} seeds={report.Request.Seeds} " +
             $"baseSeed={report.Request.BaseSeed} matchups={report.Request.MatchupCount} " +
+            $"profile={report.Request.AbilityProfile} diagnostics={report.Request.IncludeDecisionDiagnostics} " +
             $"reps={performance.Repetitions} terminal={performance.TerminalRepetitions} " +
             $"failed={performance.FailedRepetitions} ticks={performance.TotalTicks} " +
             $"wallMs={performance.WallMilliseconds:F2} ticksPerSec={performance.TicksPerSecond:F0} " +
@@ -1153,6 +1508,19 @@ internal static class CalibrateCli
         foreach (GroupCalibration group in report.ByShell)
         {
             WriteCompact(stdout, $"SHELL {group.Group} reps={group.Repetitions}", group.Summary);
+        }
+
+        if (report.Diagnostics is { } diagnostics)
+        {
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"DIAGNOSTICS samples={diagnostics.Samples} roles={diagnostics.Roles.Length}"));
+            foreach (RoleDiagnosticSummary role in diagnostics.Roles)
+            {
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"DIAGNOSTICS_ROLE role={role.Role} samples={role.Samples} " +
+                    $"top={string.Join(',', role.TopReasons.Select(static reason =>
+                        $"{reason.Reason}:{reason.Count}"))}"));
+            }
         }
 
         if (report.Failures is { } failures)
@@ -1184,10 +1552,24 @@ internal static class CalibrateCli
             $"completionRate={Pct(pass.CompletionRate)} incompletions={pass.Incompletions} " +
             $"dropsDeflections={pass.DropsAndDeflections} interceptions={pass.Interceptions} " +
             $"intRate={Pct(pass.InterceptionRatePerAttempt)} sacks={pass.Sacks} " +
+            $"sackEvents={pass.SackEvents} " +
             $"sackRate={Pct(pass.SackRatePerDropback)} scrambles={pass.Scrambles} checkdowns={pass.CheckDowns} " +
             $"pressured={pass.PressuredDropbacks} pressureRate={Pct(pass.PressureRate)}"));
         WriteDepth(stdout, $"{label}_DEPTH", summary.CompletionByDepth);
         WritePressure(stdout, $"{label}_PRESSURE", summary.CompletionByPressure);
+        if (summary.PassOutcomes.Length > 0)
+        {
+            stdout.WriteLine($"{label}_PASS_OUTCOMES " + string.Join(' ', summary.PassOutcomes.Select(
+                static outcome => string.Create(
+                    CultureInfo.InvariantCulture, $"{outcome.Outcome}={outcome.Count}"))));
+        }
+
+        if (summary.PassReasons.Length > 0)
+        {
+            stdout.WriteLine($"{label}_PASS_REASONS " + string.Join(' ', summary.PassReasons.Select(
+                static reason => string.Create(
+                    CultureInfo.InvariantCulture, $"{reason.Reason}={reason.Count}"))));
+        }
         WriteDistribution(stdout, $"{label}_TIME_TO_THROW", summary.TimeToThrow);
         WriteDistribution(stdout, $"{label}_TIME_TO_PRESSURE", summary.TimeToPressure);
         WriteDistribution(stdout, $"{label}_POCKET", summary.PocketDuration);
@@ -1197,7 +1579,8 @@ internal static class CalibrateCli
             $"{label}_RUSH carries={rushing.Carries} ypcMean={rushing.YardsPerCarry.Mean:F3} " +
             $"ypcMedian={rushing.YardsPerCarry.Median:F3} ypcP90={rushing.YardsPerCarry.P90:F3} " +
             $"stuffed={rushing.Stuffed} stuffedRate={Pct(rushing.StuffedRate)} " +
-            $"explosive={rushing.Explosive} explosiveRate={Pct(rushing.ExplosiveRate)}"));
+            $"explosive={rushing.Explosive} explosiveRate={Pct(rushing.ExplosiveRate)} " +
+            $"handoffs={rushing.Handoffs}"));
         stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
             $"{label}_PASS_EFF yards={passing.Yards:F3} ypa={passing.YardsPerAttempt:F3} " +
             $"ypc={passing.YardsPerCompletion:F3} explosive={passing.ExplosivePlays} " +
@@ -1233,6 +1616,7 @@ internal static class CalibrateCli
             $"runPlays={summary.Plays.RunPlays} terminalRate={Pct(summary.Plays.TerminalRate)} " +
             $"attempts={pass.Attempts} completionRate={completionRate} " +
             $"sacks={pass.Sacks} scrambles={pass.Scrambles} ints={pass.Interceptions} " +
+            $"handoffs={rushing.Handoffs} " +
             $"ypc={yardsPerCarry} ypa={yardsPerAttempt} " +
             $"broken={summary.Tackling.Broken} fumbles={summary.Fumbles.Count} " +
             $"blockMean={F3(blocking.DurationSeconds.Mean)}s " +
@@ -1284,6 +1668,56 @@ internal static class CalibrateCli
     private static string F3(double value) => value.ToString("0.000", CultureInfo.InvariantCulture);
 
     private static string Pct(double rate) => (rate * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+
+    /// <summary>Accumulates published decision diagnostics by role without touching simulation state.</summary>
+    private sealed class DiagnosticAccumulator
+    {
+        private const int MaximumReasonsPerRole = 5;
+
+        private readonly Dictionary<string, Dictionary<DecisionReason, int>> _byRole =
+            new(StringComparer.Ordinal);
+
+        public int Samples { get; private set; }
+
+        public void Add(string role, DecisionReason reason)
+        {
+            Samples++;
+            if (!_byRole.TryGetValue(role, out Dictionary<DecisionReason, int>? counts))
+            {
+                counts = [];
+                _byRole[role] = counts;
+            }
+
+            counts[reason] = counts.GetValueOrDefault(reason) + 1;
+        }
+
+        public DecisionDiagnosticsSummary Build() => new()
+        {
+            Samples = Samples,
+            Roles =
+            [
+                .. _byRole
+                    .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
+                    .Select(static pair => new RoleDiagnosticSummary
+                    {
+                        Role = pair.Key,
+                        Samples = pair.Value.Values.Sum(),
+                        TopReasons =
+                        [
+                            .. pair.Value
+                                .OrderByDescending(static entry => entry.Value)
+                                .ThenBy(static entry => entry.Key.ToString(), StringComparer.Ordinal)
+                                .Take(MaximumReasonsPerRole)
+                                .Select(static entry => new ReasonCount
+                                {
+                                    Reason = entry.Key.ToString(),
+                                    Count = entry.Value
+                                })
+                        ]
+                    })
+            ]
+        };
+    }
 }
 
 internal sealed record CalibrationReport
@@ -1299,6 +1733,7 @@ internal sealed record CalibrationReport
     public required GroupCalibration[] ByOffense { get; init; }
     public required GroupCalibration[] ByShell { get; init; }
     public required string Digest { get; init; }
+    public DecisionDiagnosticsSummary? Diagnostics { get; init; }
     public CalibrationFailure[]? Failures { get; init; }
 }
 
@@ -1309,6 +1744,9 @@ internal sealed record CalibrationRequest
     public required string[] OffensePool { get; init; }
     public required string[] DefensePool { get; init; }
     public required string PlaysRoot { get; init; }
+    public required string AbilityProfile { get; init; }
+    public required int AbilityOverrideCount { get; init; }
+    public required bool IncludeDecisionDiagnostics { get; init; }
     public required int MatchupCount { get; init; }
     public required int MaximumTicks { get; init; }
     public required int TickRateHz { get; init; }
@@ -1333,6 +1771,8 @@ internal sealed record CalibrationSummary
     public required PassSummary Pass { get; init; }
     public required DepthBucketSummary[] CompletionByDepth { get; init; }
     public required PressureBucketSummary[] CompletionByPressure { get; init; }
+    public required PassOutcomeSummary[] PassOutcomes { get; init; }
+    public required PassReasonSummary[] PassReasons { get; init; }
     public required DistributionSummary TimeToThrow { get; init; }
     public required DistributionSummary TimeToPressure { get; init; }
     public required DistributionSummary PocketDuration { get; init; }
@@ -1366,6 +1806,7 @@ internal sealed record PassSummary
     public required int Interceptions { get; init; }
     public required double InterceptionRatePerAttempt { get; init; }
     public required int Sacks { get; init; }
+    public required int SackEvents { get; init; }
     public required double SackRatePerDropback { get; init; }
     public required int Scrambles { get; init; }
     public required int CheckDowns { get; init; }
@@ -1393,6 +1834,21 @@ internal sealed record PressureBucketSummary
     public required double MeanNearestDefenderMeters { get; init; }
 }
 
+/// <summary>A committed <see cref="PassOutcome"/> count when the passing diagnostics populate one.</summary>
+internal sealed record PassOutcomeSummary
+{
+    public required string Outcome { get; init; }
+    public required int Count { get; init; }
+    public required double RatePerAttempt { get; init; }
+}
+
+/// <summary>A committed <see cref="CatchReason"/> count when the passing diagnostics populate one.</summary>
+internal sealed record PassReasonSummary
+{
+    public required string Reason { get; init; }
+    public required int Count { get; init; }
+}
+
 internal sealed record SeparationSummary
 {
     public required DistributionSummary AtRelease { get; init; }
@@ -1407,6 +1863,7 @@ internal sealed record RushingSummary
     public required double StuffedRate { get; init; }
     public required int Explosive { get; init; }
     public required double ExplosiveRate { get; init; }
+    public required int Handoffs { get; init; }
 }
 
 internal sealed record PassingEfficiencySummary
@@ -1492,6 +1949,26 @@ internal sealed record CalibrationFailure
     public required string Reason { get; init; }
 }
 
+/// <summary>Published decision-reason distribution, grouped by the participant's role name.</summary>
+internal sealed record DecisionDiagnosticsSummary
+{
+    public required int Samples { get; init; }
+    public required RoleDiagnosticSummary[] Roles { get; init; }
+}
+
+internal sealed record RoleDiagnosticSummary
+{
+    public required string Role { get; init; }
+    public required int Samples { get; init; }
+    public required ReasonCount[] TopReasons { get; init; }
+}
+
+internal sealed record ReasonCount
+{
+    public required string Reason { get; init; }
+    public required int Count { get; init; }
+}
+
 /// <summary>One committed 11v11 repetition, reduced to event- and snapshot-derived facts.</summary>
 internal sealed record RepObservation
 {
@@ -1509,6 +1986,10 @@ internal sealed record RepObservation
     public required int PassDeflections { get; init; }
     public required int Interceptions { get; init; }
     public required bool Sack { get; init; }
+    public required int SackEvents { get; init; }
+    public required int HandoffEvents { get; init; }
+    public required PassOutcome Outcome { get; init; }
+    public required CatchReason Reason { get; init; }
     public required bool Scrambled { get; init; }
     public required bool CheckDown { get; init; }
     public required double? ThrowDepthMeters { get; init; }

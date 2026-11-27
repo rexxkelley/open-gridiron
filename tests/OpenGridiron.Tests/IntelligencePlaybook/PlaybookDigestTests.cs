@@ -10,17 +10,50 @@ namespace OpenGridiron.Tests.IntelligencePlaybook;
 public sealed class PlaybookDigestTests
 {
     private const string SlantsFile = "shotgun-slants.offense.json";
+    private const string LevelsFile = "shotgun-levels.offense.json";
+    private const string MeshFile = "shotgun-mesh.offense.json";
     private const string VerticalsFile = "shotgun-verticals.offense.json";
+    private const string DrawFile = "shotgun-qb-draw.offense.json";
+    private const string SweepFile = "shotgun-qb-sweep.offense.json";
+    private const string InsideZoneFile = "shotgun-inside-zone.offense.json";
+    private const string OutsideZoneFile = "shotgun-outside-zone.offense.json";
     private const string Cover1File = "cover1.defense.json";
     private const string Cover2File = "cover2.defense.json";
     private const string Cover3File = "cover3.defense.json";
+    private const string Cover1BlitzFile = "cover1-blitz.defense.json";
+    private const string Cover3BlitzFile = "cover3-blitz.defense.json";
+
+    public static TheoryData<string> AllFixtures =>
+    [
+        SlantsFile,
+        LevelsFile,
+        MeshFile,
+        VerticalsFile,
+        DrawFile,
+        SweepFile,
+        InsideZoneFile,
+        OutsideZoneFile,
+        Cover1File,
+        Cover2File,
+        Cover3File,
+        Cover1BlitzFile,
+        Cover3BlitzFile
+    ];
 
     [Theory]
-    [InlineData(SlantsFile, "04bf3901a21a396f8348393cec1228af89078dc73ec7a74ac3149d2525ec0b02")]
-    [InlineData(VerticalsFile, "ad340376a59d1d2812ba8c6f68f51aeaac4bcc7a0dd3ab840869ae056abcfb72")]
-    [InlineData(Cover1File, "cdc2db6e07ccf1c046fb6eb0e1081346cdb49cbd237fcc665cb5f8ff52aa59c7")]
-    [InlineData(Cover2File, "a2afd475b2a6c6e4e56762d1e68028f76235ed08eda4d067b5dbbd55298c129c")]
-    [InlineData(Cover3File, "8fac200926ae7644e4a304af00c36df862ab2a59eaf34ed7ea922310e0bf920e")]
+    [InlineData(SlantsFile, "9734e325c23135a48d531a59e497cf19165f09cb77770aae0bd27eb07e8b8309")]
+    [InlineData(LevelsFile, "514f9d77093a23573f81872e851f01ecf5d1826fab90260286c46fd3a5910fa2")]
+    [InlineData(MeshFile, "b4fdbb16e3565587a21d89eaa3ada1e0a6c1f6de14710744923ee737c18fb893")]
+    [InlineData(VerticalsFile, "ccb37fcd9bf296c5facef43d7e89e6ebf689ef52169596b908cf3b544d56e256")]
+    [InlineData(DrawFile, "88b8272eec3f4fd37276d78a8abc0d000cde5fc42a6c5cef72845f0ec75c6c96")]
+    [InlineData(SweepFile, "9f0865a193b8623a2c3fab63a514009326956a7bf3def8ab079cee8a1cce9950")]
+    [InlineData(InsideZoneFile, "a64cf4d5357e10d8f074dbeb4f2bdd33cafe49f22898470233526a8e65870818")]
+    [InlineData(OutsideZoneFile, "ad81b801f6731030571c29861029ea76c32df291a2ca57383b36b71725147019")]
+    [InlineData(Cover1File, "ed70554528bb00c1519e6d04c94f4118cb4c557b2697e1f8fdbf38f2d4cb9778")]
+    [InlineData(Cover2File, "474a27b067f7bc1e5bf6ccce5923ad63990ea6428f77a191e25709ca987cb8d3")]
+    [InlineData(Cover3File, "10594e69a2c36982537eae8d382da644cbbbecc3a4be81a573c5b66cde79243d")]
+    [InlineData(Cover1BlitzFile, "ad73f26cace9945aa5e66574fb19b0f56859f42892e797cf33e5410aba07428f")]
+    [InlineData(Cover3BlitzFile, "b175457f9bba3d99c427353f67247616d41e25a26b70eff01d813c6b5276b16a")]
     public void FixtureDigest_MatchesDocumentedValue(string fileName, string expectedDigest)
     {
         PlayDefinition definition = PlaybookTestSupport.Load(fileName);
@@ -29,11 +62,7 @@ public sealed class PlaybookDigestTests
     }
 
     [Theory]
-    [InlineData(SlantsFile)]
-    [InlineData(VerticalsFile)]
-    [InlineData(Cover1File)]
-    [InlineData(Cover2File)]
-    [InlineData(Cover3File)]
+    [MemberData(nameof(AllFixtures))]
     public void Digest_IsStableAcrossReload(string fileName)
     {
         string first = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(fileName));
@@ -45,11 +74,7 @@ public sealed class PlaybookDigestTests
     }
 
     [Theory]
-    [InlineData(SlantsFile)]
-    [InlineData(VerticalsFile)]
-    [InlineData(Cover1File)]
-    [InlineData(Cover2File)]
-    [InlineData(Cover3File)]
+    [MemberData(nameof(AllFixtures))]
     public void ReorderedEquivalentDocument_HasSameDigest(string fileName)
     {
         string originalText = PlaybookTestSupport.ReadText(fileName);
@@ -147,6 +172,16 @@ public sealed class PlaybookDigestTests
         string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(SlantsFile));
         string mutated = PlaybookTestSupport.Mutate(
             SlantsFile, static document => document["shotgun"] = false);
+
+        Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
+    }
+
+    [Fact]
+    public void ShellChange_ChangesDigest()
+    {
+        string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(Cover3File));
+        string mutated = PlaybookTestSupport.Mutate(
+            Cover3File, static document => document["shell"] = "Man");
 
         Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
     }

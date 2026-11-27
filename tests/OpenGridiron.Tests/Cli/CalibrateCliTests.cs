@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using OpenGridiron.Cli;
 using Xunit;
 
@@ -38,7 +39,7 @@ public sealed class CalibrateCliTests
         JsonElement report = first.Json();
         JsonElement repeated = second.Json();
         Assert.Equal("opengridiron.calibrate", report.GetProperty("format").GetString());
-        Assert.Equal(1, report.GetProperty("formatVersion").GetInt32());
+        Assert.Equal(2, report.GetProperty("formatVersion").GetInt32());
         Assert.Equal("calibrate", report.GetProperty("command").GetString());
         Assert.True(report.GetProperty("ok").GetBoolean());
 
@@ -161,6 +162,10 @@ public sealed class CalibrateCliTests
         Assert.Equal(attempts, overall.GetProperty("timeToThrow").GetProperty("count").GetInt32());
         Assert.Equal(attempts, overall.GetProperty("passingEfficiency").GetProperty("attempts").GetInt32());
         Assert.Equal(runPlays, overall.GetProperty("rushing").GetProperty("carries").GetInt32());
+        Assert.True(overall.GetProperty("rushing").GetProperty("handoffs").GetInt32() >= 0);
+        Assert.True(overall.GetProperty("pass").GetProperty("sackEvents").GetInt32() >= 0);
+        Assert.Equal(JsonValueKind.Array, overall.GetProperty("passOutcomes").ValueKind);
+        Assert.Equal(JsonValueKind.Array, overall.GetProperty("passReasons").ValueKind);
         Assert.Equal(
             runPlays,
             overall.GetProperty("rushing").GetProperty("yardsPerCarry").GetProperty("count").GetInt32());
@@ -203,6 +208,8 @@ public sealed class CalibrateCliTests
     [InlineData("--offense-pool", "shotgun slants")]
     [InlineData("--offense-pool", "shotgun-slants,shotgun-slants")]
     [InlineData("--defense-pool", "cover1/../cover2")]
+    [InlineData("--ability-profile", "bogus")]
+    [InlineData("--ability-profile", "")]
     public void Calibrate_RejectsInvalidOptions(string option, string value)
     {
         CliRun run = CliTestSupport.Run(
@@ -280,9 +287,181 @@ public sealed class CalibrateCliTests
         Assert.Contains("OVERALL_PASS", run.Stdout, StringComparison.Ordinal);
         Assert.Contains("OVERALL_DEPTH_", run.Stdout, StringComparison.Ordinal);
         Assert.Contains("OVERALL_RUSH", run.Stdout, StringComparison.Ordinal);
+        Assert.Contains("handoffs=", run.Stdout, StringComparison.Ordinal);
         Assert.Contains("OVERALL_VARIABILITY", run.Stdout, StringComparison.Ordinal);
         Assert.Contains("MATCHUP offense=shotgun-qb-draw defense=cover2 shell=Cover2", run.Stdout,
             StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("default")]
+    [InlineData("elite-offense")]
+    [InlineData("elite-defense")]
+    [InlineData("mismatch-wr-cb")]
+    [InlineData("weak-ol")]
+    public void Calibrate_AbilityProfileIsRecordedAndDeterministic(string profile)
+    {
+        string[] arguments =
+        [
+            "calibrate",
+            "--seeds", "1",
+            "--base-seed", "6100",
+            "--offense-pool", "shotgun-slants,shotgun-qb-draw",
+            "--defense-pool", "cover1",
+            "--ability-profile", profile,
+            "--json",
+            "--plays-root", PlaysRoot
+        ];
+
+        CliRun first = CliTestSupport.Run(arguments);
+        CliRun second = CliTestSupport.Run(arguments);
+
+        Assert.Equal(CliExitCodes.Success, first.ExitCode);
+        Assert.Equal(string.Empty, first.Stderr);
+        Assert.Equal(CliExitCodes.Success, second.ExitCode);
+        JsonElement report = first.Json();
+        Assert.Equal(profile, report.GetProperty("request").GetProperty("abilityProfile").GetString());
+        int overrideCount = report.GetProperty("request").GetProperty("abilityOverrideCount").GetInt32();
+        if (profile == "default")
+        {
+            Assert.Equal(0, overrideCount);
+        }
+        else
+        {
+            Assert.True(overrideCount > 0, "A named ability profile must attach overrides.");
+        }
+        Assert.Equal(
+            report.GetProperty("digest").GetString(),
+            second.Json().GetProperty("digest").GetString());
+        Assert.Equal(
+            report.GetProperty("matchups").GetRawText(),
+            second.Json().GetProperty("matchups").GetRawText());
+    }
+
+    [Fact]
+    public void Calibrate_ExplicitDefaultAbilityProfileMatchesTheImplicitDefault()
+    {
+        CliRun implicitDefault = Run(
+            "calibrate",
+            "--seeds", "1",
+            "--offense-pool", "shotgun-slants",
+            "--defense-pool", "cover1",
+            "--json");
+        CliRun explicitDefault = Run(
+            "calibrate",
+            "--seeds", "1",
+            "--offense-pool", "shotgun-slants",
+            "--defense-pool", "cover1",
+            "--ability-profile", "default",
+            "--json");
+
+        Assert.Equal(CliExitCodes.Success, implicitDefault.ExitCode);
+        Assert.Equal(CliExitCodes.Success, explicitDefault.ExitCode);
+        Assert.Equal(
+            implicitDefault.Json().GetProperty("digest").GetString(),
+            explicitDefault.Json().GetProperty("digest").GetString());
+        Assert.Equal("default", explicitDefault.Json()
+            .GetProperty("request").GetProperty("abilityProfile").GetString());
+    }
+
+    [Fact]
+    public void Calibrate_DiagnosticsDoNotChangeCalibrationFactsOrTheDigest()
+    {
+        string[] arguments =
+        [
+            "calibrate",
+            "--seeds", "1",
+            "--base-seed", "6200",
+            "--offense-pool", "shotgun-slants,shotgun-qb-draw",
+            "--defense-pool", "cover1,cover3",
+            "--json",
+            "--plays-root", PlaysRoot
+        ];
+
+        CliRun without = CliTestSupport.Run(arguments);
+        CliRun with = CliTestSupport.Run([.. arguments, "--diagnostics"]);
+
+        Assert.Equal(CliExitCodes.Success, without.ExitCode);
+        Assert.Equal(CliExitCodes.Success, with.ExitCode);
+        JsonElement baseline = without.Json();
+        JsonElement enabled = with.Json();
+        Assert.False(baseline.GetProperty("request").GetProperty("includeDecisionDiagnostics").GetBoolean());
+        Assert.True(enabled.GetProperty("request").GetProperty("includeDecisionDiagnostics").GetBoolean());
+        Assert.Equal(
+            baseline.GetProperty("overall").GetRawText(),
+            enabled.GetProperty("overall").GetRawText());
+        Assert.Equal(
+            baseline.GetProperty("matchups").GetRawText(),
+            enabled.GetProperty("matchups").GetRawText());
+        Assert.Equal(baseline.GetProperty("digest").GetString(), enabled.GetProperty("digest").GetString());
+        Assert.False(baseline.TryGetProperty("diagnostics", out _));
+        JsonElement diagnostics = enabled.GetProperty("diagnostics");
+        Assert.True(diagnostics.GetProperty("samples").GetInt32() >= 0);
+        Assert.Equal(JsonValueKind.Array, diagnostics.GetProperty("roles").ValueKind);
+    }
+
+    [Fact]
+    public void Calibrate_BlitzAndZonePoolsUseTheDeclaredCoverageShells()
+    {
+        CliRun run = Run(
+            "calibrate",
+            "--seeds", "1",
+            "--offense-pool", "shotgun-slants",
+            "--defense-pool", "cover1-blitz,cover3-blitz,cover3",
+            "--json");
+
+        Assert.Equal(CliExitCodes.Success, run.ExitCode);
+        Assert.Equal(string.Empty, run.Stderr);
+        JsonElement report = run.Json();
+        JsonElement matchups = report.GetProperty("matchups");
+        Assert.Equal(3, matchups.GetArrayLength());
+        Assert.Equal("cover1-blitz", matchups[0].GetProperty("defense").GetString());
+        Assert.Equal("Man", matchups[0].GetProperty("shell").GetString());
+        Assert.Equal("cover3-blitz", matchups[1].GetProperty("defense").GetString());
+        Assert.Equal("Cover3", matchups[1].GetProperty("shell").GetString());
+        Assert.Equal("cover3", matchups[2].GetProperty("defense").GetString());
+        Assert.Equal("Cover3", matchups[2].GetProperty("shell").GetString());
+
+        JsonElement byShell = report.GetProperty("byShell");
+        Assert.Equal(2, byShell.GetArrayLength());
+        Assert.Equal("Man", byShell[0].GetProperty("group").GetString());
+        Assert.Equal("Cover3", byShell[1].GetProperty("group").GetString());
+    }
+
+    [Fact]
+    public void Calibrate_FallsBackToTheIdShellWhenADefenseOmitsTheShell()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), $"opengridiron-shell-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            File.Copy(
+                Path.Combine(PlaysRoot, "shotgun-slants.offense.json"),
+                Path.Combine(directory, "shotgun-slants.offense.json"));
+            JsonObject defense = JsonNode.Parse(
+                File.ReadAllText(Path.Combine(PlaysRoot, "cover2.defense.json")))!.AsObject();
+            defense.Remove("shell");
+            File.WriteAllText(
+                Path.Combine(directory, "cover2.defense.json"), defense.ToJsonString());
+
+            CliRun run = CliTestSupport.Run(
+                "calibrate",
+                "--seeds", "1",
+                "--offense-pool", "shotgun-slants",
+                "--defense-pool", "cover2",
+                "--plays-root", directory,
+                "--json");
+
+            Assert.Equal(CliExitCodes.Success, run.ExitCode);
+            Assert.Equal(string.Empty, run.Stderr);
+            JsonElement matchup = run.Json().GetProperty("matchups")[0];
+            Assert.Equal("cover2", matchup.GetProperty("defense").GetString());
+            Assert.Equal("Cover2", matchup.GetProperty("shell").GetString());
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
     }
 
     private static CliRun Run(params string[] arguments) =>

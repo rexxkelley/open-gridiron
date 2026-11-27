@@ -21,7 +21,7 @@
     { "slot": 1, "kind": "CheckRelease", "route": "Flat", "depthMeters": 2 },
     { "slot": 2, "kind": "PassRoute", "route": "Slant", "depthMeters": 5 },
     { "slot": 3, "kind": "PassRoute", "route": "Dig", "depthMeters": 12 },
-    { "slot": 4, "kind": "PassRoute", "route": "Streak", "depthMeters": 14 },
+    { "slot": 4, "kind": "PassRoute", "route": "Streak", "depthMeters": 16 },
     { "slot": 5, "kind": "PassRoute", "route": "Curl", "depthMeters": 8 },
     { "slot": 6, "kind": "PassProtect" },
     { "slot": 7, "kind": "PassProtect" },

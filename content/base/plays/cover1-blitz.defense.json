@@ -1,0 +1,33 @@
+{
+  "id": "cover1-blitz",
+  "schemaVersion": 1,
+  "name": "Cover 1 Man Free Will Blitz",
+  "shotgun": false,
+  "shell": "Man",
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 1, "y": -3.4 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 1, "y": -1.1 }, "eligible": false },
+    { "slot": 2, "role": "DefensiveTackle", "alignmentMeters": { "x": 1, "y": 1.1 }, "eligible": false },
+    { "slot": 3, "role": "End", "alignmentMeters": { "x": 1, "y": 3.4 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 3.5, "y": -2.5 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 4.5, "y": 4.5 }, "eligible": false },
+    { "slot": 6, "role": "Cornerback", "alignmentMeters": { "x": 5.5, "y": -18 }, "eligible": false },
+    { "slot": 7, "role": "Cornerback", "alignmentMeters": { "x": 5.5, "y": 18 }, "eligible": false },
+    { "slot": 8, "role": "Cornerback", "alignmentMeters": { "x": 5, "y": 8 }, "eligible": false },
+    { "slot": 9, "role": "Safety", "alignmentMeters": { "x": 14, "y": 0 }, "eligible": false },
+    { "slot": 10, "role": "Safety", "alignmentMeters": { "x": 7.5, "y": -2.5 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "Rush" },
+    { "slot": 4, "kind": "Rush" },
+    { "slot": 5, "kind": "ManCover", "targetSlot": 4 },
+    { "slot": 6, "kind": "ManCover", "targetSlot": 2 },
+    { "slot": 7, "kind": "ManCover", "targetSlot": 3 },
+    { "slot": 8, "kind": "ManCover", "targetSlot": 5 },
+    { "slot": 9, "kind": "ZoneCover", "zoneCenter": { "x": 18, "y": 0 }, "depthMeters": 18 },
+    { "slot": 10, "kind": "ManCover", "targetSlot": 1 }
+  ]
+}

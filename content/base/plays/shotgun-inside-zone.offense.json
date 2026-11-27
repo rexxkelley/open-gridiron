@@ -1,0 +1,33 @@
+{
+  "id": "shotgun-inside-zone",
+  "schemaVersion": 1,
+  "name": "Shotgun Inside Zone",
+  "shotgun": true,
+  "kind": "Run",
+  "slots": [
+    { "slot": 0, "role": "Quarterback", "alignmentMeters": { "x": -5.5, "y": 0 }, "eligible": false },
+    { "slot": 1, "role": "RunningBack", "alignmentMeters": { "x": -5.5, "y": -2.4 }, "eligible": true },
+    { "slot": 2, "role": "Receiver", "alignmentMeters": { "x": 0, "y": -18 }, "eligible": true },
+    { "slot": 3, "role": "Receiver", "alignmentMeters": { "x": 0, "y": 18 }, "eligible": true },
+    { "slot": 4, "role": "TightEnd", "alignmentMeters": { "x": 0, "y": 4.5 }, "eligible": true },
+    { "slot": 5, "role": "Receiver", "alignmentMeters": { "x": -0.5, "y": 8 }, "eligible": true },
+    { "slot": 6, "role": "Center", "alignmentMeters": { "x": 0, "y": 0 }, "eligible": false },
+    { "slot": 7, "role": "Guard", "alignmentMeters": { "x": 0, "y": -1.5 }, "eligible": false },
+    { "slot": 8, "role": "Tackle", "alignmentMeters": { "x": 0, "y": -3 }, "eligible": false },
+    { "slot": 9, "role": "Guard", "alignmentMeters": { "x": 0, "y": 1.5 }, "eligible": false },
+    { "slot": 10, "role": "Tackle", "alignmentMeters": { "x": 0, "y": 3 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Carry", "targetSlot": 1, "zoneCenter": { "x": 1, "y": 1 }, "depthMeters": 8 },
+    { "slot": 1, "kind": "Carry", "zoneCenter": { "x": 1, "y": 1 }, "depthMeters": 12 },
+    { "slot": 2, "kind": "RunBlock", "depthMeters": 0 },
+    { "slot": 3, "kind": "RunBlock", "depthMeters": 0 },
+    { "slot": 4, "kind": "RunBlock", "depthMeters": 0 },
+    { "slot": 5, "kind": "RunBlock", "depthMeters": 0 },
+    { "slot": 6, "kind": "RunBlock" },
+    { "slot": 7, "kind": "RunBlock" },
+    { "slot": 8, "kind": "RunBlock" },
+    { "slot": 9, "kind": "RunBlock" },
+    { "slot": 10, "kind": "RunBlock" }
+  ]
+}

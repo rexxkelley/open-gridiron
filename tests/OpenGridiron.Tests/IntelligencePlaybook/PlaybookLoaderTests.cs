@@ -18,9 +18,17 @@ public sealed class PlaybookLoaderTests
     [Theory]
     [InlineData(SlantsFile, true)]
     [InlineData(VerticalsFile, true)]
+    [InlineData("shotgun-levels.offense.json", true)]
+    [InlineData("shotgun-mesh.offense.json", true)]
+    [InlineData("shotgun-qb-draw.offense.json", true)]
+    [InlineData("shotgun-qb-sweep.offense.json", true)]
+    [InlineData("shotgun-inside-zone.offense.json", true)]
+    [InlineData("shotgun-outside-zone.offense.json", true)]
     [InlineData(Cover1File, false)]
     [InlineData(Cover2File, false)]
     [InlineData(Cover3File, false)]
+    [InlineData("cover1-blitz.defense.json", false)]
+    [InlineData("cover3-blitz.defense.json", false)]
     public void ValidFixture_LoadsAndPassesContractValidation(string fileName, bool offense)
     {
         PlayDefinition definition = offense
@@ -42,6 +50,12 @@ public sealed class PlaybookLoaderTests
     [Theory]
     [InlineData(SlantsFile)]
     [InlineData(VerticalsFile)]
+    [InlineData("shotgun-levels.offense.json")]
+    [InlineData("shotgun-mesh.offense.json")]
+    [InlineData("shotgun-qb-draw.offense.json")]
+    [InlineData("shotgun-qb-sweep.offense.json")]
+    [InlineData("shotgun-inside-zone.offense.json")]
+    [InlineData("shotgun-outside-zone.offense.json")]
     public void OffenseFixture_HasExpectedRoleCounts(string fileName)
     {
         PlayDefinition definition = PlaybookLoader.LoadOffense(PlaybookTestSupport.ReadBytes(fileName));
