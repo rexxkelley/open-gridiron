@@ -7,6 +7,7 @@ using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Rules;
 using OpenGridiron.Simulation.Stats;
 using OpenGridiron.Simulation.Teams;
+using FieldPoint = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
 
@@ -128,6 +129,7 @@ internal static class ExhibitionChecks
 
             StepUntil(controller, static s => s.Phase == ExhibitionPhase.PreSnap, 40, "PreSnap");
             Require(controller.Match.Snapshot.ActivePlaySnapshot is not null, "ActivePlaySnapshot must exist in PreSnap.");
+            VerifyPresentationMath(host, controller.Match.Snapshot);
 
             // Snap & run LivePlay to completion
             if (controller.Match.Snapshot.Possession == TeamSide.Away)
@@ -268,6 +270,84 @@ internal static class ExhibitionChecks
 
         throw new InvalidOperationException(
             $"Timed out waiting for '{label}' after {maxTicks} ticks (current phase: {controller.Match.Snapshot.Phase}).");
+    }
+
+    private static void VerifyPresentationMath(Node3D host, ExhibitionSnapshot snapshot)
+    {
+        MatchSnapshot formation = snapshot.ActivePlaySnapshot!;
+        DownDistanceState down = snapshot.DownDistance;
+        MatchSnapshot huddle = ExhibitionHuddleTransition.Gather(formation, down, rolesSwapped: false);
+        Require(huddle.Players.Count == 22 && huddle.Players.All(static p => p.VelocityMetersPerSecond == FieldPoint.Zero),
+            "The huddle must have 22 settled actors.");
+        PlayerSnapshot quarterback = huddle.Players[0];
+        float line = ExhibitionHuddleTransition.LineX(down);
+        Require(MathF.Abs((quarterback.PositionMeters.X - line) * down.AttackSign + 5.1f) < 0.01f &&
+            Math.Cos(quarterback.HeadingRadians) * down.AttackSign < -0.99,
+            "The quarterback must face the offensive huddle from the front of the ring.");
+        MatchSnapshot swapped = ExhibitionHuddleTransition.Gather(formation, down, rolesSwapped: true);
+        MatchSnapshot remapped = ExhibitionHuddleTransition.WithFormationRoster(swapped, formation, rolesSwapped: true);
+        Require(remapped.Players.SequenceEqual(huddle.Players), "A possession flip must preserve team-linked actor poses.");
+        var transition = new ExhibitionHuddleTransition(huddle, formation, 1.1f, Transform3D.Identity, breaking: true);
+        Require(transition.Sample().Players.Select(static p => p.PositionMeters)
+            .SequenceEqual(huddle.Players.Select(static p => p.PositionMeters)), "Break must start at huddle poses.");
+        transition.Advance(0.55);
+        Require(transition.Sample().Players.Any(static p => p.VelocityMetersPerSecond.Length() > 1),
+            "Break must provide locomotion velocities.");
+        transition.Advance(0.55);
+        Require(transition.Complete && transition.Sample().Players.SequenceEqual(formation.Players) && formation.Tick.Value == 0,
+            "Break must land exactly on the committed, unmodified tick-zero formation.");
+
+        foreach (int direction in new[] { -1, 1 })
+        {
+            FieldPoint origin = ExhibitionKickPresentation.Origin(KickKind.FieldGoal, 28 * direction, direction);
+            var outcome = new KickOutcomeSnapshot(KickKind.FieldGoal, 30, 0.64f, 16, 3.2f,
+                new FieldPoint(90 * direction, 3, 0.12f), -0.3f, 12, KickResultKind.Good, 0, 54.864f * direction);
+            var path = new KickTrajectory(origin, direction, outcome);
+            FieldPoint crossing = path.Sample(path.CrossingFraction * path.HangTime);
+            FieldPoint expected = new(direction * (float)FieldDimensions.Reference.EndLineXMeters, -0.3f, 12);
+            Require(path.Sample(0) == origin && path.Sample(path.HangTime) == outcome.LandingSpotMeters &&
+                MathF.Abs(path.Sample(path.ApexFraction * path.HangTime).Z - outcome.MaxHeightMeters) < 0.001f &&
+                FieldPoint.Distance(crossing, expected) < 0.001f, "Kick flight must hit all published landmarks in either direction.");
+        }
+
+        var view = new ExhibitionKickPresentation(host, snapshot.Possession, Colors.Blue, Colors.Red);
+        try
+        {
+            ExhibitionSnapshot openingKickoff = snapshot with
+            {
+                ActivePlaySnapshot = null,
+                KickingTeam = snapshot.Possession,
+                DownDistance = down with { IsKickoff = true, AttackSign = -down.AttackSign }
+            };
+            view.Preview(openingKickoff, KickKind.Kickoff);
+            float tee = (snapshot.Config.Ruleset.KickoffSpotYards - 50) *
+                (float)FootballUnits.MetersPerYard * down.AttackSign;
+            MatchSnapshot kickoffPoses = view.CapturePoses();
+            Require(view.Showing && kickoffPoses.Players.Count == 22 &&
+                (tee - kickoffPoses.Players[0].PositionMeters.X) * down.AttackSign > 4 &&
+                (kickoffPoses.Players[21].PositionMeters.X - tee) * down.AttackSign > 35,
+                "Opening kickoff must show the kicker behind the tee and a deep returner without a scrimmage view.");
+
+            view.Preview(snapshot, KickKind.Punt);
+            Require(view.Showing && !view.Playing && !view.OutcomeVisible && view.CapturePoses().Players.Count == 22,
+                "Kick preview must stand up its own 22-player formation before a kick.");
+            var punt = new KickOutcomeSnapshot(KickKind.Punt, 29, 0.72f, 19, 3.8f,
+                new FieldPoint(35, 2, 1.25f), null, null, KickResultKind.Returned, 11, 25);
+            view.Start(snapshot, punt);
+            view.Advance(ExhibitionKickPresentation.StrikeSeconds + punt.HangTimeSeconds);
+            Require(view.Playing && !view.OutcomeVisible, "A return must defer the outcome past the catch.");
+            view.Advance(1.55);
+            Require(view.OutcomeVisible && !view.Complete && view.CapturePoses().Players[21].PositionMeters.X == punt.FinalSpotXMeters,
+                "The return must end at the authoritative spot before the outcome hold ends.");
+            view.Advance(1);
+            Require(view.Complete, "The kick sequence must clear after its outcome hold.");
+        }
+        finally
+        {
+            view.Free();
+        }
+
+        GD.Print("OPENGRIDIRON_EXHIBITION_PRESENTATION_OK huddle=22 kickFlight=bidirectional return=committedSpot");
     }
 
     private static void Require(bool condition, string message)

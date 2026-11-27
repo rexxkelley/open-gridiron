@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using Godot;
+using OpenGridiron.Contracts;
+using FieldPoint = System.Numerics.Vector3;
+
+namespace OpenGridiron.Client;
+
+/// <summary>Samples an independent set of actor poses between two formations.</summary>
+internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnapshot end, float duration,
+    Transform3D startCamera, bool breaking)
+{
+    private float _elapsed;
+
+    public bool Breaking { get; } = breaking;
+    public float Progress => Math.Clamp(_elapsed / duration, 0, 1);
+    public bool Complete => Progress >= 1;
+    public Transform3D StartCamera { get; } = startCamera;
+
+    public void Advance(double seconds) => _elapsed += (float)seconds;
+
+    public MatchSnapshot Sample()
+    {
+        var players = new PlayerSnapshot[end.Players.Count];
+        for (int i = 0; i < players.Length; i++)
+        {
+            PlayerSnapshot from = start.Players[i];
+            PlayerSnapshot to = end.Players[i];
+            FieldPoint path = to.PositionMeters - from.PositionMeters;
+            // Nearby players settle first. Distant players use the full allotted walk-in.
+            float travelTime = Breaking ? duration : Math.Clamp(path.Length() / 5f + 0.35f, 0.55f, duration);
+            float t = Math.Clamp(_elapsed / travelTime, 0, 1);
+            if (t >= 1)
+            {
+                players[i] = to;
+                continue;
+            }
+
+            double travelHeading = path.LengthSquared() > 0.04f ? Math.Atan2(path.Y, path.X) : to.HeadingRadians;
+            float intoStride = Mathf.SmoothStep(0, 0.20f, t);
+            float intoStance = Mathf.SmoothStep(0.70f, 1, t);
+            double heading = Mathf.LerpAngle((float)from.HeadingRadians, (float)travelHeading, intoStride);
+            heading = FieldCoordinates.NormalizeHeadingRadians(
+                Mathf.LerpAngle((float)heading, (float)to.HeadingRadians, intoStance));
+            players[i] = new PlayerSnapshot(to.EntityId, to.PlayerId, to.TeamId,
+                from.PositionMeters + path * Ease(t), path * (6 * t * (1 - t) / travelTime), heading);
+        }
+
+        // A nonzero visual tick avoids the practice view's tick-zero line stance during the jog.
+        return new MatchSnapshot(end.MatchId, new SimulationTick(1), players);
+    }
+
+    public static float Ease(float t) => t * t * (3 - 2 * t);
+
+    public static float LineX(DownDistanceState down) =>
+        (float)((down.LineOfScrimmageYardsFromOwnGoal - 50.0) * FootballUnits.MetersPerYard * down.AttackSign);
+
+    public static MatchSnapshot Gather(MatchSnapshot roster, DownDistanceState down, bool rolesSwapped)
+    {
+        int direction = down.AttackSign;
+        float line = LineX(down);
+        float limit = (float)FieldDimensions.Reference.EndLineXMeters - 2.5f;
+        var offense = new FieldPoint(Math.Clamp(line - direction * 6.9f, -limit, limit), 0, 0);
+        var defense = new FieldPoint(Math.Clamp(line + direction * 5.0f, -limit, limit), 0, 0);
+        var players = new PlayerSnapshot[roster.Players.Count];
+        for (int i = 0; i < players.Length; i++)
+        {
+            int slot = rolesSwapped ? (i + 11) % 22 : i;
+            bool onOffense = slot < 11;
+            FieldPoint center = onOffense ? offense : defense;
+            // Put the QB at the front. Spread the remaining ten players around the ring.
+            float angle = slot == 0 ? 0 : onOffense ? (slot - 0.5f) * MathF.Tau / 10 : (slot - 11) * MathF.Tau / 11;
+            float radius = onOffense ? 1.8f : 2.05f;
+            var offset = direction * radius * new FieldPoint(MathF.Cos(angle), MathF.Sin(angle), 0);
+            PlayerSnapshot player = roster.Players[i];
+            players[i] = new PlayerSnapshot(player.EntityId, player.PlayerId, player.TeamId,
+                center + offset, default, FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(-offset.Y, -offset.X)));
+        }
+
+        return new MatchSnapshot(roster.MatchId, new SimulationTick(1), players);
+    }
+
+    public static MatchSnapshot WithFormationRoster(MatchSnapshot poses, MatchSnapshot formation, bool rolesSwapped)
+    {
+        var players = new PlayerSnapshot[formation.Players.Count];
+        for (int i = 0; i < players.Length; i++)
+        {
+            PlayerSnapshot target = formation.Players[i];
+            PlayerSnapshot pose = poses.Players[rolesSwapped ? (i + 11) % 22 : i];
+            players[i] = new PlayerSnapshot(target.EntityId, target.PlayerId, target.TeamId,
+                pose.PositionMeters, pose.VelocityMetersPerSecond, pose.HeadingRadians);
+        }
+
+        return new MatchSnapshot(formation.MatchId, new SimulationTick(1), players);
+    }
+
+    public static Transform3D CameraAt(DownDistanceState down)
+    {
+        Vector3 focus = new(LineX(down) - down.AttackSign * 1.5f, 0.8f, 0);
+        Vector3 position = focus + new Vector3(-down.AttackSign * 12, 12, 14);
+        return new Transform3D(Basis.Identity, position).LookingAt(focus, Vector3.Up);
+    }
+}

@@ -345,6 +345,7 @@ internal sealed class PlayView
     }
 
     public Basis CameraBasis => _world.CameraBasis;
+    internal Camera3D Camera => _world.Camera;
     public int ActorCount => _world.Actors.Count;
     public int AssignmentLabelCount => _assignmentLabels.Count;
     public bool HasAssignmentLabels => _assignmentLabels.Count == _world.Actors.Count && _assignmentLabels.Count == 22;
@@ -704,7 +705,7 @@ internal sealed class PlayView
         return PracticeField.Point(hand);
     }
 
-    private void UpdateCameraContext(MatchSnapshot current, bool playingDefense)
+    internal void UpdateCameraContext(MatchSnapshot current, bool playingDefense, bool? preSnap = null)
     {
         BallSnapshot? ball = current.Passing?.Ball;
         Vector3 ballPos = _world.Ball.Visible
@@ -714,7 +715,8 @@ internal sealed class PlayView
         Vector3? passTargetPos = passTargetId is { } tid && _world.Actors.TryGetValue(tid, out ContactActor? targetActor)
             ? targetActor.Root.Position
             : null;
-        bool isPreSnap = (_frame?.Phase ?? (current.Tick.Value == 0 ? PlayPhase.PreSnap : PlayPhase.Live)) == PlayPhase.PreSnap;
+        bool isPreSnap = preSnap ??
+            (_frame?.Phase ?? (current.Tick.Value == 0 ? PlayPhase.PreSnap : PlayPhase.Live)) == PlayPhase.PreSnap;
         _world.SetPlayCameraContext(new PlayCameraContext(
             IsPreSnap: isPreSnap,
             PlayingDefense: playingDefense,

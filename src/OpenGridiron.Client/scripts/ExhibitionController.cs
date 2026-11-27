@@ -45,6 +45,17 @@ public sealed partial class ExhibitionController : Node3D
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
     private readonly ExhibitionKickMeter _kickMeter;
+    private readonly bool _presentationEnabled = DisplayServer.GetName() != "headless";
+    private ExhibitionHuddleTransition? _huddle;
+    private MatchSnapshot? _huddlePose;
+    private TeamSide? _huddlePoseOffense;
+    private ExhibitionKickPresentation? _kickPresentation;
+    private ExhibitionCommit? _presentedKick;
+    private bool _kickBannerShown;
+    private bool _pendingGather;
+    private bool _gatherWithKickActors;
+    private float _finishSeconds;
+    private bool _skipFinishBannerHold;
 
     private Node3D? _playWorldRoot;
     private PlayView? _playView;
@@ -182,6 +193,25 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        if (_presentedKick is not null)
+        {
+            AdvanceKickPresentation(delta);
+            return;
+        }
+
+        if (_finishSeconds > 0)
+        {
+            _finishSeconds = Math.Max(0, _finishSeconds - (float)delta);
+            PresentActivePlay(delta);
+            return;
+        }
+
+        if (_huddle is { Breaking: false, Complete: false })
+        {
+            PresentActivePlay(delta);
+            return;
+        }
+
         if (_phaseHoldSeconds > 0 && snap.Phase is ExhibitionPhase.BetweenPlays or ExhibitionPhase.QuarterBreak)
         {
             _phaseHoldSeconds = Math.Max(0, _phaseHoldSeconds - delta);
@@ -199,10 +229,11 @@ public sealed partial class ExhibitionController : Node3D
             _tickAccumulator = Math.Min(_tickAccumulator + delta * ExhibitionMatch.TickRateHz, MaxTicksPerFrame);
             for (int i = 0; i < MaxTicksPerFrame && _tickAccumulator >= 1.0; i++)
             {
-                AdvanceOneAuthoritativeTick();
+                AdvanceOneAuthoritativeTick(_presentationEnabled);
                 _tickAccumulator -= 1.0;
                 ExhibitionPhase phaseNow = _bundle.Match.Snapshot.Phase;
-                if (phaseNow is ExhibitionPhase.Halftime or ExhibitionPhase.Final || _phaseHoldSeconds > 0)
+                if (phaseNow is ExhibitionPhase.Halftime or ExhibitionPhase.Final || _phaseHoldSeconds > 0 ||
+                    _finishSeconds > 0 || _presentedKick is not null || _huddle is { Breaking: false, Complete: false })
                 {
                     _tickAccumulator = 0;
                     break;
@@ -211,6 +242,32 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         PresentActivePlay(delta);
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        if (_paused || !@event.IsPressed() || @event.IsEcho() ||
+            @event is not (InputEventKey { PhysicalKeycode: Key.Enter or Key.Space } or
+                InputEventJoypadButton { ButtonIndex: JoyButton.A }))
+        {
+            return;
+        }
+
+        if (_presentedKick is not null)
+        {
+            FinishKickPresentation();
+        }
+        else if (_finishSeconds > 0)
+        {
+            _finishSeconds = 0;
+            _skipFinishBannerHold = true;
+        }
+        else
+        {
+            return;
+        }
+
+        GetViewport().SetInputAsHandled();
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -268,6 +325,24 @@ public sealed partial class ExhibitionController : Node3D
     /// <summary>Advances one authoritative tick and updates visuals/UI. Also callable by ExhibitionChecks.</summary>
     public ExhibitionCommit AdvanceOneAuthoritativeTick()
     {
+        _finishSeconds = 0;
+        _phaseHoldSeconds = 0;
+        if (_presentedKick is not null)
+        {
+            FinishKickPresentation();
+        }
+
+        FinishHuddleBreak();
+        _huddle = null;
+        _huddlePose = null;
+        _huddlePoseOffense = null;
+        _pendingGather = false;
+        _gatherWithKickActors = false;
+        return AdvanceOneAuthoritativeTick(presentTransitions: false);
+    }
+
+    private ExhibitionCommit AdvanceOneAuthoritativeTick(bool presentTransitions)
+    {
         ExhibitionSnapshot before = _bundle.Match.Snapshot;
         if (before.Phase == ExhibitionPhase.LivePlay)
         {
@@ -275,7 +350,7 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         ExhibitionCommit commit = _bundle.Match.AdvanceOneTick();
-        HandleCommit(commit);
+        HandleCommit(commit, presentTransitions);
         return commit;
     }
 
@@ -307,6 +382,11 @@ public sealed partial class ExhibitionController : Node3D
         if (_bundle.Match.Submit(team, command))
         {
             _gameCommandSeq[(int)team] = nextSeq;
+            if (kind is ExhibitionCommandKind.Snap or ExhibitionCommandKind.Audible)
+            {
+                FinishHuddleBreak();
+            }
+
             return true;
         }
 
@@ -497,15 +577,33 @@ public sealed partial class ExhibitionController : Node3D
     {
         _paused = paused;
         _playView?.SetPaused(paused);
+        _kickPresentation?.SetPaused(paused);
         _hud.ShowPauseMenu(paused);
     }
 
-    private void HandleCommit(ExhibitionCommit commit)
+    private void HandleCommit(ExhibitionCommit commit, bool presentTransitions)
     {
         ExhibitionSnapshot after = commit.After;
+        if (presentTransitions && commit.Play?.Kick is { } kick)
+        {
+            StartKickPresentation(commit, kick);
+            return;
+        }
+
         foreach (ExhibitionEvent ev in commit.Events)
         {
             PresentEventBanner(ev);
+        }
+
+        if (after.Phase != ExhibitionPhase.PreSnap)
+        {
+            FinishHuddleBreak();
+        }
+
+        if (_skipFinishBannerHold || !presentTransitions)
+        {
+            _phaseHoldSeconds = 0;
+            _skipFinishBannerHold = false;
         }
 
         // Bridge live play ticks to PlayView!
@@ -524,6 +622,26 @@ public sealed partial class ExhibitionController : Node3D
                 var step = new StepResult(activeSnap, simEvents, Array.Empty<CommandEnvelope>());
                 _playView?.Commit(step, _previousPlaySnapshot, _motions);
             }
+        }
+
+        if (presentTransitions && commit.Before.Phase == ExhibitionPhase.LivePlay && after.Phase == ExhibitionPhase.DeadBall)
+        {
+            _finishSeconds = 1.1f;
+            _pendingGather = true;
+        }
+
+        if (presentTransitions && _pendingGather && after.Phase == ExhibitionPhase.PlaySelection && !after.DownDistance.IsKickoff)
+        {
+            BeginHuddleGather(after);
+            _pendingGather = false;
+        }
+
+        if (after.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
+            ExhibitionPhase.OvertimeCoinToss || after.DownDistance.IsKickoff)
+        {
+            _pendingGather = false;
+            _huddle = null;
+            _huddlePose = null;
         }
 
         SyncUiAndWorld(after, force: false);
@@ -798,6 +916,169 @@ public sealed partial class ExhibitionController : Node3D
         _kickMeter.Open(kind, title, new Color(TeamFor(kicking).PrimaryColorHex));
     }
 
+    private ExhibitionKickPresentation KickView(ExhibitionSnapshot snap)
+    {
+        TeamSide team = snap.KickingTeam ?? snap.Possession;
+        if (_kickPresentation is null || _kickPresentation.Team != team)
+        {
+            _kickPresentation?.Free();
+            _kickPresentation = new ExhibitionKickPresentation(this, team,
+                new Color(TeamFor(team).PrimaryColorHex), new Color(TeamFor(OtherTeam(team)).PrimaryColorHex));
+        }
+
+        if (_playWorldRoot is not null)
+        {
+            _playWorldRoot.Hide();
+            _playView?.SetPaused(true);
+        }
+
+        return _kickPresentation;
+    }
+
+    private void StartKickPresentation(ExhibitionCommit commit, KickOutcomeSnapshot kick)
+    {
+        _huddle = null;
+        _huddlePose = null;
+        _gatherWithKickActors = false;
+        _presentedKick = commit;
+        _kickBannerShown = false;
+        _playCaller.HideAll();
+        _kickMeter.Close();
+        _hud.HideBanner();
+        KickView(commit.Before).Start(commit.Before, kick);
+    }
+
+    private void AdvanceKickPresentation(double delta)
+    {
+        ExhibitionKickPresentation view = _kickPresentation!;
+        view.Advance(delta);
+        if (view.OutcomeVisible)
+        {
+            ShowKickOutcome();
+        }
+
+        if (view.Complete)
+        {
+            FinishKickPresentation();
+        }
+    }
+
+    private void ShowKickOutcome()
+    {
+        if (_kickBannerShown || _presentedKick is not { Play.Kick: { } kick } commit)
+        {
+            return;
+        }
+
+        _kickBannerShown = true;
+        TeamSide kicking = commit.Before.KickingTeam ?? commit.Before.Possession;
+        string title = kick.Kind switch
+        {
+            KickKind.FieldGoal => kick.ResultKind == KickResultKind.Good ? "FIELD GOAL IS GOOD!" : "FIELD GOAL NO GOOD",
+            KickKind.ExtraPoint => kick.ResultKind == KickResultKind.Good ? "EXTRA POINT GOOD!" : "EXTRA POINT MISSED",
+            _ => kick.ResultKind switch
+            {
+                KickResultKind.Touchback20 or KickResultKind.Touchback35 => "TOUCHBACK",
+                KickResultKind.Returned when commit.Play.Ruling.ScoringKind == ScoringKind.Touchdown => "RETURN TOUCHDOWN!",
+                KickResultKind.Returned => $"RETURNED TO THE {DisplayYard(kick.FinalSpotXMeters)}",
+                KickResultKind.FairCatch => "FAIR CATCH",
+                KickResultKind.OutOfBounds => "KICK OUT OF BOUNDS",
+                KickResultKind.ShortOfLandingZone => "SHORT OF LANDING ZONE",
+                KickResultKind.OnsideRecoveredKicking => "KICKING TEAM RECOVERS!",
+                KickResultKind.OnsideRecoveredReceiving => "RECEIVING TEAM RECOVERS",
+                KickResultKind.Blocked => "KICK BLOCKED!",
+                _ => "KICK DOWNED"
+            }
+        };
+        string detail = kick.ResultKind == KickResultKind.Returned
+            ? FormattableString.Invariant($"{kick.ReturnYards:0} YD RETURN") : string.Empty;
+        _hud.ShowBanner(title, detail, new Color(TeamFor(kicking).PrimaryColorHex), 2.3);
+        _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
+    }
+
+    private static string DisplayYard(float worldX) => Math.Round(50 - Math.Abs(worldX) / FootballUnits.MetersPerYard)
+        .ToString(CultureInfo.InvariantCulture);
+
+    private void FinishKickPresentation()
+    {
+        ShowKickOutcome();
+        ExhibitionCommit commit = _presentedKick!;
+        _presentedKick = null;
+        _huddlePose = _kickPresentation!.CapturePoses();
+        _huddlePoseOffense = _kickPresentation.Team;
+        _gatherWithKickActors = true;
+        _pendingGather = !commit.After.DownDistance.IsKickoff;
+        SyncUiAndWorld(commit.After, force: true);
+    }
+
+    private KickKind? PreviewKickKind(ExhibitionSnapshot snap)
+    {
+        if (snap.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap))
+        {
+            return null;
+        }
+
+        if (_kickMeter.IsActive)
+        {
+            return _kickMeter.ActiveKind;
+        }
+
+        if (snap.DownDistance.IsKickoff)
+        {
+            return KickKind.Kickoff;
+        }
+
+        return snap.Phase == ExhibitionPhase.PreSnap && snap.DownDistance.IsTryAttempt && snap.ActivePlaySnapshot is null
+            ? KickKind.ExtraPoint : null;
+    }
+
+    private void BeginHuddleGather(ExhibitionSnapshot snap)
+    {
+        MatchSnapshot? from = _huddlePose ?? _currentPlaySnapshot;
+        TeamSide? fromOffense = _huddlePoseOffense ?? _viewOffenseSide;
+        if (from is null || from.Players.Count != 22 || fromOffense is null)
+        {
+            return;
+        }
+
+        MatchSnapshot target = ExhibitionHuddleTransition.Gather(from, snap.DownDistance, fromOffense != snap.Possession);
+        float distance = 0;
+        for (int i = 0; i < from.Players.Count; i++)
+        {
+            distance = Math.Max(distance, FieldPosition.Distance(from.Players[i].PositionMeters, target.Players[i].PositionMeters));
+        }
+
+        Transform3D camera = ActiveCameraTransform();
+        _overviewCamera.GlobalTransform = camera;
+        _overviewCamera.MakeCurrent();
+        _huddle = new ExhibitionHuddleTransition(from, target, Math.Clamp(distance / 6 + 0.35f, 1.1f, 5f),
+            camera, breaking: false);
+        _huddlePose = _huddle.Sample();
+        _huddlePoseOffense = fromOffense;
+        if (!_gatherWithKickActors)
+        {
+            _playView?.Reset(_huddlePose);
+        }
+    }
+
+    private Transform3D ActiveCameraTransform() => GetViewport()?.GetCamera3D()?.GlobalTransform ?? _overviewCamera.GlobalTransform;
+
+    private void FinishHuddleBreak()
+    {
+        if (_huddle is not { Breaking: true } || _currentPlaySnapshot is null)
+        {
+            return;
+        }
+
+        _huddle = null;
+        _huddlePose = null;
+        _huddlePoseOffense = null;
+        _playView?.Reset(_currentPlaySnapshot);
+        RefreshPlayMotions(snap: true);
+        _playView?.Camera.MakeCurrent();
+        PresentActivePlay(0);
+    }
+
     private void EnsurePlayViewBound(ExhibitionSnapshot snap, MatchSnapshot activeSnap)
     {
         if (snap.SelectedOffensePlayId is null || snap.SelectedDefensePlayId is null ||
@@ -812,8 +1093,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        float losWorldX = (float)((snap.DownDistance.LineOfScrimmageYardsFromOwnGoal - 50.0) *
-            FootballUnits.MetersPerYard * snap.DownDistance.AttackSign);
+        float losWorldX = ExhibitionHuddleTransition.LineX(snap.DownDistance);
         var options = new PlayOptions(
             offensePlay,
             defensePlay,
@@ -850,6 +1130,9 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         _controlledDefender = new PlayerId(offensePlay.Slots.Count + 1);
+        Transform3D outgoingCamera = _presentationEnabled ? ActiveCameraTransform() : default;
+        MatchSnapshot? fromHuddle = _huddlePose;
+        TeamSide? fromOffense = _huddlePoseOffense;
 
         // Rebuild PlayView when possession flips so offense/defense uniform colors always match the teams!
         if (_playView is null || _viewOffenseSide != snap.Possession)
@@ -891,6 +1174,22 @@ public sealed partial class ExhibitionController : Node3D
         _playView.SetManualControl(controllingDefense ? _controlledDefender : PlayDrill.QuarterbackId,
             controllingDefense, smoothCamera: false);
         RefreshPlayMotions(snap: true);
+        if (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap && fromHuddle is { Players.Count: 22 } &&
+            activeSnap.Players.Count == 22)
+        {
+            MatchSnapshot start = ExhibitionHuddleTransition.WithFormationRoster(fromHuddle, activeSnap,
+                fromOffense != snap.Possession);
+            _kickPresentation?.Hide();
+            _playWorldRoot?.Show();
+            _gatherWithKickActors = false;
+            _huddle = new ExhibitionHuddleTransition(start, activeSnap, 1.1f, outgoingCamera, breaking: true);
+            _huddlePose = start;
+            _huddlePoseOffense = snap.Possession;
+            _playView.Reset(start);
+            _overviewCamera.GlobalTransform = outgoingCamera;
+            _overviewCamera.MakeCurrent();
+        }
+
         PresentActivePlay(0.016);
     }
 
@@ -920,12 +1219,47 @@ public sealed partial class ExhibitionController : Node3D
 
     internal void PresentActivePlay(double delta)
     {
+        ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        if (_presentationEnabled)
+        {
+            if (_presentedKick is not null)
+            {
+                return;
+            }
+
+            if (PreviewKickKind(snap) is { } kickKind)
+            {
+                KickView(snap).Preview(snap, kickKind);
+                return;
+            }
+
+            if (_kickPresentation is { Showing: true } && !_gatherWithKickActors)
+            {
+                _kickPresentation.Hide();
+                _playWorldRoot?.Show();
+                _playView?.SetPaused(_paused);
+                if (_huddle is null && _playView is not null)
+                {
+                    _playView.Camera.MakeCurrent();
+                }
+                else
+                {
+                    _overviewCamera.MakeCurrent();
+                }
+            }
+
+            if (_huddle is not null)
+            {
+                PresentHuddle(snap, delta);
+                return;
+            }
+        }
+
         if (_playView is null || _currentPlaySnapshot is null || _previousPlaySnapshot is null || _activePlayOptions is null)
         {
             return;
         }
 
-        ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         PlayPhase phase = snap.Phase switch
         {
             ExhibitionPhase.PreSnap => PlayPhase.PreSnap,
@@ -962,6 +1296,63 @@ public sealed partial class ExhibitionController : Node3D
             preSnap ? _feel.PreSnapDistanceMeters : _feel.FollowDistanceMeters,
             preSnap ? _feel.PreSnapPitchDegrees : _feel.FollowPitchDegrees,
             _paused);
+    }
+
+    private void PresentHuddle(ExhibitionSnapshot snap, double delta)
+    {
+        ExhibitionHuddleTransition transition = _huddle!;
+        if (transition.Complete)
+        {
+            return;
+        }
+
+        double seconds = _paused ? 0 : delta;
+        MatchSnapshot previous = _huddlePose!;
+        transition.Advance(seconds);
+        MatchSnapshot current = transition.Sample();
+        _huddlePose = current;
+
+        if (transition.Breaking && transition.Complete)
+        {
+            FinishHuddleBreak();
+            return;
+        }
+
+        Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+        if (_gatherWithKickActors)
+        {
+            _kickPresentation?.PresentHuddle(current, seconds);
+        }
+        else if (_playView is not null && _activePlayOptions is not null)
+        {
+            _motions.Clear();
+            for (int i = 0; i < current.Players.Count; i++)
+            {
+                PlayerSnapshot player = current.Players[i];
+                PlayerPhysicalProperties physical = _visuals.TryGetValue(player.PlayerId, out PlayVisual? visual)
+                    ? visual.Physical : LocomotionProfiles.WideReceiver;
+                _motions[player.PlayerId] = PracticeMotion.From(previous.Players[i], player, Math.Max(seconds, 0.001), physical);
+            }
+
+            _playView.SetFrame(new PlayFrameState(PlayPhase.Result, _activePlayOptions, null, string.Empty, null, null)
+                { Muted = _feel.Muted });
+            _playView.UpdateMotion(_motions, _paused, snap: false);
+            _playView.Present(previous, current, 1, _motions, _paused, CommandRejection.None, string.Empty);
+            if (transition.Breaking && _currentPlaySnapshot is { } formation)
+            {
+                bool defense = ControlOf(snap.Possession) == ControlMode.Ai && ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+                _playView.UpdateCameraContext(formation, defense, preSnap: true);
+            }
+
+            _playView.TrackCamera(seconds, _feel.PreSnapDistanceMeters, _feel.PreSnapPitchDegrees, _paused);
+            if (transition.Breaking)
+            {
+                cameraTarget = _playView.Camera.GlobalTransform;
+            }
+        }
+
+        _overviewCamera.GlobalTransform = transition.StartCamera.InterpolateWith(cameraTarget,
+            ExhibitionHuddleTransition.Ease(transition.Progress));
     }
 
     private void HandlePreSnapInput(InputEvent @event, ExhibitionSnapshot snap)

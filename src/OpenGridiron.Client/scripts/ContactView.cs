@@ -208,6 +208,7 @@ internal sealed class ContactView
     public IReadOnlyDictionary<PlayerId, ContactActor> Actors => _actors;
     public PassingBallVisual Ball => _ball;
     public Basis CameraBasis => _unshakenCameraBasis;
+    internal Camera3D Camera => _camera;
     public ContactCameraMode CameraMode => _cameraMode;
     public ContactDebug DebugMode => _debugMode;
     public PlayerId? DrivenPlayer => _drivenPlayer;
