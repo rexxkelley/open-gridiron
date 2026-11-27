@@ -40,6 +40,7 @@ internal sealed class PlayRuntime
     private readonly PlayerIntelligenceProfile[] _intelligence;
     private readonly Vector2[] _initialOffenseAlignments;
     private readonly CoverageShell _effectiveShell;
+    private readonly (float MinY, float MaxY)?[]? _deepZoneLanes;
     private readonly ContactRuntime _contact;
     private readonly float _dt;
     private readonly PlayerAssignmentSnapshot[] _assignmentRows;
@@ -59,6 +60,7 @@ internal sealed class PlayRuntime
         _physicals = resolved.Physicals;
         _intelligence = resolved.Intelligence;
         _effectiveShell = resolved.EffectiveShell;
+        _deepZoneLanes = ResolveDeepZoneLanes(_options.Defense);
         _assignmentRows = new PlayerAssignmentSnapshot[roster.Length];
         _routeCursorsScratch = new int[roster.Length];
         _diagnosticsScratch = new PlayerDecisionDiagnostic[roster.Length];
@@ -88,6 +90,40 @@ internal sealed class PlayRuntime
             catchSkills: resolved.Catches,
             quarterbackAttributes: resolved.Quarterback,
             scrimmage: _frame);
+    }
+
+    private static (float MinY, float MaxY)?[]? ResolveDeepZoneLanes(PlayDefinition defense)
+    {
+        // A v1 call without a legacy shell can partition split-field or quarters coverage by its landmarks.
+        if (defense.Shell.HasValue)
+        {
+            return null;
+        }
+
+        float sideline = (float)FieldDimensions.Reference.SidelineYMeters;
+        var deep = defense.Assignments
+            .Select(static (assignment, index) => (Assignment: assignment, Index: index))
+            .Where(static entry => entry.Assignment.Kind == AssignmentKind.ZoneCover &&
+                entry.Assignment.DepthMeters >= 15f)
+            .OrderBy(static entry => entry.Assignment.ZoneCenter.Y)
+            .ToArray();
+        if (deep.Length < 3 || deep.Any(entry => MathF.Abs(entry.Assignment.ZoneCenter.Y) >= sideline) ||
+            deep.Select(static entry => entry.Assignment.ZoneCenter.Y).Distinct().Count() != deep.Length)
+        {
+            return null;
+        }
+
+        var lanes = new (float MinY, float MaxY)?[defense.Slots.Count];
+        for (int i = 0; i < deep.Length; i++)
+        {
+            float center = deep[i].Assignment.ZoneCenter.Y;
+            float minY = i == 0 ? -sideline : (deep[i - 1].Assignment.ZoneCenter.Y + center) * 0.5f;
+            float maxY = i == deep.Length - 1 ? sideline :
+                MathF.BitDecrement((center + deep[i + 1].Assignment.ZoneCenter.Y) * 0.5f);
+            lanes[deep[i].Index] = (minY, maxY);
+        }
+
+        return lanes;
     }
 
     public PlayState Initialize() => new(_contact.Initialize(), DecisionTrace.None, default, 0);
@@ -297,7 +333,8 @@ internal sealed class PlayRuntime
                     _rosterAssignments[slot], _rosterSlots[slot], _rosterSlots, _rosterAssignments,
                     _initialOffenseAlignments, previous, slot, _effectiveShell,
                     (int)tick.Value, _options.Seed, _physicals[slot], _intelligence[slot], _dt,
-                    out PlayerDecisionDiagnostic defDiag, fullField: _frame.HasValue);
+                    out PlayerDecisionDiagnostic defDiag, fullField: _frame.HasValue,
+                    deepZoneLane: _deepZoneLanes?[slot - OffenseCount]);
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (captureDiagnostics)

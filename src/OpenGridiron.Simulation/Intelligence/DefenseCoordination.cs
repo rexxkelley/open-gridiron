@@ -40,7 +40,8 @@ internal static class DefenseCoordination
         PlayerIntelligenceProfile profile,
         float dt,
         out PlayerDecisionDiagnostic diagnostic,
-        bool fullField = false)
+        bool fullField = false,
+        (float MinY, float MaxY)? deepZoneLane = null)
     {
         PlayerSnapshot self = previous.Players[playerSlot];
         Vector2 selfPos = Planar(self.PositionMeters);
@@ -131,7 +132,7 @@ internal static class DefenseCoordination
 
         return PlanZoneCoverage(
             assignment, slot, initialOffenseAlignments, previous, self, ball, shell, tick, seed, profile, fullField,
-            out diagnostic);
+            out diagnostic, deepZoneLane);
     }
 
     private static bool IsLiveRunOrYac(
@@ -522,7 +523,8 @@ internal static class DefenseCoordination
         ulong seed,
         PlayerIntelligenceProfile profile,
         bool fullField,
-        out PlayerDecisionDiagnostic diagnostic)
+        out PlayerDecisionDiagnostic diagnostic,
+        (float MinY, float MaxY)? deepZoneLane)
     {
         Vector2 selfPos = Planar(self.PositionMeters);
         Vector2 zoneCenter = assignment.ZoneCenter;
@@ -534,6 +536,28 @@ internal static class DefenseCoordination
         bool isMiddleZone = MathF.Abs(zoneCenter.Y) <= 4.5f;
         float deepCeiling = fullField ? FullFieldMaxX : 28.0f;
         float deepHalfCeiling = fullField ? FullFieldMaxX : 29.0f;
+
+        if (deepZoneLane is { } lane)
+        {
+            PlayerSnapshot? threatInLane = FindDeepestThreatInCorridor(
+                previous, initialOffenseAlignments, self.TeamId, lane.MinY, lane.MaxY, minX: 4.5f);
+            float baseDepth = Math.Clamp(zoneCenter.X, 14.5f, deepHalfCeiling - 0.25f);
+            Vector2 target = new(baseDepth + seedMicroX, zoneCenter.Y + seedMicroY);
+            if (threatInLane is not null)
+            {
+                Vector2 receiver = Planar(threatInLane.PositionMeters);
+                Vector2 velocity = Planar(threatInLane.VelocityMetersPerSecond);
+                target.X = Math.Clamp(receiver.X + MathF.Max(0f, velocity.X) * 0.35f + 2f, baseDepth, deepHalfCeiling);
+                target.Y = receiver.Y + velocity.Y * 0.2f + seedMicroY;
+            }
+
+            target.Y = Math.Clamp(target.Y, lane.MinY, lane.MaxY);
+            diagnostic = new PlayerDecisionDiagnostic(self.PlayerId,
+                threatInLane is null ? DecisionReason.ZoneDropLandmark : DecisionReason.ZoneMatchThreat,
+                threatInLane?.PlayerId, target, 1f, 0f,
+                threatInLane is null ? 0f : Vector2.Distance(selfPos, Planar(threatInLane.PositionMeters)));
+            return new DefenseIntent(Seek(selfPos, target, 1f, allowSprint: Vector2.Distance(selfPos, target) > 3.5f), default);
+        }
 
         // 1. Deep Middle Post / Cover 1 & Cover 3 Single-High Free Safety
         if (isDeepZone && isMiddleZone && slot.Role == PositionRole.Safety)

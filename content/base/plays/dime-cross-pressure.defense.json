@@ -1,0 +1,33 @@
+{
+  "id": "dime-cross-pressure",
+  "schemaVersion": 1,
+  "name": "Dime Cross Pressure",
+  "shotgun": false,
+  "shell": "Man",
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 0.9, "y": -3.85 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.75, "y": -1.12 }, "eligible": false },
+    { "slot": 2, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.85, "y": 1.7 }, "eligible": false },
+    { "slot": 3, "role": "End", "alignmentMeters": { "x": 0.95, "y": 4.1 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 2.4, "y": 1.25 }, "eligible": false },
+    { "slot": 5, "role": "Cornerback", "alignmentMeters": { "x": 3.25, "y": -15.5 }, "eligible": false },
+    { "slot": 6, "role": "Cornerback", "alignmentMeters": { "x": 3.25, "y": 15.5 }, "eligible": false },
+    { "slot": 7, "role": "Cornerback", "alignmentMeters": { "x": 3.6, "y": -4.9 }, "eligible": false },
+    { "slot": 8, "role": "Cornerback", "alignmentMeters": { "x": 3.6, "y": 7.95 }, "eligible": false },
+    { "slot": 9, "role": "Safety", "alignmentMeters": { "x": 7.25, "y": 2.9 }, "eligible": false },
+    { "slot": 10, "role": "Safety", "alignmentMeters": { "x": 12.8, "y": 0 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "Rush" },
+    { "slot": 4, "kind": "Rush" },
+    { "slot": 5, "kind": "ManCover", "targetSlot": 2 },
+    { "slot": 6, "kind": "ManCover", "targetSlot": 3 },
+    { "slot": 7, "kind": "ManCover", "targetSlot": 1 },
+    { "slot": 8, "kind": "ManCover", "targetSlot": 5 },
+    { "slot": 9, "kind": "ManCover", "targetSlot": 4 },
+    { "slot": 10, "kind": "ZoneCover", "zoneCenter": { "x": 18, "y": 0 }, "depthMeters": 18 }
+  ]
+}

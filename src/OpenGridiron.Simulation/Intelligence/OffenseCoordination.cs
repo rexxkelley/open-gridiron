@@ -42,6 +42,10 @@ internal static class OffenseCoordination
         return false;
     }
 
+    internal static bool IsQuarterbackDraw(PlayDefinition offense, Vector2 lane) =>
+        offense.Kind == PlayKind.Run && offense.Shotgun && MathF.Abs(lane.Y) <= 2.5f &&
+        !IsRunningBackHandoffPlay(offense);
+
     /// <summary>
     /// Full 11v11 quarterback decision engine: handles RB handoffs, QB draw/sweep, dropback rhythm, sequential
     /// read progressions, throwing-window and lane evaluation, pass-style selection, pocket climb/slide,
@@ -482,9 +486,7 @@ internal static class OffenseCoordination
         out PlayerDecisionDiagnostic diagnostic)
     {
         Vector2 lane = OffensePolicy.GetRunLane(offense);
-        bool isDraw = MathF.Abs(lane.Y) <= 2.5f;
-
-        if (isDraw && tick < DrawSellTicks)
+        if (IsQuarterbackDraw(offense, lane) && tick < DrawSellTicks)
         {
             // Authentic shotgun QB draw: brief pass-set sell so DL rush upfield and LBs drop into hooks
             decision = DecisionTrace.Carry;

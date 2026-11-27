@@ -314,6 +314,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
             AppendNormalizedGroup(combined, runCandidates, 1f);
         }
 
+        combined.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Id, b.Id));
         return SampleWeighted(combined, seed);
     }
 
@@ -336,12 +337,21 @@ public sealed class SituationalCoach : ISituationalAiCoach
             : 0.20f;
 
         var candidates = new List<(string Id, float Weight)>(choices.Length);
-        for (int i = 0; i < choices.Length; i++)
+        var families = choices.Select(GetDefenseProfile)
+            .OrderBy(static play => play.Family).ThenBy(static play => play.Id, StringComparer.Ordinal)
+            .GroupBy(static play => play.Family);
+        foreach (var family in families)
         {
-            DefensePlayProfile play = GetDefenseProfile(choices[i]);
-            float weight = ScoreDefensePlay(
-                play, tendencies, situation, expectedPass, observedDeepRate, lastCall);
-            candidates.Add((play.Id, weight));
+            // Give the normal zone family the weight of two shells (two-high and three-deep).
+            // Additional formations within any family split that weight among its calls.
+            int count = family.Count();
+            float perCall = (family.Key == DefenseCallFamily.Zone ? Math.Min(2, count) : 1f) / count;
+            foreach (DefensePlayProfile play in family)
+            {
+                float weight = ScoreDefensePlay(
+                    play, tendencies, situation, expectedPass, observedDeepRate, lastCall);
+                candidates.Add((play.Id, weight * perCall));
+            }
         }
 
         return SampleWeighted(candidates, seed);
@@ -709,7 +719,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
             {
                 score *= 7.50f;
             }
-            else if (play.Shell is CoverageShell.Cover3 or CoverageShell.Cover2 && !play.IsBlitz)
+            else if (play.IsZoneCoverage && !play.IsBlitz)
             {
                 score *= 2.20f;
             }
@@ -759,7 +769,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
                     ? 1.20f + 4.50f * MathF.Max(0f, expectedOpponentPassRate - 0.58f) + 2.00f * MathF.Max(0f, observedDeepPassRate - 0.30f)
                     : 0.08f;
             }
-            else if (play.Shell is CoverageShell.Cover2 or CoverageShell.Cover3)
+            else if (play.IsZoneCoverage)
             {
                 score *= 0.70f + 1.60f * expectedOpponentPassRate + 0.80f * observedDeepPassRate;
             }
@@ -771,7 +781,11 @@ public sealed class SituationalCoach : ISituationalAiCoach
             // Blitz tendency from coaching profile.
             if (play.IsBlitz && !play.IsHeavyBox)
             {
-                float blitzFactor = 0.25f + 2.75f * tendencies.BlitzRate + 0.35f * tendencies.Aggression;
+                const float referenceBlitzRate = 0.30f;
+                float blitzRate = Math.Clamp(tendencies.BlitzRate, 0.05f, 0.95f);
+                float blitzFactor = (blitzRate / (1f - blitzRate)) /
+                    (referenceBlitzRate / (1f - referenceBlitzRate));
+                blitzFactor *= 1f + 0.35f * (tendencies.Aggression - 0.5f);
                 if (situation.Down == 3 && situation.DistanceBucket != DistanceBucket.Short)
                 {
                     blitzFactor *= 1.25f;
@@ -856,9 +870,6 @@ public sealed class SituationalCoach : ISituationalAiCoach
 
     private static string SampleWeighted(List<(string Id, float Weight)> candidates, ulong seed)
     {
-        // Sort canonically by play ID so weighted sampling is invariant to input ordering.
-        candidates.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Id, b.Id));
-
         double total = 0;
         for (int i = 0; i < candidates.Count; i++)
         {
@@ -935,21 +946,18 @@ public sealed class SituationalCoach : ISituationalAiCoach
         bool isHeavyBox = playId.Contains("goal-line", StringComparison.OrdinalIgnoreCase) ||
             playId.Contains("bear", StringComparison.OrdinalIgnoreCase);
         bool isBlitz = isHeavyBox || playId.Contains("blitz", StringComparison.OrdinalIgnoreCase);
-        CoverageShell shell = playId.Contains("cover2", StringComparison.OrdinalIgnoreCase)
-            ? CoverageShell.Cover2
-            : playId.Contains("cover3", StringComparison.OrdinalIgnoreCase) || isPrevent
-                ? CoverageShell.Cover3
-                : CoverageShell.Man;
+        bool isZone = playId.Contains("cover2", StringComparison.OrdinalIgnoreCase) ||
+            playId.Contains("cover3", StringComparison.OrdinalIgnoreCase) || isPrevent;
         return new DefensePlayProfile(
             playId,
-            shell,
+            isZone,
             isHeavyBox ? 6 : isBlitz ? 5 : isPrevent ? 3 : 4,
             isBlitz,
             isHeavyBox,
             isPrevent ? 4 : 2,
             isPrevent ? 25f : 18f,
             isPrevent,
-            shell == CoverageShell.Man);
+            !isZone);
     }
 
     private static OffensePlayProfile ClassifyOffensePlay(string key, PlayDefinition play)
@@ -1001,9 +1009,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
             ?? play.Assignments.FirstOrDefault(static a => a.Kind == AssignmentKind.Carry);
 
         bool isRun = play.Kind == PlayKind.Run;
-        bool isGoalLineRun = isRun && !isKneel &&
-            (!play.Shotgun || tightEndOrFullbackCount >= 2 ||
-             play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase));
+        bool isGoalLineSpecific = play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase);
+        bool isGoalLineRun = isRun && !isKneel && (isGoalLineSpecific || tightEndOrFullbackCount >= 3);
         bool isOutsideRun = isRun && !isKneel && carryAssignment is not null &&
             MathF.Abs(carryAssignment.ZoneCenter.Y) > 2.5f;
         bool isInsideRun = isRun && !isKneel && !isOutsideRun;
@@ -1013,7 +1020,6 @@ public sealed class SituationalCoach : ISituationalAiCoach
         bool isPass = play.Kind == PlayKind.Pass && !isSpike;
         bool isDeepPass = isPass && (maxRouteDepth >= 18f || avgRouteDepth >= 14f);
         bool isQuickPass = isPass && !isDeepPass && avgRouteDepth <= 10.5f;
-        bool isGoalLineSpecific = play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase);
         bool isRedZonePass = isPass &&
             (isGoalLineSpecific ||
              play.Id.Contains("redzone", StringComparison.OrdinalIgnoreCase) ||
@@ -1073,7 +1079,6 @@ public sealed class SituationalCoach : ISituationalAiCoach
         int frontSevenCount = play.Slots.Count(static s =>
             s.Role is PositionRole.End or PositionRole.DefensiveTackle or PositionRole.Linebacker);
 
-        CoverageShell shell = play.Shell ?? (manDefenders >= 4 ? CoverageShell.Man : CoverageShell.Cover3);
         bool isBlitz = rushers >= 5;
         bool isHeavyBox = rushers >= 6 || frontSevenCount >= 8 ||
             play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase) ||
@@ -1081,11 +1086,13 @@ public sealed class SituationalCoach : ISituationalAiCoach
         bool isPrevent = rushers <= 3 ||
             (deepDefenders >= 4 && maxZoneDepth >= 19f) ||
             play.Id.Contains("prevent", StringComparison.OrdinalIgnoreCase);
-        bool isMan = shell == CoverageShell.Man || manDefenders >= 4;
+        bool isMan = play.Shell == CoverageShell.Man || manDefenders >= 4;
+        bool isZone = play.Shell is CoverageShell.Cover2 or CoverageShell.Cover3 ||
+            (!play.Shell.HasValue && !isMan);
 
         return new DefensePlayProfile(
             key,
-            shell,
+            isZone,
             rushers,
             isBlitz,
             isHeavyBox,
@@ -1129,12 +1136,23 @@ public sealed class SituationalCoach : ISituationalAiCoach
 
     private sealed record DefensePlayProfile(
         string Id,
-        CoverageShell Shell,
+        bool IsZoneCoverage,
         int Rushers,
         bool IsBlitz,
         bool IsHeavyBox,
         int DeepDefenders,
         float MaxZoneDepthMeters,
         bool IsPrevent,
-        bool IsManCoverage);
+        bool IsManCoverage)
+    {
+        public DefenseCallFamily Family => IsPrevent ? DefenseCallFamily.Prevent :
+            IsHeavyBox ? DefenseCallFamily.HeavyBox :
+            IsBlitz ? (IsZoneCoverage ? DefenseCallFamily.ZonePressure : DefenseCallFamily.ManPressure) :
+            IsZoneCoverage ? DefenseCallFamily.Zone : DefenseCallFamily.Man;
+    }
+
+    private enum DefenseCallFamily
+    {
+        Prevent, HeavyBox, ZonePressure, ManPressure, Zone, Man
+    }
 }

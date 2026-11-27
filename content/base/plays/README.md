@@ -1,46 +1,46 @@
-# M4/M5 playbook fixtures
+# Base playbooks
 
-Original fictional formations for the intelligence contract. The plays, names and alignments are invented
-for testing and do not represent a real team or playbook. Content is CC BY 4.0 as part of the project content
-set.
+These original fictional plays are licensed CC BY 4.0. Alignments are authored in meters relative to the line of scrimmage. Exhibition discovers the top-level offense and defense files and loads the six kicking formations through special teams. The two malformed documents under `invalid/` are loader test fixtures.
 
-Defensive calls declare their `shell` so a calibration or practice driver can use the coverage family the
-document was authored for. Undeclared documents keep the legacy id-based fallback.
+## Scrimmage inventory
 
-- `cover1.defense.json` - Cover 1 Man Free: four-man rush, five man coverage defenders over the five eligible
-  receivers, one deep free safety and one underneath robber.
-- `cover2.defense.json` - Cover 2 Zone: four-man rush, two deep-half safeties, two flat corners, a nickel
-  hook/curl defender and two underneath linebackers.
-- `cover3.defense.json` - Cover 3 Sky/Buzz Zone: four-man rush, one deep-middle free safety, two outside
-  deep-third corners, a rolled-down strong safety, a weak curl/flat nickel and two hook/curl linebackers.
-- `cover1-blitz.defense.json` - Cover 1 five-man pressure: four linemen plus a Will linebacker rush, five man
-  coverage defenders and one deep free safety.
-- `cover3-blitz.defense.json` - Cover 3 sky fire zone: four linemen plus a Will linebacker rush, three deep
-  defenders and three seam-curl-flat defenders.
+At `e4730c9`, the 14 offensive calls were shotgun slants, levels, mesh, verticals, QB draw, QB sweep, inside zone and outside zone, plus goal-line power and fade, red-zone spacing, two-minute outs, kneel and spike. The seven defensive calls were Cover 1, Cover 2, Cover 3, Cover 1 pressure, Cover 3 fire zone, goal-line Bear and Cover 4 Prevent. The five conventional coverage calls all used a 4–2–5 front.
 
-Offensive concepts:
+### Offense
 
-- `shotgun-slants.offense.json` - quick game (Slant 5 m, Curl 8 m, Dig 12 m, Streak 16 m) with a check-release
-  back and five linemen in protection.
-- `shotgun-levels.offense.json` - three-level in-cutting concept (Dig 10 m, Dig 16 m, Drag 5 m, Curl 7 m) with
-  a check-release flat.
-- `shotgun-verticals.offense.json` - four-vertical stretch (Streak 22 m, Post 20 m, Corner 16 m, Out 10 m) with
-  a check-release flat.
-- `shotgun-mesh.offense.json` - mesh concept with two shallow drags (5 m and 6 m), a Corner at 15 m, a Post at
-  18 m and a check-release flat.
-- `shotgun-qb-draw.offense.json` - designed quarterback draw to the `(1.0, 0.5)` lane; the running back and
-  every other participant run block.
-- `shotgun-qb-sweep.offense.json` - designed quarterback sweep from a normal shotgun alignment to the
-  `(0.5, 7.5)` lane; the running back and every other participant run block, and the slot receiver aligns wide
-  at 12 m to pull the force defender away from the sweep lane.
-- `shotgun-inside-zone.offense.json` - inside zone run. The quarterback carries with `targetSlot: 1` and the
-  running back also carries, which is the authored handoff convention; both aim at the `(1.0, 1.0)` lane.
-- `shotgun-outside-zone.offense.json` - outside zone run with the same handoff convention, aiming at the
-  `(0.5, 7.5)` lane.
+| Formation | Personnel | Added calls |
+| --- | --- | --- |
+| Singleback | 12 | Dive, Curl Flat, Post Corner |
+| I, Strong I, Weak I | 21 | Iso, Power, Toss Look, Counter |
+| Pistol | 11 | Sweep, Flood |
+| Shotgun | 11 | RB Screen |
+| Goal line | 22 | QB Sneak |
+| Empty | Five receivers | Choice |
 
-`invalid/` holds two intentionally malformed documents used only by the negative loader tests; they are
-marked by their `id` and `name` and must never be loaded by gameplay code.
+The dive and iso use interior handoff lanes. Power, counter and sweep use different backfield alignments and landmarks with the existing drive, reach and lead blocking decisions. The toss look sends the back toward an outside landmark after a handoff. The sneak uses an under-center quarterback carry with immediate drive blocking. The screen combines a behind-the-line flat with an eligible tight end assigned to run block. Empty Choice gives the quarterback fixed shallow alternatives and a vertical clear-out to read through the existing progression policy.
 
-Schema, validation rules and local slot numbering are documented in `docs/milestones/M4-playbook.md`. The current
-canonical digests of every fixture are pinned by
-`tests/OpenGridiron.Tests/IntelligencePlaybook/PlaybookDigestTests.cs`.
+### Defense
+
+| Call | Personnel | Assignments |
+| --- | --- | --- |
+| Base 4–3 Cover 2 | 4 DL, 3 LB, 4 DB | Two deep halves and five underneath |
+| Base 3–4 Three Deep Seam Match | 3 DL, 4 LB, 4 DB | Three deep, four underneath and a fourth rusher off the edge |
+| Nickel Robber Bracket | 4 DL, 2 LB, 5 DB | Five man assignments with inside zone help over the slot and a deep post safety |
+| Nickel Split Field | 4 DL, 2 LB, 5 DB | Two quarters to the positive lateral side and a half to the negative side |
+| Dime Quarters | 4 DL, 1 LB, 6 DB | Four deep lanes and three underneath |
+| Dime Palms Look | 4 DL, 1 LB, 6 DB | Two-high geometry, flat match corners and a quarterback spy |
+| Dime Cross Pressure | 4 DL, 1 LB, 6 DB | Five rushers, five man assignments, one deep safety |
+| Goal Line Bear | 5 DL, 3 LB, 3 DB | Six rushers with eight defenders initially in the box |
+| Cover 4 Prevent | 3 DL, 2 LB, 6 DB | Three rushers and four deep quarters with deeper initial cushions |
+
+Schema v1 has three legacy `shell` values. Split Field, Quarters and Prevent omit `shell` and derive individual deep lanes from their authored zone landmarks. The midpoint between neighboring deep landmarks separates their lanes. Defenders hold depth and match vertical threats within their own lane. Palms Look uses the existing two-high flat and half reads. Full Palms route exchanges, receiver choice-route branches, puller choreography and a pitched toss require additional mechanics. In the current exhibition caller, a missing legacy shell falls back to a Man badge. The data names identify the calls accurately.
+
+## Reproduce
+
+```powershell
+dotnet test OpenGridiron.sln -c Release --filter 'FullyQualifiedName~ExpandedPlaybook'
+dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense pistol-sweep --defense base-43-cover2 --seed 42
+dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense empty-choice --defense dime-cross-pressure --seed 42
+```
+
+See [ADR-021](../../../docs/adr/021-versioned-content-and-replay.md) for replay identity and [M4 playbook schema](../../../docs/milestones/M4-playbook.md) for the original v1 slot and assignment vocabulary.

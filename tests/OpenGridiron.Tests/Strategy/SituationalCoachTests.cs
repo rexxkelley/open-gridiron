@@ -439,22 +439,24 @@ public sealed class SituationalCoachTests
             string callVsRun = runFixture.Coach.SelectPlay(neutral, TeamSide.Home, isOffense: false, runFixture.DefenseIds, seed);
             string callVsPass = passFixture.Coach.SelectPlay(neutral, TeamSide.Home, isOffense: false, passFixture.DefenseIds, seed);
 
-            if (callVsRun is "goal-line-bear" or "cover1" or "cover1-blitz")
+            PlayDefinition defenseVsRun = runFixture.DefensePlaybook[callVsRun];
+            PlayDefinition defenseVsPass = passFixture.DefensePlaybook[callVsPass];
+            if (IsManCoverage(defenseVsRun))
             {
                 heavyBoxVsRun++;
             }
 
-            if (callVsPass is "goal-line-bear" or "cover1" or "cover1-blitz")
+            if (IsManCoverage(defenseVsPass))
             {
                 heavyBoxVsPass++;
             }
 
-            if (callVsRun is "cover4-prevent" or "cover3" or "cover2")
+            if (IsDeepZoneCoverage(defenseVsRun))
             {
                 deepShellVsRun++;
             }
 
-            if (callVsPass is "cover4-prevent" or "cover3" or "cover2")
+            if (IsDeepZoneCoverage(defenseVsPass))
             {
                 deepShellVsPass++;
             }
@@ -719,6 +721,13 @@ public sealed class SituationalCoachTests
 
     private static bool IsBlitzPlay(PlayDefinition play) =>
         play.Assignments.Count(static a => a.Kind == AssignmentKind.Rush) >= 5;
+
+    private static bool IsManCoverage(PlayDefinition play) =>
+        play.Shell == CoverageShell.Man || play.Assignments.Count(static a => a.Kind == AssignmentKind.ManCover) >= 4;
+
+    private static bool IsDeepZoneCoverage(PlayDefinition play) =>
+        !IsBlitzPlay(play) &&
+        play.Assignments.Count(static a => a.Kind == AssignmentKind.ZoneCover && a.DepthMeters >= 15f) >= 2;
 
     private sealed class CoachFixture
     {

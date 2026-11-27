@@ -48,8 +48,7 @@ internal static partial class OffensePolicy
         Vector2 carrierPosition = Planar(carrier);
         Vector2 runLane = RunLane(offense);
         bool isOutsideRun = offense.Kind == PlayKind.Run && MathF.Abs(runLane.Y) > 2.5f;
-        bool isQbDraw = offense.Kind == PlayKind.Run && !OffenseCoordination.IsRunningBackHandoffPlay(offense) &&
-            MathF.Abs(runLane.Y) <= 2.5f;
+        bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
 
         Span<int> opponents = stackalloc int[OpponentCount];
         Span<Vector2> opponentPositions = stackalloc Vector2[OpponentCount];
@@ -337,8 +336,7 @@ internal static partial class OffensePolicy
         Vector2 carrierPos = Planar(Carrier(previous));
         Vector2 runLane = RunLane(offense);
         bool isOutsideRun = offense.Kind == PlayKind.Run && MathF.Abs(runLane.Y) > 2.5f;
-        bool isQbDraw = offense.Kind == PlayKind.Run && !OffenseCoordination.IsRunningBackHandoffPlay(offense) &&
-            MathF.Abs(runLane.Y) <= 2.5f;
+        bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
 
         PlayerSnapshot? defender = targetId > 0 ? FindPlayer(previous, targetId) : null;
 
