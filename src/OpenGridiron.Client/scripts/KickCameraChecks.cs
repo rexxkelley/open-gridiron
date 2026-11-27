@@ -30,6 +30,7 @@ internal static class KickCameraChecks
         CheckKickoffReturnFramingMath();
         CheckPlaceKickUprightFramingMath();
         CheckLiveKickPresentationAndNextCameraHandoff(host, baseSnapshot);
+        CheckKickoffHudTiming(host, baseSnapshot.Config);
 
         GD.Print("OPENGRIDIRON_KICK_CAMERA_CHECKS_OK kickoff_return=True place_kick_uprights=True next_camera_handoff=True");
     }
@@ -364,8 +365,34 @@ internal static class KickCameraChecks
             for (int tick = 0; tick < 8000 && !(sawKickoffResolve && sawPlaceKickResolve); tick++)
             {
                 ExhibitionCommit commit = controller.AdvanceOneTickPresentingForCheck();
+                if (controller.Match.CurrentKickoff is { ElapsedTicks: 0 })
+                {
+                    Require(controller.IsPresentingKickForCheck, "Kickoff presentation must start on release.");
+                    for (int frame = 0; frame < 1600 && controller.IsPresentingKickForCheck; frame++)
+                    {
+                        controller.StepKickPresentationForCheck(StepDt);
+                    }
+
+                    ExhibitionSnapshot after = controller.Match.Snapshot;
+                    Require(!controller.IsPresentingKickForCheck && (after.LastKick?.Kind == KickKind.Kickoff ||
+                        after.Phase == ExhibitionPhase.PenaltyEnforcement),
+                        "Kickoff playback must hand off at the committed outcome or penalty election.");
+                    Require(controller.OverviewCameraForCheck.Current,
+                        "Overview camera must become current when kickoff presentation finishes.");
+                    RequireCameraOrientation(controller.OverviewCameraForCheck.GlobalTransform.Basis,
+                        after.DownDistance.AttackSign, "PostKickoffNextCamera");
+                    sawKickoffResolve = true;
+                    continue;
+                }
+
                 if (commit.Play?.Kick is { } kick)
                 {
+                    if (kick.Kind == KickKind.Kickoff)
+                    {
+                        Require(!controller.IsPresentingKickForCheck, "Kickoff enforcement must not replay the kick.");
+                        continue;
+                    }
+
                     Require(controller.IsPresentingKickForCheck,
                         $"Kick presentation must start when {kick.Kind} commits.");
                     Require(commit.After.LastKick == kick,
@@ -380,18 +407,7 @@ internal static class KickCameraChecks
                     Require(!controller.IsPresentingKickForCheck,
                         $"Kick presentation for {kick.Kind} must complete cleanly.");
 
-                    if (kick.Kind == KickKind.Kickoff && !sawKickoffResolve)
-                    {
-                        sawKickoffResolve = true;
-                        if (commit.After.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PenaltyEnforcement)
-                        {
-                            Require(controller.OverviewCameraForCheck.Current,
-                                "Overview camera must become current when kickoff presentation finishes.");
-                            RequireCameraOrientation(controller.OverviewCameraForCheck.GlobalTransform.Basis,
-                                commit.After.DownDistance.AttackSign, "PostKickoffNextCamera");
-                        }
-                    }
-                    else if (kick.Kind is KickKind.FieldGoal or KickKind.ExtraPoint && !sawPlaceKickResolve)
+                    if (kick.Kind is KickKind.FieldGoal or KickKind.ExtraPoint && !sawPlaceKickResolve)
                     {
                         sawPlaceKickResolve = true;
                         bool expectedGood = kick.ResultKind == KickResultKind.Good;
@@ -427,6 +443,121 @@ internal static class KickCameraChecks
             host.RemoveChild(controller);
             controller.QueueFree();
         }
+    }
+
+    private static void CheckKickoffHudTiming(Node3D host, ExhibitionConfig baseConfig)
+    {
+        (KickIntent Intent, KickResultKind Result, PenaltyKind? Penalty)[] scenarios =
+        [
+            (new(KickKind.Kickoff, 0.50f, 0, MathF.PI / 4), KickResultKind.ShortOfLandingZone, PenaltyKind.KickoffShortOfLandingZone),
+            (new(KickKind.Kickoff, 0.88f, 0, 0.52f), KickResultKind.Returned, null),
+            (new(KickKind.Kickoff, 1f, 0, MathF.PI / 4), KickResultKind.Touchback35, null),
+            (new(KickKind.Kickoff, 1f, 0.6f, MathF.PI / 4), KickResultKind.OutOfBounds, PenaltyKind.KickoffOutOfBounds)
+        ];
+        ExhibitionConfig config = baseConfig with { HomeControl = ControlMode.Human, AwayControl = ControlMode.Human, Seed = 88 };
+        foreach ((KickIntent intent, KickResultKind expectedResult, PenaltyKind? expectedPenalty) in scenarios)
+        {
+            var controller = new ExhibitionController(config);
+            host.AddChild(controller);
+            try
+            {
+                controller.AdvanceOneTickPresentingForCheck();
+                Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                    tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "Kickoff HUD fixture needs a coin toss.");
+                controller.AdvanceOneTickPresentingForCheck();
+                controller.AdvanceOneTickPresentingForCheck();
+                ExhibitionSnapshot set = controller.Match.Snapshot;
+                int initial = set.GameClock.RemainingTicks;
+                RequireClockLabel(controller, initial);
+                var panel = (PanelContainer)controller.Hud.FindChild("PenaltyFlagBanner", owned: false)!;
+                Require(controller.TrySubmitGameCommand(set.KickingTeam!.Value, ExhibitionCommandKind.KickIntent,
+                    kick: intent), "Kickoff HUD fixture needs an admitted kick.");
+                controller.AdvanceOneTickPresentingForCheck();
+                Require(controller.IsPresentingKickForCheck, "Kickoff HUD check requires live presentation.");
+                ExhibitionKickPresentation view = controller.KickPresentationForCheck!;
+                int setupFrames = 0;
+                int? start = null;
+                int? whistle = null;
+                int flagShows = 0;
+                bool wasVisible = false;
+                bool sawHudTick = false;
+                for (int i = 0; i < 1600 && controller.IsPresentingKickForCheck; i++)
+                {
+                    controller.StepKickPresentationForCheck(StepDt);
+                    if (controller.Match.CurrentKickoff is not { } kickFrame)
+                    {
+                        break;
+                    }
+
+                    GameClockState clock = controller.Match.Snapshot.GameClock;
+                    if (kickFrame.ElapsedTicks == 0)
+                    {
+                        setupFrames++;
+                    }
+
+                    if (kickFrame.Fielded)
+                    {
+                        start ??= kickFrame.ElapsedTicks;
+                    }
+                    else
+                    {
+                        Require(view.BallPositionForCheck.IsEqualApprox(PracticeField.Point(kickFrame.BallPositionMeters)),
+                            "Untouched kickoff ball must render at the committed flight point.");
+                    }
+
+                    int elapsed = start is int fieldedAt ? kickFrame.ElapsedTicks - fieldedAt : 0;
+                    Require(clock.RemainingTicks == initial - elapsed, "Kickoff HUD must advance the authoritative return clock one tick at a time.");
+                    Require(clock.Running == (kickFrame.Fielded && kickFrame.Outcome is null), "Kickoff clock must run only during the return.");
+                    RequireClockLabel(controller, initial - elapsed);
+                    sawHudTick |= kickFrame.Outcome is null && clock.RemainingTicks <= initial - ExhibitionMatch.TickRateHz;
+
+                    if (kickFrame.Outcome is null)
+                    {
+                        Require(!panel.Visible && !view.OutcomeVisible, "Kickoff flags and results must stay hidden through flight and return.");
+                        continue;
+                    }
+
+                    Require(kickFrame.Outcome.ResultKind == expectedResult,
+                        $"Kickoff HUD fixture expected {expectedResult} and observed {kickFrame.Outcome.ResultKind}.");
+                    whistle ??= kickFrame.ElapsedTicks;
+                    Require(whistle == kickFrame.ElapsedTicks && view.OutcomeVisible, "The dead-ball hold must stop gameplay ticks.");
+                    Require(panel.Visible == expectedPenalty.HasValue, "Only a qualifying kickoff foul should show the flag HUD.");
+                    if (panel.Visible)
+                    {
+                        string title = panel.GetChild<VBoxContainer>(0).GetChild<Label>(0).Text;
+                        Require(title.Contains(expectedPenalty!.Value.ToString(), StringComparison.Ordinal), "The flag HUD must name the committed foul.");
+                    }
+
+                    flagShows += panel.Visible && !wasVisible ? 1 : 0;
+                    wasVisible = panel.Visible;
+                    if (expectedPenalty == PenaltyKind.KickoffShortOfLandingZone)
+                    {
+                        Require(kickFrame.FirstGroundContact?.Tick == kickFrame.Tick && view.BallPositionForCheck.Y < 0.15f,
+                            "Short-kick penalty must first display with the ball visibly grounded on the landing tick.");
+                    }
+                }
+
+                Require(!controller.IsPresentingKickForCheck && whistle.HasValue && setupFrames >= 37,
+                    "Kickoff playback must include setup and reach the whistle and camera handoff.");
+                Require(sawHudTick == (expectedResult == KickResultKind.Returned), "The HUD clock must visibly tick during the live return only.");
+                Require(flagShows == (expectedPenalty.HasValue ? 1 : 0), "Each kickoff flag must appear once.");
+                RequireClockLabel(controller, start is int startTick ? initial - (whistle!.Value - startTick) : initial);
+                GD.Print($"OPENGRIDIRON_KICKOFF_HUD_OK result={expectedResult} setup_frames={setupFrames} fielded={start} whistle={whistle} flags={flagShows}");
+            }
+            finally
+            {
+                host.RemoveChild(controller);
+                controller.QueueFree();
+            }
+        }
+    }
+
+    private static void RequireClockLabel(ExhibitionController controller, int remainingTicks)
+    {
+        int seconds = (remainingTicks + ExhibitionMatch.TickRateHz - 1) / ExhibitionMatch.TickRateHz;
+        string label = FormattableString.Invariant($"Q1  {seconds / 60:00}:{seconds % 60:00}");
+        Require(controller.Hud.ScoreboardSummary.Contains(label, StringComparison.Ordinal),
+            $"Kickoff scoreboard must display {label}, got {controller.Hud.ScoreboardSummary}.");
     }
 
     private static void RequireInFrame(in KickCameraPose pose, Vector3 worldPoint, float aspect,

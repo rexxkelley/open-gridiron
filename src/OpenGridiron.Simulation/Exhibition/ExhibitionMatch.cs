@@ -203,6 +203,7 @@ public sealed partial class ExhibitionMatch : IDisposable
 
                 var commit = new ExhibitionCommit(before, Publish(), [.. _tickEvents], _playCommit);
                 Volatile.Write(ref _events, _events.AddRange(commit.Events));
+                Volatile.Write(ref _kickoffFrame, _activeKickoff?.Frame(_tick, _pendingRuling));
                 Volatile.Write(ref _snapshot, commit.After);
                 if (before.GameTick != commit.After.GameTick)
                 {
@@ -328,9 +329,18 @@ public sealed partial class ExhibitionMatch : IDisposable
                 AdvancePreSnap();
                 break;
             case ExhibitionPhase.LivePlay:
-                AdvancePlay();
+                if (_activeKickoff is { } kickoff)
+                {
+                    AdvanceKickoff(kickoff);
+                }
+                else
+                {
+                    AdvancePlay();
+                }
+
                 break;
             case ExhibitionPhase.DeadBall:
+                _activeKickoff = null;
                 if (_pendingRuling!.Penalties.IsEmpty)
                 {
                     CommitRuling(_pendingRuling);
@@ -732,6 +742,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         _runner?.Dispose();
         _runner = null;
+        _activeKickoff = null;
         _history.Clear();
         _simulationEvents.Clear();
         _pendingFlags = [];
@@ -771,6 +782,9 @@ public sealed partial class ExhibitionMatch : IDisposable
             _resumeAfterBreak,
             _pendingRuling,
             _pendingKick,
+            Kickoff = _activeKickoff is { } kickoff
+                ? new { kickoff.StartTick, kickoff.FlightTicks, kickoff.ReturnTicks, kickoff.Outcome }
+                : null,
             _tryOption,
             Administration = _administrationRandom.State,
             Plays = _playsRandom.State,

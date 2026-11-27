@@ -165,7 +165,8 @@ public sealed partial class ExhibitionController : Node3D
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
     internal Camera3D OverviewCameraForCheck => _overviewCamera;
     internal ExhibitionKickPresentation? KickPresentationForCheck => _kickPresentation;
-    internal bool IsPresentingKickForCheck => _presentedKick is not null;
+    internal bool IsPresentingKickForCheck => IsPresentingKick;
+    private bool IsPresentingKick => _presentedKick is not null || _kickPresentation is { PlayingKickoff: true };
 
     /// <summary>Feeds one input event through the production live-play handler for the headless exhibition check.</summary>
     internal void HandleLivePlayInputForCheck(InputEvent @event) =>
@@ -176,7 +177,7 @@ public sealed partial class ExhibitionController : Node3D
 
     internal void StepKickPresentationForCheck(double seconds)
     {
-        if (_presentedKick is not null)
+        if (IsPresentingKick)
         {
             AdvanceKickPresentation(seconds);
         }
@@ -208,7 +209,7 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
-        if (_presentedKick is not null)
+        if (IsPresentingKick)
         {
             AdvanceKickPresentation(delta);
             return;
@@ -242,7 +243,7 @@ public sealed partial class ExhibitionController : Node3D
                 _tickAccumulator -= 1.0;
                 ExhibitionPhase phaseNow = _bundle.Match.Snapshot.Phase;
                 if (phaseNow is ExhibitionPhase.Halftime or ExhibitionPhase.Final || _phaseHoldSeconds > 0 ||
-                    _finishSeconds > 0 || _presentedKick is not null)
+                    _finishSeconds > 0 || IsPresentingKick)
                 {
                     _tickAccumulator = 0;
                     break;
@@ -262,7 +263,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        if (_presentedKick is not null)
+        if (_presentedKick is not null || _kickPresentation is { PlayingKickoff: true, OutcomeVisible: true })
         {
             FinishKickPresentation();
         }
@@ -325,7 +326,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        if (snap.Phase == ExhibitionPhase.LivePlay)
+        if (snap.Phase == ExhibitionPhase.LivePlay && !snap.DownDistance.IsKickoff)
         {
             HandleLivePlayInput(@event, snap);
         }
@@ -339,6 +340,10 @@ public sealed partial class ExhibitionController : Node3D
         if (_presentedKick is not null)
         {
             FinishKickPresentation();
+        }
+        else if (_kickPresentation is { PlayingKickoff: true } kickoffView)
+        {
+            kickoffView.Hide();
         }
 
         FinishHuddleBreak();
@@ -593,7 +598,16 @@ public sealed partial class ExhibitionController : Node3D
     private void HandleCommit(ExhibitionCommit commit, bool presentTransitions)
     {
         ExhibitionSnapshot after = commit.After;
-        if (presentTransitions && commit.Play?.Kick is { } kick)
+        if (presentTransitions && _bundle.Match.CurrentKickoff is { ElapsedTicks: 0 } kickoff)
+        {
+            PrepareKickPresentation();
+            KickView(commit.Before).StartKickoff(commit.Before, kickoff);
+            _hud.UpdateScoreboard(after, _bundle.HomeTeam, _bundle.AwayTeam);
+            return;
+        }
+
+        if (presentTransitions && commit.Play?.Kick is { } kick &&
+            (kick.Kind != KickKind.Kickoff || commit.Before.Phase != ExhibitionPhase.PenaltyEnforcement))
         {
             StartKickPresentation(commit, kick);
             return;
@@ -735,7 +749,7 @@ public sealed partial class ExhibitionController : Node3D
         {
             EnsurePlayViewBound(snap, activeSnap);
         }
-        else if (_presentedKick is null && PreviewKickKind(snap) is null && _huddle is null &&
+        else if (!IsPresentingKick && PreviewKickKind(snap) is null && _huddle is null &&
                  snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
                      ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak)
         {
@@ -955,24 +969,36 @@ public sealed partial class ExhibitionController : Node3D
 
     private void StartKickPresentation(ExhibitionCommit commit, KickOutcomeSnapshot kick)
     {
+        PrepareKickPresentation();
+        _presentedKick = commit;
+        KickView(commit.Before).Start(commit.Before, kick);
+    }
+
+    private void PrepareKickPresentation()
+    {
         _huddle = null;
         _huddlePose = null;
         _gatherWithKickActors = false;
-        _presentedKick = commit;
+        _tickAccumulator = 0;
         _kickBannerShown = false;
         _playCaller.HideAll();
         _kickMeter.Close();
         _hud.HideBanner();
-        KickView(commit.Before).Start(commit.Before, kick);
     }
 
     private void AdvanceKickPresentation(double delta)
     {
         ExhibitionKickPresentation view = _kickPresentation!;
-        view.Advance(delta);
-        if (view.OutcomeVisible)
+        if (view.PlayingKickoff && !view.OutcomeVisible)
         {
-            ShowKickOutcome();
+            AdvanceLiveKickoff(view, delta);
+            return;
+        }
+
+        view.Advance(delta);
+        if (!view.PlayingKickoff && view.OutcomeVisible)
+        {
+            ShowCommittedKickOutcome();
         }
 
         if (view.Complete)
@@ -981,7 +1007,41 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
-    private void ShowKickOutcome()
+    private void AdvanceLiveKickoff(ExhibitionKickPresentation view, double delta)
+    {
+        double seconds = view.AdvanceKickoffSetup(delta);
+        _tickAccumulator = Math.Min(_tickAccumulator + seconds * ExhibitionMatch.TickRateHz, MaxTicksPerFrame);
+        while (_tickAccumulator >= 1)
+        {
+            _tickAccumulator--;
+            ExhibitionCommit commit = _bundle.Match.AdvanceOneTick();
+            var frame = _bundle.Match.CurrentKickoff!;
+            view.PresentKickoffFrame(frame);
+            _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
+            if (frame.Outcome is { } kick)
+            {
+                if (commit.Events.FirstOrDefault(static ev => ev.Kind == ExhibitionEventKind.PenaltyFlagged)?.Penalty is { } flag)
+                {
+                    _hud.ShowPenaltyPrompt(flag, TeamFor(flag.OffendingTeam), TeamFor(OtherTeam(flag.OffendingTeam)),
+                        humanDecides: false);
+                }
+                else
+                {
+                    ShowKickOutcome(kick, view.Team, frame.Ruling!.ScoringKind);
+                }
+
+                foreach (ExhibitionEvent ev in commit.Events)
+                {
+                    PresentEventBanner(ev);
+                }
+
+                _tickAccumulator = 0;
+                break;
+            }
+        }
+    }
+
+    private void ShowCommittedKickOutcome()
     {
         if (_kickBannerShown || _presentedKick is not { Play.Kick: { } kick } commit)
         {
@@ -990,6 +1050,12 @@ public sealed partial class ExhibitionController : Node3D
 
         _kickBannerShown = true;
         TeamSide kicking = commit.Before.KickingTeam ?? commit.Before.Possession;
+        ShowKickOutcome(kick, kicking, commit.Play.Ruling.ScoringKind);
+        _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
+    }
+
+    private void ShowKickOutcome(KickOutcomeSnapshot kick, TeamSide kicking, ScoringKind scoring)
+    {
         string title = kick.Kind switch
         {
             KickKind.FieldGoal => kick.ResultKind == KickResultKind.Good ? "FIELD GOAL IS GOOD!" : "FIELD GOAL NO GOOD",
@@ -997,7 +1063,7 @@ public sealed partial class ExhibitionController : Node3D
             _ => kick.ResultKind switch
             {
                 KickResultKind.Touchback20 or KickResultKind.Touchback35 => "TOUCHBACK",
-                KickResultKind.Returned when commit.Play.Ruling.ScoringKind == ScoringKind.Touchdown => "RETURN TOUCHDOWN!",
+                KickResultKind.Returned when scoring == ScoringKind.Touchdown => "RETURN TOUCHDOWN!",
                 KickResultKind.Returned => $"RETURNED TO THE {DisplayYard(kick.FinalSpotXMeters)}",
                 KickResultKind.FairCatch => "FAIR CATCH",
                 KickResultKind.OutOfBounds => "KICK OUT OF BOUNDS",
@@ -1011,7 +1077,6 @@ public sealed partial class ExhibitionController : Node3D
         string detail = kick.ResultKind == KickResultKind.Returned
             ? FormattableString.Invariant($"{kick.ReturnYards:0} YD RETURN") : string.Empty;
         _hud.ShowBanner(title, detail, new Color(TeamFor(kicking).PrimaryColorHex), 2.3);
-        _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
     }
 
     private static string DisplayYard(float worldX) => Math.Round(50 - Math.Abs(worldX) / FootballUnits.MetersPerYard)
@@ -1019,15 +1084,25 @@ public sealed partial class ExhibitionController : Node3D
 
     private void FinishKickPresentation()
     {
-        ShowKickOutcome();
-        ExhibitionCommit commit = _presentedKick!;
+        ExhibitionSnapshot after;
+        if (_kickPresentation is { PlayingKickoff: true } view)
+        {
+            view.EndKickoff();
+            after = _bundle.Match.AdvanceOneTick().After;
+        }
+        else
+        {
+            ShowCommittedKickOutcome();
+            after = _presentedKick!.After;
+        }
+
         _presentedKick = null;
         _huddlePose = _kickPresentation!.CapturePoses();
         _huddlePoseOffense = _kickPresentation.Team;
-        _gatherWithKickActors = !commit.After.DownDistance.IsKickoff;
-        _pendingGather = !commit.After.DownDistance.IsKickoff;
-        SyncUiAndWorld(commit.After, force: true);
-        InitializeNextCameraAfterKick(commit.After);
+        _gatherWithKickActors = !after.DownDistance.IsKickoff;
+        _pendingGather = !after.DownDistance.IsKickoff;
+        SyncUiAndWorld(after, force: true);
+        InitializeNextCameraAfterKick(after);
     }
 
     private void InitializeNextCameraAfterKick(ExhibitionSnapshot after)
@@ -1282,7 +1357,7 @@ public sealed partial class ExhibitionController : Node3D
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         if (_presentationEnabled)
         {
-            if (_presentedKick is not null)
+            if (IsPresentingKick)
             {
                 return;
             }

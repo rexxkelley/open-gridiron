@@ -18,7 +18,8 @@ internal static class KickingPhysics
     private static readonly FootballProperties BallProperties = FootballProperties.Reference;
     private static readonly float EndLine = (float)FieldDimensions.Reference.EndLineXMeters;
 
-    internal static KickOutcomeSnapshot Resolve(KickResolutionContext context, RulesetDefinition rules, KickerAttributes player)
+    internal static KickOutcomeSnapshot Resolve(KickResolutionContext context, RulesetDefinition rules,
+        KickerAttributes player, KickoffCapture? capture)
     {
         // Draw separate seeds so future flight or rush sampling cannot shift return or recovery behavior.
         var random = new SplitMix64(context.Seed);
@@ -35,7 +36,7 @@ internal static class KickingPhysics
         {
             KickKind.FieldGoal or KickKind.ExtraPoint => ResolvePlaceKick(ref flight, intent.Kind, direction, line,
                 rules, Rush.Create(intent.Kind, line, direction, player, ref rushRandom)),
-            KickKind.Kickoff => ResolveKickoff(ref flight, direction, line, rules, returnSeed),
+            KickKind.Kickoff => ResolveKickoff(ref flight, direction, line, rules, returnSeed, capture),
             KickKind.OnsideKick => ResolveOnside(ref flight, direction, line, returnSeed),
             _ => ResolvePunt(ref flight, intent, direction, line, rules, returnSeed,
                 Rush.Create(intent.Kind, line, direction, player, ref rushRandom))
@@ -134,16 +135,33 @@ internal static class KickingPhysics
     }
 
     private static KickOutcomeSnapshot ResolveKickoff(ref KickFlight flight, int direction, float line,
-        RulesetDefinition rules, ulong seed)
+        RulesetDefinition rules, ulong seed, KickoffCapture? capture)
     {
         var bounds = new Vector2(EndLine, ScrimmageSpots.Sideline);
+        float goal = ScrimmageSpots.WorldX(rules.KickoffLandingZoneStartYards, -direction);
+        float zoneEdge = ScrimmageSpots.WorldX(rules.KickoffLandingZoneEndYards, -direction);
         float? firstGroundTime = null;
         Vector3 landing = default;
+        capture?.Flight.Add(new KickoffBallSample(0, flight.Point));
         while (flight.TryAdvance(bounds, out BallStep step))
         {
-            float receivingYards = ScrimmageSpots.OwnYards(flight.Point.X, -direction);
-            if ((step.OutOfBounds || step.GroundContact || firstGroundTime.HasValue) &&
-                receivingYards <= rules.KickoffLandingZoneStartYards)
+            bool reachedEndZone = (flight.Point.X - goal) * direction >= 0;
+            if (reachedEndZone && firstGroundTime.HasValue && (step.SweepStart.X - goal) * direction < 0)
+            {
+                // After a legal bounce, crossing the goal plane ends the kick before any
+                // later sideline or ground contact in this physics step.
+                flight.ClipAtX(step, goal);
+            }
+
+            bool firstBounce = step.GroundContact && firstGroundTime is null;
+            var sample = new KickoffBallSample(flight.Elapsed, flight.Point);
+            capture?.Flight.Add(sample);
+            if (firstBounce && capture is not null)
+            {
+                capture.FirstGround = sample;
+            }
+
+            if (reachedEndZone && (step.OutOfBounds || step.GroundContact || firstGroundTime.HasValue))
             {
                 KickResultKind kind = firstGroundTime.HasValue ? KickResultKind.Touchback20 : KickResultKind.Touchback35;
                 int yards = firstGroundTime.HasValue ? rules.BouncedTouchbackYards : rules.FlyTouchbackYards;
@@ -151,8 +169,7 @@ internal static class KickingPhysics
                     landing: firstGroundTime.HasValue ? landing : null, hangTime: firstGroundTime);
             }
 
-            bool firstBounce = step.GroundContact && firstGroundTime is null;
-            if (step.OutOfBounds || firstBounce && receivingYards > rules.KickoffLandingZoneEndYards)
+            if (step.OutOfBounds || firstBounce && (flight.Point.X - zoneEdge) * direction < 0)
             {
                 KickResultKind kind = step.OutOfBounds ? KickResultKind.OutOfBounds : KickResultKind.ShortOfLandingZone;
                 return flight.Finish(KickKind.Kickoff, kind, ScrimmageSpots.WorldX(rules.ShortKickoffSpotYards, -direction),
@@ -173,7 +190,7 @@ internal static class KickingPhysics
             if (flight.IsResting || KickReturnSimulation.CanFieldKickoff(flight.Point, direction, flight.Elapsed, flight.Elapsed - hangTime))
             {
                 KickReturn result = KickReturnSimulation.Resolve(flight.Point, direction, line, hangTime, kickoff: true,
-                    fairCatchSignaled: false, seed);
+                    fairCatchSignaled: false, seed, capture?.ReturnPath);
                 return flight.Finish(KickKind.Kickoff, result.Result, result.FinalX, landing: landing,
                     hangTime: hangTime, returnYards: result.Yards);
             }
@@ -303,6 +320,13 @@ internal static class KickingPhysics
                 AngularVelocityRadiansPerSecond = 0.7f * _ball.AngularVelocityRadiansPerSecond
             };
             Elapsed -= (1 - hit.Fraction) * step.SweepSeconds;
+        }
+
+        internal void ClipAtX(BallStep step, float x)
+        {
+            float fraction = (x - step.SweepStart.X) / (step.SweepEnd.X - step.SweepStart.X);
+            _ball = _ball with { PositionMeters = Vector3.Lerp(step.SweepStart, step.SweepEnd, fraction) with { X = x } };
+            Elapsed -= (1 - fraction) * step.SweepSeconds;
         }
 
         internal readonly KickOutcomeSnapshot Blocked(KickKind kind, BallStep step, Vector3 impact)

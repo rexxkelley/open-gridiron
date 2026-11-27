@@ -3,12 +3,19 @@
 using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
 
 namespace OpenGridiron.Simulation.Exhibition;
 
 public sealed partial class ExhibitionMatch
 {
+    private KickoffSequence? _activeKickoff;
+    private KickoffFrame? _kickoffFrame;
+
+    /// <summary>The committed visual state during a kickoff, including its whistle tick.</summary>
+    public KickoffFrame? CurrentKickoff => Volatile.Read(ref _kickoffFrame);
+
     private bool CanKick(TeamSide team, KickKind kind)
     {
         if (_down.IsKickoff && _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
@@ -36,16 +43,36 @@ public sealed partial class ExhibitionMatch
         TeamSide kicking = _kickingTeam ?? _possession;
         int kickingDirection = Direction(kicking);
         ulong seed = _kickRandom.Next();
+        var context = new KickResolutionContext(Snapshot, kicking, kickingDirection, intent, seed);
+        KickoffSequence? kickoff = intent.Kind == KickKind.Kickoff && _specialTeams is SpecialTeamsResolver resolver
+            ? resolver.PlanKickoff(context, _tick)
+            : null;
         KickOutcomeSnapshot kick = _specialTeams is not null
-            ? _specialTeams.Resolve(new KickResolutionContext(Snapshot, kicking, kickingDirection, intent, seed))
+            ? kickoff?.Outcome ?? _specialTeams.Resolve(context)
             : new KickOutcomeSnapshot(KickKind.Kickoff, 0, 0, 0, 0, default, null, null,
                 KickResultKind.Touchback35, 0, ScrimmageSpots.WorldX(_config.Ruleset.FlyTouchbackYards, -kickingDirection));
         ValidateKick(kick, intent.Kind);
 
-        // Non-try kicks consume realistic physical flight + return game clock when clock is eligible,
-        // preventing stalled kick-only periods in overtime or regulation.
-        if (kick.Kind != KickKind.ExtraPoint && _gameClock.RemainingTicks > 0 &&
-            (!_down.IsKickoff || kick.ResultKind is KickResultKind.Returned or KickResultKind.OnsideRecoveredKicking or KickResultKind.OnsideRecoveredReceiving))
+        if (intent.Kind == KickKind.Kickoff && _specialTeams is not null)
+        {
+            var tee = new Vector3(ScrimmageSpots.WorldX(_config.Ruleset.KickoffSpotYards, kickingDirection), 0, 0.24f);
+            kickoff ??= KickoffSequence.FromOutcome(_tick, kick, tee);
+            if (kickoff.EndTicks > 0)
+            {
+                ClearPlay();
+                _playNumber++;
+                _activeKickoff = kickoff;
+                _phase = ExhibitionPhase.LivePlay;
+                _gameClock = _gameClock with { Running = false };
+                _playClock = _playClock with { RemainingTicks = 0, Running = false };
+                AdvanceKickoff(kickoff);
+                return;
+            }
+        }
+
+        // Keep the existing aggregate clock treatment for scrimmage kicks and onside recoveries.
+        if (kick.Kind is not (KickKind.ExtraPoint or KickKind.Kickoff) && _gameClock.RemainingTicks > 0 &&
+            (!_down.IsKickoff || kick.ResultKind is KickResultKind.OnsideRecoveredKicking or KickResultKind.OnsideRecoveredReceiving))
         {
             float returnSeconds = kick.ResultKind == KickResultKind.Returned
                 ? MathF.Max(1.8f, MathF.Abs(kick.ReturnYards) / 7.5f)
@@ -62,7 +89,24 @@ public sealed partial class ExhibitionMatch
         SetPendingRuling(RuleKick(kick, kicking, kickingDirection));
     }
 
-    private PlayRuling RuleKick(KickOutcomeSnapshot kick, TeamSide kicking, int direction)
+    private void AdvanceKickoff(KickoffSequence kickoff)
+    {
+        long elapsed = _tick - kickoff.StartTick;
+        if (elapsed == kickoff.EndTicks)
+        {
+            TeamSide kicking = _kickingTeam!.Value;
+            _pendingKick = kickoff.Outcome;
+            SetPendingRuling(RuleKick(kickoff.Outcome, kicking, Direction(kicking), kickoff.FlightEndMeters.X));
+        }
+        else if (elapsed == kickoff.FlightTicks)
+        {
+            // The fielding tick opens the timed interval. The next fixed tick consumes
+            // its first unit, and the whistle tick consumes its last.
+            _gameClock = _gameClock with { Running = _gameClock.RemainingTicks > 0 };
+        }
+    }
+
+    private PlayRuling RuleKick(KickOutcomeSnapshot kick, TeamSide kicking, int direction, float? foulX = null)
     {
         RulesetDefinition rules = _config.Ruleset;
         float x = kick.FinalSpotXMeters;
@@ -101,8 +145,10 @@ public sealed partial class ExhibitionMatch
         {
             PenaltyKind kind = kick.ResultKind == KickResultKind.OutOfBounds
                 ? PenaltyKind.KickoffOutOfBounds : PenaltyKind.KickoffShortOfLandingZone;
+            string reason = kind == PenaltyKind.KickoffShortOfLandingZone
+                ? "Kick landed short of the landing zone." : "The untouched kick left the field.";
             flags = [new PenaltyFlag(new SimulationTick(_tick), kind, kicking, null, 0, false, false, false,
-                PenaltyEnforcementSpot.SucceedingSpot, x, "Kick left the field or came up short of the landing zone.")];
+                PenaltyEnforcementSpot.SucceedingSpot, foulX ?? x, reason)];
         }
 
         PlayOutcomeKind outcome = kick.Kind == KickKind.ExtraPoint ? PlayOutcomeKind.Try :

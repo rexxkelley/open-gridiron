@@ -475,6 +475,12 @@ public sealed class ExhibitionClockScenarios
             {
                 Submit(Match.Snapshot.KickingTeam!.Value, ExhibitionCommandKind.KickIntent,
                     kick: new KickIntent(KickKind.Kickoff, 0.9f, 0, 0.7f));
+                for (int i = 0; i < 3 * ExhibitionMatch.TickRateHz && Match.Snapshot.Phase == ExhibitionPhase.LivePlay; i++)
+                {
+                    Match.AdvanceOneTick();
+                }
+
+                Assert.Equal(ExhibitionPhase.DeadBall, Match.Snapshot.Phase);
                 Match.AdvanceOneTick();
                 Match.AdvanceOneTick();
             }

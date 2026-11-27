@@ -11,7 +11,8 @@ internal readonly record struct KickReturn(KickResultKind Result, float Yards, f
 
 internal static class KickReturnSimulation
 {
-    private const float ReturnStepSeconds = 1f / 15f;
+    internal const int StepsPerSecond = 15;
+    private const float ReturnStepSeconds = 1f / StepsPerSecond;
     private const float CatchCushionMeters = 3.5f;
     private const float TackleReachMeters = 1.05f;
     private const float DynamicSetupYards = 40;
@@ -38,7 +39,7 @@ internal static class KickReturnSimulation
     }
 
     internal static KickReturn Resolve(Vector3 fieldedAt, int attackSign, float lineX,
-        float hangTime, bool kickoff, bool fairCatchSignaled, ulong seed)
+        float hangTime, bool kickoff, bool fairCatchSignaled, ulong seed, List<Vector3>? path = null)
     {
         // In return coordinates +X points upfield, from the receiving goal toward the kick team.
         Vector2 runner = new(ScrimmageSpots.Goal - attackSign * fieldedAt.X, -attackSign * fieldedAt.Y);
@@ -61,6 +62,7 @@ internal static class KickReturnSimulation
 
         float lateralLimit = ScrimmageSpots.Sideline - 0.6f;
         float targetY = runner.Y;
+        path?.Add(WorldPosition(runner, attackSign));
         for (int tick = 0; tick < 180; tick++)
         {
             float time = tick * ReturnStepSeconds;
@@ -77,9 +79,11 @@ internal static class KickReturnSimulation
             if (runner.X >= 2 * ScrimmageSpots.Goal)
             {
                 runner.X = 2 * ScrimmageSpots.Goal;
+                path?.Add(WorldPosition(runner, attackSign));
                 break;
             }
 
+            path?.Add(WorldPosition(runner, attackSign));
             var intercept = runner + heading * speed * 0.20f;
             if (AdvanceCoverage(coverage, runner, intercept, time))
             {
@@ -88,8 +92,11 @@ internal static class KickReturnSimulation
         }
 
         return new KickReturn(KickResultKind.Returned, (runner.X - startDepth) / ScrimmageSpots.Yard,
-            attackSign * (ScrimmageSpots.Goal - runner.X));
+            WorldPosition(runner, attackSign).X);
     }
+
+    private static Vector3 WorldPosition(Vector2 runner, int attackSign) =>
+        new(attackSign * (ScrimmageSpots.Goal - runner.X), -attackSign * runner.Y, 0);
 
     private static CoveragePlayer AlignCoverage(int index, Vector2 runner, float lineDepth, float hangTime,
         bool kickoff, float teamLeverage, ref SplitMix64 random)

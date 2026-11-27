@@ -2,7 +2,9 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Kicking;
 using FieldPoint = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
@@ -31,6 +33,7 @@ internal sealed class ExhibitionKickPresentation
     private readonly ExhibitionKickLeg? _leg;
     private KickKind _kind;
     private KickOutcomeSnapshot? _kick;
+    private KickoffFrame? _kickoff;
     private KickTrajectory _trajectory;
     private float _line;
     private int _direction;
@@ -64,10 +67,13 @@ internal sealed class ExhibitionKickPresentation
     public TeamSide Team { get; }
     public Camera3D Camera => _camera;
     public KickCameraPose CurrentCameraPose => _currentCameraPose;
-    public bool Playing => _kick is not null;
+    public bool Playing => _kick is not null || _kickoff is not null;
+    public bool PlayingKickoff => _kickoff is not null;
     public bool Showing => _root.Visible;
-    public bool OutcomeVisible => Playing && _elapsed >= ResolutionSeconds;
-    public bool Complete => OutcomeVisible && _elapsed >= ResolutionSeconds + OutcomeSeconds;
+    internal Vector3 BallPositionForCheck => _ball.Root.Position;
+    public bool OutcomeVisible => _kickoff is { } kickoff ? kickoff.Outcome is not null : Playing && _elapsed >= ResolutionSeconds;
+    public bool Complete => OutcomeVisible && _elapsed >= (_kickoff is { } kickoff
+        ? StrikeSeconds + kickoff.ElapsedTicks / (float)ExhibitionMatch.TickRateHz : ResolutionSeconds) + OutcomeSeconds;
     private float ResolutionSeconds => StrikeSeconds + _trajectory.HangTime + ReturnSeconds + RecoverySeconds;
     private float ReturnSeconds => _kick is { ResultKind: KickResultKind.Returned } kick
         ? Math.Clamp(MathF.Abs(kick.FinalSpotXMeters - kick.LandingSpotMeters.X) / 7, 0.45f, 4f)
@@ -98,6 +104,7 @@ internal sealed class ExhibitionKickPresentation
         _goalpostHalfWidth = halfWidth;
         _elapsed = 0;
         _kick = null;
+        _kickoff = null;
         _catchPlayed = false;
         foreach (ContactActor actor in _actors)
         {
@@ -114,6 +121,33 @@ internal sealed class ExhibitionKickPresentation
         _kick = kick;
         _trajectory = new KickTrajectory(Origin(_kind, _line, _direction), _direction, kick);
     }
+
+    public void StartKickoff(ExhibitionSnapshot before, KickoffFrame kickoff)
+    {
+        Preview(before, KickKind.Kickoff);
+        _kickoff = kickoff;
+    }
+
+    public double AdvanceKickoffSetup(double seconds)
+    {
+        double setup = Math.Clamp(StrikeSeconds - _elapsed, 0, seconds);
+        if (setup > 0)
+        {
+            Advance(setup);
+        }
+
+        return seconds - setup;
+    }
+
+    public void PresentKickoffFrame(KickoffFrame kickoff)
+    {
+        _kickoff = kickoff;
+        const float tickSeconds = 1f / ExhibitionMatch.TickRateHz;
+        _elapsed = StrikeSeconds + kickoff.ElapsedTicks * tickSeconds;
+        Render(tickSeconds, snap: false);
+    }
+
+    public void EndKickoff() => _kickoff = null;
 
     public void Advance(double seconds)
     {
@@ -152,6 +186,7 @@ internal sealed class ExhibitionKickPresentation
     {
         _root.Hide();
         _kick = null;
+        _kickoff = null;
         SetPaused(true);
     }
 
@@ -172,7 +207,15 @@ internal sealed class ExhibitionKickPresentation
         float flightSeconds = Math.Max(0, _elapsed - StrikeSeconds);
         FieldPoint origin = Origin(_kind, _line, _direction);
         FieldPoint ball = origin;
-        if (Playing && _elapsed >= StrikeSeconds)
+        if (_kickoff is { } kickoff)
+        {
+            ball = kickoff.BallPositionMeters;
+            if (kickoff.Fielded)
+            {
+                ball += new FieldPoint(-_direction * 0.28f, 0.20f, 1.18f);
+            }
+        }
+        else if (Playing && _elapsed >= StrikeSeconds)
         {
             ball = _trajectory.Sample(flightSeconds);
             if (RecoverySeconds > 0 && flightSeconds >= _trajectory.HangTime && _kick is { } onside)
@@ -203,7 +246,31 @@ internal sealed class ExhibitionKickPresentation
                 point.X += _direction * (i < 11 ? 0.30f : -0.72f) * approach;
             }
 
-            if (_kick is { } kick && _elapsed > StrikeSeconds && i != 0 && !placement)
+            if (_kickoff is { } frame && i != 0 && frame.ElapsedTicks > 0)
+            {
+                FieldPoint target = frame.FlightTargetMeters with { Z = 0 };
+                if (i == 21)
+                {
+                    point = frame.Fielded ? frame.BallPositionMeters :
+                        FieldPoint.Lerp(point, target, Math.Clamp((float)frame.ElapsedTicks / frame.FlightTicks, 0, 1));
+                    if (frame.Fielded && !_catchPlayed)
+                    {
+                        _actors[i].PlayCatch(Math.Max(0.5f, frame.FlightTargetMeters.Z));
+                        _catchPlayed = true;
+                    }
+                }
+                else if (frame.FirstGroundContact is { } ground)
+                {
+                    float pursuitTime = (frame.Tick.Value - ground.Tick.Value) / (float)ExhibitionMatch.TickRateHz;
+                    target = (frame.Fielded ? frame.BallPositionMeters : target) +
+                        new FieldPoint(0, (i % 11 - 5) * 1.5f, 0);
+                    target.Y = Math.Clamp(target.Y, -23, 23);
+                    float distance = FieldPoint.Distance(point, target);
+                    float speed = i < 11 ? 8.5f : 4.5f;
+                    point = FieldPoint.Lerp(point, target, Math.Clamp(pursuitTime * speed / Math.Max(1, distance), 0, 1));
+                }
+            }
+            else if (_kick is { } kick && _elapsed > StrikeSeconds && i != 0 && !placement)
             {
                 FieldPoint landing = kick.LandingSpotMeters with
                 {
@@ -259,7 +326,7 @@ internal sealed class ExhibitionKickPresentation
         _actors[0].Root.RotateObjectLocal(Vector3.Right, -0.24f * swing);
         _ball.Root.Visible = true;
         _ball.Root.Position = PracticeField.Point(ball);
-        _ball.Root.Rotation = _elapsed < StrikeSeconds || returnProgress > 0
+        _ball.Root.Rotation = _elapsed < StrikeSeconds || returnProgress > 0 || _kickoff is { Fielded: true }
             ? new Vector3(0, 0, tee ? Mathf.Pi / 2 * (1 - approach) : 0)
             : new Vector3(flightSeconds * (punt ? 19 : 4), 0, flightSeconds * (punt ? 0 : 19));
 
@@ -280,10 +347,10 @@ internal sealed class ExhibitionKickPresentation
             ball,
             _trajectory.CrossingPoint,
             _poses[21].PositionMeters,
-            _kick?.LandingSpotMeters,
-            _kick?.ResultKind ?? KickResultKind.None,
+            _kickoff?.FlightTargetMeters ?? _kick?.LandingSpotMeters,
+            _kickoff?.Outcome?.ResultKind ?? _kick?.ResultKind ?? KickResultKind.None,
             _elapsed,
-            _trajectory.HangTime,
+            _kickoff is { } frameForCamera ? frameForCamera.FlightTicks / (float)ExhibitionMatch.TickRateHz : _trajectory.HangTime,
             _trajectory.CrossingFraction,
             _crossbarHeight,
             _goalpostHalfWidth,

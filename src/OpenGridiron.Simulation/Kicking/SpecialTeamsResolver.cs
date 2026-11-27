@@ -23,7 +23,16 @@ public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
         _punterLookup = punterLookup;
     }
 
-    public KickOutcomeSnapshot Resolve(KickResolutionContext context)
+    public KickOutcomeSnapshot Resolve(KickResolutionContext context) => Resolve(context, null);
+
+    internal KickoffSequence PlanKickoff(KickResolutionContext context, long tick)
+    {
+        var capture = new KickoffCapture();
+        KickOutcomeSnapshot outcome = Resolve(context, capture);
+        return new KickoffSequence(tick, outcome, capture.Flight, capture.FirstGround, capture.ReturnPath);
+    }
+
+    private KickOutcomeSnapshot Resolve(KickResolutionContext context, KickoffCapture? capture)
     {
         ArgumentNullException.ThrowIfNull(context.Snapshot, nameof(context));
         if (!context.Intent.IsValid() || !Enum.IsDefined(context.KickingTeam) ||
@@ -38,6 +47,6 @@ public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
             ? _punterLookup?.Invoke(context.KickingTeam) ?? KickerAttributes.PunterReference
             : _kickerLookup?.Invoke(context.KickingTeam) ?? KickerAttributes.Reference;
         attributes.Validate();
-        return KickingPhysics.Resolve(context, _ruleset, attributes);
+        return KickingPhysics.Resolve(context, _ruleset, attributes, capture);
     }
 }

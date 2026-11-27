@@ -86,7 +86,7 @@ internal static class ExhibitionChecks
             // Advance through Kickoff (handle either Human or AI kicking team cleanly)
             bool sawPlaySelection = false;
             bool resolvedKickoff = false;
-            for (int tick = 0; tick < 400; tick++)
+            for (int tick = 0; tick < 30 * ExhibitionMatch.TickRateHz; tick++)
             {
                 ExhibitionSnapshot snap = controller.Match.Snapshot;
                 if (snap.DownDistance.IsKickoff && snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)

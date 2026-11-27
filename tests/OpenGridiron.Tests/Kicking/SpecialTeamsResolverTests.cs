@@ -114,7 +114,7 @@ public sealed class SpecialTeamsResolverTests(ITestOutputHelper output)
             plays.Where(play => play.Slots[0].Role == PositionRole.Quarterback),
             plays.Where(play => play.Slots[0].Role != PositionRole.Quarterback),
             specialTeams: new SpecialTeamsResolver(rules));
-        for (int tick = 0; tick < 240 && match.Snapshot.LastKick is null; tick++)
+        for (int tick = 0; tick < 12 * ExhibitionMatch.TickRateHz && match.Snapshot.LastKick is null; tick++)
         {
             match.AdvanceOneTick();
         }
