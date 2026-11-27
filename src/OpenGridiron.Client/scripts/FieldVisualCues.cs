@@ -52,7 +52,10 @@ internal sealed record ActorRosterIdentity(
     RosterPlayerDefinition RosterPlayer,
     string RoleLabel,
     float Stamina,
-    bool IsSpecialist = false)
+    bool IsSpecialist = false,
+    float Wear = 0f,
+    DepthChartSubstitution? Substitution = null,
+    PlayerConditionBand ConditionBand = PlayerConditionBand.Fresh)
 {
     public string ShortName => FormatShortName(RosterPlayer.Name);
 
@@ -63,13 +66,14 @@ internal sealed record ActorRosterIdentity(
             isBallCarrier ? "★ " : string.Empty);
         string core = string.Create(CultureInfo.InvariantCulture,
             $"{prefix}#{RosterPlayer.JerseyNumber} {ShortName} · {RoleLabel}");
-        if (!includeStamina && Stamina >= 0.995f)
+        if (!includeStamina && Stamina >= 0.995f && Substitution is null)
         {
             return core;
         }
 
         int pct = Math.Clamp((int)MathF.Round(Stamina * 100f), 0, 100);
-        return string.Create(CultureInfo.InvariantCulture, $"{core} [{pct}%]");
+        string subSuffix = Substitution is not null ? " · SUB" : string.Empty;
+        return string.Create(CultureInfo.InvariantCulture, $"{core} [{pct}%]{subSuffix}");
     }
 
     public string FormatHudBadge(bool isControlled, bool isBallCarrier)
@@ -85,6 +89,34 @@ internal sealed record ActorRosterIdentity(
         return string.IsNullOrEmpty(tag)
             ? string.Create(CultureInfo.InvariantCulture, $"#{RosterPlayer.JerseyNumber} {RosterPlayer.Name} ({RoleLabel}) · {pct}%")
             : string.Create(CultureInfo.InvariantCulture, $"{tag} #{RosterPlayer.JerseyNumber} {RosterPlayer.Name} ({RoleLabel}) · {pct}%");
+    }
+
+    public string FormatConditionDetail()
+    {
+        int wearPct = Math.Clamp((int)MathF.Round(Wear * 100f), 0, 100);
+        string bandText = ConditionBand switch
+        {
+            PlayerConditionBand.Unavailable => "OUT",
+            PlayerConditionBand.Exhausted => "EXHAUSTED",
+            PlayerConditionBand.Fatigued => "FATIGUED",
+            PlayerConditionBand.Winded => "WINDED",
+            PlayerConditionBand.Active => "ACTIVE",
+            _ => "FRESH"
+        };
+        if (Substitution is { } sub)
+        {
+            string reason = sub.Reason switch
+            {
+                DepthChartSubstitutionReason.InjuryUnavailable => "Injury",
+                DepthChartSubstitutionReason.CumulativeWear => "Wear",
+                DepthChartSubstitutionReason.FatigueRotation => "Fatigue",
+                _ => "Depth"
+            };
+            return string.Create(CultureInfo.InvariantCulture,
+                $"{bandText} · {wearPct}% wear · SUB for #{sub.Starter.JerseyNumber} ({reason})");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{bandText} · {wearPct}% wear");
     }
 
     public static string FormatShortName(string fullName)
@@ -504,12 +536,70 @@ internal sealed class FieldScrimmageMarkers
 }
 
 /// <summary>
-/// Read-only roster & stamina mapper that matches ExhibitionMatch's deterministic DepthChartResolver
-/// and FatigueTracker without mutating simulation state.
+/// Read-only roster &amp; stamina mapper that reads ExhibitionMatch's authoritative lineups,
+/// substitutions, and condition state without mutating simulation state.
 /// </summary>
 internal static class RosterIdentityResolver
 {
     private static readonly Lazy<Dictionary<string, PlayDefinition>> SpecialTeamsCache = new(LoadSpecialTeams);
+
+    public static Dictionary<PlayerId, ActorRosterIdentity> ResolveFromAuthoritative(
+        ExhibitionMatch match,
+        TeamSide offenseSide,
+        PlayDefinition offensePlay,
+        PlayDefinition defensePlay)
+    {
+        ArgumentNullException.ThrowIfNull(match);
+        ArgumentNullException.ThrowIfNull(offensePlay);
+        ArgumentNullException.ThrowIfNull(defensePlay);
+
+        IReadOnlyList<RosterPlayerDefinition> offLineup = match.ActiveOffenseLineup;
+        IReadOnlyList<RosterPlayerDefinition> defLineup = match.ActiveDefenseLineup;
+        if (offLineup.Count == 0 || defLineup.Count == 0)
+        {
+            TeamDefinition offTeam = offenseSide == TeamSide.Home ? match.HomeTeam! : match.AwayTeam!;
+            TeamDefinition defTeam = offenseSide == TeamSide.Home ? match.AwayTeam! : match.HomeTeam!;
+            return ResolveScrimmage(offTeam, defTeam, offensePlay, defensePlay);
+        }
+
+        TeamSide defenseSide = offenseSide == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+        Dictionary<int, DepthChartSubstitution> offSubs = match.ActiveOffenseSubstitutions
+            .ToDictionary(static s => s.Slot);
+        Dictionary<int, DepthChartSubstitution> defSubs = match.ActiveDefenseSubstitutions
+            .ToDictionary(static s => s.Slot);
+
+        var map = new Dictionary<PlayerId, ActorRosterIdentity>(22);
+        for (int i = 0; i < offLineup.Count; i++)
+        {
+            RosterPlayerDefinition player = offLineup[i];
+            var slotId = new PlayerId(i + 1);
+            PlayerConditionSnapshot cond = match.GetPlayerCondition(offenseSide, player.PlayerId);
+            offSubs.TryGetValue(i, out DepthChartSubstitution? sub);
+            string role = i < offensePlay.Slots.Count
+                ? PlayVisuals.RoleLabel(offensePlay.Slots[i].Role)
+                : PlayVisuals.RoleLabel(player.PrimaryRole);
+            map[slotId] = new ActorRosterIdentity(
+                slotId, player, role, cond.Stamina, IsSpecialist: false,
+                Wear: cond.Wear, Substitution: sub, ConditionBand: cond.Band);
+        }
+
+        int offCount = offLineup.Count;
+        for (int i = 0; i < defLineup.Count; i++)
+        {
+            RosterPlayerDefinition player = defLineup[i];
+            var slotId = new PlayerId(offCount + i + 1);
+            PlayerConditionSnapshot cond = match.GetPlayerCondition(defenseSide, player.PlayerId);
+            defSubs.TryGetValue(11 + i, out DepthChartSubstitution? sub);
+            string role = i < defensePlay.Slots.Count
+                ? PlayVisuals.RoleLabel(defensePlay.Slots[i].Role)
+                : PlayVisuals.RoleLabel(player.PrimaryRole);
+            map[slotId] = new ActorRosterIdentity(
+                slotId, player, role, cond.Stamina, IsSpecialist: false,
+                Wear: cond.Wear, Substitution: sub, ConditionBand: cond.Band);
+        }
+
+        return map;
+    }
 
     public static Dictionary<PlayerId, ActorRosterIdentity> ResolveScrimmage(
         TeamDefinition offenseTeam,
@@ -526,17 +616,24 @@ internal static class RosterIdentityResolver
 
         DepthChartResolution off = DepthChartResolver.ResolveOffense(offenseTeam, offensePlay, offenseFatigue);
         DepthChartResolution def = DepthChartResolver.ResolveDefense(defenseTeam, defensePlay, defenseFatigue);
+        Dictionary<int, DepthChartSubstitution> offSubs = off.Substitutions.ToDictionary(static s => s.Slot);
+        Dictionary<int, DepthChartSubstitution> defSubs = def.Substitutions.ToDictionary(static s => s.Slot);
         var map = new Dictionary<PlayerId, ActorRosterIdentity>(22);
 
         for (int i = 0; i < off.Lineup.Length; i++)
         {
             RosterPlayerDefinition player = off.Lineup[i];
             var slotId = new PlayerId(i + 1);
-            float stamina = 1f - (offenseFatigue?.GetFatigue(player.PlayerId) ?? 0f);
+            PlayerConditionSnapshot cond = offenseFatigue is not null
+                ? offenseFatigue.GetCondition(player.PlayerId)
+                : new PlayerConditionSnapshot(player.PlayerId, 1f, 0f, 0f, 1f, false, null, PlayerConditionBand.Fresh);
+            offSubs.TryGetValue(i, out DepthChartSubstitution? sub);
             string role = i < offensePlay.Slots.Count
                 ? PlayVisuals.RoleLabel(offensePlay.Slots[i].Role)
                 : PlayVisuals.RoleLabel(player.PrimaryRole);
-            map[slotId] = new ActorRosterIdentity(slotId, player, role, stamina);
+            map[slotId] = new ActorRosterIdentity(
+                slotId, player, role, cond.Stamina, IsSpecialist: false,
+                Wear: cond.Wear, Substitution: sub, ConditionBand: cond.Band);
         }
 
         int offCount = off.Lineup.Length;
@@ -544,11 +641,16 @@ internal static class RosterIdentityResolver
         {
             RosterPlayerDefinition player = def.Lineup[i];
             var slotId = new PlayerId(offCount + i + 1);
-            float stamina = 1f - (defenseFatigue?.GetFatigue(player.PlayerId) ?? 0f);
+            PlayerConditionSnapshot cond = defenseFatigue is not null
+                ? defenseFatigue.GetCondition(player.PlayerId)
+                : new PlayerConditionSnapshot(player.PlayerId, 1f, 0f, 0f, 1f, false, null, PlayerConditionBand.Fresh);
+            defSubs.TryGetValue(11 + i, out DepthChartSubstitution? sub);
             string role = i < defensePlay.Slots.Count
                 ? PlayVisuals.RoleLabel(defensePlay.Slots[i].Role)
                 : PlayVisuals.RoleLabel(player.PrimaryRole);
-            map[slotId] = new ActorRosterIdentity(slotId, player, role, stamina);
+            map[slotId] = new ActorRosterIdentity(
+                slotId, player, role, cond.Stamina, IsSpecialist: false,
+                Wear: cond.Wear, Substitution: sub, ConditionBand: cond.Band);
         }
 
         return map;
@@ -559,7 +661,9 @@ internal static class RosterIdentityResolver
         TeamDefinition receivingTeam,
         KickKind kind,
         FatigueTracker? kickingFatigue = null,
-        FatigueTracker? receivingFatigue = null)
+        FatigueTracker? receivingFatigue = null,
+        Func<TeamSide, PlayerId, PlayerConditionSnapshot>? conditionLookup = null,
+        TeamSide kickingSide = TeamSide.Home)
     {
         ArgumentNullException.ThrowIfNull(kickingTeam);
         ArgumentNullException.ThrowIfNull(receivingTeam);
@@ -582,8 +686,8 @@ internal static class RosterIdentityResolver
             ? DepthChartResolver.SelectPunterPlayer(kickingTeam)
             : DepthChartResolver.SelectKickerPlayer(kickingTeam);
 
-        var kickingSide = new RosterPlayerDefinition[11];
-        kickingSide[0] = specialist;
+        var kickingSideLineup = new RosterPlayerDefinition[11];
+        kickingSideLineup[0] = specialist;
         var usedKick = new HashSet<PlayerId> { specialist.PlayerId };
         for (int i = 1; i < 11; i++)
         {
@@ -594,28 +698,41 @@ internal static class RosterIdentityResolver
                 usedKick.Add(candidate.PlayerId);
             }
 
-            kickingSide[i] = candidate;
+            kickingSideLineup[i] = candidate;
         }
 
+        TeamSide receivingSide = kickingSide == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
         var result = new ActorRosterIdentity[22];
         for (int i = 0; i < 11; i++)
         {
-            RosterPlayerDefinition player = kickingSide[i];
-            float stamina = 1f - (kickingFatigue?.GetFatigue(player.PlayerId) ?? 0f);
+            RosterPlayerDefinition player = kickingSideLineup[i];
+            PlayerConditionSnapshot cond = conditionLookup is not null
+                ? conditionLookup(kickingSide, player.PlayerId)
+                : kickingFatigue is not null
+                    ? kickingFatigue.GetCondition(player.PlayerId)
+                    : new PlayerConditionSnapshot(player.PlayerId, 1f, 0f, 0f, 1f, false, null, PlayerConditionBand.Fresh);
             string role = i == 0
                 ? (kind == KickKind.Punt ? "P" : "K")
                 : PlayVisuals.RoleLabel(player.PrimaryRole);
-            result[i] = new ActorRosterIdentity(new PlayerId(i + 1), player, role, stamina, IsSpecialist: i == 0);
+            result[i] = new ActorRosterIdentity(
+                new PlayerId(i + 1), player, role, cond.Stamina, IsSpecialist: i == 0,
+                Wear: cond.Wear, ConditionBand: cond.Band);
         }
 
         for (int i = 0; i < 11; i++)
         {
             RosterPlayerDefinition player = returnLineup.Lineup[i];
-            float stamina = 1f - (receivingFatigue?.GetFatigue(player.PlayerId) ?? 0f);
+            PlayerConditionSnapshot cond = conditionLookup is not null
+                ? conditionLookup(receivingSide, player.PlayerId)
+                : receivingFatigue is not null
+                    ? receivingFatigue.GetCondition(player.PlayerId)
+                    : new PlayerConditionSnapshot(player.PlayerId, 1f, 0f, 0f, 1f, false, null, PlayerConditionBand.Fresh);
             string role = i == 10 && kind is KickKind.Kickoff or KickKind.Punt
                 ? (kind == KickKind.Punt ? "PR" : "KR")
                 : PlayVisuals.RoleLabel(player.PrimaryRole);
-            result[11 + i] = new ActorRosterIdentity(new PlayerId(12 + i), player, role, stamina);
+            result[11 + i] = new ActorRosterIdentity(
+                new PlayerId(12 + i), player, role, cond.Stamina, IsSpecialist: false,
+                Wear: cond.Wear, ConditionBand: cond.Band);
         }
 
         return result;

@@ -5,6 +5,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Kicking;
+using OpenGridiron.Simulation.Teams;
 using FieldPoint = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
@@ -48,6 +49,7 @@ internal sealed class ExhibitionKickPresentation
     private FieldPoint? _committedGroundPoint;
     private TeamDefinition? _kickingTeam;
     private TeamDefinition? _receivingTeam;
+    private Func<TeamSide, PlayerId, PlayerConditionSnapshot>? _conditionLookup;
     private ActorRosterIdentity[]? _rosterIdentities;
     private bool _humanKicking;
     private bool _humanReceiving;
@@ -194,7 +196,8 @@ internal sealed class ExhibitionKickPresentation
         ? Math.Clamp(MathF.Abs(kick.FinalSpotXMeters - kick.LandingSpotMeters.X) / 8, 0.30f, 1.6f) : 0;
 
     public void SetRosterTeams(TeamDefinition kickingTeam, TeamDefinition receivingTeam,
-        bool humanKicking = false, bool humanReceiving = false)
+        bool humanKicking = false, bool humanReceiving = false,
+        Func<TeamSide, PlayerId, PlayerConditionSnapshot>? conditionLookup = null)
     {
         ArgumentNullException.ThrowIfNull(kickingTeam);
         ArgumentNullException.ThrowIfNull(receivingTeam);
@@ -203,7 +206,8 @@ internal sealed class ExhibitionKickPresentation
         _receivingTeam = receivingTeam;
         _humanKicking = humanKicking;
         _humanReceiving = humanReceiving;
-        if (teamsChanged || _rosterIdentities is null)
+        _conditionLookup = conditionLookup;
+        if (teamsChanged || _rosterIdentities is null || conditionLookup is not null)
         {
             ApplyRosterIdentities();
         }
@@ -563,7 +567,8 @@ internal sealed class ExhibitionKickPresentation
             return;
         }
 
-        _rosterIdentities = RosterIdentityResolver.ResolveSpecialTeams(_kickingTeam, _receivingTeam, _kind);
+        _rosterIdentities = RosterIdentityResolver.ResolveSpecialTeams(
+            _kickingTeam, _receivingTeam, _kind, conditionLookup: _conditionLookup, kickingSide: Team);
         for (int i = 0; i < _actors.Length && i < _rosterIdentities.Length; i++)
         {
             _actors[i].SetRosterIdentity(_rosterIdentities[i]);

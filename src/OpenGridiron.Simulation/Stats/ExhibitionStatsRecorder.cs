@@ -78,6 +78,35 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         }
     }
 
+    /// <summary>Returns an immutable snapshot of the active in-progress drive, or null if no drive is open.</summary>
+    public DriveSummary? GetActiveDrive()
+    {
+        lock (_gate)
+        {
+            return _drive is { } drive
+                ? new DriveSummary(drive.DriveNumber, drive.Team, drive.StartQuarter,
+                    drive.StartRemainingTicks, drive.StartYardLine, drive.Plays, drive.Yards,
+                    drive.TimeOfPossessionTicks, PlayOutcomeKind.NoPlay, drive.Points)
+                : null;
+        }
+    }
+
+    /// <summary>Returns the active drive if open, otherwise the most recently completed drive.</summary>
+    public DriveSummary? GetLatestDrive()
+    {
+        lock (_gate)
+        {
+            if (_drive is { } drive)
+            {
+                return new DriveSummary(drive.DriveNumber, drive.Team, drive.StartQuarter,
+                    drive.StartRemainingTicks, drive.StartYardLine, drive.Plays, drive.Yards,
+                    drive.TimeOfPossessionTicks, PlayOutcomeKind.NoPlay, drive.Points);
+            }
+
+            return _drives.Count > 0 ? _drives[^1] : null;
+        }
+    }
+
     /// <summary>
     /// Team special-teams accounting that the frozen box-score contract cannot carry. The commit stream has no
     /// kicker or returner identity, so these totals remain team-scoped and are never assigned to a player.

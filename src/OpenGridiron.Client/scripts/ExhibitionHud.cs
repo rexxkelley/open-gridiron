@@ -32,14 +32,19 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Label _playClockLabel;
     private readonly Label _downDistanceLabel;
 
-    // Compact bottom-left active player / ball-carrier / stamina pill
+    // Compact bottom-left active player / ball-carrier / stamina / wear pill
     private readonly PanelContainer _identityPanel;
     private readonly StyleBoxFlat _identityStyle;
     private readonly Label _identityControlledLabel;
     private readonly Label _identityCarrierLabel;
     private readonly ProgressBar _identityStaminaBar;
     private readonly Label _identityStaminaLabel;
+    private readonly Label _identityConditionLabel;
     private PlayClockVisualState _lastPlayClockState = PlayClockVisualState.Inactive;
+
+    // Compact top-left drive & situational match stats pill
+    private readonly PanelContainer _matchStatsPanel;
+    private readonly Label _matchStatsLabel;
 
     // Event / scoring banner
     private readonly PanelContainer _bannerPanel;
@@ -65,7 +70,6 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly HBoxContainer _penaltyButtonsRow;
     private readonly Button _acceptPenaltyBtn;
     private readonly Button _declinePenaltyBtn;
-    private PlayRuling? _lastDisplayedDpiRuling;
 
     // Pause menu (dedicated topmost CanvasLayer so it always renders cleanly above the play caller)
     private readonly CanvasLayer _pauseLayer;
@@ -101,8 +105,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
             AnchorRight = 0.5f,
             AnchorTop = 0,
             AnchorBottom = 0,
-            OffsetLeft = -445,
-            OffsetRight = 445,
+            OffsetLeft = -475,
+            OffsetRight = 475,
             OffsetTop = 12,
             OffsetBottom = 64,
             MouseFilter = Control.MouseFilterEnum.Ignore
@@ -211,9 +215,9 @@ public sealed partial class ExhibitionHud : CanvasLayer
             AnchorTop = 1f,
             AnchorBottom = 1f,
             OffsetLeft = 16,
-            OffsetRight = 320,
-            OffsetTop = -84,
-            OffsetBottom = -16,
+            OffsetRight = 352,
+            OffsetTop = -98,
+            OffsetBottom = -14,
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
@@ -276,6 +280,51 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _identityStaminaLabel.AddThemeFontSizeOverride("font_size", 11);
         _identityStaminaLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
         staminaRow.AddChild(_identityStaminaLabel);
+
+        _identityConditionLabel = new Label
+        {
+            Name = "IdentityConditionLabel",
+            Text = "FRESH · 0% wear",
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _identityConditionLabel.AddThemeFontSizeOverride("font_size", 10);
+        _identityConditionLabel.AddThemeColorOverride("font_color", new Color("#9cc2da"));
+        idVbox.AddChild(_identityConditionLabel);
+
+        // 1c. Compact top-left drive & situational match stats pill (clear of top-center banner & bottom caller)
+        var statsStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#2f4a5c"));
+        statsStyle.BgColor = new Color("#0c1721dc");
+        statsStyle.ContentMarginLeft = 10;
+        statsStyle.ContentMarginRight = 10;
+        statsStyle.ContentMarginTop = 5;
+        statsStyle.ContentMarginBottom = 5;
+        _matchStatsPanel = new PanelContainer
+        {
+            Name = "MatchStatsPill",
+            AnchorLeft = 0f,
+            AnchorRight = 0f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetLeft = 16,
+            OffsetRight = 400,
+            OffsetTop = 74,
+            OffsetBottom = 118,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _matchStatsPanel.AddThemeStyleboxOverride("panel", statsStyle);
+        AddChild(_matchStatsPanel);
+
+        _matchStatsLabel = new Label
+        {
+            Name = "MatchStatsLabel",
+            Text = string.Empty,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _matchStatsLabel.AddThemeFontSizeOverride("font_size", 11);
+        _matchStatsLabel.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        _matchStatsPanel.AddChild(_matchStatsLabel);
 
         // 2. Scoring / Big-Play Banner (just below scorebug)
         _bannerStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e"));
@@ -351,10 +400,21 @@ public sealed partial class ExhibitionHud : CanvasLayer
     internal string PlayClockText => _playClockLabel.Text;
     internal PlayClockVisualState PlayClockStateForCheck => _lastPlayClockState;
     internal string DownDistanceText => _downDistanceLabel.Text;
+    internal string AwayPossessionText => _awayPossDot.Text;
+    internal string HomePossessionText => _homePossDot.Text;
+    internal string AwayTimeoutsText => _awayTimeoutsLabel.Text;
+    internal string HomeTimeoutsText => _homeTimeoutsLabel.Text;
     internal bool IsIdentityCueVisible => _identityPanel.Visible;
     internal string ControlledIdentityText => _identityControlledLabel.Text;
     internal string CarrierIdentityText => _identityCarrierLabel.Text;
     internal double IdentityStaminaValue => _identityStaminaBar.Value;
+    internal string IdentityConditionText => _identityConditionLabel.Text;
+    internal bool IsMatchStatsVisible => _matchStatsPanel.Visible;
+    internal string MatchStatsText => _matchStatsLabel.Text;
+    internal bool BannerVisible => _bannerPanel.Visible;
+    internal string BannerTitleText => _bannerTitle.Text;
+    internal string BannerDetailText => _bannerDetail.Text;
+    internal ExhibitionResultCue? LastDisplayedCue { get; private set; }
 
     public override void _Process(double delta)
     {
@@ -374,17 +434,29 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(away);
 
+        int maxTimeouts = snapshot.GameClock.IsOvertime
+            ? snapshot.Config.Ruleset.OvertimeTimeouts
+            : snapshot.Config.Ruleset.TimeoutsPerHalf;
+        bool awayHasBall = snapshot.Possession == TeamSide.Away;
+        bool homeHasBall = snapshot.Possession == TeamSide.Home;
+
         _awayAccentBar.Color = new Color(away.PrimaryColorHex);
         _awayAbbrLabel.Text = away.Abbreviation;
+        _awayAbbrLabel.AddThemeColorOverride("font_color", awayHasBall ? new Color("#ffd36e") : new Color("#dce9f2"));
         _awayScoreLabel.Text = snapshot.Score.AwayScore.ToString(CultureInfo.InvariantCulture);
-        _awayTimeoutsLabel.Text = FormatTimeoutPips(snapshot.Score.AwayTimeouts);
-        _awayPossDot.Text = snapshot.Possession == TeamSide.Away ? "●" : " ";
+        _awayTimeoutsLabel.Text = FormatTimeoutPips(snapshot.Score.AwayTimeouts, maxTimeouts);
+        _awayTimeoutsLabel.AddThemeColorOverride("font_color",
+            snapshot.Score.AwayTimeouts > 0 ? new Color("#ffd36e") : new Color("#6e8698"));
+        _awayPossDot.Text = awayHasBall ? "▶" : " ";
 
         _homeAccentBar.Color = new Color(home.PrimaryColorHex);
         _homeAbbrLabel.Text = home.Abbreviation;
+        _homeAbbrLabel.AddThemeColorOverride("font_color", homeHasBall ? new Color("#ffd36e") : new Color("#dce9f2"));
         _homeScoreLabel.Text = snapshot.Score.HomeScore.ToString(CultureInfo.InvariantCulture);
-        _homeTimeoutsLabel.Text = FormatTimeoutPips(snapshot.Score.HomeTimeouts);
-        _homePossDot.Text = snapshot.Possession == TeamSide.Home ? "●" : " ";
+        _homeTimeoutsLabel.Text = FormatTimeoutPips(snapshot.Score.HomeTimeouts, maxTimeouts);
+        _homeTimeoutsLabel.AddThemeColorOverride("font_color",
+            snapshot.Score.HomeTimeouts > 0 ? new Color("#ffd36e") : new Color("#6e8698"));
+        _homePossDot.Text = homeHasBall ? "▶" : " ";
 
         string quarterLabel = snapshot.GameClock.IsOvertime
             ? string.Create(CultureInfo.InvariantCulture, $"OT{snapshot.GameClock.OvertimePeriod}")
@@ -413,16 +485,32 @@ public sealed partial class ExhibitionHud : CanvasLayer
             : snapshot.Phase == ExhibitionPhase.Halftime
                 ? "HALFTIME"
                 : SituationDisplayFormatter.FormatDownDistance(snapshot);
+    }
 
-        if (snapshot is { Phase: ExhibitionPhase.BetweenPlays, LastRuling: { OutcomeKind: PlayOutcomeKind.NoPlay } ruling } &&
-            !ReferenceEquals(_lastDisplayedDpiRuling, ruling) &&
-            ruling.Penalties.FirstOrDefault(static flag =>
-                flag.Kind == PenaltyKind.DefensivePassInterference && flag.Yardage > 0) is { } dpi)
+    internal void UpdateMatchStats(
+        ExhibitionSnapshot snapshot,
+        ExhibitionBoxScore boxScore,
+        DriveSummary? activeDrive,
+        TeamDefinition home,
+        TeamDefinition away)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(boxScore);
+        ArgumentNullException.ThrowIfNull(home);
+        ArgumentNullException.ThrowIfNull(away);
+
+        bool show = snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap or
+            ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall or ExhibitionPhase.BetweenPlays or
+            ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak;
+        _matchStatsPanel.Visible = show;
+        if (!show)
         {
-            _lastDisplayedDpiRuling = ruling;
-            ShowBanner("DPI ACCEPTED", string.Create(CultureInfo.InvariantCulture, $"{dpi.Yardage:0.##} yds enforced"),
-                new Color("#ffd36e"));
+            _matchStatsLabel.Text = string.Empty;
+            return;
         }
+
+        _matchStatsLabel.Text = ExhibitionResultCueProjector.FormatMatchStatsStrip(
+            snapshot, boxScore, activeDrive, home, away);
     }
 
     internal void UpdatePlayerIdentity(
@@ -462,12 +550,23 @@ public sealed partial class ExhibitionHud : CanvasLayer
             _identityCarrierLabel.Visible = false;
         }
 
-        float stamina = Math.Clamp((controlled ?? carrier)!.Stamina, 0f, 1f);
+        ActorRosterIdentity primary = (controlled ?? carrier)!;
+        float stamina = Math.Clamp(primary.Stamina, 0f, 1f);
         int pct = Math.Clamp((int)MathF.Round(stamina * 100f), 0, 100);
         _identityStaminaBar.Value = pct;
         _identityStaminaLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{pct}%");
         _identityStaminaLabel.AddThemeColorOverride("font_color",
-            pct <= 35 ? new Color("#ff6b6b") : pct <= 65 ? new Color("#ffd36e") : new Color("#9be8a6"));
+            pct <= 28 ? new Color("#ff6b6b") : pct <= 60 ? new Color("#ffd36e") : new Color("#9be8a6"));
+        _identityConditionLabel.Text = primary.FormatConditionDetail();
+        _identityConditionLabel.AddThemeColorOverride("font_color",
+            primary.Substitution is not null || pct <= 28 ? new Color("#ffd36e") : new Color("#9cc2da"));
+    }
+
+    internal void ShowResultCue(ExhibitionResultCue cue)
+    {
+        ArgumentNullException.ThrowIfNull(cue);
+        LastDisplayedCue = cue;
+        ShowBanner(cue.Title, cue.Detail, cue.AccentColor, cue.DurationSeconds);
     }
 
     public void ShowBanner(string title, string detail, Color accent, double durationSeconds = 2.2)
@@ -484,6 +583,21 @@ public sealed partial class ExhibitionHud : CanvasLayer
     {
         _bannerPanel.Visible = false;
         _bannerTimer = 0;
+        _bannerTitle.Text = string.Empty;
+        _bannerDetail.Text = string.Empty;
+    }
+
+    public void ResetTransientState()
+    {
+        HideBanner();
+        HideCoinToss();
+        HidePenaltyPrompt();
+        HideHalftime();
+        HidePostgame();
+        LastDisplayedCue = null;
+        _identityPanel.Visible = false;
+        _matchStatsPanel.Visible = false;
+        _matchStatsLabel.Text = string.Empty;
     }
 
     public void ShowCoinToss(TeamDefinition awayTeam, bool isOvertime)
@@ -1045,11 +1159,21 @@ public sealed partial class ExhibitionHud : CanvasLayer
         return (center, title, awayLogo, homeLogo, score, report, exportStatus, rematch);
     }
 
-    private static string FormatTimeoutPips(int remaining) => remaining switch
+    private static string FormatTimeoutPips(int remaining, int maxTimeouts = 3)
     {
-        <= 0 => "▫ ▫ ▫",
-        1 => "▪ ▫ ▫",
-        2 => "▪ ▪ ▫",
-        _ => "▪ ▪ ▪"
-    };
+        int total = Math.Clamp(Math.Max(maxTimeouts, remaining), 1, 10);
+        int active = Math.Clamp(remaining, 0, total);
+        var sb = new StringBuilder(total * 2);
+        for (int i = 0; i < total; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(' ');
+            }
+
+            sb.Append(i < active ? '■' : '□');
+        }
+
+        return sb.ToString();
+    }
 }

@@ -1,9 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Globalization;
 using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Simulation.Teams;
+
+/// <summary>Why a depth-chart backup replaced the nominal starter at a play slot.</summary>
+public enum DepthChartSubstitutionReason
+{
+    FatigueRotation,
+    CumulativeWear,
+    InjuryUnavailable,
+    MultiSlotDepth
+}
+
+/// <summary>Deterministic record of a legal depth-chart substitution at one play slot.</summary>
+public sealed record DepthChartSubstitution(
+    int Slot,
+    PositionRole SlotRole,
+    RosterPlayerDefinition Starter,
+    RosterPlayerDefinition ActivePlayer,
+    DepthChartSubstitutionReason Reason,
+    float StarterFatigue,
+    float StarterWear,
+    float ActiveFatigue,
+    string Summary);
 
 /// <summary>Tuning for one depth-chart resolution.</summary>
 public sealed record DepthChartOptions(float SubstitutionThreshold = 0.72f)
@@ -43,6 +65,9 @@ public sealed record DepthChartResolution(
 {
     /// <summary>First override slot for this side: zero for offense and eleven for defense.</summary>
     public int SlotOffset => IsOffense ? 0 : 11;
+
+    /// <summary>Legal depth-chart substitutions applied when resolving this lineup.</summary>
+    public ImmutableArray<DepthChartSubstitution> Substitutions { get; init; } = [];
 }
 
 /// <summary>Both sides of one scrimmage together with the combined twenty-two ability overrides.</summary>
@@ -109,16 +134,23 @@ public static class DepthChartResolver
         var used = new HashSet<PlayerId>();
         var lineup = ImmutableArray.CreateBuilder<RosterPlayerDefinition>(slots.Length);
         var overrides = ImmutableArray.CreateBuilder<SlotAbilityOverride>(slots.Length);
+        var substitutions = ImmutableArray.CreateBuilder<DepthChartSubstitution>();
         for (int index = 0; index < slots.Length; index++)
         {
             PlaySlot slot = slots[index];
             RosterPlayerDefinition[] rolePlayers = CandidatesFor(team, slot.Role, candidates);
             int occurrence = occurrences.TryGetValue(slot.Role, out int seen) ? seen : 0;
             occurrences[slot.Role] = occurrence + 1;
+            RosterPlayerDefinition nominal = rolePlayers[occurrence % rolePlayers.Length];
             RosterPlayerDefinition player = SelectPlayer(
                 rolePlayers, occurrence, used, fatigue, options.SubstitutionThreshold, slot.Role);
             used.Add(player.PlayerId);
             lineup.Add(player);
+            if (player.PlayerId != nominal.PlayerId)
+            {
+                substitutions.Add(CreateSubstitution(
+                    offset + index, slot.Role, nominal, player, fatigue, options.SubstitutionThreshold));
+            }
 
             PlayerPhysicalProperties physical = fatigue is null
                 ? player.Physical
@@ -146,7 +178,10 @@ public static class DepthChartResolver
             kickerPlayer,
             kickerPlayer.Kicker!,
             punterPlayer,
-            punterPlayer.Kicker!);
+            punterPlayer.Kicker!)
+        {
+            Substitutions = substitutions.ToImmutable()
+        };
     }
 
     /// <summary>Resolves both sides and concatenates their overrides into one twenty-two-slot array.</summary>
@@ -271,11 +306,18 @@ public static class DepthChartResolver
     {
         float mostRestedFatigue = float.MaxValue;
         RosterPlayerDefinition? mostRested = null;
+        RosterPlayerDefinition? fallbackUnavailable = null;
         for (int step = 0; step < candidates.Length; step++)
         {
             RosterPlayerDefinition candidate = candidates[(preferredIndex + step) % candidates.Length];
             if (used.Contains(candidate.PlayerId))
             {
+                continue;
+            }
+
+            if (fatigue is not null && fatigue.IsUnavailable(candidate.PlayerId, out _))
+            {
+                fallbackUnavailable ??= candidate;
                 continue;
             }
 
@@ -294,7 +336,57 @@ public static class DepthChartResolver
             }
         }
 
-        return mostRested ?? throw new InvalidDataException(
+        return mostRested ?? fallbackUnavailable ?? throw new InvalidDataException(
             $"Team has no unused {role} player for this play; the depth chart is incomplete.");
+    }
+
+    private static DepthChartSubstitution CreateSubstitution(
+        int slot,
+        PositionRole slotRole,
+        RosterPlayerDefinition starter,
+        RosterPlayerDefinition activePlayer,
+        FatigueTracker? fatigue,
+        float threshold)
+    {
+        float starterFatigue = fatigue?.GetFatigue(starter.PlayerId) ?? 0f;
+        float starterWear = fatigue?.GetWear(starter.PlayerId) ?? 0f;
+        float activeFatigue = fatigue?.GetFatigue(activePlayer.PlayerId) ?? 0f;
+        string? unavailReason = null;
+        bool unavailable = fatigue is not null && fatigue.IsUnavailable(starter.PlayerId, out unavailReason);
+
+        DepthChartSubstitutionReason reason = unavailable
+            ? DepthChartSubstitutionReason.InjuryUnavailable
+            : starterFatigue >= threshold && starterWear >= 0.20f
+                ? DepthChartSubstitutionReason.CumulativeWear
+                : starterFatigue >= threshold
+                    ? DepthChartSubstitutionReason.FatigueRotation
+                    : DepthChartSubstitutionReason.MultiSlotDepth;
+
+        int starterStaminaPct = Math.Clamp((int)MathF.Round((1f - starterFatigue) * 100f), 0, 100);
+        int activeStaminaPct = Math.Clamp((int)MathF.Round((1f - activeFatigue) * 100f), 0, 100);
+        int wearPct = Math.Clamp((int)MathF.Round(starterWear * 100f), 0, 100);
+        string reasonText = reason switch
+        {
+            DepthChartSubstitutionReason.InjuryUnavailable => string.IsNullOrWhiteSpace(unavailReason)
+                ? "unavailable"
+                : unavailReason,
+            DepthChartSubstitutionReason.CumulativeWear => string.Create(
+                CultureInfo.InvariantCulture, $"wear {wearPct}% / stm {starterStaminaPct}%"),
+            DepthChartSubstitutionReason.FatigueRotation => string.Create(
+                CultureInfo.InvariantCulture, $"fatigue (stm {starterStaminaPct}%)"),
+            _ => "depth rotation"
+        };
+        string summary = string.Create(CultureInfo.InvariantCulture,
+            $"#{activePlayer.JerseyNumber} {activePlayer.Name} in for #{starter.JerseyNumber} {starter.Name} ({reasonText}; active {activeStaminaPct}%)");
+        return new DepthChartSubstitution(
+            slot,
+            slotRole,
+            starter,
+            activePlayer,
+            reason,
+            starterFatigue,
+            starterWear,
+            activeFatigue,
+            summary);
     }
 }

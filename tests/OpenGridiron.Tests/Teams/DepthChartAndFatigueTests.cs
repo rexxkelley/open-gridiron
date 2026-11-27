@@ -461,5 +461,97 @@ public sealed class FatigueTrackerTests
         fatigue.Reset();
         Assert.Equal(0, fatigue.TrackedPlayerCount);
         Assert.Equal(0f, fatigue.GetFatigue(player));
+        Assert.Equal(0f, fatigue.GetWear(player));
+    }
+
+    [Fact]
+    public void CumulativeWearLimitsRecoveryAndHalftimeProvidesPartialWearRelief()
+    {
+        var fatigue = new FatigueTracker();
+        var contactPlayer = new PlayerId(10);
+        var lightPlayer = new PlayerId(11);
+
+        for (int i = 0; i < 600; i++)
+        {
+            fatigue.RecordLiveTick(contactPlayer, 0.14f, 8.4f, sprinting: true, contact: true);
+            fatigue.RecordLiveTick(lightPlayer, 0.10f, 6.0f, sprinting: false, contact: false);
+        }
+
+        float contactWear = fatigue.GetWear(contactPlayer);
+        float lightWear = fatigue.GetWear(lightPlayer);
+        Assert.InRange(contactWear, 0.01f, FatigueTracker.MaximumCumulativeWear);
+        Assert.True(contactWear > lightWear, "Sustained contact snaps must accumulate more wear than non-contact snaps.");
+        Assert.True(fatigue.GetMaxStaminaCeiling(contactPlayer) < 1f);
+
+        // Between-plays and timeout recoveries reduce acute fatigue, clamped at cumulative wear floor.
+        for (int r = 0; r < 12; r++)
+        {
+            fatigue.RecoverBetweenPlays();
+        }
+
+        Assert.Equal(contactWear, fatigue.GetFatigue(contactPlayer), 5);
+        Assert.Equal(1f - contactWear, fatigue.GetStamina(contactPlayer), 5);
+
+        // Quarter break & halftime provide partial wear relief while keeping persistent game wear above zero.
+        fatigue.RecoverQuarterBreak();
+        float afterQuarterWear = fatigue.GetWear(contactPlayer);
+        Assert.InRange(afterQuarterWear, 0.005f, contactWear - 0.0005f);
+
+        fatigue.RecoverHalftime();
+        float afterHalftimeWear = fatigue.GetWear(contactPlayer);
+        Assert.InRange(afterHalftimeWear, 0.005f, afterQuarterWear - 0.0005f);
+        Assert.Equal(afterHalftimeWear, fatigue.GetFatigue(contactPlayer), 5);
+    }
+
+    [Fact]
+    public void DepthChartResolutionRecordsLegalSubstitutionReasonsForFatigueWearAndInjury()
+    {
+        TeamDefinition team = TeamTestSupport.LoadDefault().Get("ironworks-forge");
+        PlayDefinition offense = PlaybookLoader.LoadOffenseFile(
+            Path.Combine(TeamTestSupport.RepositoryRoot, "content", "base", "plays", "shotgun-slants.offense.json"));
+        RosterPlayerDefinition[] qbs =
+        [
+            .. team.Roster
+                .Where(player => player.PrimaryRole == PositionRole.Quarterback)
+                .OrderBy(player => player.DepthOrder)
+        ];
+        RosterPlayerDefinition[] rbs =
+        [
+            .. team.Roster
+                .Where(player => player.PrimaryRole == PositionRole.RunningBack)
+                .OrderBy(player => player.DepthOrder)
+        ];
+        RosterPlayerDefinition[] wrs =
+        [
+            .. team.Roster
+                .Where(player => player.PrimaryRole == PositionRole.Receiver)
+                .OrderBy(player => player.DepthOrder)
+        ];
+
+        var fatigue = new FatigueTracker();
+        // 1. Fatigue rotation on QB1
+        fatigue.SetFatigue(qbs[0].PlayerId, 0.85f);
+        // 2. Cumulative wear + fatigue rotation on RB1
+        fatigue.SetWear(rbs[0].PlayerId, 0.22f);
+        fatigue.SetFatigue(rbs[0].PlayerId, 0.80f);
+        // 3. Injury unavailability on WR1
+        fatigue.SetUnavailable(wrs[0].PlayerId, "Ankle sprain");
+
+        DepthChartResolution resolved = DepthChartResolver.ResolveOffense(team, offense, fatigue);
+
+        DepthChartSubstitution qbSub = Assert.Single(resolved.Substitutions, s => s.Starter.PlayerId == qbs[0].PlayerId);
+        Assert.Equal(DepthChartSubstitutionReason.FatigueRotation, qbSub.Reason);
+        Assert.Equal(qbs[1].PlayerId, qbSub.ActivePlayer.PlayerId);
+        Assert.Contains(qbs[1].Name, qbSub.Summary, StringComparison.Ordinal);
+
+        DepthChartSubstitution rbSub = Assert.Single(resolved.Substitutions, s => s.Starter.PlayerId == rbs[0].PlayerId);
+        Assert.Equal(DepthChartSubstitutionReason.CumulativeWear, rbSub.Reason);
+        Assert.Equal(rbs[1].PlayerId, rbSub.ActivePlayer.PlayerId);
+        Assert.True(rbSub.StarterWear >= 0.22f);
+
+        DepthChartSubstitution wrSub = Assert.Single(resolved.Substitutions, s => s.Starter.PlayerId == wrs[0].PlayerId);
+        Assert.Equal(DepthChartSubstitutionReason.InjuryUnavailable, wrSub.Reason);
+        Assert.Equal(wrs[1].PlayerId, wrSub.ActivePlayer.PlayerId);
+        Assert.Contains("Ankle sprain", wrSub.Summary, StringComparison.Ordinal);
     }
 }

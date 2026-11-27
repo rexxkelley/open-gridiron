@@ -69,10 +69,16 @@ public sealed partial class ExhibitionMatch : IDisposable
     private MatchRunner? _runner;
     private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
     private ImmutableArray<RosterPlayerDefinition> _activeDefenseLineup = [];
+    private ImmutableArray<DepthChartSubstitution> _activeOffenseSubstitutions = [];
+    private ImmutableArray<DepthChartSubstitution> _activeDefenseSubstitutions = [];
     private ImmutableArray<RosterPlayerDefinition> _lastScrimmageOffenseLineup = [];
     private ImmutableArray<RosterPlayerDefinition> _lastScrimmageDefenseLineup = [];
+    private ImmutableArray<DepthChartSubstitution> _lastScrimmageOffenseSubstitutions = [];
+    private ImmutableArray<DepthChartSubstitution> _lastScrimmageDefenseSubstitutions = [];
     private ImmutableArray<RosterPlayerDefinition> _hurryUpOffenseLineup = [];
     private ImmutableArray<RosterPlayerDefinition> _hurryUpDefenseLineup = [];
+    private ImmutableArray<DepthChartSubstitution> _hurryUpOffenseSubstitutions = [];
+    private ImmutableArray<DepthChartSubstitution> _hurryUpDefenseSubstitutions = [];
     private string? _lastScrimmageOffenseId;
     private string? _lastScrimmageDefenseId;
     private TeamSide? _lastScrimmagePossession;
@@ -141,6 +147,147 @@ public sealed partial class ExhibitionMatch : IDisposable
     public TeamDefinition? AwayTeam => _awayTeam;
     public ImmutableArray<RosterPlayerDefinition> ActiveOffenseLineup => _activeOffenseLineup;
     public ImmutableArray<RosterPlayerDefinition> ActiveDefenseLineup => _activeDefenseLineup;
+    public ImmutableArray<DepthChartSubstitution> ActiveOffenseSubstitutions => _activeOffenseSubstitutions;
+    public ImmutableArray<DepthChartSubstitution> ActiveDefenseSubstitutions => _activeDefenseSubstitutions;
+
+    /// <summary>Returns the authoritative condition snapshot (stamina, fatigue, wear, availability) for one player.</summary>
+    public PlayerConditionSnapshot GetPlayerCondition(TeamSide team, PlayerId rosterPlayerId)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            FatigueTracker? tracker = team == TeamSide.Home ? _homeFatigue : _awayFatigue;
+            return tracker is not null
+                ? tracker.GetCondition(rosterPlayerId, DepthChartOptions.DefaultSubstitutionThreshold)
+                : new PlayerConditionSnapshot(rosterPlayerId, 1f, 0f, 0f, 1f, false, null, PlayerConditionBand.Fresh);
+        }
+    }
+
+    /// <summary>Returns an authoritative unit and roster condition summary for one team.</summary>
+    public TeamConditionSummary GetTeamCondition(TeamSide team)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            TeamDefinition? teamDef = team == TeamSide.Home ? _homeTeam : _awayTeam;
+            FatigueTracker? tracker = team == TeamSide.Home ? _homeFatigue : _awayFatigue;
+            if (teamDef is null || tracker is null)
+            {
+                return new TeamConditionSummary(team, 1f, 1f, 0f, 0, 0, 0, null, null, [], []);
+            }
+
+            bool isOffense = team == _possession;
+            ImmutableArray<RosterPlayerDefinition> activeSideLineup = isOffense ? _activeOffenseLineup : _activeDefenseLineup;
+            ImmutableArray<DepthChartSubstitution> activeSideSubs = isOffense
+                ? _activeOffenseSubstitutions
+                : _activeDefenseSubstitutions;
+            bool hasLiveSideLineup = !activeSideLineup.IsDefaultOrEmpty &&
+                _phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall;
+
+            ImmutableArray<RosterPlayerDefinition> unitPlayers;
+            ImmutableArray<DepthChartSubstitution> unitSubs;
+            if (hasLiveSideLineup)
+            {
+                unitPlayers = activeSideLineup;
+                unitSubs = activeSideSubs;
+            }
+            else
+            {
+                string? previewPlayId = isOffense
+                    ? (_offenseId ?? _lastScrimmageOffenseId ?? (_offenseIds.Length > 0 ? _offenseIds[0] : null))
+                    : (_defenseId ?? _lastScrimmageDefenseId ?? (_defenseIds.Length > 0 ? _defenseIds[0] : null));
+                PlayDefinition? previewPlay = previewPlayId is not null
+                    ? (isOffense ? _offense.GetValueOrDefault(previewPlayId) : _defense.GetValueOrDefault(previewPlayId))
+                    : null;
+                if (previewPlay is not null)
+                {
+                    DepthChartResolution resolved = DepthChartResolver.Resolve(teamDef, previewPlay, isOffense, tracker);
+                    unitPlayers = resolved.Lineup;
+                    unitSubs = resolved.Substitutions;
+                }
+                else
+                {
+                    unitPlayers = [.. teamDef.Roster.Where(static p => p.DepthOrder == 1).Take(11)];
+                    unitSubs = [];
+                }
+            }
+
+            var rosterConditions = ImmutableArray.CreateBuilder<PlayerConditionSnapshot>(teamDef.Roster.Length);
+            float highestWear = 0f;
+            int fatiguedCount = 0;
+            int wornCount = 0;
+            int unavailableCount = 0;
+            foreach (RosterPlayerDefinition player in teamDef.Roster.OrderBy(static p => p.PlayerId.Value))
+            {
+                PlayerConditionSnapshot cond = tracker.GetCondition(player.PlayerId, DepthChartOptions.DefaultSubstitutionThreshold);
+                rosterConditions.Add(cond);
+                if (cond.Wear > highestWear)
+                {
+                    highestWear = cond.Wear;
+                }
+
+                if (cond.Fatigue >= DepthChartOptions.DefaultSubstitutionThreshold)
+                {
+                    fatiguedCount++;
+                }
+
+                if (cond.Wear >= 0.08f)
+                {
+                    wornCount++;
+                }
+
+                if (cond.IsUnavailable)
+                {
+                    unavailableCount++;
+                }
+            }
+
+            float sumStamina = 0f;
+            float lowestStamina = 1f;
+            RosterPlayerDefinition? lowestPlayer = null;
+            PlayerConditionSnapshot? lowestCond = null;
+            foreach (RosterPlayerDefinition player in unitPlayers)
+            {
+                PlayerConditionSnapshot cond = tracker.GetCondition(player.PlayerId, DepthChartOptions.DefaultSubstitutionThreshold);
+                sumStamina += cond.Stamina;
+                if (lowestPlayer is null || cond.Stamina < lowestStamina)
+                {
+                    lowestStamina = cond.Stamina;
+                    lowestPlayer = player;
+                    lowestCond = cond;
+                }
+            }
+
+            float avgStamina = unitPlayers.Length > 0 ? sumStamina / unitPlayers.Length : 1f;
+            return new TeamConditionSummary(
+                team,
+                avgStamina,
+                lowestPlayer is not null ? lowestStamina : 1f,
+                highestWear,
+                fatiguedCount,
+                wornCount,
+                unavailableCount,
+                lowestPlayer,
+                lowestCond,
+                unitSubs,
+                rosterConditions.MoveToImmutable());
+        }
+    }
+
+    /// <summary>
+    /// Resolves a read-only depth-chart preview for <paramref name="play"/> using the match's authoritative fatigue state.
+    /// </summary>
+    public DepthChartResolution? PreviewLineup(TeamSide team, PlayDefinition play, bool isOffense)
+    {
+        ArgumentNullException.ThrowIfNull(play);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            TeamDefinition? teamDef = team == TeamSide.Home ? _homeTeam : _awayTeam;
+            FatigueTracker? tracker = team == TeamSide.Home ? _homeFatigue : _awayFatigue;
+            return teamDef is not null ? DepthChartResolver.Resolve(teamDef, play, isOffense, tracker) : null;
+        }
+    }
     public bool CanRequestHurryUp
     {
         get
@@ -610,6 +757,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         IReadOnlyList<SlotAbilityOverride>? overrides = null;
         _activeOffenseLineup = [];
         _activeDefenseLineup = [];
+        _activeOffenseSubstitutions = [];
+        _activeDefenseSubstitutions = [];
         if (_homeTeam is not null && _awayTeam is not null)
         {
             TeamDefinition offenseTeam = _possession == TeamSide.Home ? _homeTeam : _awayTeam;
@@ -624,6 +773,8 @@ public sealed partial class ExhibitionMatch : IDisposable
                     BuildLockedLineupOverrides(defensePlay, _hurryUpDefenseLineup, defenseFatigue, slotOffset: 11);
                 _activeOffenseLineup = lockedOffense;
                 _activeDefenseLineup = lockedDefense;
+                _activeOffenseSubstitutions = _hurryUpOffenseSubstitutions;
+                _activeDefenseSubstitutions = _hurryUpDefenseSubstitutions;
                 var combined = ImmutableArray.CreateBuilder<SlotAbilityOverride>(
                     offenseOverrides.Length + defenseOverrides.Length);
                 combined.AddRange(offenseOverrides);
@@ -636,6 +787,8 @@ public sealed partial class ExhibitionMatch : IDisposable
                 DepthChartResolution defenseLineup = DepthChartResolver.ResolveDefense(defenseTeam, defensePlay, defenseFatigue);
                 _activeOffenseLineup = offenseLineup.Lineup;
                 _activeDefenseLineup = defenseLineup.Lineup;
+                _activeOffenseSubstitutions = offenseLineup.Substitutions;
+                _activeDefenseSubstitutions = defenseLineup.Substitutions;
                 var combined = ImmutableArray.CreateBuilder<SlotAbilityOverride>(
                     offenseLineup.AbilityOverrides.Length + defenseLineup.AbilityOverrides.Length);
                 combined.AddRange(offenseLineup.AbilityOverrides);
@@ -962,12 +1115,33 @@ public sealed partial class ExhibitionMatch : IDisposable
                 ? new { kickoff.StartTick, kickoff.FlightTicks, kickoff.ReturnTicks, kickoff.Outcome }
                 : null,
             _tryOption,
+            HomeFatigueState = FatigueHashEntries(_homeTeam, _homeFatigue),
+            AwayFatigueState = FatigueHashEntries(_awayTeam, _awayFatigue),
             Administration = _administrationRandom.State,
             Plays = _playsRandom.State,
             Coach = _coachRandom.State,
             Kicks = _kickRandom.State
         }, HashOptions);
         return snapshot with { StateHash = Convert.ToHexStringLower(SHA256.HashData(bytes)), ActivePlaySnapshot = _runner?.Snapshot };
+    }
+
+    private static Array FatigueHashEntries(TeamDefinition? team, FatigueTracker? tracker)
+    {
+        if (team is null || tracker is null)
+        {
+            return Array.Empty<int>();
+        }
+
+        return team.Roster
+            .OrderBy(static p => p.PlayerId.Value)
+            .Select(p => new
+            {
+                Id = p.PlayerId.Value,
+                Fatigue = tracker.GetFatigue(p.PlayerId),
+                Wear = tracker.GetWear(p.PlayerId),
+                Unavailable = tracker.IsUnavailable(p.PlayerId, out _)
+            })
+            .ToArray();
     }
 
     private static SortedDictionary<string, PlayDefinition> FreezePlaybook(IEnumerable<PlayDefinition> definitions, bool offenseBook)

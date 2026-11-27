@@ -36,11 +36,17 @@ public sealed partial class ExhibitionMatch
         _defenseId = null;
         _activeOffenseLineup = [];
         _activeDefenseLineup = [];
+        _activeOffenseSubstitutions = [];
+        _activeDefenseSubstitutions = [];
         _lastScrimmageOffenseId = null;
         _lastScrimmageDefenseId = null;
         _lastScrimmagePossession = null;
         _lastScrimmageOffenseLineup = [];
         _lastScrimmageDefenseLineup = [];
+        _lastScrimmageOffenseSubstitutions = [];
+        _lastScrimmageDefenseSubstitutions = [];
+        _lastScrimmageOffenseSubstitutions = [];
+        _lastScrimmageDefenseSubstitutions = [];
         _lastAcceleratedClockRunoffTicks = 0;
         _skipClockTickThisStep = false;
         ClearHurryUp();
@@ -127,6 +133,8 @@ public sealed partial class ExhibitionMatch
         _hurryUpActive = false;
         _hurryUpOffenseLineup = [];
         _hurryUpDefenseLineup = [];
+        _hurryUpOffenseSubstitutions = [];
+        _hurryUpDefenseSubstitutions = [];
         _lastAcceleratedClockRunoffTicks = 0;
         _phase = ExhibitionPhase.PlaySelection;
         if (!_playClock.Running)
@@ -254,6 +262,8 @@ public sealed partial class ExhibitionMatch
         string? completedDefenseId = _defenseId;
         ImmutableArray<RosterPlayerDefinition> completedOffenseLineup = _activeOffenseLineup;
         ImmutableArray<RosterPlayerDefinition> completedDefenseLineup = _activeDefenseLineup;
+        ImmutableArray<DepthChartSubstitution> completedOffenseSubs = _activeOffenseSubstitutions;
+        ImmutableArray<DepthChartSubstitution> completedDefenseSubs = _activeDefenseSubstitutions;
         _pendingRuling = null;
         _pendingKick = null;
         _pendingFlags = [];
@@ -261,6 +271,10 @@ public sealed partial class ExhibitionMatch
         _hurryUpActive = false;
         _hurryUpOffenseLineup = [];
         _hurryUpDefenseLineup = [];
+        _hurryUpOffenseSubstitutions = [];
+        _hurryUpDefenseSubstitutions = [];
+        _hurryUpOffenseSubstitutions = [];
+        _hurryUpDefenseSubstitutions = [];
         _lastAcceleratedClockRunoffTicks = 0;
 
         bool legalInBoundsHurryUp = wasScrimmage &&
@@ -289,6 +303,8 @@ public sealed partial class ExhibitionMatch
             _lastScrimmagePossession = offense;
             _lastScrimmageOffenseLineup = completedOffenseLineup;
             _lastScrimmageDefenseLineup = completedDefenseLineup;
+            _lastScrimmageOffenseSubstitutions = completedOffenseSubs;
+            _lastScrimmageDefenseSubstitutions = completedDefenseSubs;
             _hurryUpEligible = true;
             if (_hurryUpRequested &&
                 _hurryUpRequestedPlayId is not null &&
@@ -311,6 +327,8 @@ public sealed partial class ExhibitionMatch
                 _lastScrimmagePossession = null;
                 _lastScrimmageOffenseLineup = [];
                 _lastScrimmageDefenseLineup = [];
+                _lastScrimmageOffenseSubstitutions = [];
+                _lastScrimmageDefenseSubstitutions = [];
             }
         }
 
@@ -497,6 +515,8 @@ public sealed partial class ExhibitionMatch
         _hurryUpRequestedPlayId = null;
         _hurryUpOffenseLineup = [];
         _hurryUpDefenseLineup = [];
+        _hurryUpOffenseSubstitutions = [];
+        _hurryUpDefenseSubstitutions = [];
     }
 
     private bool CanAdmitHurryUpRequest(string? playId) =>
@@ -606,6 +626,8 @@ public sealed partial class ExhibitionMatch
         _hurryUpEligible = false;
         _hurryUpOffenseLineup = _lastScrimmageOffenseLineup;
         _hurryUpDefenseLineup = _lastScrimmageDefenseLineup;
+        _hurryUpOffenseSubstitutions = _lastScrimmageOffenseSubstitutions;
+        _hurryUpDefenseSubstitutions = _lastScrimmageDefenseSubstitutions;
         _offenseId = offenseId;
         _defenseId = defenseId;
         _lastAcceleratedClockRunoffTicks = 0;
@@ -754,6 +776,8 @@ public sealed partial class ExhibitionMatch
         _lastScrimmagePossession = null;
         _lastScrimmageOffenseLineup = [];
         _lastScrimmageDefenseLineup = [];
+        _lastScrimmageOffenseSubstitutions = [];
+        _lastScrimmageDefenseSubstitutions = [];
         _lastAcceleratedClockRunoffTicks = 0;
         _offenseId = null;
         _defenseId = null;

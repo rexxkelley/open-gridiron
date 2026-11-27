@@ -65,8 +65,6 @@ public sealed partial class ExhibitionController : Node3D
     private PlayOptions? _activePlayOptions;
     private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals = new Dictionary<PlayerId, PlayVisual>();
     private readonly FieldScrimmageMarkers _scrimmageMarkers;
-    private readonly FatigueTracker _homeDisplayFatigue = new();
-    private readonly FatigueTracker _awayDisplayFatigue = new();
     private Dictionary<PlayerId, ActorRosterIdentity> _activeRosterIdentities = [];
     private Dictionary<PlayerId, ContactActor> _activePlayActors = [];
     private TeamSide? _viewOffenseSide;
@@ -79,6 +77,9 @@ public sealed partial class ExhibitionController : Node3D
     private bool _paused;
     private ExhibitionPhase _lastPresentedPhase = (ExhibitionPhase)(-1);
     private int _lastPresentedPlayNumber = -1;
+    private int _lastResultCueMatchId = -1;
+    private int _lastResultCuePlayNumber = -1;
+    private readonly List<ExhibitionResultCue> _resultCueHistoryForCheck = [];
     private bool _tryChoicePromptedForPlay;
     private KickKind? _pendingHumanKick;
     private string? _lastUiStateKey;
@@ -182,6 +183,7 @@ public sealed partial class ExhibitionController : Node3D
     internal FieldScrimmageMarkers ScrimmageMarkersForCheck => _scrimmageMarkers;
     internal IReadOnlyDictionary<PlayerId, ContactActor> ActivePlayActorsForCheck => _activePlayActors;
     internal IReadOnlyDictionary<PlayerId, ActorRosterIdentity> ActiveRosterIdentitiesForCheck => _activeRosterIdentities;
+    internal IReadOnlyList<ExhibitionResultCue> ResultCueHistoryForCheck => _resultCueHistoryForCheck;
     internal bool IsPresentingKickForCheck => IsPresentingKick;
     private bool IsPresentingKick => _presentedKick is not null || _kickPresentation is { PlayingKickoff: true };
 
@@ -195,6 +197,8 @@ public sealed partial class ExhibitionController : Node3D
     internal bool IsPausedForCheck => _paused;
 
     internal void SetPausedForCheck(bool paused) => SetPaused(paused);
+
+    internal void PerformRematchForCheck() => PerformRematch();
 
     internal ExhibitionCommit AdvanceOneTickPresentingForCheck() =>
         AdvanceOneAuthoritativeTick(presentTransitions: true);
@@ -425,6 +429,11 @@ public sealed partial class ExhibitionController : Node3D
                 FinishHuddleBreak();
             }
 
+            if (kind == ExhibitionCommandKind.Snap)
+            {
+                _hud.HideBanner();
+            }
+
             return true;
         }
 
@@ -578,14 +587,19 @@ public sealed partial class ExhibitionController : Node3D
             {
                 Array.Clear(_gameCommandSeq);
                 Array.Clear(_playCommandSeq);
-                _homeDisplayFatigue.Reset();
-                _awayDisplayFatigue.Reset();
                 _activeRosterIdentities.Clear();
                 _activePlayActors.Clear();
                 _pendingHumanKick = null;
                 _tryChoicePromptedForPlay = false;
                 _lastUiStateKey = null;
-                _hud.HidePostgame();
+                _lastPresentedPlayNumber = -1;
+                _lastPresentedPhase = (ExhibitionPhase)(-1);
+                _lastResultCueMatchId = -1;
+                _lastResultCuePlayNumber = -1;
+                _resultCueHistoryForCheck.Clear();
+                _phaseHoldSeconds = 0;
+                _finishSeconds = 0;
+                _hud.ResetTransientState();
                 AdvanceOneAuthoritativeTick();
             }
         }
@@ -643,7 +657,6 @@ public sealed partial class ExhibitionController : Node3D
     private void HandleCommit(ExhibitionCommit commit, bool presentTransitions)
     {
         ExhibitionSnapshot after = commit.After;
-        UpdateDisplayFatigue(commit);
         if (presentTransitions && _bundle.Match.CurrentKickoff is { ElapsedTicks: 0 } kickoff)
         {
             PrepareKickPresentation();
@@ -651,6 +664,8 @@ public sealed partial class ExhibitionController : Node3D
             kickView.StartKickoff(commit.Before, kickoff);
             _scrimmageMarkers.Update(after);
             _hud.UpdateScoreboard(after, _bundle.HomeTeam, _bundle.AwayTeam);
+            _hud.UpdateMatchStats(after, _bundle.Stats.BuildBoxScore(), _bundle.Stats.GetActiveDrive(),
+                _bundle.HomeTeam, _bundle.AwayTeam);
             UpdateKickoffHudIdentity(kickView);
             return;
         }
@@ -662,10 +677,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        foreach (ExhibitionEvent ev in commit.Events)
-        {
-            PresentEventBanner(ev);
-        }
+        PresentCommittedCues(commit, presentTransitions);
 
         if (after.Phase != ExhibitionPhase.PreSnap)
         {
@@ -720,74 +732,57 @@ public sealed partial class ExhibitionController : Node3D
         SyncUiAndWorld(after, force: false);
     }
 
-    private void PresentEventBanner(ExhibitionEvent ev)
+    private void PresentCommittedCues(ExhibitionCommit commit, bool presentTransitions)
     {
-        TeamDefinition? team = ev.Team is { } side ? TeamFor(side) : null;
-        Color accent = team is not null ? new Color(team.PrimaryColorHex) : new Color("#ffd36e");
-        switch (ev.Kind)
+        if (commit.Play is not null)
         {
-            case ExhibitionEventKind.Touchdown:
-                _hud.ShowBanner("TOUCHDOWN!", $"{team?.City} {team?.Name}", accent, 2.6);
-                _phaseHoldSeconds = 1.4;
-                break;
-            case ExhibitionEventKind.FieldGoalGood:
-                _hud.ShowBanner("FIELD GOAL IS GOOD!", $"{team?.Abbreviation} +3", accent, 2.2);
-                _phaseHoldSeconds = 1.1;
-                break;
-            case ExhibitionEventKind.FieldGoalMissed:
-                _hud.ShowBanner("FIELD GOAL NO GOOD", ev.Ruling?.Summary ?? string.Empty, new Color("#ff6b6b"), 2.0);
-                _phaseHoldSeconds = 1.0;
-                break;
-            case ExhibitionEventKind.ExtraPointGood:
-                _hud.ShowBanner("EXTRA POINT GOOD!", $"{team?.Abbreviation} +1", accent, 1.8);
-                _phaseHoldSeconds = 0.9;
-                break;
-            case ExhibitionEventKind.ExtraPointMissed:
-                _hud.ShowBanner("EXTRA POINT MISSED", string.Empty, new Color("#ff6b6b"), 1.8);
-                _phaseHoldSeconds = 0.9;
-                break;
-            case ExhibitionEventKind.TwoPointGood:
-                _hud.ShowBanner("2-POINT CONVERSION GOOD!", $"{team?.Abbreviation} +2", accent, 2.2);
-                _phaseHoldSeconds = 1.1;
-                break;
-            case ExhibitionEventKind.TwoPointFailed:
-                _hud.ShowBanner("2-POINT CONVERSION FAILED", string.Empty, new Color("#ff6b6b"), 1.8);
-                _phaseHoldSeconds = 0.9;
-                break;
-            case ExhibitionEventKind.Safety:
-                _hud.ShowBanner("SAFETY!", $"{team?.Abbreviation} +2", accent, 2.4);
-                _phaseHoldSeconds = 1.2;
-                break;
-            case ExhibitionEventKind.Turnover:
-                _hud.ShowBanner("TURNOVER!", $"{team?.Abbreviation} ball", accent, 2.2);
-                _phaseHoldSeconds = 1.1;
-                break;
-            case ExhibitionEventKind.TurnoverOnDowns:
-                _hud.ShowBanner("TURNOVER ON DOWNS", $"{team?.Abbreviation} ball", accent, 2.0);
-                _phaseHoldSeconds = 0.9;
-                break;
-            case ExhibitionEventKind.FirstDown:
-                _hud.ShowBanner("FIRST DOWN!", $"{team?.Abbreviation} moves the chains", accent, 1.4);
-                break;
-            case ExhibitionEventKind.TwoMinuteWarning:
-                _hud.ShowBanner("TWO-MINUTE WARNING", "Clock stopped", new Color("#ffd36e"), 2.0);
-                break;
-            case ExhibitionEventKind.TimeoutCalled:
-                _hud.ShowBanner("TIMEOUT", $"{team?.City} {team?.Name}", accent, 1.6);
-                break;
-            case ExhibitionEventKind.QuarterEnded:
-                _hud.ShowBanner("END OF QUARTER", string.Empty, new Color("#ffd36e"), 1.8);
-                _phaseHoldSeconds = 1.0;
-                break;
-            case ExhibitionEventKind.CoinTossResolved:
-                _hud.ShowBanner("COIN TOSS", $"{team?.Abbreviation} won toss · {ev.Detail}", accent, 2.0);
-                break;
+            int matchId = commit.After.MatchId.Value;
+            int playNumber = commit.After.PlayNumber;
+            if (_lastResultCueMatchId == matchId && _lastResultCuePlayNumber == playNumber)
+            {
+                return;
+            }
+
+            ExhibitionResultCue? playCue = ExhibitionResultCueProjector.ProjectPlayCue(
+                commit, _bundle.Stats.BuildBoxScore(), _bundle.HomeTeam, _bundle.AwayTeam);
+            if (playCue is not null)
+            {
+                RecordAndShowResultCue(playCue, presentTransitions);
+            }
+
+            return;
+        }
+
+        ExhibitionResultCue? eventCue = ExhibitionResultCueProjector.ProjectEventCue(
+            commit, _bundle.HomeTeam, _bundle.AwayTeam);
+        if (eventCue is not null)
+        {
+            _hud.ShowResultCue(eventCue);
+            if (presentTransitions && eventCue.HoldSeconds > 0)
+            {
+                _phaseHoldSeconds = Math.Max(_phaseHoldSeconds, eventCue.HoldSeconds);
+            }
+        }
+    }
+
+    private void RecordAndShowResultCue(ExhibitionResultCue cue, bool presentTransitions)
+    {
+        _lastResultCueMatchId = cue.MatchId;
+        _lastResultCuePlayNumber = cue.PlayNumber;
+        _resultCueHistoryForCheck.Add(cue);
+        _hud.ShowResultCue(cue);
+        if (presentTransitions && cue.HoldSeconds > 0)
+        {
+            _phaseHoldSeconds = Math.Max(_phaseHoldSeconds, cue.HoldSeconds);
         }
     }
 
     private void SyncUiAndWorld(ExhibitionSnapshot snap, bool force)
     {
+        ExhibitionBoxScore boxScore = _bundle.Stats.BuildBoxScore();
+        DriveSummary? activeDrive = _bundle.Stats.GetActiveDrive();
         _hud.UpdateScoreboard(snap, _bundle.HomeTeam, _bundle.AwayTeam);
+        _hud.UpdateMatchStats(snap, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam);
         _scrimmageMarkers.Update(snap);
         if (snap.Phase is not (ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall) &&
             !IsPresentingKick)
@@ -815,7 +810,8 @@ public sealed partial class ExhibitionController : Node3D
         string uiKey = string.Create(CultureInfo.InvariantCulture,
             $"{snap.Phase}|{snap.Possession}|{snap.SelectedOffensePlayId}|{snap.SelectedDefensePlayId}|" +
             $"{snap.DownDistance.IsKickoff}|{snap.DownDistance.IsTryAttempt}|{_tryChoicePromptedForPlay}|" +
-            $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}");
+            $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
+            $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
             return;
@@ -874,7 +870,11 @@ public sealed partial class ExhibitionController : Node3D
                         bool trailing = kicking == TeamSide.Home
                             ? snap.Score.HomeScore < snap.Score.AwayScore
                             : snap.Score.AwayScore < snap.Score.HomeScore;
-                        _playCaller.ShowKickoffSelection(snap, kicking, TeamFor(kicking), trailing);
+                        _playCaller.ShowKickoffSelection(
+                            snap, kicking, TeamFor(kicking), trailing,
+                            _bundle.Match.GetTeamCondition(kicking),
+                            ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                                snap, kicking, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                     }
                     else
                     {
@@ -884,8 +884,13 @@ public sealed partial class ExhibitionController : Node3D
                 else if (snap.DownDistance.IsTryAttempt && ControlOf(snap.Possession) == ControlMode.Human &&
                          !_tryChoicePromptedForPlay)
                 {
-                    _playCaller.ShowPlaySelection(snap, snap.Possession, isOffense: true, TeamFor(snap.Possession),
-                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: true);
+                    TeamSide offTeam = snap.Possession;
+                    _playCaller.ShowPlaySelection(snap, offTeam, isOffense: true, TeamFor(offTeam),
+                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: true,
+                        _bundle.Match.GetTeamCondition(offTeam),
+                        play => _bundle.Match.PreviewLineup(offTeam, play, isOffense: true),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, offTeam, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
                 else if (_pendingHumanKick == KickKind.ExtraPoint && ControlOf(snap.Possession) == ControlMode.Human)
                 {
@@ -897,14 +902,23 @@ public sealed partial class ExhibitionController : Node3D
                 }
                 else if (snap.SelectedOffensePlayId is null && ControlOf(snap.Possession) == ControlMode.Human)
                 {
-                    _playCaller.ShowPlaySelection(snap, snap.Possession, isOffense: true, TeamFor(snap.Possession),
-                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: false);
+                    TeamSide offTeam = snap.Possession;
+                    _playCaller.ShowPlaySelection(snap, offTeam, isOffense: true, TeamFor(offTeam),
+                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: false,
+                        _bundle.Match.GetTeamCondition(offTeam),
+                        play => _bundle.Match.PreviewLineup(offTeam, play, isOffense: true),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, offTeam, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
                 else if (snap.SelectedDefensePlayId is null && ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
                 {
                     TeamSide defense = OtherTeam(snap.Possession);
                     _playCaller.ShowPlaySelection(snap, defense, isOffense: false, TeamFor(defense),
-                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: false);
+                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: false,
+                        _bundle.Match.GetTeamCondition(defense),
+                        play => _bundle.Match.PreviewLineup(defense, play, isOffense: false),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, defense, isOffense: false, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
                 else
                 {
@@ -938,7 +952,8 @@ public sealed partial class ExhibitionController : Node3D
                     if (humanOffense || humanDefense)
                     {
                         TeamSide caller = humanOffense ? snap.Possession : OtherTeam(snap.Possession);
-                        _playCaller.ShowPreSnapBar(snap, humanOffense, TeamFor(caller), _bundle.Match.OffensePlaybook);
+                        _playCaller.ShowPreSnapBar(snap, humanOffense, TeamFor(caller),
+                            _bundle.Match.OffensePlaybook, _bundle.Match.GetTeamCondition(caller));
                     }
                     else
                     {
@@ -1019,7 +1034,8 @@ public sealed partial class ExhibitionController : Node3D
             TeamFor(team),
             TeamFor(receiving),
             ControlOf(team) == ControlMode.Human,
-            ControlOf(receiving) == ControlMode.Human);
+            ControlOf(receiving) == ControlMode.Human,
+            _bundle.Match.GetPlayerCondition);
 
         if (_playWorldRoot is not null)
         {
@@ -1090,14 +1106,13 @@ public sealed partial class ExhibitionController : Node3D
                     _hud.ShowPenaltyPrompt(flag, TeamFor(flag.OffendingTeam), TeamFor(OtherTeam(flag.OffendingTeam)),
                         humanDecides: false);
                 }
-                else
-                {
-                    ShowKickOutcome(kick, view.Team, frame.Ruling!.ScoringKind);
-                }
 
-                foreach (ExhibitionEvent ev in commit.Events)
+                if (!(_lastResultCueMatchId == commit.After.MatchId.Value &&
+                      _lastResultCuePlayNumber == commit.After.PlayNumber))
                 {
-                    PresentEventBanner(ev);
+                    ExhibitionResultCue cue = ExhibitionResultCueProjector.ProjectKickoffOutcomeCue(
+                        commit.Before, commit.After, kick, commit.Events, _bundle.HomeTeam, _bundle.AwayTeam);
+                    RecordAndShowResultCue(cue, presentTransitions: false);
                 }
 
                 _tickAccumulator = 0;
@@ -1108,44 +1123,27 @@ public sealed partial class ExhibitionController : Node3D
 
     private void ShowCommittedKickOutcome()
     {
-        if (_kickBannerShown || _presentedKick is not { Play.Kick: { } kick } commit)
+        if (_kickBannerShown || _presentedKick is not { Play.Kick: not null } commit)
         {
             return;
         }
 
         _kickBannerShown = true;
-        TeamSide kicking = commit.Before.KickingTeam ?? commit.Before.Possession;
-        ShowKickOutcome(kick, kicking, commit.Play.Ruling.ScoringKind);
-        _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
-    }
-
-    private void ShowKickOutcome(KickOutcomeSnapshot kick, TeamSide kicking, ScoringKind scoring)
-    {
-        string title = kick.Kind switch
+        if (!(_lastResultCueMatchId == commit.After.MatchId.Value &&
+              _lastResultCuePlayNumber == commit.After.PlayNumber))
         {
-            KickKind.FieldGoal => kick.ResultKind == KickResultKind.Good ? "FIELD GOAL IS GOOD!" : "FIELD GOAL NO GOOD",
-            KickKind.ExtraPoint => kick.ResultKind == KickResultKind.Good ? "EXTRA POINT GOOD!" : "EXTRA POINT MISSED",
-            _ => kick.ResultKind switch
+            ExhibitionResultCue? cue = ExhibitionResultCueProjector.ProjectPlayCue(
+                commit, _bundle.Stats.BuildBoxScore(), _bundle.HomeTeam, _bundle.AwayTeam);
+            if (cue is not null)
             {
-                KickResultKind.Touchback20 or KickResultKind.Touchback35 => "TOUCHBACK",
-                KickResultKind.Returned when scoring == ScoringKind.Touchdown => "RETURN TOUCHDOWN!",
-                KickResultKind.Returned => $"RETURNED TO THE {DisplayYard(kick.FinalSpotXMeters)}",
-                KickResultKind.FairCatch => "FAIR CATCH",
-                KickResultKind.OutOfBounds => "KICK OUT OF BOUNDS",
-                KickResultKind.ShortOfLandingZone => "SHORT OF LANDING ZONE",
-                KickResultKind.OnsideRecoveredKicking => "KICKING TEAM RECOVERS!",
-                KickResultKind.OnsideRecoveredReceiving => "RECEIVING TEAM RECOVERS",
-                KickResultKind.Blocked => "KICK BLOCKED!",
-                _ => "KICK DOWNED"
+                RecordAndShowResultCue(cue, presentTransitions: false);
             }
-        };
-        string detail = kick.ResultKind == KickResultKind.Returned
-            ? FormattableString.Invariant($"{kick.ReturnYards:0} YD RETURN") : string.Empty;
-        _hud.ShowBanner(title, detail, new Color(TeamFor(kicking).PrimaryColorHex), 2.3);
-    }
+        }
 
-    private static string DisplayYard(float worldX) => Math.Round(50 - Math.Abs(worldX) / FootballUnits.MetersPerYard)
-        .ToString(CultureInfo.InvariantCulture);
+        _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
+        _hud.UpdateMatchStats(commit.After, _bundle.Stats.BuildBoxScore(), _bundle.Stats.GetActiveDrive(),
+            _bundle.HomeTeam, _bundle.AwayTeam);
+    }
 
     private void FinishKickPresentation()
     {
@@ -1364,13 +1362,11 @@ public sealed partial class ExhibitionController : Node3D
 
         bool controllingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
             ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
-        _activeRosterIdentities = RosterIdentityResolver.ResolveScrimmage(
-            TeamFor(snap.Possession),
-            TeamFor(OtherTeam(snap.Possession)),
+        _activeRosterIdentities = RosterIdentityResolver.ResolveFromAuthoritative(
+            _bundle.Match,
+            snap.Possession,
             offensePlay,
-            defensePlay,
-            DisplayFatigueFor(snap.Possession),
-            DisplayFatigueFor(OtherTeam(snap.Possession)));
+            defensePlay);
         _activePlayActors = _playWorldRoot is not null
             ? ContactActor.FindInScene(_playWorldRoot)
             : [];
@@ -2152,25 +2148,37 @@ public sealed partial class ExhibitionController : Node3D
         foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
         {
             float? stamina = null;
+            float? wear = null;
+            PlayerConditionBand? band = null;
             if (_activeRosterIdentities.TryGetValue(id, out ActorRosterIdentity? identity))
             {
                 TeamSide actorTeam = id.Value <= (_activePlayOptions?.Offense.Slots.Count ?? 11)
                     ? snap.Possession
                     : OtherTeam(snap.Possession);
-                stamina = 1f - DisplayFatigueFor(actorTeam).GetFatigue(identity.RosterPlayer.PlayerId);
+                PlayerConditionSnapshot cond = _bundle.Match.GetPlayerCondition(actorTeam, identity.RosterPlayer.PlayerId);
+                stamina = cond.Stamina;
+                wear = cond.Wear;
+                band = cond.Band;
             }
 
             actor.SetCueState(
                 isControlled: id == controlled,
                 showControlledGroundRing: false,
                 isBallCarrier: ballCarrier == id,
-                stamina: stamina);
+                stamina: stamina,
+                wear: wear,
+                conditionBand: band);
         }
 
         ActorRosterIdentity? controlledId = _activeRosterIdentities.GetValueOrDefault(controlled);
         if (controlledId is not null && _activePlayActors.TryGetValue(controlled, out ContactActor? cActor))
         {
-            controlledId = controlledId with { Stamina = cActor.Stamina };
+            controlledId = controlledId with
+            {
+                Stamina = cActor.Stamina,
+                Wear = cActor.RosterIdentity?.Wear ?? controlledId.Wear,
+                ConditionBand = cActor.RosterIdentity?.ConditionBand ?? controlledId.ConditionBand
+            };
         }
 
         ActorRosterIdentity? carrierId = ballCarrier is { } bId
@@ -2179,7 +2187,12 @@ public sealed partial class ExhibitionController : Node3D
         if (carrierId is not null && ballCarrier is { } bKey &&
             _activePlayActors.TryGetValue(bKey, out ContactActor? bActor))
         {
-            carrierId = carrierId with { Stamina = bActor.Stamina };
+            carrierId = carrierId with
+            {
+                Stamina = bActor.Stamina,
+                Wear = bActor.RosterIdentity?.Wear ?? carrierId.Wear,
+                ConditionBand = bActor.RosterIdentity?.ConditionBand ?? carrierId.ConditionBand
+            };
         }
 
         _hud.UpdatePlayerIdentity(
@@ -2198,77 +2211,6 @@ public sealed partial class ExhibitionController : Node3D
         _hud.UpdatePlayerIdentity(controlled, carrier, controllingDefense: receivingHuman && carrierIdx is null,
             visible: view.Showing && (controlled is not null || carrier is not null));
     }
-
-    private void UpdateDisplayFatigue(ExhibitionCommit commit)
-    {
-        foreach (ExhibitionEvent ev in commit.Events)
-        {
-            switch (ev.Kind)
-            {
-                case ExhibitionEventKind.TimeoutCalled when ev.Team is { } team:
-                    DisplayFatigueFor(team).RecoverTimeout();
-                    break;
-                case ExhibitionEventKind.QuarterEnded:
-                    if (commit.After.Phase == ExhibitionPhase.Halftime)
-                    {
-                        _homeDisplayFatigue.RecoverHalftime();
-                        _awayDisplayFatigue.RecoverHalftime();
-                    }
-                    else
-                    {
-                        _homeDisplayFatigue.RecoverQuarterBreak();
-                        _awayDisplayFatigue.RecoverQuarterBreak();
-                    }
-
-                    break;
-                case ExhibitionEventKind.PlayRuled:
-                    _homeDisplayFatigue.RecoverBetweenPlays();
-                    _awayDisplayFatigue.RecoverBetweenPlays();
-                    break;
-            }
-        }
-
-        if (commit.Before.Phase == ExhibitionPhase.LivePlay &&
-            _previousPlaySnapshot is { } prev &&
-            commit.After.ActivePlaySnapshot is { } curr &&
-            _activeRosterIdentities.Count > 0)
-        {
-            int offCount = _activePlayOptions?.Offense.Slots.Count ?? 11;
-            FatigueTracker offTracker = DisplayFatigueFor(commit.After.Possession);
-            FatigueTracker defTracker = DisplayFatigueFor(OtherTeam(commit.After.Possession));
-            for (int i = 0; i < curr.Players.Count && i < prev.Players.Count; i++)
-            {
-                PlayerSnapshot pCurr = curr.Players[i];
-                if (!_activeRosterIdentities.TryGetValue(pCurr.PlayerId, out ActorRosterIdentity? id))
-                {
-                    continue;
-                }
-
-                PlayerSnapshot pPrev = prev.Players[i];
-                float dist = Math.Clamp(FieldPosition.Distance(pPrev.PositionMeters, pCurr.PositionMeters), 0f, 5f);
-                float speed = Math.Clamp(pCurr.VelocityMetersPerSecond.Length(), 0f, 15f);
-                bool sprinting = speed >= 5.5f;
-                bool inContact = false;
-                if (curr.Contact is { } c)
-                {
-                    for (int k = 0; k < c.Players.Count; k++)
-                    {
-                        if (c.Players[k].Player == pCurr.PlayerId)
-                        {
-                            inContact = c.Players[k].Status != ContactStatus.Open;
-                            break;
-                        }
-                    }
-                }
-
-                FatigueTracker target = pCurr.PlayerId.Value <= offCount ? offTracker : defTracker;
-                target.RecordLiveTick(id.RosterPlayer.PlayerId, dist, speed, sprinting, inContact);
-            }
-        }
-    }
-
-    private FatigueTracker DisplayFatigueFor(TeamSide side) =>
-        side == TeamSide.Home ? _homeDisplayFatigue : _awayDisplayFatigue;
 
     private ControlMode ControlOf(TeamSide side) => side == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
     private TeamDefinition TeamFor(TeamSide side) => side == TeamSide.Home ? _bundle.HomeTeam : _bundle.AwayTeam;

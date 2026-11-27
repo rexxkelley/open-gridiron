@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Client;
 
@@ -299,7 +300,8 @@ internal sealed class ContactActor
     }
 
     public void SetCueState(bool isControlled, bool showControlledGroundRing, bool isBallCarrier,
-        float? stamina = null, Color? controlledAccent = null)
+        float? stamina = null, Color? controlledAccent = null, float? wear = null,
+        PlayerConditionBand? conditionBand = null)
     {
         _selected = isControlled;
         _showControlledGroundRing = showControlledGroundRing;
@@ -309,7 +311,12 @@ internal sealed class ContactActor
             _stamina = Math.Clamp(s, 0f, 1f);
             if (_rosterIdentity is not null)
             {
-                _rosterIdentity = _rosterIdentity with { Stamina = _stamina };
+                _rosterIdentity = _rosterIdentity with
+                {
+                    Stamina = _stamina,
+                    Wear = wear is { } w && float.IsFinite(w) ? Math.Clamp(w, 0f, 1f) : _rosterIdentity.Wear,
+                    ConditionBand = conditionBand ?? _rosterIdentity.ConditionBand
+                };
             }
         }
 
@@ -342,7 +349,8 @@ internal sealed class ContactActor
         _label.Visible = _identityRequestedVisible || _isBallCarrier || _selected;
         if (_rosterIdentity is not null)
         {
-            _label.Text = _rosterIdentity.FormatOverheadText(_selected, _isBallCarrier, includeStamina: _selected || _isBallCarrier);
+            bool showStamina = _selected || _isBallCarrier || _stamina <= 0.70f || _rosterIdentity.Substitution is not null;
+            _label.Text = _rosterIdentity.FormatOverheadText(_selected, _isBallCarrier, includeStamina: showStamina);
         }
         else
         {
@@ -350,7 +358,11 @@ internal sealed class ContactActor
             _label.Text = prefix + _identity;
         }
 
-        _label.Modulate = _isBallCarrier ? CarrierGold : _selected ? new Color("#fff396") : Colors.White;
+        _label.Modulate = _isBallCarrier ? CarrierGold
+            : _selected ? new Color("#fff396")
+            : _stamina <= 0.28f ? new Color("#ff8f8f")
+            : _stamina <= 0.55f ? new Color("#ffd39c")
+            : Colors.White;
     }
 
     private void AttachCapsuleJerseyNumbers(float collisionRadius)

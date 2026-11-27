@@ -352,6 +352,7 @@ internal static class ExhibitionChecks
         KickCameraChecks.Run(host, snapshot);
         FieldIdentityChecks.Run(host, snapshot);
         PlayCallerChecks.Run(host);
+        ConditionAndStatsChecks.Run(host, snapshot);
     }
 
     private static void Require(bool condition, string message)

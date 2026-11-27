@@ -3,6 +3,7 @@
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Client;
 
@@ -20,6 +21,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly StyleBoxFlat _callerStyle;
     private readonly Label _callerHeader;
     private readonly Label _situationLabel;
+    private readonly Label _statsSummaryLabel;
+    private readonly Label _conditionLabel;
     private readonly HBoxContainer _tabsRow;
     private readonly HBoxContainer _subFiltersRow;
     private readonly ScrollContainer _gridScroll;
@@ -37,6 +40,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Label _inspectorBadge;
     private readonly StyleBoxFlat _inspectorBadgeStyle;
     private readonly Label _inspectorCoachReason;
+    private readonly Label _inspectorConditionLabel;
     private readonly Label _inspectorSummary;
     private readonly Button _inspectorFavoriteButton;
 
@@ -44,6 +48,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly PanelContainer _preSnapPanel;
     private readonly StyleBoxFlat _preSnapStyle;
     private readonly Label _preSnapTitle;
+    private readonly Label _preSnapConditionLabel;
     private readonly HBoxContainer _audibleRow;
     private readonly Button _preSnapTimeoutButton;
     private readonly Button _preSnapSnapButton;
@@ -69,6 +74,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private IReadOnlyDictionary<string, PlayDefinition>? _defenseBook;
     private TeamSide _callingTeam;
     private TeamDefinition? _callingTeamDef;
+    private TeamConditionSummary? _teamCondition;
+    private Func<PlayDefinition, DepthChartResolution?>? _lineupPreview;
+    private string _statsSummary = string.Empty;
     private PlayCallerCardItem? _focusedCard;
     private bool _leftTriggerHeld;
     private bool _rightTriggerHeld;
@@ -99,7 +107,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AnchorBottom = 1f,
             OffsetLeft = -530,
             OffsetRight = 530,
-            OffsetTop = -428,
+            OffsetTop = -450,
             OffsetBottom = -12,
             Visible = false
         };
@@ -144,6 +152,33 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         };
         topRow.AddChild(_timeoutButton);
+
+        // Situational stats & unit condition strip (read-only)
+        var infoRow = new HBoxContainer { Name = "CallerInfoStrip" };
+        infoRow.AddThemeConstantOverride("separation", 12);
+        vbox.AddChild(infoRow);
+
+        _statsSummaryLabel = new Label
+        {
+            Name = "CallerStatsSummaryLabel",
+            Text = string.Empty,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _statsSummaryLabel.AddThemeFontSizeOverride("font_size", 11);
+        _statsSummaryLabel.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        infoRow.AddChild(_statsSummaryLabel);
+
+        _conditionLabel = new Label
+        {
+            Name = "CallerConditionLabel",
+            Text = "UNIT COND: 100% AVG",
+            HorizontalAlignment = HorizontalAlignment.Right,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _conditionLabel.AddThemeFontSizeOverride("font_size", 11);
+        _conditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+        infoRow.AddChild(_conditionLabel);
 
         // Top-level Category Tabs row (visible on BOTH offense and defense)
         _tabsRow = new HBoxContainer { Name = "CategoryTabsRow" };
@@ -276,6 +311,17 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorCoachReason.AddThemeColorOverride("font_color", new Color("#ffd36e"));
         inspBox.AddChild(_inspectorCoachReason);
 
+        _inspectorConditionLabel = new Label
+        {
+            Name = "InspectorConditionLabel",
+            Text = string.Empty,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Visible = false
+        };
+        _inspectorConditionLabel.AddThemeFontSizeOverride("font_size", 11);
+        _inspectorConditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+        inspBox.AddChild(_inspectorConditionLabel);
+
         _inspectorSummary = new Label
         {
             Text = string.Empty,
@@ -343,6 +389,17 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapTitle.AddThemeColorOverride("font_color", new Color("#a8c2d4"));
         preVbox.AddChild(_preSnapTitle);
 
+        _preSnapConditionLabel = new Label
+        {
+            Name = "PreSnapConditionLabel",
+            Text = string.Empty,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Visible = false
+        };
+        _preSnapConditionLabel.AddThemeFontSizeOverride("font_size", 11);
+        _preSnapConditionLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        preVbox.AddChild(_preSnapConditionLabel);
+
         var preRow = new HBoxContainer();
         preRow.AddThemeConstantOverride("separation", 8);
         preVbox.AddChild(preRow);
@@ -395,6 +452,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public bool AreCategoryTabsVisible => _tabsRow.Visible;
     public IReadOnlyList<string> VisibleCategoryLabels => _visibleCategoryLabels;
     public IReadOnlyList<string> VisibleSubFilterLabels => _visibleSubFilterLabels;
+    internal string ConditionStatusText => _conditionLabel.Text;
+    internal string StatsSummaryText => _statsSummaryLabel.Text;
+    internal string InspectorConditionText => _inspectorConditionLabel.Text;
+    internal string PreSnapConditionText => _preSnapConditionLabel.Text;
 
     /// <summary>
     /// Suspends visual display and all input/focus handling while the Pause Menu is active,
@@ -428,7 +489,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         TeamDefinition team,
         IReadOnlyDictionary<string, PlayDefinition> offenseBook,
         IReadOnlyDictionary<string, PlayDefinition> defenseBook,
-        bool showTryChoice)
+        bool showTryChoice,
+        TeamConditionSummary? condition = null,
+        Func<PlayDefinition, DepthChartResolution?>? lineupPreview = null,
+        string? statsSummary = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
@@ -438,6 +502,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _snapshot = snapshot;
         _callingTeam = callingTeam;
         _callingTeamDef = team;
+        _teamCondition = condition;
+        _lineupPreview = lineupPreview;
+        _statsSummary = statsSummary ?? string.Empty;
         _showingOffense = isOffense;
         _showingTryChoice = showTryChoice;
         _showingKickoff = false;
@@ -452,6 +519,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             ? $"{team.Abbreviation} · PAT / 2-POINT CONVERSION"
             : $"{team.Abbreviation} · {(isOffense ? "OFFENSE PLAY CALLER" : "DEFENSE PLAY CALLER")}";
         _situationLabel.Text = FormatSituation(snapshot);
+        ApplyCallerInfoStrip();
 
         int timeouts = callingTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
         _timeoutButton.Visible = !snapshot.DownDistance.IsKickoff && !snapshot.DownDistance.IsTryAttempt && timeouts > 0;
@@ -460,7 +528,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         RebuildTabsAndGrid();
     }
 
-    public void ShowKickoffSelection(ExhibitionSnapshot snapshot, TeamSide kickingTeam, TeamDefinition team, bool canOnside)
+    public void ShowKickoffSelection(
+        ExhibitionSnapshot snapshot,
+        TeamSide kickingTeam,
+        TeamDefinition team,
+        bool canOnside,
+        TeamConditionSummary? condition = null,
+        string? statsSummary = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
@@ -468,6 +542,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _snapshot = snapshot;
         _callingTeam = kickingTeam;
         _callingTeamDef = team;
+        _teamCondition = condition;
+        _lineupPreview = null;
+        _statsSummary = statsSummary ?? string.Empty;
         _showingOffense = true;
         _showingTryChoice = false;
         _showingKickoff = true;
@@ -480,23 +557,30 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _callerHeader.Text = $"{team.Abbreviation} · KICKOFF CALL";
         _situationLabel.Text = FormatSituation(snapshot);
         _timeoutButton.Visible = false;
+        ApplyCallerInfoStrip();
 
         RebuildTabsAndGrid();
     }
 
-    public void ShowPreSnapBar(ExhibitionSnapshot snapshot, bool humanOffense, TeamDefinition callingTeam,
-        IReadOnlyDictionary<string, PlayDefinition> offenseBook)
+    public void ShowPreSnapBar(
+        ExhibitionSnapshot snapshot,
+        bool humanOffense,
+        TeamDefinition callingTeam,
+        IReadOnlyDictionary<string, PlayDefinition> offenseBook,
+        TeamConditionSummary? condition = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(callingTeam);
         ArgumentNullException.ThrowIfNull(offenseBook);
 
         _snapshot = snapshot;
+        _teamCondition = condition;
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = true;
         Visible = !_isSuspendedForPause;
         ReleaseMenuFocus();
         _preSnapStyle.BorderColor = new Color(callingTeam.PrimaryColorHex);
+        UpdatePreSnapConditionLabel(condition);
 
         ClearChildren(_audibleRow);
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
@@ -1203,6 +1287,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _inspectorFormation.Text = string.Empty;
             _inspectorBadge.Text = "--";
             _inspectorCoachReason.Visible = false;
+            _inspectorConditionLabel.Visible = false;
+            _inspectorConditionLabel.Text = string.Empty;
             _inspectorSummary.Text = string.Empty;
             _inspectorFavoriteButton.Visible = false;
             return;
@@ -1218,6 +1304,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         _inspectorCoachReason.Visible = !string.IsNullOrWhiteSpace(item.CoachReason);
         _inspectorCoachReason.Text = item.CoachReason is { Length: > 0 } ? $"★ {item.CoachReason}" : string.Empty;
+        UpdateInspectorCondition(item);
         _inspectorSummary.Text = item.DetailSummary;
 
         bool canFavorite = item.Play is not null;
@@ -1294,6 +1381,159 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
 
         return (new Color("#1d3b52"), new Color("#4ebaff"));
+    }
+
+    private void ApplyCallerInfoStrip()
+    {
+        _statsSummaryLabel.Text = _statsSummary;
+        _statsSummaryLabel.Visible = !string.IsNullOrWhiteSpace(_statsSummary);
+        if (_teamCondition is not { } cond)
+        {
+            _conditionLabel.Text = "UNIT COND: 100% AVG · ALL STARTERS ACTIVE";
+            _conditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+            return;
+        }
+
+        int avgPct = Math.Clamp((int)MathF.Round(cond.AverageStamina * 100f), 0, 100);
+        int wearPct = Math.Clamp((int)MathF.Round(cond.HighestWear * 100f), 0, 100);
+        string subPart = cond.ActiveSubstitutions.Length > 0
+            ? string.Create(CultureInfo.InvariantCulture,
+                $" · {cond.ActiveSubstitutions.Length} SUB ({FormatShortSub(cond.ActiveSubstitutions[0])})")
+            : cond.FatiguedCount > 0
+                ? string.Create(CultureInfo.InvariantCulture, $" · {cond.FatiguedCount} FATIGUED")
+                : " · ALL STARTERS";
+        string lowPart = cond.LowestStaminaPlayer is { } low
+            ? string.Create(CultureInfo.InvariantCulture,
+                $" · LOW #{low.JerseyNumber} {Math.Clamp((int)MathF.Round(cond.LowestStamina * 100f), 0, 100)}%")
+            : string.Empty;
+        _conditionLabel.Text = string.Create(CultureInfo.InvariantCulture,
+            $"COND: {avgPct}% AVG{lowPart} · {wearPct}% WEAR{subPart}");
+        Color color = cond.ActiveSubstitutions.Length > 0 || cond.LowestStamina <= 0.35f
+            ? new Color("#ff8f8f")
+            : cond.LowestStamina <= 0.65f || wearPct >= 8
+                ? new Color("#ffd36e")
+                : new Color("#9be8a6");
+        _conditionLabel.AddThemeColorOverride("font_color", color);
+    }
+
+    private void UpdateInspectorCondition(PlayCallerCardItem item)
+    {
+        if (item.Play is { } play && _lineupPreview?.Invoke(play) is { } resolved && _teamCondition is { } teamCond)
+        {
+            Dictionary<int, PlayerConditionSnapshot> byId = teamCond.RosterConditions
+                .ToDictionary(static c => c.PlayerId.Value);
+            float sum = 0f;
+            float min = 1f;
+            RosterPlayerDefinition? minPlayer = null;
+            float maxWear = 0f;
+            foreach (RosterPlayerDefinition p in resolved.Lineup)
+            {
+                PlayerConditionSnapshot c = byId.TryGetValue(p.PlayerId.Value, out PlayerConditionSnapshot found)
+                    ? found
+                    : new PlayerConditionSnapshot(p.PlayerId, 1f, 0f, 0f, 1f, false, null, PlayerConditionBand.Fresh);
+                sum += c.Stamina;
+                if (minPlayer is null || c.Stamina < min)
+                {
+                    min = c.Stamina;
+                    minPlayer = p;
+                }
+
+                if (c.Wear > maxWear)
+                {
+                    maxWear = c.Wear;
+                }
+            }
+
+            int avgPct = resolved.Lineup.Length > 0
+                ? Math.Clamp((int)MathF.Round((sum / resolved.Lineup.Length) * 100f), 0, 100)
+                : 100;
+            int minPct = Math.Clamp((int)MathF.Round(min * 100f), 0, 100);
+            int wearPct = Math.Clamp((int)MathF.Round(maxWear * 100f), 0, 100);
+            string baseLine = minPlayer is not null
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"Lineup: {avgPct}% avg · Low #{minPlayer.JerseyNumber} {minPct}% · Wear {wearPct}%")
+                : string.Create(CultureInfo.InvariantCulture, $"Lineup: {avgPct}% avg · Wear {wearPct}%");
+            if (resolved.Substitutions.Length > 0)
+            {
+                DepthChartSubstitution primarySub = resolved.Substitutions[0];
+                _inspectorConditionLabel.Text = string.Create(CultureInfo.InvariantCulture,
+                    $"{baseLine}\nSub: {primarySub.Summary}");
+                _inspectorConditionLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+            }
+            else
+            {
+                _inspectorConditionLabel.Text = baseLine;
+                _inspectorConditionLabel.AddThemeColorOverride("font_color",
+                    minPct <= 35 ? new Color("#ff8f8f") : minPct <= 65 ? new Color("#ffd36e") : new Color("#9be8a6"));
+            }
+
+            _inspectorConditionLabel.Visible = true;
+            return;
+        }
+
+        if (_teamCondition is { } cond)
+        {
+            int avgPct = Math.Clamp((int)MathF.Round(cond.AverageStamina * 100f), 0, 100);
+            int wearPct = Math.Clamp((int)MathF.Round(cond.HighestWear * 100f), 0, 100);
+            _inspectorConditionLabel.Text = string.Create(CultureInfo.InvariantCulture,
+                $"Unit Condition: {avgPct}% avg · Max wear {wearPct}%");
+            _inspectorConditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+            _inspectorConditionLabel.Visible = true;
+            return;
+        }
+
+        _inspectorConditionLabel.Visible = false;
+        _inspectorConditionLabel.Text = string.Empty;
+    }
+
+    private void UpdatePreSnapConditionLabel(TeamConditionSummary? condition)
+    {
+        if (condition is null)
+        {
+            _preSnapConditionLabel.Visible = false;
+            _preSnapConditionLabel.Text = string.Empty;
+            return;
+        }
+
+        if (condition.ActiveSubstitutions.Length > 0)
+        {
+            _preSnapConditionLabel.Text = "ROTATION: " + condition.ActiveSubstitutions[0].Summary;
+            _preSnapConditionLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+            _preSnapConditionLabel.Visible = true;
+            return;
+        }
+
+        if (condition.LowestStamina <= 0.65f || condition.HighestWear >= 0.08f)
+        {
+            int avgPct = Math.Clamp((int)MathF.Round(condition.AverageStamina * 100f), 0, 100);
+            int lowPct = Math.Clamp((int)MathF.Round(condition.LowestStamina * 100f), 0, 100);
+            int wearPct = Math.Clamp((int)MathF.Round(condition.HighestWear * 100f), 0, 100);
+            string who = condition.LowestStaminaPlayer is { } p
+                ? string.Create(CultureInfo.InvariantCulture, $"#{p.JerseyNumber} {lowPct}%")
+                : string.Create(CultureInfo.InvariantCulture, $"{lowPct}%");
+            _preSnapConditionLabel.Text = string.Create(CultureInfo.InvariantCulture,
+                $"CONDITION: {avgPct}% avg · Low {who} · {wearPct}% wear");
+            _preSnapConditionLabel.AddThemeColorOverride("font_color",
+                lowPct <= 35 ? new Color("#ff8f8f") : new Color("#ffd36e"));
+            _preSnapConditionLabel.Visible = true;
+            return;
+        }
+
+        _preSnapConditionLabel.Visible = false;
+        _preSnapConditionLabel.Text = string.Empty;
+    }
+
+    private static string FormatShortSub(DepthChartSubstitution sub)
+    {
+        string reason = sub.Reason switch
+        {
+            DepthChartSubstitutionReason.InjuryUnavailable => "Injury",
+            DepthChartSubstitutionReason.CumulativeWear => "Wear",
+            DepthChartSubstitutionReason.FatigueRotation => "Fatigue",
+            _ => "Depth"
+        };
+        return string.Create(CultureInfo.InvariantCulture,
+            $"#{sub.ActivePlayer.JerseyNumber} for #{sub.Starter.JerseyNumber} · {reason}");
     }
 
     private void CaptureFocusBeforePause()
