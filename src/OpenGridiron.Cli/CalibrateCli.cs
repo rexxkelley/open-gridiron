@@ -1,0 +1,1531 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Diagnostics;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
+using OpenGridiron.Simulation.Kernel;
+
+namespace OpenGridiron.Cli;
+
+/// <summary>
+/// Headless M5 statistical calibration sweep. For every (offense, defense) pair in the pools it runs the
+/// seeded batch of 11v11 play repetitions through <see cref="PlayDrill"/> and derives every reported fact
+/// from committed snapshots and events. No number is authored by this command: distances come from the
+/// published player/ball poses, outcome counts come from the committed event stream, engagement times come
+/// from <see cref="ContactSnapshot.Engagements"/>, and yardage comes from the last committed offensive ball
+/// position relative to the line of scrimmage at x = 0.
+/// </summary>
+internal static class CalibrateCli
+{
+    private const string ReportFormat = "opengridiron.calibrate";
+    private const int ReportFormatVersion = 1;
+    private const int TickRate = 60;
+    private const int MaximumTicks = 1600;
+    private const int MaximumSeeds = 500;
+    private const int MaximumPoolEntries = 16;
+    private const int MaximumRepetitions = 20_000;
+    private const double PressureMeters = 2.25;
+    private const double PocketMeters = 2.0;
+    private const double ShortDepthMeters = 10 * FootballUnits.MetersPerYard;
+    private const double DeepDepthMeters = 20 * FootballUnits.MetersPerYard;
+    private const double ExplosiveRunMeters = 10 * FootballUnits.MetersPerYard;
+    private const double ExplosivePassMeters = 20 * FootballUnits.MetersPerYard;
+    private const double NoOpponentMeters = 1000;
+    private const string DefaultPlaysRoot = "content/base/plays";
+
+    private static readonly string[] DefaultOffensePool =
+    [
+        "shotgun-slants",
+        "shotgun-verticals",
+        "shotgun-levels",
+        "shotgun-qb-draw",
+        "shotgun-qb-sweep"
+    ];
+
+    private static readonly string[] DefaultDefensePool = ["cover1", "cover2", "cover3"];
+
+    public static int Run(IReadOnlyList<string> arguments, TextWriter stdout)
+    {
+        ArgumentNullException.ThrowIfNull(arguments);
+        ArgumentNullException.ThrowIfNull(stdout);
+
+        CliArguments args = CliArguments.Parse(
+            arguments,
+            new HashSet<string>(StringComparer.Ordinal)
+            {
+                "--seeds", "--base-seed", "--offense-pool", "--defense-pool", "--plays-root", "--output"
+            },
+            new HashSet<string>(StringComparer.Ordinal) { "--json" });
+        if (args.Positionals.Count != 0)
+        {
+            throw new CliUsageException("calibrate accepts options only.");
+        }
+
+        int seeds = args.Int("--seeds", 40, 1, MaximumSeeds);
+        ulong baseSeed = args.ULong("--base-seed", 1000);
+        string root = args.Optional("--plays-root") ?? DefaultPlaysRoot;
+        if (string.IsNullOrWhiteSpace(root) || root.Length > 4096)
+        {
+            throw new CliUsageException("Option '--plays-root' must contain 1 to 4096 characters.");
+        }
+
+        string[] offensePool = args.Optional("--offense-pool") is { } offenseText
+            ? ParsePool(offenseText, "--offense-pool")
+            : DefaultOffensePool;
+        string[] defensePool = args.Optional("--defense-pool") is { } defenseText
+            ? ParsePool(defenseText, "--defense-pool")
+            : DefaultDefensePool;
+
+        int cellCount = offensePool.Length * defensePool.Length;
+        long totalRepetitions = (long)seeds * cellCount;
+        if (totalRepetitions > MaximumRepetitions)
+        {
+            throw new CliUsageException(
+                $"{totalRepetitions} repetitions exceed the {MaximumRepetitions} limit; reduce --seeds or the pools.");
+        }
+
+        if (baseSeed > ulong.MaxValue - (ulong)totalRepetitions)
+        {
+            throw new CliUsageException("--base-seed plus the repetition count overflows the seed range.");
+        }
+
+        var definitions = new Dictionary<(string Id, bool Offense), PlayDefinition>();
+        PlayDefinition Load(string id, bool offense)
+        {
+            if (definitions.TryGetValue((id, offense), out PlayDefinition? cached))
+            {
+                return cached;
+            }
+
+            PlayDefinition definition;
+            try
+            {
+                definition = PlaybookLoader.LoadFile(
+                    Path.Combine(root, id + (offense ? ".offense.json" : ".defense.json")));
+            }
+            catch (IOException error)
+            {
+                throw new CliUsageException($"Playbook fixture '{id}' could not be read: {error.Message}");
+            }
+            catch (ArgumentException error)
+            {
+                throw new CliUsageException($"Invalid playbook fixture '{id}': {error.Message}");
+            }
+
+            definitions[(id, offense)] = definition;
+            return definition;
+        }
+
+        // Load every fixture up front so a bad pool fails before any simulation time is spent.
+        var offenses = new Dictionary<string, PlayDefinition>(StringComparer.Ordinal);
+        var defenses = new Dictionary<string, PlayDefinition>(StringComparer.Ordinal);
+        foreach (string offenseId in offensePool)
+        {
+            offenses[offenseId] = Load(offenseId, offense: true);
+        }
+
+        foreach (string defenseId in defensePool)
+        {
+            defenses[defenseId] = Load(defenseId, offense: false);
+        }
+
+        var repetitions = new List<RepObservation>(checked((int)totalRepetitions));
+        var matchups = new List<MatchupCalibration>(cellCount);
+        var failures = new List<CalibrationFailure>();
+        int cellIndex = 0;
+        long wallStart = Stopwatch.GetTimestamp();
+        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        long totalTicks = 0;
+        for (int offenseIndex = 0; offenseIndex < offensePool.Length; offenseIndex++)
+        {
+            string offenseId = offensePool[offenseIndex];
+            for (int defenseIndex = 0; defenseIndex < defensePool.Length; defenseIndex++)
+            {
+                string defenseId = defensePool[defenseIndex];
+                CoverageShell shell = ShellFor(defenseId);
+                var cellRepetitions = new List<RepObservation>(seeds);
+                ulong seedStart = baseSeed + (ulong)(cellIndex * seeds);
+                for (int seedIndex = 0; seedIndex < seeds; seedIndex++)
+                {
+                    ulong seed = seedStart + (ulong)seedIndex;
+                    RepObservation repetition = RunRepetition(
+                        offenseId, defenseId, shell, offenses[offenseId], defenses[defenseId], seed);
+                    repetitions.Add(repetition);
+                    cellRepetitions.Add(repetition);
+                    totalTicks += repetition.Ticks;
+                    if (!repetition.Ended)
+                    {
+                        failures.Add(new CalibrationFailure
+                        {
+                            Offense = offenseId,
+                            Defense = defenseId,
+                            Seed = seed,
+                            Ticks = repetition.Ticks,
+                            Reason = $"Repetition did not terminate within {MaximumTicks} ticks."
+                        });
+                    }
+                }
+
+                matchups.Add(new MatchupCalibration
+                {
+                    Offense = offenseId,
+                    Defense = defenseId,
+                    Shell = shell.ToString(),
+                    Seeds = seeds,
+                    SeedStart = seedStart,
+                    SeedEnd = seedStart + (ulong)seeds - 1,
+                    Summary = Summarize(cellRepetitions)
+                });
+                cellIndex++;
+            }
+        }
+
+        TimeSpan wall = Stopwatch.GetElapsedTime(wallStart);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
+        double seconds = wall.TotalSeconds;
+        var performance = new CalibrationPerformance
+        {
+            Repetitions = repetitions.Count,
+            TerminalRepetitions = repetitions.Count(static repetition => repetition.Ended),
+            FailedRepetitions = failures.Count,
+            TotalTicks = totalTicks,
+            WallMilliseconds = wall.TotalMilliseconds,
+            TicksPerSecond = seconds <= 0 ? 0 : totalTicks / seconds,
+            RepetitionsPerSecond = seconds <= 0 ? 0 : repetitions.Count / seconds,
+            AllocatedBytes = allocated,
+            BytesPerTick = totalTicks == 0 ? 0 : allocated / (double)totalTicks
+        };
+
+        CalibrationSummary overall = Summarize(repetitions);
+        var byOffense = new List<GroupCalibration>(offensePool.Length);
+        foreach (string offenseId in offensePool)
+        {
+            var group = repetitions.Where(repetition =>
+                string.Equals(repetition.Offense, offenseId, StringComparison.Ordinal)).ToArray();
+            byOffense.Add(new GroupCalibration
+            {
+                Group = offenseId,
+                Repetitions = group.Length,
+                Summary = Summarize(group)
+            });
+        }
+
+        var byShell = new List<GroupCalibration>(3);
+        foreach (CoverageShell shell in new[] { CoverageShell.Man, CoverageShell.Cover2, CoverageShell.Cover3 })
+        {
+            var group = repetitions.Where(repetition =>
+                string.Equals(repetition.Shell, shell.ToString(), StringComparison.Ordinal)).ToArray();
+            if (group.Length == 0)
+            {
+                continue;
+            }
+
+            byShell.Add(new GroupCalibration
+            {
+                Group = shell.ToString(),
+                Repetitions = group.Length,
+                Summary = Summarize(group)
+            });
+        }
+
+        string digest = ComputeDigest(overall, matchups, byOffense, byShell);
+        var report = new CalibrationReport
+        {
+            Format = ReportFormat,
+            FormatVersion = ReportFormatVersion,
+            Command = "calibrate",
+            Ok = failures.Count == 0,
+            Request = new CalibrationRequest
+            {
+                Seeds = seeds,
+                BaseSeed = baseSeed,
+                OffensePool = offensePool,
+                DefensePool = defensePool,
+                PlaysRoot = root,
+                MatchupCount = cellCount,
+                MaximumTicks = MaximumTicks,
+                TickRateHz = TickRate
+            },
+            Performance = performance,
+            Overall = overall,
+            Matchups = [.. matchups],
+            ByOffense = [.. byOffense],
+            ByShell = [.. byShell],
+            Digest = digest,
+            Failures = failures.Count == 0 ? null : [.. failures]
+        };
+
+        string json = CliJson.SerializeResult(report);
+        if (args.Optional("--output") is { } outputPath)
+        {
+            BoundedFile.WriteAtomic(outputPath, System.Text.Encoding.UTF8.GetBytes(json + Environment.NewLine));
+        }
+
+        if (args.Has("--json"))
+        {
+            stdout.WriteLine(json);
+        }
+        else
+        {
+            WriteHuman(stdout, report);
+        }
+
+        return report.Ok ? CliExitCodes.Success : CliExitCodes.VerificationFailed;
+    }
+
+    private static RepObservation RunRepetition(
+        string offenseId, string defenseId, CoverageShell shell,
+        PlayDefinition offense, PlayDefinition defense, ulong seed)
+    {
+        var options = new PlayOptions(offense, defense, shell, seed);
+        MatchRunner runner;
+        try
+        {
+            runner = PlayDrill.Create(options);
+        }
+        catch (ArgumentException error)
+        {
+            throw new CliUsageException(
+                $"Invalid play options for '{offenseId}' vs '{defenseId}': {error.Message}");
+        }
+
+        bool runPlay = offense.Kind == PlayKind.Run;
+        int ticks = 0;
+        int passReleasedTick = -1;
+        int arrivalTick = -1;
+        int firstPressureTick = -1;
+        int firstPocketBreachTick = -1;
+        int firstScrambleTick = -1;
+        int passAttempts = 0;
+        int completions = 0;
+        int catchFailures = 0;
+        int passDeflections = 0;
+        int interceptions = 0;
+        int tackleAttempts = 0;
+        int tackleBroken = 0;
+        int tackleMissed = 0;
+        int fumbles = 0;
+        int contactEngagements = 0;
+        int blockSheds = 0;
+        bool decisionScramble = false;
+        bool checkDown = false;
+        bool quarterbackCrossedLos = false;
+        bool quarterbackDowned = false;
+        bool ended = false;
+        double lastOffensiveBallX = 0;
+        double? nearestAtPreparing = null;
+        double? nearestAtRelease = null;
+        double? releaseTargetDepth = null;
+        double? releaseSeparation = null;
+        double? arrivalSeparation = null;
+        double? throwDepth = null;
+        PlayerId? target = null;
+        var activeEngagements = new Dictionary<(int Blocker, int Defender), long>();
+        var engagementSeconds = new List<double>();
+
+        using (runner)
+        {
+            MatchSnapshot snapshot = runner.Snapshot;
+            for (int stepIndex = 0; stepIndex < MaximumTicks; stepIndex++)
+            {
+                StepResult step = runner.AdvanceOneTick();
+                ticks++;
+                snapshot = step.Snapshot;
+                int tick = (int)snapshot.Tick.Value;
+
+                bool preparingNow = false;
+                bool releasedNow = false;
+                bool arrivalNow = false;
+                bool groundedNow = false;
+                bool ballOutNow = false;
+                foreach (SimulationEvent fact in step.Events)
+                {
+                    switch (fact.Kind)
+                    {
+                        case SimulationEventKind.PassPreparing:
+                            preparingNow = true;
+                            break;
+                        case SimulationEventKind.PassReleased:
+                            releasedNow = true;
+                            passAttempts++;
+                            break;
+                        case SimulationEventKind.CatchCompleted:
+                            completions++;
+                            arrivalNow = true;
+                            break;
+                        case SimulationEventKind.CatchFailed:
+                            catchFailures++;
+                            arrivalNow = true;
+                            break;
+                        case SimulationEventKind.PassDefended:
+                            passDeflections++;
+                            arrivalNow = true;
+                            break;
+                        case SimulationEventKind.Interception:
+                            interceptions++;
+                            arrivalNow = true;
+                            break;
+                        case SimulationEventKind.BallGrounded:
+                            groundedNow = true;
+                            break;
+                        case SimulationEventKind.BallOut:
+                            ballOutNow = true;
+                            break;
+                        case SimulationEventKind.CarrierDowned:
+                            if (fact.PlayerId == PlayDrill.QuarterbackId)
+                            {
+                                quarterbackDowned = true;
+                            }
+
+                            break;
+                        case SimulationEventKind.TackleAttempted:
+                            tackleAttempts++;
+                            break;
+                        case SimulationEventKind.TackleBroken:
+                            tackleBroken++;
+                            break;
+                        case SimulationEventKind.TackleMissed:
+                            tackleMissed++;
+                            break;
+                        case SimulationEventKind.FumbleForced:
+                            fumbles++;
+                            break;
+                        case SimulationEventKind.ContactEngaged:
+                            contactEngagements++;
+                            break;
+                        case SimulationEventKind.BlockShed:
+                            blockSheds++;
+                            break;
+                        default:
+                            break;
+                    }
+                }
+
+                PlayerSnapshot? quarterback = FindPlayer(snapshot, PlayDrill.QuarterbackId);
+                double nearestDefender = quarterback is null
+                    ? NoOpponentMeters
+                    : NearestDefenderDistance(snapshot, quarterback);
+                if (snapshot.Passing?.Diagnostics.Target is { } currentTarget)
+                {
+                    target = currentTarget;
+                }
+
+                if (preparingNow && quarterback is not null)
+                {
+                    nearestAtPreparing = nearestDefender;
+                }
+
+                if (releasedNow && quarterback is not null)
+                {
+                    passReleasedTick = tick;
+                    nearestAtRelease = nearestDefender;
+                    releaseSeparation = TargetSeparation(snapshot, target);
+                    if (target is { } targetId && FindPlayer(snapshot, targetId) is { } receiver)
+                    {
+                        releaseTargetDepth = receiver.PositionMeters.X;
+                    }
+                }
+
+                // A contest, first ground contact or boundary is the ball's arrival. The ball pose at that
+                // committed tick supplies the depth and the intended receiver supplies the separation.
+                if (arrivalNow && arrivalTick < 0 ||
+                    passReleasedTick >= 0 && arrivalTick < 0 && (groundedNow || ballOutNow))
+                {
+                    arrivalTick = tick;
+                    throwDepth = snapshot.Passing?.Ball.PositionMeters.X ?? throwDepth;
+                    arrivalSeparation = TargetSeparation(snapshot, target);
+                }
+
+                if (!runPlay)
+                {
+                    // Pressure is a dropback fact. Once the ball is released the quarterback can no longer be
+                    // sacked, so the first pressure is sampled only up to and including the release tick.
+                    if (nearestDefender <= PressureMeters && firstPressureTick < 0 &&
+                        (passReleasedTick < 0 || tick <= passReleasedTick))
+                    {
+                        firstPressureTick = tick;
+                    }
+
+                    if (nearestDefender <= PocketMeters && firstPocketBreachTick < 0)
+                    {
+                        firstPocketBreachTick = tick;
+                    }
+
+                    if (snapshot.Intelligence?.BallDecision == DecisionTrace.Scramble)
+                    {
+                        decisionScramble = true;
+                        if (firstScrambleTick < 0)
+                        {
+                            firstScrambleTick = tick;
+                        }
+                    }
+
+                    if (snapshot.Intelligence?.BallDecision == DecisionTrace.CheckDown)
+                    {
+                        checkDown = true;
+                    }
+
+                    if (snapshot.Passing?.Ball.Owner is { } owner &&
+                        quarterback is not null && owner == quarterback.PlayerId &&
+                        quarterback.PositionMeters.X >= 0)
+                    {
+                        quarterbackCrossedLos = true;
+                        if (firstScrambleTick < 0)
+                        {
+                            firstScrambleTick = tick;
+                        }
+                    }
+                }
+
+                if (snapshot.Passing?.Ball.Owner is { } ballOwner &&
+                    FindPlayer(snapshot, ballOwner) is { } carrier && carrier.TeamId.Value == 1)
+                {
+                    lastOffensiveBallX = snapshot.Passing.Ball.PositionMeters.X;
+                }
+
+                TrackEngagements(snapshot, tick, activeEngagements, engagementSeconds);
+                if (step.Events.Any(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded) ||
+                    snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended)
+                {
+                    ended = true;
+                    break;
+                }
+            }
+
+            int terminalTick = (int)snapshot.Tick.Value;
+            double quarterbackFinalX = FindPlayer(snapshot, PlayDrill.QuarterbackId)?.PositionMeters.X ?? 0;
+            bool sack = !runPlay && quarterbackDowned && passReleasedTick < 0 && quarterbackFinalX < 0;
+            bool scrambled = !runPlay && (decisionScramble || quarterbackCrossedLos);
+            double? timeToThrow = passReleasedTick < 0 ? null : passReleasedTick / (double)TickRate;
+            double? timeToPressure = firstPressureTick < 0 ? null : firstPressureTick / (double)TickRate;
+            double? pocketSeconds = null;
+            if (!runPlay)
+            {
+                int stopTick = terminalTick;
+                if (passReleasedTick >= 0)
+                {
+                    stopTick = Math.Min(stopTick, passReleasedTick);
+                }
+
+                if (firstScrambleTick >= 0)
+                {
+                    stopTick = Math.Min(stopTick, firstScrambleTick);
+                }
+
+                if (firstPocketBreachTick >= 0)
+                {
+                    stopTick = Math.Min(stopTick, firstPocketBreachTick);
+                }
+
+                pocketSeconds = stopTick / (double)TickRate;
+            }
+
+            if (passAttempts > 0)
+            {
+                throwDepth ??= releaseTargetDepth;
+                throwDepth ??= snapshot.Passing?.Ball.PositionMeters.X;
+                arrivalSeparation ??= TargetSeparation(snapshot, target);
+            }
+
+            double netYards;
+            if (runPlay)
+            {
+                netYards = lastOffensiveBallX;
+            }
+            else if (passAttempts > 0 && completions == 0)
+            {
+                // Incompletions, interceptions, deflections and boundary throws gain no offensive yardage.
+                netYards = 0;
+            }
+            else
+            {
+                netYards = lastOffensiveBallX;
+            }
+
+            double? pressureAtRelease = nearestAtPreparing is null
+                ? nearestAtRelease
+                : nearestAtRelease is null
+                    ? nearestAtPreparing
+                    : Math.Min(nearestAtPreparing.Value, nearestAtRelease.Value);
+
+            return new RepObservation
+            {
+                Offense = offenseId,
+                Defense = defenseId,
+                Shell = shell.ToString(),
+                Seed = seed,
+                IsRunPlay = runPlay,
+                Ended = ended,
+                Ticks = ticks,
+                TerminalTick = terminalTick,
+                PassAttempts = passAttempts,
+                Completions = completions,
+                CatchFailures = catchFailures,
+                PassDeflections = passDeflections,
+                Interceptions = interceptions,
+                Sack = sack,
+                Scrambled = scrambled,
+                CheckDown = checkDown,
+                ThrowDepthMeters = throwDepth,
+                PressureAtReleaseMeters = pressureAtRelease,
+                ReleaseSeparationMeters = releaseSeparation,
+                ArrivalSeparationMeters = arrivalSeparation,
+                TimeToThrowSeconds = timeToThrow,
+                TimeToPressureSeconds = timeToPressure,
+                PocketSeconds = pocketSeconds,
+                NetYards = netYards,
+                TackleAttempts = tackleAttempts,
+                TackleBroken = tackleBroken,
+                TackleMissed = tackleMissed,
+                Fumbles = fumbles,
+                ContactEngagements = contactEngagements,
+                BlockSheds = blockSheds,
+                CompletedEngagements = engagementSeconds.Count,
+                OngoingEngagements = activeEngagements.Count,
+                EngagementSeconds = [.. engagementSeconds]
+            };
+        }
+    }
+
+    private static void TrackEngagements(
+        MatchSnapshot snapshot, int tick,
+        Dictionary<(int Blocker, int Defender), long> active, List<double> completed)
+    {
+        if (snapshot.Contact is not { } contact)
+        {
+            return;
+        }
+
+        var current = new HashSet<(int Blocker, int Defender)>();
+        foreach (EngagementSnapshot engagement in contact.Engagements)
+        {
+            (int, int) key = (engagement.Blocker.Value, engagement.Defender.Value);
+            current.Add(key);
+            active.TryAdd(key, engagement.StartedTick.Value);
+        }
+
+        if (active.Count == 0)
+        {
+            return;
+        }
+
+        foreach ((int Blocker, int Defender) key in active.Keys.ToArray())
+        {
+            if (current.Contains(key))
+            {
+                continue;
+            }
+
+            long started = active[key];
+            active.Remove(key);
+            double seconds = (tick - started) / (double)TickRate;
+            if (seconds >= 0)
+            {
+                completed.Add(seconds);
+            }
+        }
+    }
+
+    private static CalibrationSummary Summarize(IReadOnlyList<RepObservation> repetitions)
+    {
+        int plays = repetitions.Count;
+        int passPlays = 0;
+        int runPlays = 0;
+        int terminalPlays = 0;
+        int attempts = 0;
+        int completions = 0;
+        int catchFailures = 0;
+        int passDeflections = 0;
+        int interceptions = 0;
+        int sacks = 0;
+        int scrambles = 0;
+        int checkDowns = 0;
+        int tackleAttempts = 0;
+        int tackleBroken = 0;
+        int tackleMissed = 0;
+        int fumbles = 0;
+        int engagements = 0;
+        int blockSheds = 0;
+        int ongoingEngagements = 0;
+        int pressuredDropbacks = 0;
+        int stuffed = 0;
+        int explosiveRuns = 0;
+        int depthAttempts0 = 0;
+        int depthAttempts1 = 0;
+        int depthAttempts2 = 0;
+        int depthCompletions0 = 0;
+        int depthCompletions1 = 0;
+        int depthCompletions2 = 0;
+        int cleanAttempts = 0;
+        int cleanCompletions = 0;
+        int pressuredAttempts = 0;
+        int pressuredCompletions = 0;
+        int explosivePasses = 0;
+        double depthSum0 = 0;
+        double depthSum1 = 0;
+        double depthSum2 = 0;
+        double cleanPressureSum = 0;
+        double pressuredPressureSum = 0;
+        double passingYards = 0;
+        var timeToThrow = new List<double>();
+        var timeToPressure = new List<double>();
+        var pocketDuration = new List<double>();
+        var releaseSeparation = new List<double>();
+        var arrivalSeparation = new List<double>();
+        var rushYards = new List<double>();
+        var netYards = new List<double>();
+        var engagementSeconds = new List<double>();
+        var terminalTickValues = new HashSet<int>();
+        var yardageValues = new HashSet<long>();
+
+        foreach (RepObservation repetition in repetitions)
+        {
+            if (repetition.IsRunPlay)
+            {
+                runPlays++;
+                rushYards.Add(repetition.NetYards);
+                if (repetition.NetYards <= 0)
+                {
+                    stuffed++;
+                }
+
+                if (repetition.NetYards >= ExplosiveRunMeters)
+                {
+                    explosiveRuns++;
+                }
+            }
+            else
+            {
+                passPlays++;
+                if (repetition.TimeToPressureSeconds is { } pressureTime)
+                {
+                    timeToPressure.Add(pressureTime);
+                    pressuredDropbacks++;
+                }
+
+                if (repetition.PocketSeconds is { } pocketSeconds)
+                {
+                    pocketDuration.Add(pocketSeconds);
+                }
+            }
+
+            if (repetition.Ended)
+            {
+                terminalPlays++;
+            }
+
+            attempts += repetition.PassAttempts;
+            completions += repetition.Completions;
+            catchFailures += repetition.CatchFailures;
+            passDeflections += repetition.PassDeflections;
+            interceptions += repetition.Interceptions;
+            if (repetition.Sack)
+            {
+                sacks++;
+            }
+
+            if (repetition.Scrambled)
+            {
+                scrambles++;
+            }
+
+            if (repetition.CheckDown)
+            {
+                checkDowns++;
+            }
+
+            tackleAttempts += repetition.TackleAttempts;
+            tackleBroken += repetition.TackleBroken;
+            tackleMissed += repetition.TackleMissed;
+            fumbles += repetition.Fumbles;
+            engagements += repetition.ContactEngagements;
+            blockSheds += repetition.BlockSheds;
+            ongoingEngagements += repetition.OngoingEngagements;
+            engagementSeconds.AddRange(repetition.EngagementSeconds);
+            netYards.Add(repetition.NetYards);
+            terminalTickValues.Add(repetition.TerminalTick);
+            yardageValues.Add((long)Math.Round(repetition.NetYards * 1000, MidpointRounding.AwayFromZero));
+
+            if (repetition.PassAttempts > 0)
+            {
+                double depth = repetition.ThrowDepthMeters ?? 0;
+                switch (DepthBucket(depth))
+                {
+                    case 0:
+                        depthAttempts0++;
+                        depthSum0 += depth;
+                        if (repetition.Completions > 0)
+                        {
+                            depthCompletions0++;
+                        }
+
+                        break;
+                    case 1:
+                        depthAttempts1++;
+                        depthSum1 += depth;
+                        if (repetition.Completions > 0)
+                        {
+                            depthCompletions1++;
+                        }
+
+                        break;
+                    default:
+                        depthAttempts2++;
+                        depthSum2 += depth;
+                        if (repetition.Completions > 0)
+                        {
+                            depthCompletions2++;
+                        }
+
+                        break;
+                }
+
+                double pressure = repetition.PressureAtReleaseMeters ?? NoOpponentMeters;
+                if (pressure <= PressureMeters)
+                {
+                    pressuredAttempts++;
+                    pressuredPressureSum += pressure;
+                    if (repetition.Completions > 0)
+                    {
+                        pressuredCompletions++;
+                    }
+                }
+                else
+                {
+                    cleanAttempts++;
+                    cleanPressureSum += pressure;
+                    if (repetition.Completions > 0)
+                    {
+                        cleanCompletions++;
+                    }
+                }
+
+                if (repetition.Completions > 0)
+                {
+                    passingYards += repetition.NetYards;
+                    if (repetition.NetYards >= ExplosivePassMeters)
+                    {
+                        explosivePasses++;
+                    }
+                }
+            }
+
+            if (repetition.TimeToThrowSeconds is { } throwTime)
+            {
+                timeToThrow.Add(throwTime);
+            }
+
+            if (repetition.ReleaseSeparationMeters is { } release)
+            {
+                releaseSeparation.Add(release);
+            }
+
+            if (repetition.ArrivalSeparationMeters is { } arrival)
+            {
+                arrivalSeparation.Add(arrival);
+            }
+        }
+
+        DistributionSummary netYardDistribution = Distribution(netYards);
+        return new CalibrationSummary
+        {
+            Plays = new PlaySummary
+            {
+                Plays = plays,
+                PassPlays = passPlays,
+                RunPlays = runPlays,
+                TerminalPlays = terminalPlays,
+                TerminalRate = Rate(terminalPlays, plays)
+            },
+            Pass = new PassSummary
+            {
+                Dropbacks = passPlays,
+                Attempts = attempts,
+                Completions = completions,
+                CompletionRate = Rate(completions, attempts),
+                Incompletions = attempts - completions - interceptions,
+                DropsAndDeflections = catchFailures + passDeflections,
+                Interceptions = interceptions,
+                InterceptionRatePerAttempt = Rate(interceptions, attempts),
+                Sacks = sacks,
+                SackRatePerDropback = Rate(sacks, passPlays),
+                Scrambles = scrambles,
+                CheckDowns = checkDowns,
+                PressuredDropbacks = pressuredDropbacks,
+                PressureRate = Rate(pressuredDropbacks, passPlays)
+            },
+            CompletionByDepth =
+            [
+                DepthSummary("behind-short", ShortDepthMeters, depthAttempts0, depthCompletions0, depthSum0),
+                DepthSummary("intermediate", DeepDepthMeters, depthAttempts1, depthCompletions1, depthSum1),
+                DepthSummary("deep", null, depthAttempts2, depthCompletions2, depthSum2)
+            ],
+            CompletionByPressure =
+            [
+                new PressureBucketSummary
+                {
+                    Bucket = "clean",
+                    ThresholdMeters = PressureMeters,
+                    Attempts = cleanAttempts,
+                    Completions = cleanCompletions,
+                    CompletionRate = Rate(cleanCompletions, cleanAttempts),
+                    MeanNearestDefenderMeters = cleanAttempts == 0 ? 0 : cleanPressureSum / cleanAttempts
+                },
+                new PressureBucketSummary
+                {
+                    Bucket = "pressured",
+                    ThresholdMeters = PressureMeters,
+                    Attempts = pressuredAttempts,
+                    Completions = pressuredCompletions,
+                    CompletionRate = Rate(pressuredCompletions, pressuredAttempts),
+                    MeanNearestDefenderMeters = pressuredAttempts == 0 ? 0 : pressuredPressureSum / pressuredAttempts
+                }
+            ],
+            TimeToThrow = Distribution(timeToThrow),
+            TimeToPressure = Distribution(timeToPressure),
+            PocketDuration = Distribution(pocketDuration),
+            Separation = new SeparationSummary
+            {
+                AtRelease = Distribution(releaseSeparation),
+                AtArrival = Distribution(arrivalSeparation)
+            },
+            Rushing = new RushingSummary
+            {
+                Carries = runPlays,
+                YardsPerCarry = Distribution(rushYards),
+                Stuffed = stuffed,
+                StuffedRate = Rate(stuffed, runPlays),
+                Explosive = explosiveRuns,
+                ExplosiveRate = Rate(explosiveRuns, runPlays)
+            },
+            PassingEfficiency = new PassingEfficiencySummary
+            {
+                Attempts = attempts,
+                Completions = completions,
+                Yards = passingYards,
+                YardsPerAttempt = attempts == 0 ? 0 : passingYards / attempts,
+                YardsPerCompletion = completions == 0 ? 0 : passingYards / completions,
+                ExplosivePlays = explosivePasses,
+                ExplosiveRatePerAttempt = Rate(explosivePasses, attempts)
+            },
+            Tackling = new TackleSummary
+            {
+                Attempted = tackleAttempts,
+                Broken = tackleBroken,
+                BrokenRatePerAttempt = Rate(tackleBroken, tackleAttempts),
+                Missed = tackleMissed
+            },
+            Blocking = new BlockingSummary
+            {
+                Engagements = engagements,
+                CompletedEngagements = engagementSeconds.Count,
+                OngoingEngagements = ongoingEngagements,
+                DurationSeconds = Distribution(engagementSeconds),
+                BlockSheds = blockSheds,
+                ShedRate = Rate(blockSheds, engagements)
+            },
+            Fumbles = new FumbleSummary
+            {
+                Count = fumbles,
+                RatePerPlay = Rate(fumbles, plays)
+            },
+            Variability = new VariabilitySummary
+            {
+                UniqueTerminalTicks = terminalTickValues.Count,
+                UniqueYardageOutcomes = yardageValues.Count,
+                NetYardsStdDev = netYardDistribution.StdDev
+            },
+            NetYards = netYardDistribution
+        };
+    }
+
+    private static DepthBucketSummary DepthSummary(
+        string bucket, double? upperBoundMeters, int attempts, int completions, double depthSum) => new()
+        {
+            Bucket = bucket,
+            UpperBoundMeters = upperBoundMeters,
+            Attempts = attempts,
+            Completions = completions,
+            CompletionRate = Rate(completions, attempts),
+            MeanDepthMeters = attempts == 0 ? 0 : depthSum / attempts
+        };
+
+    private static int DepthBucket(double depthMeters) =>
+        depthMeters < ShortDepthMeters ? 0 : depthMeters < DeepDepthMeters ? 1 : 2;
+
+    private static DistributionSummary Distribution(List<double> values)
+    {
+        if (values.Count == 0)
+        {
+            return new DistributionSummary
+            {
+                Count = 0,
+                Sum = 0,
+                Mean = 0,
+                Median = 0,
+                P25 = 0,
+                P75 = 0,
+                P90 = 0,
+                Min = 0,
+                Max = 0,
+                StdDev = 0
+            };
+        }
+
+        double[] sorted = [.. values];
+        Array.Sort(sorted);
+        double sum = 0;
+        foreach (double value in sorted)
+        {
+            sum += value;
+        }
+
+        double mean = sum / sorted.Length;
+        double variance = 0;
+        foreach (double value in sorted)
+        {
+            double delta = value - mean;
+            variance += delta * delta;
+        }
+
+        variance /= sorted.Length;
+        return new DistributionSummary
+        {
+            Count = sorted.Length,
+            Sum = sum,
+            Mean = mean,
+            Median = Percentile(sorted, 0.50),
+            P25 = Percentile(sorted, 0.25),
+            P75 = Percentile(sorted, 0.75),
+            P90 = Percentile(sorted, 0.90),
+            Min = sorted[0],
+            Max = sorted[^1],
+            StdDev = Math.Sqrt(variance)
+        };
+    }
+
+    private static double Percentile(double[] sorted, double percentile)
+    {
+        if (sorted.Length == 0)
+        {
+            return 0;
+        }
+
+        if (sorted.Length == 1)
+        {
+            return sorted[0];
+        }
+
+        double rank = percentile * (sorted.Length - 1);
+        int lower = (int)Math.Floor(rank);
+        int upper = (int)Math.Ceiling(rank);
+        return lower == upper
+            ? sorted[lower]
+            : sorted[lower] + ((sorted[upper] - sorted[lower]) * (rank - lower));
+    }
+
+    private static double Rate(int numerator, int denominator) =>
+        denominator == 0 ? 0 : numerator / (double)denominator;
+
+    private static double NearestDefenderDistance(MatchSnapshot snapshot, PlayerSnapshot point)
+    {
+        double nearest = NoOpponentMeters;
+        foreach (PlayerSnapshot player in snapshot.Players)
+        {
+            if (player.TeamId.Value != 2)
+            {
+                continue;
+            }
+
+            double dx = player.PositionMeters.X - point.PositionMeters.X;
+            double dy = player.PositionMeters.Y - point.PositionMeters.Y;
+            double distance = Math.Sqrt((dx * dx) + (dy * dy));
+            if (distance < nearest)
+            {
+                nearest = distance;
+            }
+        }
+
+        return nearest;
+    }
+
+    private static double? TargetSeparation(MatchSnapshot snapshot, PlayerId? target)
+    {
+        if (target is not { } targetId || FindPlayer(snapshot, targetId) is not { } receiver)
+        {
+            return null;
+        }
+
+        return NearestDefenderDistance(snapshot, receiver);
+    }
+
+    private static PlayerSnapshot? FindPlayer(MatchSnapshot snapshot, PlayerId playerId)
+    {
+        foreach (PlayerSnapshot player in snapshot.Players)
+        {
+            if (player.PlayerId == playerId)
+            {
+                return player;
+            }
+        }
+
+        return null;
+    }
+
+    private static string[] ParsePool(string text, string option)
+    {
+        string[] parts = text.Split(',');
+        if (parts.Length is 0 or > MaximumPoolEntries)
+        {
+            throw new CliUsageException(
+                $"Option '{option}' must contain 1 to {MaximumPoolEntries} comma-separated fixture ids.");
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var pool = new string[parts.Length];
+        for (int index = 0; index < parts.Length; index++)
+        {
+            string id = parts[index].Trim();
+            if (id.Length is 0 or > 64 || !id.All(static character =>
+                    char.IsAsciiLetterOrDigit(character) || character is '-' or '_'))
+            {
+                throw new CliUsageException(
+                    $"Option '{option}' entry '{parts[index]}' must be 1-64 letters, digits, '-' or '_'.");
+            }
+
+            if (!seen.Add(id))
+            {
+                throw new CliUsageException($"Option '{option}' contains duplicate fixture id '{id}'.");
+            }
+
+            pool[index] = id;
+        }
+
+        return pool;
+    }
+
+    private static CoverageShell ShellFor(string defenseId) => defenseId switch
+    {
+        "cover2" => CoverageShell.Cover2,
+        "cover3" => CoverageShell.Cover3,
+        _ => CoverageShell.Man
+    };
+
+    private static string ComputeDigest(
+        CalibrationSummary overall,
+        IReadOnlyList<MatchupCalibration> matchups,
+        IReadOnlyList<GroupCalibration> byOffense,
+        IReadOnlyList<GroupCalibration> byShell)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(
+            new { overall, matchups, byOffense, byShell }, CliJson.ResultOptions);
+        return Convert.ToHexStringLower(SHA256.HashData(bytes));
+    }
+
+    private static void WriteHuman(TextWriter stdout, CalibrationReport report)
+    {
+        CalibrationPerformance performance = report.Performance;
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"CALIBRATE {(report.Ok ? "OK" : "FAILED")} seeds={report.Request.Seeds} " +
+            $"baseSeed={report.Request.BaseSeed} matchups={report.Request.MatchupCount} " +
+            $"reps={performance.Repetitions} terminal={performance.TerminalRepetitions} " +
+            $"failed={performance.FailedRepetitions} ticks={performance.TotalTicks} " +
+            $"wallMs={performance.WallMilliseconds:F2} ticksPerSec={performance.TicksPerSecond:F0} " +
+            $"digest={report.Digest}"));
+        WriteSummary(stdout, "OVERALL", report.Overall);
+        foreach (MatchupCalibration matchup in report.Matchups)
+        {
+            WriteCompact(
+                stdout,
+                $"MATCHUP offense={matchup.Offense} defense={matchup.Defense} shell={matchup.Shell} " +
+                $"seeds={matchup.Seeds} digestSeedRange={matchup.SeedStart}-{matchup.SeedEnd}",
+                matchup.Summary);
+        }
+
+        foreach (GroupCalibration group in report.ByOffense)
+        {
+            WriteCompact(stdout, $"OFFENSE {group.Group} reps={group.Repetitions}", group.Summary);
+        }
+
+        foreach (GroupCalibration group in report.ByShell)
+        {
+            WriteCompact(stdout, $"SHELL {group.Group} reps={group.Repetitions}", group.Summary);
+        }
+
+        if (report.Failures is { } failures)
+        {
+            foreach (CalibrationFailure failure in failures)
+            {
+                stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                    $"CALIBRATE_FAILURE offense={failure.Offense} defense={failure.Defense} " +
+                    $"seed={failure.Seed} ticks={failure.Ticks} reason={failure.Reason}"));
+            }
+        }
+    }
+
+    private static void WriteSummary(TextWriter stdout, string label, CalibrationSummary summary)
+    {
+        PlaySummary plays = summary.Plays;
+        PassSummary pass = summary.Pass;
+        RushingSummary rushing = summary.Rushing;
+        PassingEfficiencySummary passing = summary.PassingEfficiency;
+        TackleSummary tackling = summary.Tackling;
+        BlockingSummary blocking = summary.Blocking;
+        FumbleSummary fumbles = summary.Fumbles;
+        DistributionSummary net = summary.NetYards;
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_PLAYS total={plays.Plays} pass={plays.PassPlays} run={plays.RunPlays} " +
+            $"terminal={plays.TerminalPlays} terminalRate={Pct(plays.TerminalRate)}"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_PASS dropbacks={pass.Dropbacks} attempts={pass.Attempts} completions={pass.Completions} " +
+            $"completionRate={Pct(pass.CompletionRate)} incompletions={pass.Incompletions} " +
+            $"dropsDeflections={pass.DropsAndDeflections} interceptions={pass.Interceptions} " +
+            $"intRate={Pct(pass.InterceptionRatePerAttempt)} sacks={pass.Sacks} " +
+            $"sackRate={Pct(pass.SackRatePerDropback)} scrambles={pass.Scrambles} checkdowns={pass.CheckDowns} " +
+            $"pressured={pass.PressuredDropbacks} pressureRate={Pct(pass.PressureRate)}"));
+        WriteDepth(stdout, $"{label}_DEPTH", summary.CompletionByDepth);
+        WritePressure(stdout, $"{label}_PRESSURE", summary.CompletionByPressure);
+        WriteDistribution(stdout, $"{label}_TIME_TO_THROW", summary.TimeToThrow);
+        WriteDistribution(stdout, $"{label}_TIME_TO_PRESSURE", summary.TimeToPressure);
+        WriteDistribution(stdout, $"{label}_POCKET", summary.PocketDuration);
+        WriteDistribution(stdout, $"{label}_SEPARATION_RELEASE", summary.Separation.AtRelease);
+        WriteDistribution(stdout, $"{label}_SEPARATION_ARRIVAL", summary.Separation.AtArrival);
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_RUSH carries={rushing.Carries} ypcMean={rushing.YardsPerCarry.Mean:F3} " +
+            $"ypcMedian={rushing.YardsPerCarry.Median:F3} ypcP90={rushing.YardsPerCarry.P90:F3} " +
+            $"stuffed={rushing.Stuffed} stuffedRate={Pct(rushing.StuffedRate)} " +
+            $"explosive={rushing.Explosive} explosiveRate={Pct(rushing.ExplosiveRate)}"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_PASS_EFF yards={passing.Yards:F3} ypa={passing.YardsPerAttempt:F3} " +
+            $"ypc={passing.YardsPerCompletion:F3} explosive={passing.ExplosivePlays} " +
+            $"explosiveRate={Pct(passing.ExplosiveRatePerAttempt)}"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_TACKLES attempted={tackling.Attempted} broken={tackling.Broken} " +
+            $"brokenRate={Pct(tackling.BrokenRatePerAttempt)} missed={tackling.Missed}"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_BLOCKING engagements={blocking.Engagements} completed={blocking.CompletedEngagements} " +
+            $"ongoing={blocking.OngoingEngagements} mean={blocking.DurationSeconds.Mean:F3}s " +
+            $"median={blocking.DurationSeconds.Median:F3}s p90={blocking.DurationSeconds.P90:F3}s " +
+            $"sheds={blocking.BlockSheds} shedRate={Pct(blocking.ShedRate)}"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_FUMBLES count={fumbles.Count} rate={Pct(fumbles.RatePerPlay)}"));
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label}_VARIABILITY uniqueTicks={summary.Variability.UniqueTerminalTicks} " +
+            $"uniqueYards={summary.Variability.UniqueYardageOutcomes} " +
+            $"stdDev={summary.Variability.NetYardsStdDev:F3}"));
+        WriteDistribution(stdout, $"{label}_NET_YARDS", net);
+    }
+
+    private static void WriteCompact(TextWriter stdout, string label, CalibrationSummary summary)
+    {
+        PassSummary pass = summary.Pass;
+        RushingSummary rushing = summary.Rushing;
+        PassingEfficiencySummary passing = summary.PassingEfficiency;
+        BlockingSummary blocking = summary.Blocking;
+        string completionRate = pass.Attempts == 0 ? "—" : Pct(pass.CompletionRate);
+        string yardsPerCarry = rushing.Carries == 0 ? "—" : F3(rushing.YardsPerCarry.Mean);
+        string yardsPerAttempt = passing.Attempts == 0 ? "—" : F3(passing.YardsPerAttempt);
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label} plays={summary.Plays.Plays} passPlays={summary.Plays.PassPlays} " +
+            $"runPlays={summary.Plays.RunPlays} terminalRate={Pct(summary.Plays.TerminalRate)} " +
+            $"attempts={pass.Attempts} completionRate={completionRate} " +
+            $"sacks={pass.Sacks} scrambles={pass.Scrambles} ints={pass.Interceptions} " +
+            $"ypc={yardsPerCarry} ypa={yardsPerAttempt} " +
+            $"broken={summary.Tackling.Broken} fumbles={summary.Fumbles.Count} " +
+            $"blockMean={F3(blocking.DurationSeconds.Mean)}s " +
+            $"stdDev={F3(summary.Variability.NetYardsStdDev)} " +
+            $"uniqueTicks={summary.Variability.UniqueTerminalTicks} " +
+            $"uniqueYards={summary.Variability.UniqueYardageOutcomes}"));
+    }
+
+    private static void WriteDepth(TextWriter stdout, string label, IReadOnlyList<DepthBucketSummary> buckets)
+    {
+        foreach (DepthBucketSummary bucket in buckets)
+        {
+            string rate = bucket.Attempts == 0 ? "—" : Pct(bucket.CompletionRate);
+            string meanDepth = bucket.Attempts == 0 ? "—" : F3(bucket.MeanDepthMeters);
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{label}_{bucket.Bucket.ToUpperInvariant()} attempts={bucket.Attempts} " +
+                $"completions={bucket.Completions} rate={rate} " +
+                $"meanDepth={meanDepth}"));
+        }
+    }
+
+    private static void WritePressure(TextWriter stdout, string label, IReadOnlyList<PressureBucketSummary> buckets)
+    {
+        foreach (PressureBucketSummary bucket in buckets)
+        {
+            string rate = bucket.Attempts == 0 ? "—" : Pct(bucket.CompletionRate);
+            string meanNearest = bucket.Attempts == 0 ? "—" : F3(bucket.MeanNearestDefenderMeters);
+            stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                $"{label}_{bucket.Bucket.ToUpperInvariant()} attempts={bucket.Attempts} " +
+                $"completions={bucket.Completions} rate={rate} " +
+                $"meanNearest={meanNearest}"));
+        }
+    }
+
+    private static void WriteDistribution(TextWriter stdout, string label, DistributionSummary distribution)
+    {
+        if (distribution.Count == 0)
+        {
+            stdout.WriteLine($"{label} n=0 (no samples)");
+            return;
+        }
+
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{label} n={distribution.Count} mean={distribution.Mean:F3} median={distribution.Median:F3} " +
+            $"p25={distribution.P25:F3} p75={distribution.P75:F3} p90={distribution.P90:F3} " +
+            $"min={distribution.Min:F3} max={distribution.Max:F3} stdDev={distribution.StdDev:F3}"));
+    }
+
+    private static string F3(double value) => value.ToString("0.000", CultureInfo.InvariantCulture);
+
+    private static string Pct(double rate) => (rate * 100).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+}
+
+internal sealed record CalibrationReport
+{
+    public required string Format { get; init; }
+    public required int FormatVersion { get; init; }
+    public required string Command { get; init; }
+    public required bool Ok { get; init; }
+    public required CalibrationRequest Request { get; init; }
+    public required CalibrationPerformance Performance { get; init; }
+    public required CalibrationSummary Overall { get; init; }
+    public required MatchupCalibration[] Matchups { get; init; }
+    public required GroupCalibration[] ByOffense { get; init; }
+    public required GroupCalibration[] ByShell { get; init; }
+    public required string Digest { get; init; }
+    public CalibrationFailure[]? Failures { get; init; }
+}
+
+internal sealed record CalibrationRequest
+{
+    public required int Seeds { get; init; }
+    public required ulong BaseSeed { get; init; }
+    public required string[] OffensePool { get; init; }
+    public required string[] DefensePool { get; init; }
+    public required string PlaysRoot { get; init; }
+    public required int MatchupCount { get; init; }
+    public required int MaximumTicks { get; init; }
+    public required int TickRateHz { get; init; }
+}
+
+internal sealed record CalibrationPerformance
+{
+    public required int Repetitions { get; init; }
+    public required int TerminalRepetitions { get; init; }
+    public required int FailedRepetitions { get; init; }
+    public required long TotalTicks { get; init; }
+    public required double WallMilliseconds { get; init; }
+    public required double TicksPerSecond { get; init; }
+    public required double RepetitionsPerSecond { get; init; }
+    public required long AllocatedBytes { get; init; }
+    public required double BytesPerTick { get; init; }
+}
+
+internal sealed record CalibrationSummary
+{
+    public required PlaySummary Plays { get; init; }
+    public required PassSummary Pass { get; init; }
+    public required DepthBucketSummary[] CompletionByDepth { get; init; }
+    public required PressureBucketSummary[] CompletionByPressure { get; init; }
+    public required DistributionSummary TimeToThrow { get; init; }
+    public required DistributionSummary TimeToPressure { get; init; }
+    public required DistributionSummary PocketDuration { get; init; }
+    public required SeparationSummary Separation { get; init; }
+    public required RushingSummary Rushing { get; init; }
+    public required PassingEfficiencySummary PassingEfficiency { get; init; }
+    public required TackleSummary Tackling { get; init; }
+    public required BlockingSummary Blocking { get; init; }
+    public required FumbleSummary Fumbles { get; init; }
+    public required VariabilitySummary Variability { get; init; }
+    public required DistributionSummary NetYards { get; init; }
+}
+
+internal sealed record PlaySummary
+{
+    public required int Plays { get; init; }
+    public required int PassPlays { get; init; }
+    public required int RunPlays { get; init; }
+    public required int TerminalPlays { get; init; }
+    public required double TerminalRate { get; init; }
+}
+
+internal sealed record PassSummary
+{
+    public required int Dropbacks { get; init; }
+    public required int Attempts { get; init; }
+    public required int Completions { get; init; }
+    public required double CompletionRate { get; init; }
+    public required int Incompletions { get; init; }
+    public required int DropsAndDeflections { get; init; }
+    public required int Interceptions { get; init; }
+    public required double InterceptionRatePerAttempt { get; init; }
+    public required int Sacks { get; init; }
+    public required double SackRatePerDropback { get; init; }
+    public required int Scrambles { get; init; }
+    public required int CheckDowns { get; init; }
+    public required int PressuredDropbacks { get; init; }
+    public required double PressureRate { get; init; }
+}
+
+internal sealed record DepthBucketSummary
+{
+    public required string Bucket { get; init; }
+    public required double? UpperBoundMeters { get; init; }
+    public required int Attempts { get; init; }
+    public required int Completions { get; init; }
+    public required double CompletionRate { get; init; }
+    public required double MeanDepthMeters { get; init; }
+}
+
+internal sealed record PressureBucketSummary
+{
+    public required string Bucket { get; init; }
+    public required double ThresholdMeters { get; init; }
+    public required int Attempts { get; init; }
+    public required int Completions { get; init; }
+    public required double CompletionRate { get; init; }
+    public required double MeanNearestDefenderMeters { get; init; }
+}
+
+internal sealed record SeparationSummary
+{
+    public required DistributionSummary AtRelease { get; init; }
+    public required DistributionSummary AtArrival { get; init; }
+}
+
+internal sealed record RushingSummary
+{
+    public required int Carries { get; init; }
+    public required DistributionSummary YardsPerCarry { get; init; }
+    public required int Stuffed { get; init; }
+    public required double StuffedRate { get; init; }
+    public required int Explosive { get; init; }
+    public required double ExplosiveRate { get; init; }
+}
+
+internal sealed record PassingEfficiencySummary
+{
+    public required int Attempts { get; init; }
+    public required int Completions { get; init; }
+    public required double Yards { get; init; }
+    public required double YardsPerAttempt { get; init; }
+    public required double YardsPerCompletion { get; init; }
+    public required int ExplosivePlays { get; init; }
+    public required double ExplosiveRatePerAttempt { get; init; }
+}
+
+internal sealed record TackleSummary
+{
+    public required int Attempted { get; init; }
+    public required int Broken { get; init; }
+    public required double BrokenRatePerAttempt { get; init; }
+    public required int Missed { get; init; }
+}
+
+internal sealed record BlockingSummary
+{
+    public required int Engagements { get; init; }
+    public required int CompletedEngagements { get; init; }
+    public required int OngoingEngagements { get; init; }
+    public required DistributionSummary DurationSeconds { get; init; }
+    public required int BlockSheds { get; init; }
+    public required double ShedRate { get; init; }
+}
+
+internal sealed record FumbleSummary
+{
+    public required int Count { get; init; }
+    public required double RatePerPlay { get; init; }
+}
+
+internal sealed record VariabilitySummary
+{
+    public required int UniqueTerminalTicks { get; init; }
+    public required int UniqueYardageOutcomes { get; init; }
+    public required double NetYardsStdDev { get; init; }
+}
+
+internal sealed record DistributionSummary
+{
+    public required int Count { get; init; }
+    public required double Sum { get; init; }
+    public required double Mean { get; init; }
+    public required double Median { get; init; }
+    public required double P25 { get; init; }
+    public required double P75 { get; init; }
+    public required double P90 { get; init; }
+    public required double Min { get; init; }
+    public required double Max { get; init; }
+    public required double StdDev { get; init; }
+}
+
+internal sealed record MatchupCalibration
+{
+    public required string Offense { get; init; }
+    public required string Defense { get; init; }
+    public required string Shell { get; init; }
+    public required int Seeds { get; init; }
+    public required ulong SeedStart { get; init; }
+    public required ulong SeedEnd { get; init; }
+    public required CalibrationSummary Summary { get; init; }
+}
+
+internal sealed record GroupCalibration
+{
+    public required string Group { get; init; }
+    public required int Repetitions { get; init; }
+    public required CalibrationSummary Summary { get; init; }
+}
+
+internal sealed record CalibrationFailure
+{
+    public required string Offense { get; init; }
+    public required string Defense { get; init; }
+    public required ulong Seed { get; init; }
+    public required int Ticks { get; init; }
+    public required string Reason { get; init; }
+}
+
+/// <summary>One committed 11v11 repetition, reduced to event- and snapshot-derived facts.</summary>
+internal sealed record RepObservation
+{
+    public required string Offense { get; init; }
+    public required string Defense { get; init; }
+    public required string Shell { get; init; }
+    public required ulong Seed { get; init; }
+    public required bool IsRunPlay { get; init; }
+    public required bool Ended { get; init; }
+    public required int Ticks { get; init; }
+    public required int TerminalTick { get; init; }
+    public required int PassAttempts { get; init; }
+    public required int Completions { get; init; }
+    public required int CatchFailures { get; init; }
+    public required int PassDeflections { get; init; }
+    public required int Interceptions { get; init; }
+    public required bool Sack { get; init; }
+    public required bool Scrambled { get; init; }
+    public required bool CheckDown { get; init; }
+    public required double? ThrowDepthMeters { get; init; }
+    public required double? PressureAtReleaseMeters { get; init; }
+    public required double? ReleaseSeparationMeters { get; init; }
+    public required double? ArrivalSeparationMeters { get; init; }
+    public required double? TimeToThrowSeconds { get; init; }
+    public required double? TimeToPressureSeconds { get; init; }
+    public required double? PocketSeconds { get; init; }
+    public required double NetYards { get; init; }
+    public required int TackleAttempts { get; init; }
+    public required int TackleBroken { get; init; }
+    public required int TackleMissed { get; init; }
+    public required int Fumbles { get; init; }
+    public required int ContactEngagements { get; init; }
+    public required int BlockSheds { get; init; }
+    public required int CompletedEngagements { get; init; }
+    public required int OngoingEngagements { get; init; }
+    public required double[] EngagementSeconds { get; init; }
+}
