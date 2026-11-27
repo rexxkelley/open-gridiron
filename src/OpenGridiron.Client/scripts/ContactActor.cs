@@ -26,12 +26,15 @@ internal sealed class ContactActor
     private readonly float _height;
     private readonly string _identity;
     private bool _capsuleMode;
+    private bool _externalPaused;
     private bool _selected;
     private bool _debugVisible;
     private bool _downed;
     private bool _stumbleLatch;
     private ContactStatus _status = ContactStatus.Open;
     private float _balance = 1;
+    private ContactStatus _lastDebugStatus = (ContactStatus)(-1);
+    private int _lastDebugBalanceRounded = -1;
 
     public ContactActor(Node3D scene, PlayerSnapshot initial, Color uniform, bool allowRig, float height,
         float collisionRadius, string role)
@@ -154,7 +157,11 @@ internal sealed class ContactActor
 
     public void UpdateMotion(PracticeMotion motion, bool snap) => _rig?.UpdateLocomotion(motion, snap);
 
-    public void SetPaused(bool paused) => _rig?.SetPaused(paused);
+    public void SetPaused(bool paused)
+    {
+        _externalPaused = paused;
+        _rig?.SetPaused(paused || _capsuleMode);
+    }
 
     public void Reset()
     {
@@ -162,6 +169,8 @@ internal sealed class ContactActor
         _stumbleLatch = false;
         _status = ContactStatus.Open;
         _balance = 1;
+        _lastDebugStatus = (ContactStatus)(-1);
+        _lastDebugBalanceRounded = -1;
         _rig?.Reset();
         UpdateDebugText();
     }
@@ -172,6 +181,11 @@ internal sealed class ContactActor
         _status = contact.Status;
         _balance = Mathf.Clamp(contact.Balance, 0, 1);
         bool downed = contact.Status == ContactStatus.Downed;
+        if (engagement is null && _rig?.ActiveOneShot == ContactAnimationPlan.BlockEngage)
+        {
+            _rig.CancelOneShot(ContactAnimationPlan.BlockEngage);
+        }
+
         if (downed)
         {
             if (!_downed)
@@ -192,7 +206,7 @@ internal sealed class ContactActor
 
             string? state = null;
             float stateSpeed = 1;
-            if (protect)
+            if (isCarrier && (protect || contact.Status is ContactStatus.Wrapped or ContactStatus.Wrapping))
             {
                 state = ContactAnimationPlan.CarryProtect;
             }
@@ -269,25 +283,57 @@ internal sealed class ContactActor
         {
             PlayCatchElevated();
         }
+        else if (ballHeight < 0.75f && _rig?.HasClip("CatchLow") == true)
+        {
+            _rig.PlayOneShot("CatchLow", 0.53f, 0.08, earlyExitSeconds: 0.75f);
+        }
         else
         {
             _rig?.PlayOneShot("CatchRun", 0.37f, 0.06);
         }
     }
 
-    public void PrepareThrow(float seconds) => _rig?.PlayOneShot("Throw", blend: 0.06,
-        playbackScale: 0.60f / Math.Max(seconds, 0.016f));
+    public void PlayHandoffTuck() => _rig?.PlayOneShot(ContactAnimationPlan.CarryProtect, 0.08f, 0.08);
 
-    public void ReleaseThrow() => _rig?.PlayOneShot("Throw", 0.60f, 0.06, restart: true);
+    public void PlaySackFall()
+    {
+        _downed = true;
+        _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0f, 0.08f);
+        _rig?.SetState(ContactAnimationPlan.Grounded);
+    }
+
+    public void PrepareThrow(float seconds) => _rig?.PlayOneShot("Throw", blend: 0.06,
+        playbackScale: Mathf.Clamp(0.60f / Math.Max(seconds, 0.016f), 0.5f, 3.0f));
+
+    public void ReleaseThrow()
+    {
+        if (_rig?.TryContinueThrow(minPositionSeconds: 0.50f, earlyExitSeconds: 0.86f) == true)
+        {
+            return;
+        }
+
+        _rig?.PlayOneShot("Throw", 0.60f, 0.06, playbackScale: 1.0f, restart: true);
+    }
 
     public void PlayPassBreakup() => _rig?.PlayOneShot(ContactAnimationPlan.PassBreakup,
         ContactAnimationPlan.PassBreakupSwatSeconds, 0.08f);
 
     public void SetDebugVisible(bool visible)
     {
+        if (_debugVisible == visible)
+        {
+            return;
+        }
+
         _debugVisible = visible;
         _debugLabel.Visible = visible;
         _bar.Visible = visible;
+        if (visible)
+        {
+            _lastDebugStatus = (ContactStatus)(-1);
+            _lastDebugBalanceRounded = -1;
+            UpdateDebugText();
+        }
     }
 
     public void UpdateDebugBar(Vector3 center, Vector3 right)
@@ -303,7 +349,7 @@ internal sealed class ContactActor
         Vector3 forward = right.Cross(Vector3.Up).Normalized();
         _bar.GlobalBasis = new Basis(right, Vector3.Up, forward);
         _bar.GlobalPosition = center;
-        UpdateBarLayout();
+        UpdateDebugText();
     }
 
     public void ToggleModel()
@@ -314,6 +360,11 @@ internal sealed class ContactActor
 
     private void UpdateBarLayout()
     {
+        if (!_debugVisible)
+        {
+            return;
+        }
+
         float width = 0.9f;
         _barFill.Scale = new Vector3(Mathf.Max(0.001f, _balance), 1, 1);
         _barFill.Position = new Vector3(-width / 2 + width / 2 * _balance, 0, 0.014f);
@@ -329,6 +380,19 @@ internal sealed class ContactActor
 
     private void UpdateDebugText()
     {
+        if (!_debugVisible)
+        {
+            return;
+        }
+
+        int balanceRounded = Mathf.RoundToInt(_balance * 100f);
+        if (_status == _lastDebugStatus && balanceRounded == _lastDebugBalanceRounded)
+        {
+            return;
+        }
+
+        _lastDebugStatus = _status;
+        _lastDebugBalanceRounded = balanceRounded;
         _debugLabel.Text = FormattableString.Invariant($"{_status}  {_balance:F2}");
         UpdateBarLayout();
     }
@@ -339,6 +403,7 @@ internal sealed class ContactActor
         if (_rig is not null)
         {
             _rig.Visible = !_capsuleMode;
+            _rig.SetPaused(_externalPaused || _capsuleMode);
         }
     }
 
@@ -352,14 +417,16 @@ internal sealed class ContactRig
     private const string ContactPath = "res://assets/m3/player-contact.glb";
     private const string LocomotionPath = "res://assets/m1/player.glb";
     private const string PassingPath = "res://assets/m2/player-actions.glb";
+    private const string BorrowedLibraryName = "og_borrowed";
+    private const float GaitHysteresisMetersPerSecond = 0.25f;
     private static readonly string[] GaitClips =
         ["Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal"];
     private static readonly string[] TransitionClips = ["Brake", "CutLeft", "CutRight"];
-    private static readonly string[] PassingClips = ["Throw", "CatchRun"];
+    private static readonly string[] PassingClips = ["Throw", "CatchRun", "CatchHigh", "CatchLow", "PreSnap"];
     private static readonly string[] RequiredGait = ["Idle", "Walk", "Jog"];
     private static readonly string[] LoopClips =
     [
-        "Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal",
+        "Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal", "PreSnap",
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
         ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRush
@@ -378,6 +445,25 @@ internal sealed class ContactRig
         ["CutLeft"] = 4.5f,
         ["CutRight"] = 4.5f
     };
+    private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
+    {
+        ["Throw"] = 0.86f,
+        ["CatchRun"] = 0.58f,
+        ["CatchLow"] = 0.75f,
+        ["CatchHigh"] = 0.75f,
+        [ContactAnimationPlan.CatchElevated] = 0.75f,
+        [ContactAnimationPlan.BrokenTackle] = 0.683f,
+        [ContactAnimationPlan.BlockEngage] = 0.483f,
+        [ContactAnimationPlan.PassBreakup] = 0.65f,
+        [ContactAnimationPlan.TackleWrap] = 0.65f,
+        [ContactAnimationPlan.TackleDive] = 0.883f
+    };
+
+    private static PackedScene? _cachedContactScene;
+    private static bool _contactSceneLoaded;
+    private static Dictionary<string, Animation>? _cachedBorrowedClips;
+    private static AnimationLibrary? _cachedBorrowedLibrary;
+    private static bool _borrowedClipsLoaded;
 
     private readonly Node3D _model;
     private readonly AnimationPlayer _player;
@@ -385,8 +471,10 @@ internal sealed class ContactRig
     private string? _stateClip;
     private float _stateSpeed = 1;
     private string? _oneShot;
+    private float? _oneShotExitSeconds;
     private string? _playing;
     private string? _transition;
+    private float _sprintEnterSpeed;
     private bool _paused;
 
     private ContactRig(Node3D model, AnimationPlayer player, Dictionary<string, StringName> clips, string source)
@@ -401,7 +489,9 @@ internal sealed class ContactRig
     public string Source { get; }
     public string? Playing => _playing;
     public string? LastStartedClip { get; private set; }
+    public string? ActiveOneShot => _oneShot;
     public bool HasActiveOneShot => _oneShot is not null;
+    public bool HasClip(string clip) => _clips.ContainsKey(clip);
     public IReadOnlyCollection<string> Clips => _clips.Keys;
     public IReadOnlyCollection<string> UnboundClips => _clips
         .Where(pair => _player.GetAnimation(pair.Value) is not { } animation || !Binds(animation))
@@ -410,7 +500,7 @@ internal sealed class ContactRig
 
     public static ContactRig? Attach(Node3D parent, Color teamColor)
     {
-        if (!TryInstantiate(ContactPath, out Node3D model, out AnimationPlayer player, out var clips))
+        if (!TryInstantiateContact(out Node3D model, out AnimationPlayer player, out var clips))
         {
             return null;
         }
@@ -421,8 +511,7 @@ internal sealed class ContactRig
             return null;
         }
 
-        BorrowLocomotion(player, clips);
-        BorrowClips(player, clips, PassingPath, PassingClips);
+        AttachBorrowedClips(player, clips);
         if (RequiredGait.Any(clip => !clips.ContainsKey(clip)))
         {
             model.Free();
@@ -434,17 +523,34 @@ internal sealed class ContactRig
         return new ContactRig(model, player, clips, "M3");
     }
 
-    private static bool TryInstantiate(string path, out Node3D model, out AnimationPlayer player,
+    private static bool TryInstantiateContact(out Node3D model, out AnimationPlayer player,
         out Dictionary<string, StringName> clips)
     {
         clips = new Dictionary<string, StringName>(StringComparer.Ordinal);
         model = null!;
         player = null!;
-        if (!ResourceLoader.Exists(path) || GD.Load<PackedScene>(path) is not { } scene)
+        if (!_contactSceneLoaded)
+        {
+            _contactSceneLoaded = true;
+            if (ResourceLoader.Exists(ContactPath))
+            {
+                _cachedContactScene = GD.Load<PackedScene>(ContactPath);
+            }
+        }
+
+        if (_cachedContactScene is null)
         {
             return false;
         }
 
+        return TryInstantiateScene(_cachedContactScene, out model, out player, clips);
+    }
+
+    private static bool TryInstantiateScene(PackedScene scene, out Node3D model, out AnimationPlayer player,
+        Dictionary<string, StringName> clips)
+    {
+        model = null!;
+        player = null!;
         Node instance = scene.Instantiate();
         if (instance is not Node3D root || root.FindChildren("*", "Skeleton3D", owned: false).Count == 0 ||
             root.FindChildren("*", "AnimationPlayer", owned: false).FirstOrDefault() is not AnimationPlayer animation)
@@ -471,30 +577,62 @@ internal sealed class ContactRig
         return clips.Count != 0;
     }
 
-    private static void BorrowLocomotion(AnimationPlayer target, Dictionary<string, StringName> clips)
+    private static void AttachBorrowedClips(AnimationPlayer target, Dictionary<string, StringName> clips)
     {
-        if (GaitClips.All(clip => clips.ContainsKey(clip)))
+        EnsureBorrowedCache();
+        if (_cachedBorrowedClips is null || _cachedBorrowedLibrary is null || _cachedBorrowedClips.Count == 0)
         {
             return;
         }
 
-        BorrowClips(target, clips, LocomotionPath, [.. GaitClips, .. TransitionClips]);
+        if (!target.HasAnimationLibrary(BorrowedLibraryName))
+        {
+            target.AddAnimationLibrary(BorrowedLibraryName, _cachedBorrowedLibrary);
+        }
+
+        foreach (string clip in _cachedBorrowedClips.Keys)
+        {
+            if (!clips.ContainsKey(clip))
+            {
+                clips.Add(clip, $"{BorrowedLibraryName}/{clip}");
+            }
+        }
     }
 
-    private static void BorrowClips(AnimationPlayer target, Dictionary<string, StringName> clips,
-        string sourcePath, string[] requestedClips)
+    private static void EnsureBorrowedCache()
     {
-        if (!TryInstantiate(sourcePath, out Node3D sourceModel, out AnimationPlayer sourcePlayer,
-                out _))
+        if (_borrowedClipsLoaded)
         {
             return;
         }
 
-        AnimationLibrary? library = target.GetAnimationLibrary(string.Empty);
+        _borrowedClipsLoaded = true;
+        var borrowed = new Dictionary<string, Animation>(StringComparer.Ordinal);
+        var library = new AnimationLibrary();
+        ExtractDonorClips(LocomotionPath, [.. GaitClips, .. TransitionClips], borrowed, library);
+        ExtractDonorClips(PassingPath, PassingClips, borrowed, library);
+        _cachedBorrowedClips = borrowed;
+        _cachedBorrowedLibrary = library;
+    }
+
+    private static void ExtractDonorClips(string sourcePath, string[] requestedClips,
+        Dictionary<string, Animation> borrowed, AnimationLibrary library)
+    {
+        if (!ResourceLoader.Exists(sourcePath) || GD.Load<PackedScene>(sourcePath) is not { } scene)
+        {
+            return;
+        }
+
+        var ignored = new Dictionary<string, StringName>(StringComparer.Ordinal);
+        if (!TryInstantiateScene(scene, out Node3D sourceModel, out AnimationPlayer sourcePlayer, ignored))
+        {
+            return;
+        }
+
         foreach (string name in sourcePlayer.GetAnimationList())
         {
             string clip = ShortName(name);
-            if (!requestedClips.Contains(clip) || clips.ContainsKey(clip))
+            if (!requestedClips.Contains(clip) || borrowed.ContainsKey(clip))
             {
                 continue;
             }
@@ -507,14 +645,8 @@ internal sealed class ContactRig
 
             var copy = (Animation)animation.Duplicate();
             copy.LoopMode = LoopClips.Contains(clip) ? Animation.LoopModeEnum.Linear : Animation.LoopModeEnum.None;
-            if (library is null)
-            {
-                library = new AnimationLibrary();
-                target.AddAnimationLibrary(string.Empty, library);
-            }
-
             library.AddAnimation(clip, copy);
-            clips.Add(clip, clip);
+            borrowed.Add(clip, copy);
         }
 
         sourceModel.Free();
@@ -553,8 +685,10 @@ internal sealed class ContactRig
         _stateClip = null;
         _stateSpeed = 1;
         _oneShot = null;
+        _oneShotExitSeconds = null;
         _playing = null;
         _transition = null;
+        _sprintEnterSpeed = 0;
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
@@ -570,6 +704,29 @@ internal sealed class ContactRig
         _stateSpeed = float.IsFinite(speedScale) ? Mathf.Clamp(speedScale, 0.5f, 1.5f) : 1;
     }
 
+    public void CancelOneShot(string clip)
+    {
+        if (_oneShot == clip)
+        {
+            _oneShot = null;
+            _oneShotExitSeconds = null;
+        }
+    }
+
+    public bool TryContinueThrow(float minPositionSeconds, float earlyExitSeconds)
+    {
+        if (_playing != "Throw" || !_player.IsPlaying() || _player.CurrentAnimationPosition < minPositionSeconds)
+        {
+            return false;
+        }
+
+        _player.SpeedScale = 1.0f;
+        _oneShot = "Throw";
+        _oneShotExitSeconds = earlyExitSeconds;
+        LastStartedClip = "Throw";
+        return true;
+    }
+
     public void UpdateLocomotion(PracticeMotion motion, bool snap)
     {
         if (snap)
@@ -579,13 +736,28 @@ internal sealed class ContactRig
 
         if (_oneShot is not null)
         {
-            if (_paused || _player.IsPlaying())
+            if (_paused)
             {
                 return;
             }
 
-            _oneShot = null;
-            _playing = null;
+            if (!_player.IsPlaying())
+            {
+                _oneShot = null;
+                _oneShotExitSeconds = null;
+                _playing = null;
+            }
+            else if (_oneShotExitSeconds is { } exitSeconds &&
+                     _player.CurrentAnimationPosition >= exitSeconds &&
+                     (motion.Speed >= 0.35f || _stateClip is not null))
+            {
+                _oneShot = null;
+                _oneShotExitSeconds = null;
+            }
+            else
+            {
+                return;
+            }
         }
 
         if (_stateClip is { } state)
@@ -608,7 +780,7 @@ internal sealed class ContactRig
             return;
         }
 
-        string gait = motion.Gait;
+        string gait = snap ? motion.Gait : ApplyGaitHysteresis(motion.Gait, motion.Speed);
         if (!_clips.ContainsKey(gait))
         {
             gait = motion.Speed < 2.5f ? "Walk" : "Jog";
@@ -621,8 +793,32 @@ internal sealed class ContactRig
 
         if (gait.Length != 0)
         {
+            if (gait == "Sprint" && _playing != "Sprint")
+            {
+                _sprintEnterSpeed = motion.Speed;
+            }
+
             PlayLoop(gait, snap ? 0 : 0.14, clampSpeed: true, motion.Speed);
         }
+    }
+
+    private string ApplyGaitHysteresis(string requestedGait, float speed)
+    {
+        if (_playing is null || _playing == requestedGait)
+        {
+            return requestedGait;
+        }
+
+        return (_playing, requestedGait) switch
+        {
+            ("Walk", "Jog") when speed < 2.5f + GaitHysteresisMetersPerSecond => "Walk",
+            ("Jog", "Walk") when speed > 2.5f - GaitHysteresisMetersPerSecond => "Jog",
+            ("Jog", "Run") when speed < 4.6f + GaitHysteresisMetersPerSecond => "Jog",
+            ("Run", "Jog") when speed > 4.6f - GaitHysteresisMetersPerSecond => "Run",
+            ("Sprint", "Run") when _sprintEnterSpeed > 0f &&
+                speed > _sprintEnterSpeed - GaitHysteresisMetersPerSecond => "Sprint",
+            _ => requestedGait
+        };
     }
 
     private void PlayLoop(string clip, double blend, bool clampSpeed = false, float motionSpeed = 0,
@@ -643,9 +839,10 @@ internal sealed class ContactRig
         {
             float nominal = Speeds.GetValueOrDefault(clip);
             float scale = nominal > 0 ? motionSpeed / (nominal * _model.Scale.Z) : 1;
+            float maximum = clip is "StrafeLeft" or "StrafeRight" ? 2.4f : 1.8f;
             _player.SpeedScale = TransitionClips.Contains(clip)
                 ? Mathf.Clamp(scale, 0.8f, 1.3f)
-                : Mathf.Clamp(scale, 0.3f, 1.8f);
+                : Mathf.Clamp(scale, 0.3f, maximum);
         }
         else
         {
@@ -654,29 +851,37 @@ internal sealed class ContactRig
     }
 
     public void PlayOneShot(string clip, float seekSeconds = 0, double blend = 0.1f,
-        float playbackScale = 1, bool restart = false)
+        float playbackScale = 1, bool restart = false, float? earlyExitSeconds = null)
     {
         if (!_clips.TryGetValue(clip, out StringName? maybeAnimation) || maybeAnimation is not { } animation)
         {
             return;
         }
 
-        if (!restart && _oneShot == clip && _player.IsPlaying())
+        bool isLoop = LoopClips.Contains(clip);
+        if (!isLoop && !restart && _oneShot == clip && _player.IsPlaying())
         {
             return;
         }
 
         _player.Play(animation, blend);
         Animation? played = _player.GetAnimation(animation);
-        _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), true);
+        _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), update: false);
         _player.SpeedScale = playbackScale;
-        _oneShot = clip;
         _playing = clip;
         LastStartedClip = clip;
+        if (isLoop)
+        {
+            _oneShot = null;
+            _oneShotExitSeconds = null;
+        }
+        else
+        {
+            _oneShot = clip;
+            _oneShotExitSeconds = earlyExitSeconds ??
+                (OneShotEarlyExitSeconds.TryGetValue(clip, out float configuredExit) ? configuredExit : null);
+        }
     }
-
-    private static bool TryInstantiate(string path, out Node3D model, out AnimationPlayer player)
-        => TryInstantiate(path, out model, out player, out _);
 
     private static string ShortName(string name)
     {

@@ -98,6 +98,8 @@ internal static class ContactAnimationPlan
         SimulationEventKind.TackleMissed or
         SimulationEventKind.TackleBroken or
         SimulationEventKind.CarrierDowned or
+        SimulationEventKind.QuarterbackSacked or
+        SimulationEventKind.HandoffCompleted or
         SimulationEventKind.FumbleForced or
         SimulationEventKind.BallRecovered or
         SimulationEventKind.PassDefended or
