@@ -6,7 +6,7 @@ namespace OpenGridiron.Client;
 
 /// <summary>
 /// M5 practice-session bookkeeping. It mirrors the CLI practice rotation: play n uses
-/// offense[n % count], defense[n % count], seed = base seed + n and the shell derived from the defense id.
+/// offense[n % count], defense[n % count], seed = base seed + n and the shell declared by the defense fixture.
 /// Pre-snap cycling overrides the next selection; the following reset returns to the rotating default.
 /// It never constructs or mutates simulation state; the caller owns the authoritative runner.
 /// </summary>
@@ -193,7 +193,7 @@ internal sealed class PlaySession
                 $"The selected practice fixtures '{offenseId}' vs '{defenseId}' were not loaded.");
         }
 
-        return new PlayOptions(offense, defense, PlayOptionsParser.ShellFor(defenseId), CurrentSeed,
+        return new PlayOptions(offense, defense, defense.Shell ?? PlayOptionsParser.ShellFor(defenseId), CurrentSeed,
             _scriptedQuarterback);
     }
 

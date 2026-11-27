@@ -8,15 +8,15 @@ internal sealed class PracticeDriver(IMatchRunner runner)
 {
     internal const int MaximumTicksPerFrame = 4;
     private double _pendingTicks;
+    private bool _holdCommittedPose;
 
     public IMatchHost Host => runner;
     public bool Paused { get; private set; }
-    public float PoseAlpha => Paused ? 1f : (float)_pendingTicks;
+    public float PoseAlpha => _holdCommittedPose ? 1f : (float)_pendingTicks;
 
     public void TogglePause()
     {
         Paused = !Paused;
-        _pendingTicks = 0;
     }
 
     public void AdvanceFrame(double seconds, Action submitInput, Action<StepResult>? onCommit = null,
@@ -33,6 +33,7 @@ internal sealed class PracticeDriver(IMatchRunner runner)
         {
             StepResult result = Advance(submitInput);
             _pendingTicks--;
+            _holdCommittedPose = false;
             onCommit?.Invoke(result);
             if (stop?.Invoke() == true)
             {
@@ -43,7 +44,19 @@ internal sealed class PracticeDriver(IMatchRunner runner)
         }
     }
 
-    public StepResult? StepWhilePaused(Action submitInput) => Paused ? Advance(submitInput) : null;
+    public StepResult? StepWhilePaused(Action submitInput)
+    {
+        if (!Paused)
+        {
+            return null;
+        }
+
+        StepResult result = Advance(submitInput);
+        _pendingTicks = 0;
+        // The next live pair starts at this pose. Hold it until that pair exists.
+        _holdCommittedPose = true;
+        return result;
+    }
 
     private StepResult Advance(Action submitInput)
     {

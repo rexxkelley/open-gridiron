@@ -25,7 +25,10 @@ internal sealed record PlaySetup(
     IReadOnlyList<string> OffensePool, IReadOnlyList<string> DefensePool,
     IReadOnlyDictionary<string, PlayDefinition> OffenseDefinitions,
     IReadOnlyDictionary<string, PlayDefinition> DefenseDefinitions,
-    ulong BaseSeed, int MaxPlays);
+    ulong BaseSeed, int MaxPlays)
+{
+    public GameplayFeelConfig FeelConfig { get; init; } = GameplayFeelConfig.Default;
+}
 
 /// <summary>
 /// Parses the M4/M5 play presentation options. It mirrors the CLI's play and practice defaults and loads the
@@ -34,8 +37,9 @@ internal sealed record PlaySetup(
 internal static class PlayOptionsParser
 {
     public static readonly string[] DefaultOffensePool =
-        ["shotgun-slants", "shotgun-verticals", "shotgun-levels", "shotgun-qb-draw", "shotgun-qb-sweep"];
-    public static readonly string[] DefaultDefensePool = ["cover1", "cover2", "cover3"];
+        ["shotgun-slants", "shotgun-verticals", "shotgun-levels", "shotgun-mesh",
+            "shotgun-qb-draw", "shotgun-qb-sweep", "shotgun-inside-zone", "shotgun-outside-zone"];
+    public static readonly string[] DefaultDefensePool = ["cover1", "cover2", "cover3", "cover1-blitz", "cover3-blitz"];
 
     private const string DefaultPlaysRoot = "content/base/plays";
     private const string OffenseSuffix = ".offense.json";
@@ -107,6 +111,9 @@ internal static class PlayOptionsParser
         PlayDebug debug = values.TryGetValue("--debug", out string? debugText) ? ParseDebug(debugText) :
             check ? PlayDebug.Film : PlayDebug.Off;
         int maxPlays = values.TryGetValue("--plays", out string? playsText) ? ParsePlays(playsText) : 0;
+        GameplayFeelConfig feel = values.TryGetValue("--feel-config", out string? feelPath)
+            ? GameplayFeelConfig.Load(feelPath)
+            : GameplayFeelConfig.Default;
         string root = values.TryGetValue("--plays-root", out string? rootText)
             ? ResolveExplicitRoot(rootText)
             : FindPlaysRoot();
@@ -115,8 +122,9 @@ internal static class PlayOptionsParser
             LoadPool(root, offensePool, offense: true);
         Dictionary<string, PlayDefinition> defenseDefinitions =
             LoadPool(root, defensePool, offense: false);
-        var options = new PlayOptions(offenseDefinitions[offensePool[0]], defenseDefinitions[defensePool[0]],
-            ShellFor(defensePool[0]), seed,
+        PlayDefinition defense = defenseDefinitions[defensePool[0]];
+        var options = new PlayOptions(offenseDefinitions[offensePool[0]], defense,
+            defense.Shell ?? ShellFor(defensePool[0]), seed,
             ScriptedQuarterback: check || args.Contains("--auto-qb", StringComparer.Ordinal));
         try
         {
@@ -128,20 +136,20 @@ internal static class PlayOptionsParser
         }
 
         return new PlaySetup(options, debug, root, offensePool, defensePool, offenseDefinitions,
-            defenseDefinitions, seed, maxPlays);
+            defenseDefinitions, seed, maxPlays) { FeelConfig = feel };
     }
 
     /// <summary>The M5 session derives the coverage shell from the selected defense fixture, like the CLI.</summary>
     public static CoverageShell ShellFor(string defenseId) => defenseId switch
     {
         "cover2" => CoverageShell.Cover2,
-        "cover3" => CoverageShell.Cover3,
+        "cover3" or "cover3-blitz" => CoverageShell.Cover3,
         _ => CoverageShell.Man
     };
 
     public static bool IsValueOption(string option) => option is
         "--offense" or "--defense" or "--shell" or "--seed" or "--plays-root" or "--debug" or
-        "--plays" or "--offense-pool" or "--defense-pool";
+        "--plays" or "--offense-pool" or "--defense-pool" or "--feel-config";
 
     public static PlayDebug NextDebug(PlayDebug debug) => debug switch
     {

@@ -32,6 +32,61 @@ internal static class PracticeInput
             : new MoveIntent(direction.X, direction.Y, sprint);
     }
 
+    public static MoveIntent Read(Basis camera, bool locomotion, GameplayFeelConfig feel)
+    {
+        int right = Axis(Key.D, Key.Right);
+        int left = Axis(Key.A, Key.Left);
+        int up = Axis(Key.W, Key.Up);
+        int down = Axis(Key.S, Key.Down);
+        var direction = new Vector2(right - left, up - down);
+        bool sprint = Input.IsPhysicalKeyPressed(Key.Shift);
+        bool keepFacing = Input.IsPhysicalKeyPressed(Key.Ctrl);
+        if (ActiveJoypad.Device is { } pad)
+        {
+            if (right + left + up + down == 0)
+            {
+                direction = ReadStick(pad, JoyAxis.LeftX, JoyAxis.LeftY, feel);
+            }
+
+            sprint |= Input.IsJoyButtonPressed(pad, JoyButton.LeftShoulder) ||
+                Input.GetJoyAxis(pad, JoyAxis.TriggerRight) >= feel.SprintTriggerThreshold;
+            keepFacing |= Input.IsJoyButtonPressed(pad, JoyButton.LeftStick);
+        }
+
+        direction = direction.LimitLength();
+        return locomotion
+            ? CameraRelative(direction, camera, sprint, keepFacing)
+            : new MoveIntent(direction.X, direction.Y, sprint);
+    }
+
+    public static System.Numerics.Vector2 ReadPassLead(Basis camera, GameplayFeelConfig feel)
+    {
+        bool right = Input.IsPhysicalKeyPressed(Key.L);
+        bool left = Input.IsPhysicalKeyPressed(Key.J);
+        bool up = Input.IsPhysicalKeyPressed(Key.I);
+        bool down = Input.IsPhysicalKeyPressed(Key.K);
+        var direction = new Vector2((right ? 1 : 0) - (left ? 1 : 0), (up ? 1 : 0) - (down ? 1 : 0));
+        if (!(right || left || up || down) && ActiveJoypad.Device is { } pad)
+        {
+            direction = ReadStick(pad, JoyAxis.RightX, JoyAxis.RightY, feel);
+        }
+
+        MoveIntent field = CameraRelative(direction.LimitLength(), camera, sprint: false, keepFacing: false);
+        Vector2 lead = new Vector2(field.Longitudinal, field.Lateral).LimitLength() * feel.PassLeadMaxMeters;
+        return new System.Numerics.Vector2(lead.X, lead.Y);
+    }
+
+    public static bool IsProtectBallHeld() => Input.IsPhysicalKeyPressed(Key.X) ||
+        (ActiveJoypad.Device is { } pad && Input.IsJoyButtonPressed(pad, JoyButton.RightShoulder));
+
+    private static Vector2 ReadStick(int pad, JoyAxis x, JoyAxis y, GameplayFeelConfig feel)
+    {
+        var stick = new Vector2(Input.GetJoyAxis(pad, x), -Input.GetJoyAxis(pad, y));
+        Vector2 scaled = ApplyDeadzone(stick, feel.StickDeadzone);
+        float magnitude = scaled.Length();
+        return magnitude > 0 ? scaled / magnitude * MathF.Pow(magnitude, feel.StickResponseExponent) : Vector2.Zero;
+    }
+
     internal static Vector2 ApplyDeadzone(Vector2 stick, float deadzone = DefaultStickDeadzone)
     {
         float magnitude = stick.Length();
@@ -49,4 +104,34 @@ internal static class PracticeInput
 
     private static int Axis(Key key, Key arrow) =>
         Input.IsPhysicalKeyPressed(key) || Input.IsPhysicalKeyPressed(arrow) ? 1 : 0;
+
+    // Keep the selected controller until it disconnects. Enumerate devices only at startup or on failover.
+    private static class ActiveJoypad
+    {
+        static ActiveJoypad()
+        {
+            Device = FirstConnected();
+            Input.JoyConnectionChanged += ConnectionChanged;
+        }
+
+        public static int? Device { get; private set; }
+
+        private static void ConnectionChanged(long device, bool connected)
+        {
+            if (connected)
+            {
+                Device ??= (int)device;
+            }
+            else if (Device == device)
+            {
+                Device = FirstConnected();
+            }
+        }
+
+        private static int? FirstConnected()
+        {
+            var devices = Input.GetConnectedJoypads();
+            return devices.Count > 0 ? devices[0] : null;
+        }
+    }
 }
