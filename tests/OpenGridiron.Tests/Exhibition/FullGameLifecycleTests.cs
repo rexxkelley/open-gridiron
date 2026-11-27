@@ -24,7 +24,7 @@ public sealed class FullGameLifecycleTests
     public void RegulationGameReconcilesScoreClockDownsPhasesAndBoxScore()
     {
         var config = new ExhibitionConfig("ironworks-forge", "cascadia-timber", ControlMode.Ai,
-            ControlMode.Ai, RulesetCatalog.Pro2025, Seed: 20260201, QuarterLengthSeconds: 180,
+            ControlMode.Ai, RulesetCatalog.Pro2025, Seed: 20260201, QuarterLengthSeconds: 240,
             OvertimeEnabled: true);
         using ExhibitionSessionBundle bundle = ExhibitionFactory.Create(config);
         ExhibitionMatch match = bundle.Match;

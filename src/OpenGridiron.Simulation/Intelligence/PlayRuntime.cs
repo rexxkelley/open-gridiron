@@ -209,7 +209,8 @@ internal sealed class PlayRuntime
                 PlayIntent plan = OffenseCoordination.PlanQuarterbackPlay(
                     _options.Offense, previous, (int)tick.Value, _options.Seed,
                     _intelligence[slot], _physicals, _routeCursorsScratch, scrambleCommitted,
-                    out decision, out PlayerDecisionDiagnostic qbDiag, out scrambleCommitted);
+                    out decision, out PlayerDecisionDiagnostic qbDiag, out scrambleCommitted,
+                    fullField: _frame.HasValue);
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (plan.Ball.Kind is BallActionKind.Pass or BallActionKind.Handoff)
@@ -231,9 +232,10 @@ internal sealed class PlayRuntime
                     Vector2 designedLane = _options.Offense.Kind == PlayKind.Run
                         ? OffensePolicy.GetRunLane(_options.Offense)
                         : new Vector2(player.PositionMeters.X + 12f, player.PositionMeters.Y);
-                    moves[slot] = OffenseCoordination.PlanBallCarrier(
+                    MoveIntent carryMove = OffenseCoordination.PlanBallCarrier(
                         _options.Offense, previous, player, designedLane, _intelligence[slot],
                         out DecisionReason carryReason, out Vector2 carryAim);
+                    moves[slot] = carryMove;
                     if (captureDiagnostics)
                     {
                         _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(
@@ -295,7 +297,7 @@ internal sealed class PlayRuntime
                     _rosterAssignments[slot], _rosterSlots[slot], _rosterSlots, _rosterAssignments,
                     _initialOffenseAlignments, previous, slot, _effectiveShell,
                     (int)tick.Value, _options.Seed, _physicals[slot], _intelligence[slot], _dt,
-                    out PlayerDecisionDiagnostic defDiag);
+                    out PlayerDecisionDiagnostic defDiag, fullField: _frame.HasValue);
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (captureDiagnostics)

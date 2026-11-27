@@ -279,6 +279,12 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _bannerTimer = durationSeconds;
     }
 
+    public void HideBanner()
+    {
+        _bannerPanel.Visible = false;
+        _bannerTimer = 0;
+    }
+
     public void ShowCoinToss(TeamDefinition awayTeam, bool isOvertime)
     {
         ArgumentNullException.ThrowIfNull(awayTeam);
@@ -644,12 +650,17 @@ public sealed partial class ExhibitionHud : CanvasLayer
         score.AddThemeFontSizeOverride("font_size", 20);
         vbox.AddChild(score);
 
+        var monoFont = new SystemFont
+        {
+            FontNames = ["Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier New", "monospace"]
+        };
         var stats = new RichTextLabel
         {
             CustomMinimumSize = new Vector2(0, 180),
             FitContent = true,
             ScrollActive = false
         };
+        stats.AddThemeFontOverride("normal_font", monoFont);
         stats.AddThemeFontSizeOverride("normal_font_size", 14);
         vbox.AddChild(stats);
 
@@ -711,12 +722,17 @@ public sealed partial class ExhibitionHud : CanvasLayer
         };
         scoreRow.AddChild(homeLogo);
 
+        var reportFont = new SystemFont
+        {
+            FontNames = ["Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier New", "monospace"]
+        };
         var report = new RichTextLabel
         {
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
             CustomMinimumSize = new Vector2(0, 320),
             SelectionEnabled = true
         };
+        report.AddThemeFontOverride("normal_font", reportFont);
         report.AddThemeFontSizeOverride("normal_font_size", 12);
         vbox.AddChild(report);
 

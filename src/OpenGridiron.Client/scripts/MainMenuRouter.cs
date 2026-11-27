@@ -68,6 +68,13 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        string? captureDir = ReadOption(args, "--exhibition-capture");
+        if (!string.IsNullOrWhiteSpace(captureDir))
+        {
+            CallDeferred(nameof(RunExhibitionVisualCapture), captureDir);
+            return;
+        }
+
         if (args.Contains("--exhibition", StringComparer.Ordinal))
         {
             LaunchExhibitionFromArgs(args);
@@ -244,6 +251,160 @@ public sealed partial class MainMenuRouter : Node3D
         {
             GD.PushError($"Could not open practice scene ({error}).");
             GetTree().Quit(1);
+        }
+    }
+
+    private async void RunExhibitionVisualCapture(string outputDir)
+    {
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            OpenInteractiveMainMenu();
+            await WaitFramesAsync(6);
+            SaveViewportPng(Path.Combine(outputDir, "01_main_menu.png"));
+
+            _menuUi!.ShowSetupScreen();
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "02_exhibition_setup.png"));
+
+            // Start Human-Away vs AI-Home match to capture Coin Toss, Play Caller, Live Play, Kick Meter.
+            TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+            var humanConfig = new ExhibitionConfig(
+                HomeTeamId: catalog.Teams[1].Id,
+                AwayTeamId: catalog.Teams[0].Id,
+                HomeControl: ControlMode.Ai,
+                AwayControl: ControlMode.Human,
+                Ruleset: RulesetCatalog.Pro2025,
+                Seed: 42,
+                QuarterLengthSeconds: 120,
+                OvertimeEnabled: false);
+            StartExhibition(humanConfig, _feel);
+            _exhibition!.SetProcess(false);
+
+            for (int i = 0; i < 20 && _exhibition.Match.Snapshot.Phase != ExhibitionPhase.CoinToss; i++)
+            {
+                _exhibition.AdvanceOneAuthoritativeTick();
+            }
+
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "03_coin_toss.png"));
+
+            _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive);
+            for (int i = 0; i < 400; i++)
+            {
+                ExhibitionSnapshot snap = _exhibition.Match.Snapshot;
+                if (snap.DownDistance.IsKickoff && snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
+                    (snap.KickingTeam ?? TeamSide.Home) == TeamSide.Away)
+                {
+                    KickIntent kick = ExhibitionKickMeter.BuildIntent(KickKind.Kickoff, 0.94f, 0f, 0f);
+                    _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.KickIntent, kick: kick);
+                }
+                else if (!snap.DownDistance.IsKickoff && snap.Phase == ExhibitionPhase.PlaySelection)
+                {
+                    break;
+                }
+
+                _exhibition.AdvanceOneAuthoritativeTick();
+            }
+
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "04_play_caller.png"));
+
+            // Select a play and advance to PreSnap + LivePlay to show 3D players, routes, goalposts, and scorebug.
+            if (_exhibition.Match.Snapshot.Possession == TeamSide.Away)
+            {
+                _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.SelectOffensePlay,
+                    playId: "shotgun-slants");
+            }
+            else
+            {
+                _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.SelectDefensePlay,
+                    playId: "cover2");
+            }
+
+            for (int i = 0; i < 60 && _exhibition.Match.Snapshot.Phase != ExhibitionPhase.PreSnap; i++)
+            {
+                _exhibition.AdvanceOneAuthoritativeTick();
+            }
+
+            if (_exhibition.Match.Snapshot.Possession == TeamSide.Away)
+            {
+                _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.Snap);
+            }
+
+            for (int i = 0; i < 180 && _exhibition.Match.Snapshot.Phase != ExhibitionPhase.LivePlay; i++)
+            {
+                _exhibition.AdvanceOneAuthoritativeTick();
+            }
+
+            for (int i = 0; i < 48 && _exhibition.Match.Snapshot.Phase == ExhibitionPhase.LivePlay; i++)
+            {
+                _exhibition.AdvanceOneAuthoritativeTick();
+                _exhibition.PresentActivePlay(1.0 / 60.0);
+            }
+
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "05_live_scrimmage.png"));
+
+            // Display Kick Meter overlay over the live stadium for visual inspection.
+            _exhibition.KickMeter.Open(KickKind.FieldGoal, "42 YD FIELD GOAL",
+                new Color(_exhibition.AwayTeam.PrimaryColorHex));
+            _exhibition.PresentActivePlay(1.0 / 60.0);
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "06_kick_meter.png"));
+            _exhibition.KickMeter.Close();
+
+            // Run a short AI-vs-AI match to Final and capture the Postgame Box Score modal.
+            var aiConfig = new ExhibitionConfig(
+                HomeTeamId: catalog.Teams[1].Id,
+                AwayTeamId: catalog.Teams[0].Id,
+                HomeControl: ControlMode.Ai,
+                AwayControl: ControlMode.Ai,
+                Ruleset: RulesetCatalog.Pro2025,
+                Seed: 77,
+                QuarterLengthSeconds: 120,
+                OvertimeEnabled: false);
+            StartExhibition(aiConfig, _feel);
+            _exhibition!.SetProcess(false);
+            for (int i = 0; i < 40000 && _exhibition.Match.Snapshot.Phase != ExhibitionPhase.Final; i++)
+            {
+                if (_exhibition.Match.Snapshot.Phase == ExhibitionPhase.Halftime)
+                {
+                    _exhibition.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
+                }
+
+                _exhibition.AdvanceOneAuthoritativeTick();
+            }
+
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "07_postgame_boxscore.png"));
+
+            GD.Print($"OPENGRIDIRON_EXHIBITION_CAPTURE_OK dir={outputDir}");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private async Task WaitFramesAsync(int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+    }
+
+    private void SaveViewportPng(string path)
+    {
+        Image image = GetViewport().GetTexture().GetImage();
+        Error err = image.SavePng(path);
+        if (err != Error.Ok)
+        {
+            throw new IOException($"Failed to save screenshot '{path}' ({err}).");
         }
     }
 

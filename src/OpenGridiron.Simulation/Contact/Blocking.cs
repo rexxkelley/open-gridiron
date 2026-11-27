@@ -150,7 +150,8 @@ internal static class Blocking
         ContactIntent defenderIntent,
         float dt,
         ref SplitMix64 random,
-        bool doubleTeamed = false)
+        bool doubleTeamed = false,
+        float rushFatigueBonus = 0f)
     {
         ValidateTick(dt, nameof(dt));
         ValidateBody(blocker, nameof(blocker));
@@ -219,7 +220,7 @@ internal static class Blocking
             float side = RushSide(defender, tangent);
             float margin = RushMargin(
                 blocker, defender, tangent, blockerIntent.Aggressiveness,
-                defenderIntent.Aggressiveness, engagement.Leverage, doubleTeamed);
+                defenderIntent.Aggressiveness, engagement.Leverage, doubleTeamed) + rushFatigueBonus;
             bool shed = margin > ShedThreshold;
             float rushScale = MaximumRushSpeedMetersPerSecond * dt;
             if (shed)

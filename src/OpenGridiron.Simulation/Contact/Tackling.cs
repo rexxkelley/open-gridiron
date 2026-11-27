@@ -83,7 +83,8 @@ internal static class Tackling
         in ContactBody carrier,
         ContactIntent intent,
         bool manifoldThisTick,
-        float dt)
+        float dt,
+        bool allowChaseTackle = false)
     {
         ValidateBody(in tackler, nameof(tackler));
         ValidateBody(in carrier, nameof(carrier));
@@ -135,7 +136,7 @@ internal static class Tackling
             return new TackleEligibility(false, reason, MathF.Max(0f, closingSpeed), approachAngle);
         }
 
-        if (approachAngle > MaximumApproachAngleRadians)
+        if (!allowChaseTackle && approachAngle > MaximumApproachAngleRadians)
         {
             return new TackleEligibility(false, TackleReason.PoorAngle, MathF.Max(0f, closingSpeed),
                 approachAngle);
@@ -168,7 +169,8 @@ internal static class Tackling
         in ContactManifold manifold,
         in WrapState wrap,
         float dt,
-        ref SplitMix64 random)
+        ref SplitMix64 random,
+        bool openFieldMode = false)
     {
         ValidateBody(in tackler, nameof(tackler));
         ValidateBody(in carrier, nameof(carrier));
@@ -214,13 +216,13 @@ internal static class Tackling
             return ResolveAssist(in tackler, in carrier, in wrap, facts, style, dt);
         }
 
-        float chance = ExecutionChance(in tackler, facts, style);
+        float chance = ExecutionChance(in tackler, facts, style, openFieldMode);
         if (roll >= chance)
         {
             return ResolveFailedAttempt(in tackler, in carrier, facts, style, dt);
         }
 
-        return ResolveSuccessfulAttempt(in tackler, in carrier, facts, style, dt);
+        return ResolveSuccessfulAttempt(in tackler, in carrier, facts, style, dt, openFieldMode);
     }
 
     /// <summary>
@@ -239,7 +241,8 @@ internal static class Tackling
         in ContactBody carrier,
         in WrapState wrap,
         float dt,
-        ref SplitMix64 random)
+        ref SplitMix64 random,
+        bool openFieldMode = false)
     {
         ValidateBody(in tackler, nameof(tackler));
         ValidateBody(in carrier, nameof(carrier));
@@ -272,7 +275,9 @@ internal static class Tackling
         float carrierBreak = CarrierLeverage(in carrier, carrierSpeed);
         float hold = TacklerHold(in tackler, in carrier, effectiveGrip);
         float breakPressure = carrierBreak / MathF.Max(hold, 0.03f);
-        float breakChance = Math.Clamp((breakPressure - 1.06f) * 0.42f, 0f, 0.78f);
+        float breakChance = openFieldMode
+            ? Math.Clamp((breakPressure - 1.24f) * 0.28f, 0f, 0.45f)
+            : Math.Clamp((breakPressure - 1.06f) * 0.42f, 0f, 0.78f);
         if (roll < breakChance)
         {
             float tacklerDelta = BoundedBalanceDelta(tackler.Balance,
@@ -286,14 +291,20 @@ internal static class Tackling
                 tacklerDisplacement, false);
         }
 
-        float dragDamage = Math.Clamp(
-            0.025f + 0.035f * Math.Clamp(carrierSpeed / 9f, 0f, 1f) +
-            0.015f * (1f - wrap.GripTension), 0f, 0.12f);
+        float dragDamage = openFieldMode
+            ? Math.Clamp(
+                0.055f + 0.055f * Math.Clamp(carrierSpeed / 9f, 0f, 1f) +
+                0.015f * (1f - wrap.GripTension), 0f, 0.16f)
+            : Math.Clamp(
+                0.025f + 0.035f * Math.Clamp(carrierSpeed / 9f, 0f, 1f) +
+                0.015f * (1f - wrap.GripTension), 0f, 0.12f);
         float nextCarrierBalance = Math.Clamp(carrier.Balance - dragDamage, 0f, 1f);
         float carrierDelta = nextCarrierBalance - carrier.Balance;
         float tacklerStrain = BoundedBalanceDelta(tackler.Balance, -0.01f);
-        bool downed = nextCarrierBalance <= DownCarrierBalanceThreshold &&
-                      carrierSpeed <= DownCarrierSpeedMetersPerSecond;
+        float downBalanceThreshold = openFieldMode ? 0.45f : DownCarrierBalanceThreshold;
+        float downSpeedThreshold = openFieldMode ? 4.5f : DownCarrierSpeedMetersPerSecond;
+        bool downed = nextCarrierBalance <= downBalanceThreshold &&
+                      carrierSpeed <= downSpeedThreshold;
 
         if (downed)
         {
@@ -486,15 +497,20 @@ internal static class Tackling
         in ContactBody carrier,
         ContactFacts facts,
         TackleStyle style,
-        float dt)
+        float dt,
+        bool openFieldMode = false)
     {
         float carrierSpeed = PlanarSpeed(carrier.VelocityMetersPerSecond);
         float dominance = ContactDominance(in tackler, in carrier, facts, style);
         float angleFactor = (facts.Frontality + 1f) * 0.5f;
-        float completionAuthority = 0.65f + 0.35f * angleFactor;
+        float completionAuthority = openFieldMode
+            ? 0.78f + 0.22f * angleFactor
+            : 0.65f + 0.35f * angleFactor;
         float downScore = dominance * completionAuthority;
-        bool broken = dominance < BrokenDominanceThreshold ||
-            (dominance < MomentumBrokenDominanceThreshold &&
+        float brokenFloor = openFieldMode ? 0.28f : BrokenDominanceThreshold;
+        float momentumBrokenFloor = openFieldMode ? 0.38f : MomentumBrokenDominanceThreshold;
+        bool broken = dominance < brokenFloor ||
+            (dominance < momentumBrokenFloor &&
              carrierSpeed >= DraggingCarrierSpeedMetersPerSecond);
         if (broken)
         {
@@ -507,10 +523,12 @@ internal static class Tackling
                 MomentumDisplacement(in tackler, 0.25f, MaximumTacklerDisplacementMeters, dt), false);
         }
 
+        float highSpeedDominance = openFieldMode ? 0.72f : HighSpeedCompletionDominance;
+        float completedThreshold = openFieldMode ? 0.68f : CompletedDownScoreThreshold;
         bool highSpeedHealthyCarrier = carrierSpeed >= HighSpeedCarrierSpeedMetersPerSecond &&
             carrier.Balance >= HighSpeedCarrierBalance &&
-            dominance < HighSpeedCompletionDominance;
-        bool completed = downScore >= CompletedDownScoreThreshold && !highSpeedHealthyCarrier;
+            dominance < highSpeedDominance;
+        bool completed = downScore >= completedThreshold && !highSpeedHealthyCarrier;
         if (completed)
         {
             float carrierDelta = BoundedBalanceDelta(carrier.Balance,
@@ -541,10 +559,13 @@ internal static class Tackling
             MomentumDisplacement(in tackler, 0.35f, MaximumTacklerDisplacementMeters, dt), true);
     }
 
-    private static float ExecutionChance(in ContactBody tackler, ContactFacts facts, TackleStyle style)
+    private static float ExecutionChance(in ContactBody tackler, ContactFacts facts, TackleStyle style,
+        bool openFieldMode = false)
     {
         float angleFactor = (facts.Frontality + 1f) * 0.5f;
-        float angleControl = 0.45f + 0.55f * angleFactor;
+        float angleControl = openFieldMode
+            ? 0.65f + 0.35f * angleFactor
+            : 0.45f + 0.55f * angleFactor;
         float speedControl = 1f - 0.55f * Math.Clamp(
             (ClampContactSpeed(facts.ClosingSpeed) - 6f) / 6f, 0f, 1f);
         float orientation = Math.Clamp(
@@ -560,8 +581,8 @@ internal static class Tackling
             0.08f * orientationQuality +
             0.06f * timingQuality +
             0.06f * overlapQuality;
-        quality *= 1f - 0.20f * Math.Clamp(facts.ReachFraction, 0f, 1f);
-        float chance = 0.35f + 0.65f * quality;
+        quality *= 1f - (openFieldMode ? 0.12f : 0.20f) * Math.Clamp(facts.ReachFraction, 0f, 1f);
+        float chance = (openFieldMode ? 0.48f : 0.35f) + (openFieldMode ? 0.52f : 0.65f) * quality;
         chance = style switch
         {
             TackleStyle.Aggressive => chance * 0.90f * (0.70f + 0.30f * angleControl),

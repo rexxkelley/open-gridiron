@@ -206,6 +206,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 if (before.GameTick != commit.After.GameTick)
                 {
                     _stats?.Record(commit);
+                    _coach?.ObserveCommit(commit);
                 }
 
                 return commit;
@@ -363,7 +364,15 @@ public sealed partial class ExhibitionMatch : IDisposable
         if (_phase is ExhibitionPhase.LivePlay or ExhibitionPhase.BetweenPlays or
             ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
         {
+            bool warningWasTriggered = _gameClock.TwoMinuteWarningTriggered;
             _gameClock = _progression.TickClock(_gameClock);
+            bool crossedWarning = !warningWasTriggered && _gameClock.TwoMinuteWarningTriggered;
+            if (crossedWarning)
+            {
+                // Restore flag so CheckWarning handles both live-play deferral and dead-ball immediate emission.
+                _gameClock = _gameClock with { TwoMinuteWarningTriggered = false };
+            }
+
             if (_phase != ExhibitionPhase.LivePlay && CheckWarning())
             {
                 return;

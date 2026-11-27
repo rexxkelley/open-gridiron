@@ -68,12 +68,51 @@ public static class PenaltyDetector
                 }
             }
 
+            var tick = new SimulationTick(tickOffset + frame.Tick.Value);
+            PassingSnapshot? priorFlight = (index == 0 ? frame : history[index - 1]).Passing;
+            if (priorFlight is { Ball.Phase: BallPhase.InFlight, Diagnostics.Target: { } targetId } &&
+                Find(frame, targetId) is { } targetReceiver &&
+                (targetReceiver.PositionMeters.X - los) * down.AttackSign > 0.9144f &&
+                IsEarlyContact(priorFlight, targetReceiver, offense, offenseSlots, down.AttackSign))
+            {
+                float receiverBalance = BalanceOf(frame, targetId);
+                for (int p = 0; p < frame.Players.Count; p++)
+                {
+                    PlayerSnapshot candidate = frame.Players[p];
+                    if (candidate.TeamId == targetReceiver.TeamId)
+                    {
+                        continue;
+                    }
+
+                    Vector2 toReceiver = new(
+                        targetReceiver.PositionMeters.X - candidate.PositionMeters.X,
+                        targetReceiver.PositionMeters.Y - candidate.PositionMeters.Y);
+                    float dist = toReceiver.Length();
+                    if (dist > 0.72f || dist < 1e-4f)
+                    {
+                        continue;
+                    }
+
+                    Vector2 relVel = new(
+                        candidate.VelocityMetersPerSecond.X - targetReceiver.VelocityMetersPerSecond.X,
+                        candidate.VelocityMetersPerSecond.Y - targetReceiver.VelocityMetersPerSecond.Y);
+                    float closingIntoReceiver = Vector2.Dot(relVel, toReceiver / dist);
+                    if ((receiverBalance < 0.96f || closingIntoReceiver > 1.8f) &&
+                        seen.Add((PenaltyKind.DefensivePassInterference, candidate.PlayerId)))
+                    {
+                        flags.Add(Flag(tick, PenaltyKind.DefensivePassInterference, ScrimmageSpots.Other(possessingTeam),
+                            candidate.PlayerId, 0, targetReceiver.PositionMeters.X,
+                            "Defender initiated restrictive contact with the eligible target before a catchable pass arrived.",
+                            automatic: true, spot: PenaltyEnforcementSpot.SpotOfFoul));
+                    }
+                }
+            }
+
             if (frame.Contact is not { Engagements.Count: > 0 } contact)
             {
                 continue;
             }
 
-            var tick = new SimulationTick(tickOffset + frame.Tick.Value);
             foreach (EngagementSnapshot engagement in contact.Engagements)
             {
                 PlayerSnapshot? blocker = Find(frame, engagement.Blocker);
@@ -156,6 +195,24 @@ public static class PenaltyDetector
         return arrival > 0.12f && planarError <= reach && pass.AimMeters.Z is >= 0.2f and <= 3.5f &&
             MathF.Abs(pass.AimMeters.Y) < ScrimmageSpots.Sideline &&
             Vector3.DistanceSquared(catchPoint, ball) > 0.65f * 0.65f;
+    }
+
+    private static float BalanceOf(MatchSnapshot frame, PlayerId id)
+    {
+        if (frame.Contact is not { } contact)
+        {
+            return 1f;
+        }
+
+        for (int i = 0; i < contact.Players.Count; i++)
+        {
+            if (contact.Players[i].Player == id)
+            {
+                return contact.Players[i].Balance;
+            }
+        }
+
+        return 1f;
     }
 
     private static PlayerSnapshot? Find(MatchSnapshot snapshot, PlayerId id) =>

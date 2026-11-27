@@ -135,7 +135,8 @@ internal static class ContestedCatching
         in BallSnapshot ball,
         ReadOnlySpan<bool> contactImpaired,
         ref SplitMix64 random,
-        bool simultaneousCatchToOffense = false)
+        bool simultaneousCatchToOffense = false,
+        bool fullFieldContest = false)
     {
         if (participants.Length != skills.Length)
         {
@@ -174,6 +175,19 @@ internal static class ContestedCatching
         candidates.CopyTo(ordered);
         SortCandidates(ordered);
 
+        bool hasDefenderContester = false;
+        if (fullFieldContest && ordered.Length > 1)
+        {
+            for (int k = 0; k < ordered.Length; k++)
+            {
+                if (ordered[k].Defender)
+                {
+                    hasDefenderContester = true;
+                    break;
+                }
+            }
+        }
+
         for (int i = 0; i < ordered.Length; i++)
         {
             CatchCandidate candidate = ordered[i];
@@ -188,6 +202,28 @@ internal static class ContestedCatching
 
             CatchAttributes skill = skills[participantIndex];
             float chance = ExecutionChance(candidate.Opportunity, skill);
+            if (fullFieldContest)
+            {
+                if (!candidate.Defender)
+                {
+                    if (hasDefenderContester)
+                    {
+                        chance *= 0.50f;
+                    }
+                    else
+                    {
+                        float q = float.IsFinite(candidate.Opportunity.Quality)
+                            ? Math.Clamp(candidate.Opportunity.Quality, 0f, 1f)
+                            : 0f;
+                        chance *= 0.80f + 0.14f * q;
+                    }
+                }
+                else
+                {
+                    chance = Math.Clamp(chance * 1.25f, 0f, 0.72f);
+                }
+            }
+
             double roll = random.NextUnitInterval();
             if (roll < chance)
             {
@@ -224,7 +260,7 @@ internal static class ContestedCatching
             }
 
             float residual = ResidualAfterFailure(roll, chance);
-            if (!ShouldDeflect(candidate, skill, participants[participantIndex], residual))
+            if (!ShouldDeflect(candidate, skill, participants[participantIndex], residual, fullFieldContest))
             {
                 // The defender got a hand to the ball but could not control it; a non-deflecting failure
                 // leaves the ball live for later candidates in the same tick.
@@ -350,7 +386,8 @@ internal static class ContestedCatching
     /// defender with no ball skill can still fail without a deflection.
     /// </summary>
     private static bool ShouldDeflect(
-        in CatchCandidate candidate, CatchAttributes skill, in ContactBody defender, float residual)
+        in CatchCandidate candidate, CatchAttributes skill, in ContactBody defender, float residual,
+        bool fullFieldContest = false)
     {
         float hands = FiniteClamp(skill.Hands, 0f, 1f, 0f);
         if (hands <= 0f)
@@ -361,7 +398,8 @@ internal static class ContestedCatching
         float quality = FiniteClamp(candidate.Opportunity.Quality, 0f, 1f, 0f);
         float anticipation = FiniteClamp(defender.Attributes.Anticipation, 0f, 1f, 0.7f);
         float deflectionChance = Math.Clamp(
-            MathF.Sqrt(hands) * (0.42f + 0.36f * quality + 0.22f * anticipation), 0f, 0.95f);
+            MathF.Sqrt(hands) * ((fullFieldContest ? 0.56f : 0.42f) + 0.36f * quality + 0.22f * anticipation),
+            0f, 0.95f);
         return residual < deflectionChance;
     }
 

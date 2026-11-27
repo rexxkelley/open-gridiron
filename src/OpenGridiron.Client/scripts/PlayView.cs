@@ -638,7 +638,9 @@ internal sealed class PlayView
             PreSnapPitch: _feel.PreSnapPitchDegrees,
             SmoothingHz: _feel.CameraSmoothingHz,
             ShakeEnabled: _feel.CameraShakeEnabled,
-            ShakeIntensity: _feel.CameraShakeIntensity));
+            ShakeIntensity: _feel.CameraShakeIntensity,
+            LineOfScrimmageX: _options.LineOfScrimmageXMeters,
+            AttackSign: _options.AttackSign));
     }
 
     private void UpdateIndicators(MatchSnapshot current, bool playingDefense)

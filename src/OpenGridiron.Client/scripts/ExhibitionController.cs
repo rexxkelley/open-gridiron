@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Godot;
@@ -89,7 +88,7 @@ public sealed partial class ExhibitionController : Node3D
         _config = config;
         _feel = feel ?? GameplayFeelConfig.Default;
 
-        _bundle = ExhibitionFactory.Create(config, coach: new ExhibitionSituationalCoach());
+        _bundle = ExhibitionFactory.Create(config);
 
         // Stadium field with team-tinted endzones & accurate 3D yellow goalposts at both end lines.
         AddChild(PracticeField.Create(
@@ -736,6 +735,7 @@ public sealed partial class ExhibitionController : Node3D
                 break;
 
             case ExhibitionPhase.LivePlay:
+                _hud.HideBanner();
                 _playCaller.HideAll();
                 _kickMeter.Close();
                 break;
@@ -754,12 +754,14 @@ public sealed partial class ExhibitionController : Node3D
                 break;
 
             case ExhibitionPhase.Halftime:
+                _hud.HideBanner();
                 _playCaller.HideAll();
                 _kickMeter.Close();
                 _hud.ShowHalftime(snap, _bundle.Stats.BuildBoxScore(), _bundle.HomeTeam, _bundle.AwayTeam);
                 break;
 
             case ExhibitionPhase.Final:
+                _hud.HideBanner();
                 _playCaller.HideAll();
                 _kickMeter.Close();
                 _hud.ShowPostgame(snap, _bundle.Stats.BuildBoxScore(), _bundle.HomeTeam, _bundle.AwayTeam,
@@ -802,12 +804,15 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        float losWorldX = (float)((snap.DownDistance.LineOfScrimmageYardsFromOwnGoal - 50.0) *
+            FootballUnits.MetersPerYard * snap.DownDistance.AttackSign);
         var options = new PlayOptions(
             offensePlay,
             defensePlay,
             defensePlay.Shell ?? PlayOptionsParser.ShellFor(defensePlay.Id),
             Seed: (ulong)Math.Max(1, activeSnap.MatchId.Value),
             ScriptedQuarterback: ControlOf(snap.Possession) == ControlMode.Ai,
+            LineOfScrimmageXMeters: losWorldX,
             AttackSign: snap.DownDistance.AttackSign,
             FullField: true);
 
@@ -878,6 +883,7 @@ public sealed partial class ExhibitionController : Node3D
         _playView.SetManualControl(controllingDefense ? _controlledDefender : PlayDrill.QuarterbackId,
             controllingDefense, smoothCamera: false);
         RefreshPlayMotions(snap: true);
+        PresentActivePlay(0.016);
     }
 
     private void RefreshPlayMotions(bool snap)
@@ -904,7 +910,7 @@ public sealed partial class ExhibitionController : Node3D
         _playView?.UpdateMotion(_motions, _paused, snap);
     }
 
-    private void PresentActivePlay(double delta)
+    internal void PresentActivePlay(double delta)
     {
         if (_playView is null || _currentPlaySnapshot is null || _previousPlaySnapshot is null || _activePlayOptions is null)
         {
@@ -1352,59 +1358,4 @@ public sealed partial class ExhibitionController : Node3D
     private TeamSide HumanOrHome() => _config.HomeControl == ControlMode.Human ? TeamSide.Home
         : _config.AwayControl == ControlMode.Human ? TeamSide.Away
         : TeamSide.Home;
-
-    /// <summary>
-    /// Deterministic situational AI coach for exhibition play calling, 4th-down punts/FGs, and PATs.
-    /// Uses only the match-supplied state and seed; never mutates simulation state.
-    /// </summary>
-    private sealed class ExhibitionSituationalCoach : ISituationalAiCoach
-    {
-        public string SelectPlay(ExhibitionSnapshot snapshot, TeamSide team, bool isOffense,
-            ImmutableArray<string> choices, ulong seed)
-        {
-            if (!isOffense)
-            {
-                return choices[(int)(seed % (ulong)choices.Length)];
-            }
-
-            // Filter out spike/kneel in ordinary situations so AI plays realistic football.
-            var normal = choices.Where(static id =>
-                !string.Equals(id, "qb-spike", StringComparison.Ordinal) &&
-                !string.Equals(id, "qb-kneel", StringComparison.Ordinal)).ToArray();
-            return normal.Length > 0
-                ? normal[(int)(seed % (ulong)normal.Length)]
-                : choices[(int)(seed % (ulong)choices.Length)];
-        }
-
-        public KickIntent? SelectKick(ExhibitionSnapshot snapshot, TeamSide team, ulong seed)
-        {
-            if (snapshot.DownDistance.IsKickoff)
-            {
-                return new KickIntent(KickKind.Kickoff, 0.94f, 0f, 0.72f);
-            }
-
-            if (snapshot.DownDistance.IsTryAttempt)
-            {
-                return new KickIntent(KickKind.ExtraPoint, 0.88f, 0f, 0.54f);
-            }
-
-            if (snapshot.DownDistance.Down == 4 && !snapshot.DownDistance.IsTryAttempt)
-            {
-                float los = snapshot.DownDistance.LineOfScrimmageYardsFromOwnGoal;
-                if (los >= 65f)
-                {
-                    return new KickIntent(KickKind.FieldGoal, 0.92f, 0f, 0.56f);
-                }
-
-                if (los < 60f)
-                {
-                    return new KickIntent(KickKind.Punt, 0.90f, 0f, 0.84f);
-                }
-            }
-
-            return null;
-        }
-
-        public TryOption SelectTry(ExhibitionSnapshot snapshot, TeamSide team, ulong seed) => TryOption.ExtraPoint;
-    }
 }

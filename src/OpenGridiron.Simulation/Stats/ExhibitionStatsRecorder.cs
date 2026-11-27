@@ -27,6 +27,8 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
     private ScoreState _score = new(0, 0, [0, 0, 0, 0], [0, 0, 0, 0], 0, 0);
     private bool _hasCommit;
     private DriveAccumulator? _drive;
+    private TeamSide? _pendingDriveTeam;
+    private long _pendingDriveTicks;
     private PlayOutcomeKind _lastDriveResult = PlayOutcomeKind.NoPlay;
 
     /// <summary>Consumes one committed tick. The call is idempotent for an identical match tick and play number.</summary>
@@ -109,6 +111,8 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         _score = new ScoreState(0, 0, [0, 0, 0, 0], [0, 0, 0, 0], 0, 0);
         _hasCommit = false;
         _drive = null;
+        _pendingDriveTeam = null;
+        _pendingDriveTicks = 0;
         _lastDriveResult = PlayOutcomeKind.NoPlay;
     }
 
@@ -126,6 +130,16 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         if (_drive is { } drive && drive.Team == before.Possession)
         {
             drive.TimeOfPossessionTicks += elapsed;
+        }
+        else if (_drive is null && !before.DownDistance.IsKickoff && !before.DownDistance.IsTryAttempt)
+        {
+            if (_pendingDriveTeam != before.Possession)
+            {
+                _pendingDriveTeam = before.Possession;
+                _pendingDriveTicks = 0;
+            }
+
+            _pendingDriveTicks += elapsed;
         }
     }
 
@@ -549,12 +563,13 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         _drive = new DriveAccumulator(commit.Before.DriveNumber, play.Offense,
             commit.Before.GameClock.Quarter, commit.Before.GameClock.RemainingTicks,
             play.StartingSituation.LineOfScrimmageYardsFromOwnGoal);
-        long elapsed = commit.Before.GameClock.RemainingTicks - commit.After.GameClock.RemainingTicks;
-        if (elapsed > 0 && commit.Before.Possession == play.Offense &&
-            commit.Before.GameClock.Quarter == commit.After.GameClock.Quarter)
+        if (_pendingDriveTeam == play.Offense && _pendingDriveTicks > 0)
         {
-            _drive.TimeOfPossessionTicks += elapsed;
+            _drive.TimeOfPossessionTicks += _pendingDriveTicks;
         }
+
+        _pendingDriveTeam = null;
+        _pendingDriveTicks = 0;
     }
 
     private void CloseDriveForPlay(ExhibitionPlayCommit play)

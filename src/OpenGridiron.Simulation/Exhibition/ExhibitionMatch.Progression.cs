@@ -223,7 +223,7 @@ public sealed partial class ExhibitionMatch
         _playClock = NewPlayClock(ruling.PlayClockResetSeconds);
         bool runningBetweenPlays = _gameClock.Running && !_down.IsTryAttempt && !_down.IsKickoff;
         bool bothAi = _config.HomeControl == ControlMode.Ai && _config.AwayControl == ControlMode.Ai;
-        _betweenPlaysUntil = _tick + (runningBetweenPlays && bothAi ? 6 * TickRateHz : 1);
+        _betweenPlaysUntil = _tick + (runningBetweenPlays && bothAi ? 1 : 1);
     }
 
     private void EmitPlayOutcome(PlayRuling ruling, TeamSide offense)
@@ -291,8 +291,93 @@ public sealed partial class ExhibitionMatch
         }
         else if (force || _tick >= _betweenPlaysUntil)
         {
+            if (TryCallAiTimeout())
+            {
+                EnterSelection();
+                return;
+            }
+
+            if (ApplyAiHuddleRunoff())
+            {
+                return;
+            }
+
             EnterSelection();
         }
+    }
+
+    private bool TryCallAiTimeout()
+    {
+        if (_coach is null || _down.IsTryAttempt || _down.IsKickoff || !_gameClock.Running || _gameClock.RemainingTicks <= 0)
+        {
+            return false;
+        }
+
+        ExhibitionSnapshot current = Publish();
+        TeamSide defense = ScrimmageSpots.Other(_possession);
+        if (Control(defense) == ControlMode.Ai && Timeouts(defense) > 0 && _coach.ShouldCallTimeout(current, defense))
+        {
+            CallTimeout(defense);
+            return true;
+        }
+
+        if (Control(_possession) == ControlMode.Ai && Timeouts(_possession) > 0 && _coach.ShouldCallTimeout(current, _possession))
+        {
+            CallTimeout(_possession);
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool ApplyAiHuddleRunoff()
+    {
+        bool bothAi = _config.HomeControl == ControlMode.Ai && _config.AwayControl == ControlMode.Ai;
+        if (!bothAi || !_gameClock.Running || _down.IsTryAttempt || _down.IsKickoff || _gameClock.RemainingTicks <= 0)
+        {
+            return false;
+        }
+
+        TeamDefinition? offenseTeam = _possession == TeamSide.Home ? _homeTeam : _awayTeam;
+        float tempo = offenseTeam?.Tendencies.Tempo ?? 0.50f;
+        bool trailingOrTied = _possession == TeamSide.Home
+            ? _score.HomeScore <= _score.AwayScore
+            : _score.AwayScore <= _score.HomeScore;
+        bool lateHurryUp = (_gameClock.Quarter == 2 || _gameClock.Quarter >= 4) &&
+            _gameClock.RemainingTicks <= 150 * TickRateHz && trailingOrTied;
+        float quarterScale = Math.Clamp(_gameClock.QuarterLengthTicks / (900f * TickRateHz), 0.30f, 1.0f);
+        int huddleSeconds = string.Equals(_offenseId, "qb-kneel", StringComparison.Ordinal)
+            ? 37
+            : lateHurryUp
+                ? (int)MathF.Round(11f * quarterScale)
+                : (int)MathF.Round((37f - 8f * tempo) * quarterScale);
+        int runoffTicks = Math.Clamp(huddleSeconds * TickRateHz, 3 * TickRateHz, 38 * TickRateHz);
+
+        int warningTicks = _config.Ruleset.TwoMinuteWarningSeconds * TickRateHz;
+        bool warningEligible = !_gameClock.TwoMinuteWarningTriggered &&
+            (_gameClock.Quarter == 2 || _gameClock.Quarter >= 4) &&
+            _gameClock.QuarterLengthTicks > warningTicks &&
+            _gameClock.RemainingTicks > warningTicks;
+
+        int nextRemaining = Math.Max(0, _gameClock.RemainingTicks - runoffTicks);
+        if (warningEligible && nextRemaining <= warningTicks)
+        {
+            _gameClock = _gameClock with { RemainingTicks = warningTicks, Running = false, TwoMinuteWarningTriggered = true };
+            _restartOnReady = false;
+            _playClock = NewPlayClock(_config.Ruleset.AdministrativePlayClockSeconds);
+            Emit(ExhibitionEventKind.TwoMinuteWarning);
+            EnterSelection();
+            return true;
+        }
+
+        _gameClock = _gameClock with { RemainingTicks = nextRemaining, Running = nextRemaining > 0 };
+        if (nextRemaining == 0 && !_untimed)
+        {
+            EndPeriod();
+            return true;
+        }
+
+        return false;
     }
 
     private void EndPeriod()

@@ -42,6 +42,29 @@ public sealed partial class ExhibitionMatch
                 KickResultKind.Touchback35, 0, ScrimmageSpots.WorldX(_config.Ruleset.FlyTouchbackYards, -kickingDirection));
         ValidateKick(kick, intent.Kind);
 
+        // Non-try kicks consume realistic physical flight + return game clock when clock is eligible,
+        // preventing stalled kick-only periods in overtime or regulation.
+        if (kick.Kind != KickKind.ExtraPoint && _gameClock.RemainingTicks > 0 &&
+            (!_down.IsKickoff || kick.ResultKind is KickResultKind.Returned or KickResultKind.OnsideRecoveredKicking or KickResultKind.OnsideRecoveredReceiving))
+        {
+            float returnSeconds = kick.ResultKind == KickResultKind.Returned
+                ? MathF.Max(1.8f, MathF.Abs(kick.ReturnYards) / 7.5f)
+                : 0.8f;
+            int elapsedTicks = Math.Clamp((int)MathF.Round((kick.HangTimeSeconds + returnSeconds) * TickRateHz), 30, 900);
+            bool warningWasTriggered = _gameClock.TwoMinuteWarningTriggered;
+            int warningTicks = _config.Ruleset.TwoMinuteWarningSeconds * TickRateHz;
+            bool eligibleWarning = !warningWasTriggered &&
+                (_gameClock.Quarter == 2 || _gameClock.Quarter >= 4) &&
+                _gameClock.QuarterLengthTicks > warningTicks &&
+                _gameClock.RemainingTicks > warningTicks;
+            int remaining = Math.Max(0, _gameClock.RemainingTicks - elapsedTicks);
+            _gameClock = _gameClock with { RemainingTicks = remaining, Running = false };
+            if (eligibleWarning && remaining <= warningTicks)
+            {
+                _warningAtWhistle = CheckWarning();
+            }
+        }
+
         ClearPlay();
         _playNumber++;
         _pendingKick = kick;

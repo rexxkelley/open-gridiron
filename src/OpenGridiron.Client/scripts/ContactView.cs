@@ -12,7 +12,8 @@ internal sealed record ContactPresentationProfile(string Role, float HeightMeter
 internal readonly record struct PlayCameraContext(
     bool IsPreSnap, bool PlayingDefense, PlayerId ControlledPlayer, PlayerId? BallOwner,
     BallPhase BallPhase, Vector3 BallPosition, Vector3? PassTargetPosition,
-    float PreSnapDistance, float PreSnapPitch, float SmoothingHz, bool ShakeEnabled, float ShakeIntensity);
+    float PreSnapDistance, float PreSnapPitch, float SmoothingHz, bool ShakeEnabled, float ShakeIntensity,
+    float LineOfScrimmageX = 0f, int AttackSign = 1);
 
 /// <summary>
 /// M3 presentation: committed contact/ball snapshots in, actors, model clips and debug projections out.
@@ -481,8 +482,9 @@ internal sealed class ContactView
 
         distance = float.IsFinite(distance) ? Mathf.Clamp(distance, 6, 25) : 11.5f;
         pitchDegrees = float.IsFinite(pitchDegrees) ? Mathf.Clamp(pitchDegrees, 20, 75) : 39;
+        int attackSign = (_playCameraContext?.AttackSign ?? 1) < 0 ? -1 : 1;
         Vector3 target;
-        Vector3 lookAhead = new(5.5f, 0.4f, 0);
+        Vector3 lookAhead = new(5.5f * attackSign, 0.4f, 0);
         float fov = 52;
         float smoothingHz = 8;
         bool contextual = false;
@@ -495,6 +497,8 @@ internal sealed class ContactView
         else if ((_playCameraContext ?? DefaultPlayCameraContext()) is { } context)
         {
             contextual = true;
+            attackSign = context.AttackSign < 0 ? -1 : 1;
+            lookAhead = new(5.5f * attackSign, 0.4f, 0);
             clampFlightFocus = !context.IsPreSnap && !context.PlayingDefense && context.BallPhase == BallPhase.InFlight;
             fov = 54;
             smoothingHz = CameraSetting(context.SmoothingHz, 10, 1, 30);
@@ -506,7 +510,7 @@ internal sealed class ContactView
         }
 
         float pitch = Mathf.DegToRad(pitchDegrees);
-        Vector3 offset = new(-Mathf.Cos(pitch) * distance, Mathf.Sin(pitch) * distance, 0);
+        Vector3 offset = new(-Mathf.Cos(pitch) * distance * attackSign, Mathf.Sin(pitch) * distance, 0);
         if (!paused || _snapCamera || stepAdvance)
         {
             float smoothing = _snapCamera || stepAdvance ? 1 : 1 - Mathf.Exp(-smoothingHz * elapsed);
@@ -549,9 +553,10 @@ internal sealed class ContactView
     private Vector3 PlayFocus(PlayCameraContext context, bool paused, ref float distance,
         ref float pitch, ref Vector3 lookAhead)
     {
+        int sign = context.AttackSign < 0 ? -1 : 1;
         if (context.IsPreSnap)
         {
-            Vector3 center = new(3, 0.5f, 0);
+            Vector3 center = new(context.LineOfScrimmageX + 3f * sign, 0.5f, 0);
             distance = CameraSetting(context.PreSnapDistance, 22.5f, 6, 45);
             pitch = CameraSetting(context.PreSnapPitch, 50, 20, 75);
             float aspect = CameraAspect();
@@ -561,7 +566,7 @@ internal sealed class ContactView
                 if (ActorFor(_current.Players[i].PlayerId) is { } actor)
                 {
                     Vector3 head = actor.Root.Position + Vector3.Up * actor.Height;
-                    distance = Mathf.Max(distance, FramingDistance(center, head, pitch, aspect));
+                    distance = Mathf.Max(distance, FramingDistance(center, head, pitch, aspect, sign));
                 }
             }
 
@@ -580,7 +585,8 @@ internal sealed class ContactView
             distance += Mathf.Clamp(defender.DistanceTo(ball) * 0.45f, 0, 5.5f);
             float aspect = CameraAspect();
             distance = Mathf.Max(distance, Mathf.Max(
-                FramingDistance(midpoint, defender, pitch, aspect), FramingDistance(midpoint, ball, pitch, aspect)));
+                FramingDistance(midpoint, defender, pitch, aspect, sign),
+                FramingDistance(midpoint, ball, pitch, aspect, sign)));
             return midpoint;
         }
 
@@ -588,7 +594,7 @@ internal sealed class ContactView
         {
             Vector3 focus = context.BallPosition.Lerp(context.PassTargetPosition ?? context.BallPosition, 0.35f);
             focus.Z = Mathf.Clamp(focus.Z, -14.5f, 14.5f);
-            lookAhead = new Vector3(2.5f, 0, 0);
+            lookAhead = new Vector3(2.5f * sign, 0, 0);
             return focus;
         }
 
@@ -602,16 +608,17 @@ internal sealed class ContactView
         return Mathf.Max(1, viewport.X) / Mathf.Max(1, viewport.Y);
     }
 
-    private static float FramingDistance(Vector3 focus, Vector3 subject, float pitchDegrees, float aspect)
+    private static float FramingDistance(Vector3 focus, Vector3 subject, float pitchDegrees, float aspect, int attackSign = 1)
     {
-        // Perspective fit for the same fixed +X viewing direction and vertical FOV used by the camera.
+        // Perspective fit for the active viewing direction (+/-X) and vertical FOV used by the camera.
         float pitch = Mathf.DegToRad(pitchDegrees);
         float sine = Mathf.Sin(pitch);
         float cosine = Mathf.Cos(pitch);
         float verticalSlope = Mathf.Tan(Mathf.DegToRad(27)) * 0.90f;
         Vector3 delta = subject - focus;
-        float depth = delta.X * cosine - delta.Y * sine;
-        float vertical = delta.X * sine + delta.Y * cosine;
+        float along = delta.X * attackSign;
+        float depth = along * cosine - delta.Y * sine;
+        float vertical = along * sine + delta.Y * cosine;
         return Mathf.Max(Mathf.Abs(vertical) / verticalSlope, Mathf.Abs(delta.Z) / (verticalSlope * aspect)) - depth;
     }
 

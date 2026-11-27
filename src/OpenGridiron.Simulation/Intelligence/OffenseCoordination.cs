@@ -58,7 +58,8 @@ internal static class OffenseCoordination
         bool scrambleCommitted,
         out DecisionTrace decision,
         out PlayerDecisionDiagnostic diagnostic,
-        out bool nextScrambleCommitted)
+        out bool nextScrambleCommitted,
+        bool fullField = false)
     {
         nextScrambleCommitted = scrambleCommitted;
         PlayerSnapshot qb = RequirePlayer(previous, 1);
@@ -96,6 +97,10 @@ internal static class OffenseCoordination
 
         // 4. Concept-aware dropback depth and rhythm timing
         ComputeConceptTiming(offense, qbProfile, out int dropTicks, out float dropDepth, out int firstReadTick);
+        if (fullField)
+        {
+            firstReadTick += 14;
+        }
         bool urgentPressure = effectivePressure < HeavyPressureMeters ||
             (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f);
 

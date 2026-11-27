@@ -18,8 +18,10 @@ internal static class DefenseCoordination
     private const int OffenseCount = 11;
     private const int QuarterbackSlot = 0;
     private const float TackleCommitRadiusMeters = 2.45f;
+    private const float FullFieldTackleCommitRadiusMeters = 2.75f;
     private const float LooseBallRecoverRadiusMeters = 10f;
     private const float FieldMaxX = 48.0f;
+    private const float FullFieldMaxX = 112.0f;
     private const float FieldMaxY = 23.0f;
     private const float PlanarEpsilon = 0.0001f;
 
@@ -37,7 +39,8 @@ internal static class DefenseCoordination
         PlayerPhysicalProperties physical,
         PlayerIntelligenceProfile profile,
         float dt,
-        out PlayerDecisionDiagnostic diagnostic)
+        out PlayerDecisionDiagnostic diagnostic,
+        bool fullField = false)
     {
         PlayerSnapshot self = previous.Players[playerSlot];
         Vector2 selfPos = Planar(self.PositionMeters);
@@ -63,10 +66,14 @@ internal static class DefenseCoordination
             assignment.Kind is AssignmentKind.ManCover or AssignmentKind.ZoneCover or AssignmentKind.Pursue)
         {
             long flightTicks = previous.Tick.Value - previous.Passing.PhaseStartedTick.Value;
-            int reactionDelay = Math.Clamp((int)MathF.Round(10f - 6f * profile.ReactionSpeed), 3, 10);
+            int reactionDelay = fullField
+                ? Math.Clamp((int)MathF.Round(7f - 5f * profile.ReactionSpeed), 2, 7)
+                : Math.Clamp((int)MathF.Round(10f - 6f * profile.ReactionSpeed), 3, 10);
             if (flightTicks >= reactionDelay)
             {
-                float maxBreakRange = slot.Role == PositionRole.Safety ? 11.5f : 8.5f;
+                float maxBreakRange = fullField
+                    ? (slot.Role == PositionRole.Safety ? 15.0f : 11.5f)
+                    : (slot.Role == PositionRole.Safety ? 11.5f : 8.5f);
                 Vector2 ballPlanar = Planar(ball.PositionMeters);
                 float distToBall = Vector2.Distance(selfPos, ballPlanar);
                 if (distToBall <= maxBreakRange &&
@@ -88,14 +95,14 @@ internal static class DefenseCoordination
         if (opponentHasBall && IsLiveRunOrYac(previous, initialOffenseAlignments, carrier!, ball, tick))
         {
             return PlanRunFitAndPursuit(
-                assignment, slot, rosterSlots, previous, self, carrier!, tick, seed, profile, out diagnostic);
+                assignment, slot, rosterSlots, previous, self, carrier!, tick, seed, profile, fullField, out diagnostic);
         }
 
         // 4. Pass / Base Play Execution by Assignment
         if (assignment.Kind == AssignmentKind.Rush)
         {
             return PlanPassRush(
-                assignment, slot, rosterSlots, rosterAssignments, previous, self, carrier, tick, seed, profile,
+                assignment, slot, rosterSlots, rosterAssignments, previous, self, carrier, tick, seed, profile, fullField,
                 out diagnostic);
         }
 
@@ -119,11 +126,11 @@ internal static class DefenseCoordination
         {
             return PlanManCoverage(
                 assignment, slot, rosterSlots, rosterAssignments, initialOffenseAlignments,
-                previous, self, ball, shell, tick, seed, profile, out diagnostic);
+                previous, self, ball, shell, tick, seed, profile, fullField, out diagnostic);
         }
 
         return PlanZoneCoverage(
-            assignment, slot, initialOffenseAlignments, previous, self, ball, shell, tick, seed, profile,
+            assignment, slot, initialOffenseAlignments, previous, self, ball, shell, tick, seed, profile, fullField,
             out diagnostic);
     }
 
@@ -203,6 +210,7 @@ internal static class DefenseCoordination
         int tick,
         ulong seed,
         PlayerIntelligenceProfile profile,
+        bool fullField,
         out PlayerDecisionDiagnostic diagnostic)
     {
         Vector2 selfPos = Planar(self.PositionMeters);
@@ -210,9 +218,10 @@ internal static class DefenseCoordination
         Vector2 carrierVel = Planar(carrier.VelocityMetersPerSecond);
         float dist = Vector2.Distance(selfPos, carrierPos);
         bool engaged = IsEngaged(previous, self.PlayerId);
+        float tackleRadius = fullField ? FullFieldTackleCommitRadiusMeters : TackleCommitRadiusMeters;
 
         // Immediate tackle window
-        if (dist <= TackleCommitRadiusMeters)
+        if (dist <= tackleRadius)
         {
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.TackleCommit, carrier.PlayerId, carrierPos, 1f, dist, 0f);
@@ -248,7 +257,7 @@ internal static class DefenseCoordination
             float forceSign = flowSign != 0f ? flowSign : sideSign;
             Vector2 forceAim = ClampField(new Vector2(
                 MathF.Max(carrierPos.X + carrierVel.X * 0.28f + 0.5f, -0.5f),
-                carrierPos.Y + carrierVel.Y * 0.28f + forceSign * 1.45f + seedJitterY));
+                carrierPos.Y + carrierVel.Y * 0.28f + forceSign * 1.45f + seedJitterY), fullField);
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.RunForceEdge, carrier.PlayerId, forceAim, 0.9f, dist, 0f);
             return new DefenseIntent(DriveToward(selfPos, forceAim), shedContact);
@@ -264,7 +273,7 @@ internal static class DefenseCoordination
             // Track slightly behind carrier's hip on backside so cutbacks get stonewalled
             Vector2 spyAim = ClampField(new Vector2(
                 MathF.Max(carrierPos.X + 0.3f, 0.2f),
-                Math.Clamp(carrierPos.Y - flowSign * 2.2f + seedJitterY, -14f, 14f)));
+                Math.Clamp(carrierPos.Y - flowSign * 2.2f + seedJitterY, -14f, 14f)), fullField);
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.RunCutbackSpy, carrier.PlayerId, spyAim, 0.8f, dist, 0f);
             return new DefenseIntent(Seek(selfPos, spyAim, maximumMagnitude: 0.92f, allowSprint: dist > 4f), shedContact);
@@ -281,7 +290,7 @@ internal static class DefenseCoordination
             aimY = aimY * (1f - gapBias) + slot.AlignmentMeters.Y * gapBias + seedJitterY;
             Vector2 gapAim = ClampField(new Vector2(
                 MathF.Max(carrierPos.X + carrierVel.X * lead, selfPos.X - 3.5f),
-                aimY));
+                aimY), fullField);
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.RunGapFit, carrier.PlayerId, gapAim, 0.85f, dist, 0f);
             return new DefenseIntent(DriveToward(selfPos, gapAim), shedContact);
@@ -290,13 +299,15 @@ internal static class DefenseCoordination
         // D. Leverage-Aware Pursuit Angle (Safeties, CBs, and open-field pursuit)
         // Use a realistic intercept lead proportional to closing time so safeties and play-side corners cut
         // off outside runs and interior creases instead of trailing behind the carrier.
-        float pursuitLead = Math.Clamp(dist / 7.2f, 0.10f, 0.58f) * (0.85f + 0.30f * profile.Vision);
+        float pursuitLead = fullField
+            ? Math.Clamp(dist / 8.2f, 0.08f, 1.35f) * (0.85f + 0.30f * profile.Vision)
+            : Math.Clamp(dist / 7.2f, 0.10f, 0.58f) * (0.85f + 0.30f * profile.Vision);
         float angleBiasX = carrierVel.X > 1.5f && selfPos.X < carrierPos.X + 4f ? 1.35f : 0.45f;
         float outsideCapY = carrierMovingOutside && isPlaySide && slot.Role is PositionRole.Safety or PositionRole.Cornerback
             ? flowSign * 0.95f
             : 0f;
         Vector2 intercept = ClampField(
-            carrierPos + carrierVel * pursuitLead + new Vector2(angleBiasX, outsideCapY + seedJitterY * 0.5f));
+            carrierPos + carrierVel * pursuitLead + new Vector2(angleBiasX, outsideCapY + seedJitterY * 0.5f), fullField);
         diagnostic = new PlayerDecisionDiagnostic(
             self.PlayerId, DecisionReason.PursuitIntercept, carrier.PlayerId, intercept, 0.75f, dist, 0f);
         return new DefenseIntent(DriveToward(selfPos, intercept), shedContact);
@@ -313,6 +324,7 @@ internal static class DefenseCoordination
         int tick,
         ulong seed,
         PlayerIntelligenceProfile profile,
+        bool fullField,
         out PlayerDecisionDiagnostic diagnostic)
     {
         Vector2 selfPos = Planar(self.PositionMeters);
@@ -324,7 +336,8 @@ internal static class DefenseCoordination
         float dist = Vector2.Distance(selfPos, qbPos);
 
         bool canTackle = carrier is not null && carrier.PlayerId == qb.PlayerId && carrier.TeamId != self.TeamId;
-        if (canTackle && dist <= TackleCommitRadiusMeters)
+        float tackleRadius = fullField ? FullFieldTackleCommitRadiusMeters : TackleCommitRadiusMeters;
+        if (canTackle && dist <= tackleRadius)
         {
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.TackleCommit, qb.PlayerId, qbPos, 1f, dist, 0f);
@@ -334,7 +347,9 @@ internal static class DefenseCoordination
         bool engaged = IsEngaged(previous, self.PlayerId);
         // Work hand-fighting leverage before firing rhythmic pass-rush moves (Bull/Rip/Speed) so pockets form
         // and collapse realistically over 1.8-3.0s instead of shedding on tick 1 or deadlocking forever.
-        bool passShedBurst = engaged && tick >= 14 && ((tick + slot.Slot * 7) % 18) < 15;
+        bool passShedBurst = engaged && (fullField
+            ? tick >= 8 && ((tick + slot.Slot * 7) % 14) < 13
+            : tick >= 14 && ((tick + slot.Slot * 7) % 18) < 15);
         ContactIntent rushContact = passShedBurst
             ? ContactIntent.Shed(SelectShedTechnique(seed, slot.Slot, tick, isRunDefense: false))
             : default;
@@ -373,7 +388,8 @@ internal static class DefenseCoordination
             Vector2 aim;
             if (selfPos.X > -1.0f && dist > 3.2f)
             {
-                float arcWidth = MathF.Max(MathF.Abs(slot.AlignmentMeters.Y) - 0.15f, 3.0f) + seedLaneOffset * 0.6f;
+                float arcOffset = fullField ? 0.45f : 0.15f;
+                float arcWidth = MathF.Max(MathF.Abs(slot.AlignmentMeters.Y) - arcOffset, 2.75f) + seedLaneOffset * 0.6f;
                 aim = new Vector2(-1.6f, sideSign * arcWidth);
             }
             else
@@ -417,6 +433,7 @@ internal static class DefenseCoordination
         int tick,
         ulong seed,
         PlayerIntelligenceProfile profile,
+        bool fullField,
         out PlayerDecisionDiagnostic diagnostic)
     {
         Vector2 selfPos = Planar(self.PositionMeters);
@@ -441,7 +458,9 @@ internal static class DefenseCoordination
         float lateralLeverage = hasPostHelp ? sidelineSign * 0.45f : -sidelineSign * 0.50f;
 
         // Vertical cushion: keep over-the-top cushion early so off-man CBs don't charge downhill at LOS!
-        float baseCushionX = recPos.X < 4.5f ? 1.55f : 0.85f;
+        float baseCushionX = fullField
+            ? (recPos.X < 4.5f ? 0.85f : 0.28f)
+            : (recPos.X < 4.5f ? 1.55f : 0.85f);
         // Scale lead and cut recovery by defender ReactionSpeed (lower reaction => slightly more separation on cuts!)
         float reactionLead = 0.08f + 0.11f * profile.ReactionSpeed;
         float seedMicroY = (SeedUnit(seed, slot.Slot, 0x404) - 0.5f) * 0.25f;
@@ -458,7 +477,7 @@ internal static class DefenseCoordination
 
         Vector2 leverageTarget = ClampField(new Vector2(
             projectedRec.X + baseCushionX,
-            projectedRec.Y + lateralLeverage + seedMicroY));
+            projectedRec.Y + lateralLeverage + seedMicroY), fullField);
 
         // Maintain trail/cushion early before receiver reaches defender depth so defender pedals instead of diving forward
         if (tick < 22 && selfPos.X > recPos.X + 2.5f && recPos.X < 3.5f)
@@ -502,6 +521,7 @@ internal static class DefenseCoordination
         int tick,
         ulong seed,
         PlayerIntelligenceProfile profile,
+        bool fullField,
         out PlayerDecisionDiagnostic diagnostic)
     {
         Vector2 selfPos = Planar(self.PositionMeters);
@@ -512,6 +532,8 @@ internal static class DefenseCoordination
         // Classify zone role strictly from the defender's own slot role, authored ZoneCenter, and CoverageShell
         bool isDeepZone = zoneCenter.X >= 10f || assignment.DepthMeters >= 11f;
         bool isMiddleZone = MathF.Abs(zoneCenter.Y) <= 4.5f;
+        float deepCeiling = fullField ? FullFieldMaxX : 28.0f;
+        float deepHalfCeiling = fullField ? FullFieldMaxX : 29.0f;
 
         // 1. Deep Middle Post / Cover 1 & Cover 3 Single-High Free Safety
         if (isDeepZone && isMiddleZone && slot.Role == PositionRole.Safety)
@@ -532,7 +554,7 @@ internal static class DefenseCoordination
             {
                 Vector2 tPos = Planar(deepestThreat.PositionMeters);
                 Vector2 tVel = Planar(deepestThreat.VelocityMetersPerSecond);
-                float targetX = Math.Clamp(MathF.Max(baseDepth, tPos.X + MathF.Max(0f, tVel.X) * 0.45f + 3.0f), 15.0f, 28.0f);
+                float targetX = Math.Clamp(MathF.Max(baseDepth, tPos.X + MathF.Max(0f, tVel.X) * 0.45f + 3.0f), 15.0f, deepCeiling);
                 float targetY = Math.Clamp(tPos.Y * 0.65f + seedMicroY, -7.5f, 7.5f);
                 target = new Vector2(targetX, targetY);
                 reason = DecisionReason.ZoneMatchThreat;
@@ -568,7 +590,7 @@ internal static class DefenseCoordination
             {
                 Vector2 tPos = Planar(deepestHalf.PositionMeters);
                 Vector2 tVel = Planar(deepestHalf.VelocityMetersPerSecond);
-                float targetX = Math.Clamp(MathF.Max(baseDepth, tPos.X + MathF.Max(0f, tVel.X) * 0.35f + 1.5f), 14.0f, 29.0f);
+                float targetX = Math.Clamp(MathF.Max(baseDepth, tPos.X + MathF.Max(0f, tVel.X) * 0.35f + 1.5f), 14.0f, deepHalfCeiling);
                 // Cap the deepest vertical threat in our half tightly rather than letting outside streaks walk free
                 float targetY = Math.Clamp(
                     tPos.Y * 0.92f + zoneCenter.Y * 0.08f + seedMicroY,
@@ -608,7 +630,7 @@ internal static class DefenseCoordination
             {
                 Vector2 tPos = Planar(deepestThird.PositionMeters);
                 Vector2 tVel = Planar(deepestThird.VelocityMetersPerSecond);
-                float targetX = Math.Clamp(MathF.Max(baseDepth, tPos.X + MathF.Max(0f, tVel.X) * 0.35f + 1.5f), 13.5f, 29.0f);
+                float targetX = Math.Clamp(MathF.Max(baseDepth, tPos.X + MathF.Max(0f, tVel.X) * 0.35f + 1.5f), 13.5f, deepHalfCeiling);
                 float targetY = Math.Clamp(
                     tPos.Y * 0.94f + zoneCenter.Y * 0.06f + seedMicroY,
                     sideSign > 0f ? 7.5f : -21.0f,
@@ -630,7 +652,9 @@ internal static class DefenseCoordination
 
         // 4. Underneath Zones (Cover 2 Cloud Flats & Mid-Read/Hooks, Cover 3 Curl/Flats & Hooks, Cover 1 Robber/Hook)
         // Find the most threatening eligible receiver inside this defender's zone radius (NEVER OL!)
-        float zoneRadius = slot.Role == PositionRole.Cornerback ? 7.2f : 6.8f;
+        float zoneRadius = fullField
+            ? (slot.Role == PositionRole.Cornerback ? 8.6f : 8.0f)
+            : (slot.Role == PositionRole.Cornerback ? 7.2f : 6.8f);
         PlayerSnapshot? threat = FindBestZoneThreat(
             previous, initialOffenseAlignments, self.TeamId, zoneCenter, zoneRadius);
 
@@ -655,7 +679,7 @@ internal static class DefenseCoordination
             {
                 aim = ClampField(new Vector2(
                     MathF.Min(maxCarryDepth, tPos.X + 1.4f),
-                    Math.Clamp(tPos.Y, zoneCenter.Y - 4.0f, zoneCenter.Y + 4.0f)));
+                    Math.Clamp(tPos.Y, zoneCenter.Y - 4.0f, zoneCenter.Y + 4.0f)), fullField);
                 underReason = DecisionReason.ZoneCarrySeam;
             }
             else if (verticalSeam && tPos.X > maxCarryDepth)
@@ -667,18 +691,20 @@ internal static class DefenseCoordination
             else
             {
                 // Match horizontal crosser / curl / flat inside zone while keeping zone discipline
-                float matchWeight = 0.55f + 0.25f * profile.Awareness;
+                float matchWeight = fullField
+                    ? 0.72f + 0.22f * profile.Awareness
+                    : 0.55f + 0.25f * profile.Awareness;
                 Vector2 leadPos = tPos + tVel * 0.16f;
                 Vector2 blended = Vector2.Lerp(zoneCenter, leadPos, matchWeight);
                 // Keep within disciplined leash of authored zone landmark so one receiver can't vacate the whole zone
                 Vector2 offset = blended - zoneCenter;
-                float maxLeash = 4.6f;
+                float maxLeash = fullField ? 5.8f : 4.6f;
                 if (offset.Length() > maxLeash)
                 {
                     offset = Vector2.Normalize(offset) * maxLeash;
                 }
 
-                aim = ClampField(zoneCenter + offset);
+                aim = ClampField(zoneCenter + offset, fullField);
                 underReason = DecisionReason.ZoneMatchThreat;
             }
         }
@@ -978,8 +1004,8 @@ internal static class DefenseCoordination
         return new MoveIntent(dir.X, dir.Y, Sprint: true);
     }
 
-    private static Vector2 ClampField(Vector2 point) => new(
-        Math.Clamp(point.X, -15f, FieldMaxX),
+    private static Vector2 ClampField(Vector2 point, bool fullField = false) => new(
+        Math.Clamp(point.X, fullField ? -FullFieldMaxX : -15f, fullField ? FullFieldMaxX : FieldMaxX),
         Math.Clamp(point.Y, -FieldMaxY, FieldMaxY));
 
     private static Vector2 Planar(Vector3 v) => new(v.X, v.Y);

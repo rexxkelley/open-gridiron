@@ -78,7 +78,9 @@ internal static class Quarterback
         FootballProperties ball,
         Vector2 halfExtents,
         float dt,
-        ref SplitMix64 random)
+        ref SplitMix64 random,
+        float pressureFactor = 0f,
+        float fullFieldDispersionScale = 1f)
     {
         ArgumentNullException.ThrowIfNull(quarterback);
         ArgumentNullException.ThrowIfNull(skill);
@@ -180,7 +182,8 @@ internal static class Quarterback
 
         float orientationPenalty = OrientationPenalty(quarterback.HeadingRadians, origin, aim);
         float aimDistance = HorizontalDistance(origin, aim);
-        velocity = Disperse(velocity, skill, movement, orientationPenalty, aimDistance, style, ref random);
+        velocity = Disperse(velocity, skill, movement, orientationPenalty, aimDistance, style, ref random,
+            pressureFactor, fullFieldDispersionScale);
         velocity = ClampSpeed(velocity, SkillSpeedBudget(skill, movement, orientationPenalty));
         if (!IsFinite(velocity))
         {
@@ -578,7 +581,9 @@ internal static class Quarterback
         float orientationPenalty,
         float distanceMeters,
         PassStyle style,
-        ref SplitMix64 random)
+        ref SplitMix64 random,
+        float pressureFactor = 0f,
+        float fullFieldDispersionScale = 1f)
     {
         float speed = velocity.Length();
         if (speed <= 0.0001f)
@@ -594,13 +599,15 @@ internal static class Quarterback
         float stationaryScale = movement < 0.25f ? 0.45f : 1f;
         float orientationSigma = orientationPenalty * skill.OrientationSensitivity * 0.048f * stationaryScale;
         float distanceSigma = MathF.Min(distanceMeters / 35f, 1.6f) * 0.0075f;
+        float pressureSigma = Math.Clamp(pressureFactor, 0f, 1f) * 0.044f;
         float styleFactor = style switch
         {
             PassStyle.Bullet => 0.88f,
             PassStyle.Lob => 1.18f,
             _ => 1f
         };
-        float sigma = (baseSigma + movementSigma + orientationSigma + distanceSigma) * styleFactor;
+        float sigma = ((baseSigma + movementSigma + orientationSigma + distanceSigma) * fullFieldDispersionScale +
+            pressureSigma) * styleFactor;
 
         float yaw = BoundedNormal(ref random) * sigma;
         float pitch = BoundedNormal(ref random) * sigma * 0.56f;

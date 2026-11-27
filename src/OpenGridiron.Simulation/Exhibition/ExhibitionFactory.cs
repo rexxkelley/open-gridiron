@@ -5,6 +5,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Stats;
+using OpenGridiron.Simulation.Strategy;
 using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Simulation.Exhibition;
@@ -39,7 +40,8 @@ public static class ExhibitionFactory
         ExhibitionConfig config,
         ISituationalAiCoach? coach = null,
         string? contentBaseDirectory = null,
-        MatchId? matchId = null)
+        MatchId? matchId = null,
+        bool useSituationalCoach = true)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Validate();
@@ -69,6 +71,19 @@ public static class ExhibitionFactory
             team => team == TeamSide.Home ? homePunter : awayPunter);
         var stats = new ExhibitionStatsRecorder();
 
+        ISituationalAiCoach? effectiveCoach = coach;
+        if (effectiveCoach is null && useSituationalCoach)
+        {
+            var teamsMap = new Dictionary<TeamSide, TeamDefinition>
+            {
+                [TeamSide.Home] = homeTeam,
+                [TeamSide.Away] = awayTeam
+            };
+            var offenseMap = offense.ToDictionary(static p => p.Id, StringComparer.Ordinal);
+            var defenseMap = defense.ToDictionary(static p => p.Id, StringComparer.Ordinal);
+            effectiveCoach = new SituationalCoach(teamsMap, offenseMap, defenseMap, new OpponentAdaptationTracker());
+        }
+
         var match = new ExhibitionMatch(
             config,
             offense,
@@ -76,7 +91,7 @@ public static class ExhibitionFactory
             matchId: matchId,
             progression: progression,
             specialTeams: specialTeams,
-            coach: coach,
+            coach: effectiveCoach,
             stats: stats,
             homeTeam: homeTeam,
             awayTeam: awayTeam);

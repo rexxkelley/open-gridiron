@@ -510,8 +510,14 @@ internal sealed class ContactRuntime(
             _solver.Solve(_bodies, _passive.AsSpan(0, passiveCount), _adjustments, _dt);
         }
 
+        if (scrimmage.HasValue && !repEnded)
+        {
+            ResolveFullFieldReachTackles(state, contactIntents, wraps, players, statuses, balances,
+                events, tick, ref rng, ref diagnostics, manifoldCount);
+        }
+
         ExpireSeparated(engagements, cooldowns, wraps, players, statuses, events, tick);
-        FinalizeMovement(players, statuses, balances);
+        FinalizeMovement(players, statuses, balances, state.Ball.Owner, state.BallCaughtFromPass);
 
         // The ball stage sees contact-finalized bodies: same-tick balance damage impairs catches and
         // recovery attempts instead of trailing one tick behind.
@@ -784,8 +790,12 @@ internal sealed class ContactRuntime(
             : playOffense is not null
                 ? default
                 : ContactIntent.Shed(intents[engagement.DefenderSlot].Aggressiveness);
+        float rushFatigueBonus = scrimmage.HasValue && playOffense?.Kind == PlayKind.Pass
+            ? MathF.Min(doubleTeamed ? 0.08f : 0.21f,
+                MathF.Max(0f, tick.Value - engagement.StartedTick.Value - 14) * (doubleTeamed ? 0.0008f : 0.0021f))
+            : 0f;
         BlockResult result = Blocking.Sustain(blocker, defender, engagement, blockerIntent, defenderIntent,
-            _dt, ref rng, doubleTeamed);
+            _dt, ref rng, doubleTeamed, rushFatigueBonus);
         ApplyPair(result.BlockerDisplacementMeters, result.DefenderDisplacementMeters, players,
             result.BlockerStatus, result.DefenderStatus, statuses, balances,
             result.BlockerBalanceDelta, result.DefenderBalanceDelta, engagement.BlockerSlot, engagement.DefenderSlot);
@@ -963,13 +973,15 @@ internal sealed class ContactRuntime(
         }
 
         ContactBody carrier = LiveBody(carrierSlot, finalized, statuses, balances);
+        bool openFieldTackle = IsOpenFieldTackle(state, carrierSlot, finalized[carrierSlot].PositionMeters);
         int existing = IndexOfCarrierWrap(wraps, carrierSlot);
         if (existing >= 0 && (wraps[existing].TacklerSlot == manifold.FirstSlot ||
                 wraps[existing].TacklerSlot == manifold.SecondSlot))
         {
             WrapState wrap = wraps[existing];
             ContactBody tackler = LiveBody(wrap.TacklerSlot, finalized, statuses, balances);
-            TackleResult result = Tackling.Sustain(tackler, carrier, wrap, _dt, ref rng);
+            TackleResult result = Tackling.Sustain(tackler, carrier, wrap, _dt, ref rng,
+                openFieldMode: openFieldTackle);
             ApplyPair(result.TacklerDisplacementMeters, result.CarrierDisplacementMeters, finalized,
                 result.TacklerStatus, result.CarrierStatus, statuses, balances,
                 result.TacklerBalanceDelta, result.CarrierBalanceDelta, wrap.TacklerSlot, carrierSlot);
@@ -1017,7 +1029,7 @@ internal sealed class ContactRuntime(
 
         attemptTackler = LiveBody(attemptTackler.Value.Slot, finalized, statuses, balances);
         TackleEligibility eligibility = Tackling.Check(attemptTackler.Value, carrier, intents[attemptTackler.Value.Slot],
-            manifoldThisTick: true, _dt);
+            manifoldThisTick: true, _dt, allowChaseTackle: openFieldTackle);
         diagnostics = diagnostics with
         {
             LastClosingSpeedMetersPerSecond = eligibility.ClosingSpeedMetersPerSecond,
@@ -1031,7 +1043,7 @@ internal sealed class ContactRuntime(
 
         Add(events, tick, SimulationEventKind.TackleAttempted, attemptTackler.Value.Player);
         TackleResult attempt = Tackling.Attempt(attemptTackler.Value, carrier, intents[attemptTackler.Value.Slot],
-            manifold, existing >= 0 ? wraps[existing] : default, _dt, ref rng);
+            manifold, existing >= 0 ? wraps[existing] : default, _dt, ref rng, openFieldMode: openFieldTackle);
         ApplyPair(attempt.TacklerDisplacementMeters, attempt.CarrierDisplacementMeters, finalized,
             attempt.TacklerStatus, attempt.CarrierStatus, statuses, balances,
             attempt.TacklerBalanceDelta, attempt.CarrierBalanceDelta, attemptTackler.Value.Slot, carrierSlot);
@@ -1078,6 +1090,114 @@ internal sealed class ContactRuntime(
 
         // A failed attempt leaves no sustained contact; the pair separates passively this tick.
         return false;
+    }
+
+    /// <summary>
+    /// In full-field exhibition play, defenders can wrap and bring down a ball carrier within physical arm's reach
+    /// (~0.70 * TackleReachMeters beyond combined torso radii) even when torso discs have not yet overlapped.
+    /// Evaluates eligible defenders in canonical slot order, skipping pairs already processed via disc manifolds.
+    /// </summary>
+    private void ResolveFullFieldReachTackles(ContactState state, ReadOnlySpan<ContactIntent> intents,
+        List<WrapState> wraps, PlayerSnapshot[] finalized, ContactStatus[] statuses, float[] balances,
+        List<SimulationEvent> events, SimulationTick tick, ref SplitMix64 rng, ref ContactDiagnostics diagnostics,
+        int manifoldCount)
+    {
+        if (state.Ball.Owner is not { } owner)
+        {
+            return;
+        }
+
+        int carrierSlot = owner.Value - 1;
+        if (carrierSlot < 0 || carrierSlot >= roster.Length || statuses[carrierSlot] == ContactStatus.Downed)
+        {
+            return;
+        }
+
+        // Reach tackles apply in open space past the line of scrimmage, on post-catch YAC, or on pass-play QB sacks;
+        // inside the tackle box on designed runs, true torso collision manifolds govern gap runs.
+        if (!IsOpenFieldTackle(state, carrierSlot, finalized[carrierSlot].PositionMeters))
+        {
+            return;
+        }
+
+        TeamId carrierTeam = roster[carrierSlot].Pose.TeamId;
+        for (int slot = 0; slot < roster.Length; slot++)
+        {
+            if (statuses[carrierSlot] == ContactStatus.Downed)
+            {
+                return;
+            }
+
+            if (slot == carrierSlot || roster[slot].Pose.TeamId == carrierTeam ||
+                intents[slot].Kind != ContactActionKind.Tackle ||
+                statuses[slot] is ContactStatus.Downed or ContactStatus.Stumbled or ContactStatus.Engaged)
+            {
+                continue;
+            }
+
+            bool alreadyHadManifold = false;
+            for (int m = 0; m < manifoldCount; m++)
+            {
+                if ((_manifolds[m].FirstSlot == slot && _manifolds[m].SecondSlot == carrierSlot) ||
+                    (_manifolds[m].FirstSlot == carrierSlot && _manifolds[m].SecondSlot == slot))
+                {
+                    alreadyHadManifold = true;
+                    break;
+                }
+            }
+
+            if (alreadyHadManifold)
+            {
+                continue;
+            }
+
+            Vector2 toCarrier = new(
+                finalized[carrierSlot].PositionMeters.X - finalized[slot].PositionMeters.X,
+                finalized[carrierSlot].PositionMeters.Y - finalized[slot].PositionMeters.Y);
+            float separation = toCarrier.Length();
+            float reachFactor = state.BallCaughtFromPass ? 0.72f : 0.62f;
+            float armReach = _attributes[slot].CollisionRadiusMeters +
+                _attributes[carrierSlot].CollisionRadiusMeters +
+                _attributes[slot].TackleReachMeters * reachFactor;
+            if (separation > armReach)
+            {
+                continue;
+            }
+
+            Vector2 normal = separation > 1e-4f ? toCarrier / separation : Vector2.UnitX;
+            int firstSlot = slot < carrierSlot ? slot : carrierSlot;
+            int secondSlot = slot < carrierSlot ? carrierSlot : slot;
+            Vector2 canonicalNormal = firstSlot == slot ? normal : -normal;
+            Vector2 vFirst = new(finalized[firstSlot].VelocityMetersPerSecond.X,
+                finalized[firstSlot].VelocityMetersPerSecond.Y);
+            Vector2 vSecond = new(finalized[secondSlot].VelocityMetersPerSecond.X,
+                finalized[secondSlot].VelocityMetersPerSecond.Y);
+            float closing = MathF.Max(0f, Vector2.Dot(vFirst - vSecond, canonicalNormal));
+            var reachManifold = new ContactManifold(firstSlot, secondSlot, 1f, canonicalNormal, 0f, closing);
+            ResolveWrapOrAttempt(reachManifold, state, intents, wraps, finalized, statuses, balances,
+                events, tick, ref rng, ref diagnostics);
+        }
+    }
+
+    private bool IsOpenFieldTackle(ContactState state, int carrierSlot, Vector3 carrierPosition)
+    {
+        if (scrimmage is not { } frame)
+        {
+            return false;
+        }
+
+        if (state.BallCaughtFromPass)
+        {
+            return true;
+        }
+
+        if (playOffense?.Kind == PlayKind.Pass && carrierSlot == QuarterbackSlot)
+        {
+            return true;
+        }
+
+        float advanceMeters = (carrierPosition.X - frame.LineOfScrimmage) * frame.AttackSign;
+        return advanceMeters >= 6.0f;
     }
 
     private ContactBody? TacklerWithIntent(ContactManifold manifold, ReadOnlySpan<ContactIntent> intents,
@@ -1253,9 +1373,32 @@ internal sealed class ContactRuntime(
             ? PredictRouteVelocity(receiver, targetSlot, state.RouteCursors[targetSlot], origin,
                 state.Pending.Style, state.Pending.VelocityPreference)
             : null;
+        float pressureFactor = 0f;
+        if (scrimmage.HasValue)
+        {
+            float nearestRusherDist = float.MaxValue;
+            for (int s = 0; s < players.Length; s++)
+            {
+                if (players[s].TeamId != quarterback.TeamId)
+                {
+                    float d = Vector2.Distance(
+                        new(players[s].PositionMeters.X, players[s].PositionMeters.Y),
+                        new(quarterback.PositionMeters.X, quarterback.PositionMeters.Y));
+                    if (d < nearestRusherDist)
+                    {
+                        nearestRusherDist = d;
+                    }
+                }
+            }
+
+            pressureFactor = Math.Clamp((4.2f - nearestRusherDist) / 3.0f, 0f, 1f);
+        }
+
         ThrowPlan plan = Quarterback.Plan(quarterback, origin, lead, target,
             state.Pending.PlacementMeters, state.Pending.Style, state.Pending.VelocityPreference,
-            _quarterback, _ball, bounds, _dt, ref rng);
+            _quarterback, _ball, bounds, _dt, ref rng,
+            pressureFactor: pressureFactor,
+            fullFieldDispersionScale: scrimmage.HasValue ? 2.28f : 1f);
         Quaternion orientation = FootballPhysics.Align(plan.Velocity);
         Vector3 spin = Vector3.Transform(Vector3.UnitX, orientation) * _ball.SpiralRadiansPerSecond;
         passDiag = passDiag with
@@ -1381,7 +1524,8 @@ internal sealed class ContactRuntime(
         CatchKind bestKind = _candidates[0].Opportunity.Kind;
         ContestResolution contest = ContestedCatching.Resolve(_candidates.AsSpan(0, count), participants,
             skills, step.Ball, _eligibleImpaired.AsSpan(0, participants.Length), ref rng,
-            simultaneousCatchToOffense: scrimmage.HasValue && !IsBackwardPass(passDiag));
+            simultaneousCatchToOffense: scrimmage.HasValue && !IsBackwardPass(passDiag),
+            fullFieldContest: scrimmage.HasValue);
         diagnostics = diagnostics with
         {
             LastContestWinner = contest.Winner.Value > 0 ? contest.Winner : null,
@@ -1411,6 +1555,14 @@ internal sealed class ContactRuntime(
                         Reason = CatchReason.None,
                         CatchKind = bestKind
                     };
+                    if (scrimmage.HasValue)
+                    {
+                        // Securing a live pass and tucking the football checks stride momentum as the receiver turns upfield.
+                        PlayerSnapshot catcher = players[winnerSlot];
+                        players[winnerSlot] = new PlayerSnapshot(catcher.EntityId, catcher.PlayerId, catcher.TeamId,
+                            catcher.PositionMeters, catcher.VelocityMetersPerSecond * 0.45f, catcher.HeadingRadians);
+                    }
+
                     BallSnapshot caughtBall = Possession.Attach(step.Ball with { Phase = BallPhase.Loose },
                         players[winnerSlot], roster[winnerSlot].PhysicalProperties.HeightMeters, BallPhase.Possessed);
                     return new BallAdvance(caughtBall, state.Pending, state.Deadline, passDiag,
@@ -1909,8 +2061,10 @@ internal sealed class ContactRuntime(
         options.Drill == ContactDrillKind.ContestedPassing &&
         state.RepEndTick < 0 && tick.Value >= ScriptedPassWarmupTicks;
 
-    private void FinalizeMovement(PlayerSnapshot[] players, ContactStatus[] statuses, float[] balances)
+    private void FinalizeMovement(PlayerSnapshot[] players, ContactStatus[] statuses, float[] balances,
+        PlayerId? ballOwner = null, bool ballCaughtFromPass = false)
     {
+        int carrierSlot = ballOwner is { } owner ? owner.Value - 1 : -1;
         for (int slot = 0; slot < players.Length; slot++)
         {
             ContactAdjustment adjustment = _adjustments[slot];
@@ -1918,8 +2072,40 @@ internal sealed class ContactRuntime(
             position = new Vector3(
                 Math.Clamp(position.X, -bounds.X, bounds.X), Math.Clamp(position.Y, -bounds.Y, bounds.Y), 0);
             Vector3 velocity = players[slot].VelocityMetersPerSecond + adjustment.VelocityAdjustmentMetersPerSecond;
-            float cap = roster[slot].PhysicalProperties.MaxSprintSpeedMetersPerSecond * 1.1f;
-            velocity = velocity.Length() > cap ? velocity * (cap / velocity.Length()) : velocity;
+            if (scrimmage.HasValue)
+            {
+                if (statuses[slot] == ContactStatus.Wrapped)
+                {
+                    // A wrapped carrier carries a tackler's weight and cannot keep accelerating at full stride.
+                    velocity *= 0.85f;
+                }
+
+                float carrierScale = 1.1f;
+                if (slot == carrierSlot)
+                {
+                    float advance = (position.X - scrimmage.Value.LineOfScrimmage) * scrimmage.Value.AttackSign;
+                    // Post-catch YAC carriers run at ~73% of unencumbered sprint speed while securing and reading pursuit;
+                    // open-field rushers past 7m run at ~85%; RBs/QBs bursting through the LOS keep full sprint speed.
+                    carrierScale = ballCaughtFromPass
+                        ? 0.73f
+                        : advance >= 7.0f
+                            ? 0.85f
+                            : 1.1f;
+                }
+
+                float carrierCap = roster[slot].PhysicalProperties.MaxSprintSpeedMetersPerSecond * carrierScale;
+                float speed = velocity.Length();
+                if (speed > carrierCap)
+                {
+                    velocity *= carrierCap / speed;
+                }
+            }
+            else
+            {
+                float cap = roster[slot].PhysicalProperties.MaxSprintSpeedMetersPerSecond * 1.1f;
+                velocity = velocity.Length() > cap ? velocity * (cap / velocity.Length()) : velocity;
+            }
+
             if (!float.IsFinite(position.X) || !float.IsFinite(position.Y) ||
                 !float.IsFinite(velocity.X) || !float.IsFinite(velocity.Y) || !float.IsFinite(velocity.Z))
             {

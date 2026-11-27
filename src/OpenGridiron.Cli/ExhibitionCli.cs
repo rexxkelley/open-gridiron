@@ -284,7 +284,7 @@ internal static class ExhibitionCli
         {
             var config = new ExhibitionConfig(home, away, ControlMode.Ai, ControlMode.Ai,
                 RulesetCatalog.Pro2025, seed, quarterSeconds, overtime);
-            bundle = ExhibitionFactory.Create(config, coach);
+            bundle = ExhibitionFactory.Create(config, coach, useSituationalCoach: coach is not null);
             long limit = MaximumTicks(quarterSeconds, overtime);
             bool completed = false;
             for (long tick = 0; tick < limit; tick++)
@@ -470,7 +470,7 @@ internal static class ExhibitionCli
                 globalHistogram.Total),
             Offense = new ExhibitionBatchOffense(
                 completed == 0 ? 0 : (teamStats.PointsFor / teamGames),
-                teamStats.RushAttempts == 0 ? 0 : teamStats.RushingYards / teamStats.RushAttempts,
+                teamStats.RushAttempts == 0 ? 0 : (double)teamStats.RushingYards / teamStats.RushAttempts,
                 teamStats.PassAttempts == 0 ? 0 : (double)teamStats.PassCompletions / teamStats.PassAttempts,
                 teamStats.PassAttempts + teamStats.Sacks == 0
                     ? 0
@@ -572,17 +572,23 @@ internal static class ExhibitionCli
 
     private static string CoachMode(string? value) => value switch
     {
-        null or "baseline" => "baseline",
-        "situational" => "situational",
+        null or "situational" => "situational",
+        "baseline" => "baseline",
         _ => throw new CliUsageException("Option '--coach' must be baseline or situational.")
     };
 
     private static SituationalCoach? CreateCoach(string mode, string home, string away) =>
         mode == "baseline"
             ? null
-            : new SituationalCoach(CoachBookCache.Value.Catalog.Get(home),
-                CoachBookCache.Value.Catalog.Get(away),
-                CoachBookCache.Value.Offense, CoachBookCache.Value.Defense);
+            : new SituationalCoach(
+                new Dictionary<TeamSide, TeamDefinition>
+                {
+                    [TeamSide.Home] = CoachBookCache.Value.Catalog.Get(home),
+                    [TeamSide.Away] = CoachBookCache.Value.Catalog.Get(away)
+                },
+                CoachBookCache.Value.Offense.ToDictionary(static p => p.Id, StringComparer.Ordinal),
+                CoachBookCache.Value.Defense.ToDictionary(static p => p.Id, StringComparer.Ordinal),
+                new OpponentAdaptationTracker());
 
     private static CoachBook LoadCoachBook()
     {

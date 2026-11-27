@@ -58,6 +58,12 @@ public interface ISituationalAiCoach
 
     /// <summary>Optionally chooses a kicked try when a special-teams resolver is available.</summary>
     TryOption SelectTry(ExhibitionSnapshot snapshot, TeamSide team, ulong seed) => TryOption.TwoPoint;
+
+    /// <summary>Optionally requests a team timeout when allowed by the rules.</summary>
+    bool ShouldCallTimeout(ExhibitionSnapshot snapshot, TeamSide team) => false;
+
+    /// <summary>Observes committed public play outcomes for opponent adaptation.</summary>
+    void ObserveCommit(ExhibitionCommit commit) { }
 }
 
 /// <summary>Official play facts following enforcement, for downstream statistics and film.</summary>
