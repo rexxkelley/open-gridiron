@@ -48,6 +48,9 @@ def main():
     scene.render.resolution_x, scene.render.resolution_y = 480, 600
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
+    review = "--model-review" in sys.argv
+    if review:
+        scene.render.resolution_x, scene.render.resolution_y = 550, 660
     shots = [
         ("front", (0, -4, 1.60), None, 1),
         ("three-quarter", (2.7, -4, 1.75), None, 1),
@@ -62,6 +65,12 @@ def main():
             ("cut-left", (1.9, -4, 1.55), "CutLeft", 8),
             ("strafe-left", (1.9, -4, 1.55), "StrafeLeft", 5),
         ])
+    if review:
+        shots = [shots[1], shots[2],
+                 ("helmet-detail", (1.15, -3.2, 1.94), None, 1),
+                 ("uniform-detail", (1.25, -3.0, 1.65), None, 1),
+                 ("cleat-detail", (1.2, -2.6, .54), None, 1),
+                 ("sprint-flight", (3.9, -.9, 1.35), "Sprint", 9)]
     rig.data.pose_position = "REST"
     for name, position, clip, frame in shots:
         if clip:
@@ -71,7 +80,13 @@ def main():
             rig.animation_data.action_slot = action.slots[0]
         scene.frame_set(1 + (frame - 1) * scene.render.fps // 30)
         camera.location = position
-        point_at(camera, (0, 0, .94))
+        target, scale = {
+            "helmet-detail": ((0, -.015, 1.714), .49),
+            "uniform-detail": ((0, -.015, 1.275), .82),
+            "cleat-detail": ((0, -.025, .21), .61),
+        }.get(name, ((0, 0, .94), 2.23))
+        camera.data.ortho_scale = scale
+        point_at(camera, target)
         scene.render.filepath = str(output / f"{name}.png")
         bpy.ops.render.render(write_still=True)
 

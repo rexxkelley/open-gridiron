@@ -5,12 +5,14 @@ from pathlib import Path
 import struct
 import sys
 
+import bmesh
 import bpy
 
 SOURCE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SOURCE))
 from locomotion import GAITS, SIDES, TRANSITIONS
+from player_surface_checks import check_surfaces
 
 
 def check():
@@ -21,6 +23,12 @@ def check():
     assert len(rig.data.bones) == 19
     assert all(bone.use_deform != ("Socket" in bone.name) for bone in rig.data.bones)
     assert rig.data.bones["Root"].head_local.length == 0
+    pants = bmesh.new()
+    try:
+        pants.from_mesh(bpy.data.objects["Continuous padded pants leg"].data)
+        assert all(edge.is_manifold for edge in pants.edges), "The pants must share a welded crotch and waist"
+    finally:
+        pants.free()
     boots = {side: [] for side, _ in SIDES}
     for obj in rig.children:
         assert obj.type == "MESH" and obj.modifiers.get("Skin").object == rig
@@ -77,13 +85,13 @@ def check():
     assert (magic, version, length, chunk) == (b"glTF", 2, len(contents), b"JSON")
     exported = json.loads(contents[20:20 + json_length])
     assert len(exported["meshes"]) == len(exported["skins"]) == len(exported["buffers"]) == 1
-    assert "uri" not in exported["buffers"][0] and not exported.get("images")
+    assert "uri" not in exported["buffers"][0]
     assert len(exported["skins"][0]["joints"]) == 19
     assert {clip["name"] for clip in exported["animations"]} == set(frames)
     primitives = exported["meshes"][0]["primitives"]
     assert len(primitives) == 8
     assert all({"JOINTS_0", "WEIGHTS_0"} <= part["attributes"].keys() for part in primitives)
-    triangles = sum(exported["accessors"][p["indices"]]["count"] // 3 for p in primitives)
+    triangles = check_surfaces(exported)
     print(f"M1_PLAYER_BLENDER_PASS: {len(primitives)} surfaces, {triangles} triangles, {len(contents)} bytes")
 
 

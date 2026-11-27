@@ -113,7 +113,11 @@ func run() -> void:
 			"Left is positive X")
 	var materials: Array[String] = []
 	for index in mesh.mesh.get_surface_count():
-		materials.append(mesh.get_active_material(index).resource_name)
+		var material := mesh.get_active_material(index) as StandardMaterial3D
+		materials.append(material.resource_name)
+		if material.resource_name in ["Jersey", "JerseyTrim", "Pants"]:
+			require(material.normal_enabled and material.normal_texture != null,
+					"Embedded fabric normal map on " + material.resource_name)
 	require(materials.size() == 8 and "Helmet" in materials and "Jersey" in materials,
 			"Eight material surfaces include Jersey and Helmet")
 	require(bounds.end.z > -bounds.position.z, "Facemask and toe extend toward positive Z")

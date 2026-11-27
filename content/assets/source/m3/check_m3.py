@@ -16,6 +16,10 @@ import bpy
 from mathutils import Vector
 
 SOURCE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SOURCE.parent / "m1"))
+from player_surface_checks import check_surfaces
+
 EXPORT = SOURCE.parents[1] / "export" / "m3"
 SIDES = (("L", 1), ("R", -1))
 JOINTS = ["Root", "Pelvis", "Chest", "Head", "HelmetSocket"]
@@ -207,7 +211,7 @@ def glb_check(animation):
     document, binary = read_glb(path)
     assert len(document["skins"]) == 1 and len(document["skins"][0]["joints"]) == 19
     assert len(document["meshes"]) == 1 and len(document["meshes"][0]["primitives"]) == 8
-    assert not document.get("images")
+    triangles = check_surfaces(document)
     assert len(document["buffers"]) == 1 and "uri" not in document["buffers"][0]
     assert len(document["animations"]) == len(animation.CLIPS)
     nodes = document["nodes"]
@@ -249,7 +253,7 @@ def glb_check(animation):
     materials = [material["name"] for material in document["materials"]]
     assert len(materials) == 8 and "Jersey" in materials and "Helmet" in materials
     print(f"M3_GLB_PASS: 19-joint skin, 8 material primitives, {len(animation.CLIPS)} clips, "
-          f"embedded buffer, no images, {path.stat().st_size} bytes; materials {materials}")
+          f"{triangles} triangles, embedded textile map, {path.stat().st_size} bytes; materials {materials}")
     print("M3_CHECKS_PASS")
 
 

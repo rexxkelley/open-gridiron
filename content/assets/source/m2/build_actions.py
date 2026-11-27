@@ -67,6 +67,9 @@ def export(rig):
     mesh = bpy.context.object
     mesh.name = "PlayerMesh"
     mesh.data.name = "PlayerMesh"
+    triangles = mesh.modifiers.new("Export triangles", "TRIANGULATE")
+    mesh.modifiers.move(len(mesh.modifiers) - 1, 0)
+    bpy.ops.object.modifier_apply(modifier=triangles.name)
     bpy.ops.object.select_all(action="DESELECT")
     mesh.select_set(True)
     rig.select_set(True)
@@ -76,7 +79,7 @@ def export(rig):
         filepath=str(EXPORT / "player-actions.glb"), export_format="GLB", use_selection=True,
         export_yup=True, export_animations=True, export_animation_mode="ACTIONS",
         export_frame_range=False, export_force_sampling=True, export_anim_slide_to_zero=True,
-        export_def_bones=False, export_extras=True,
+        export_def_bones=False, export_extras=True, export_tangents=True,
     )
     print(f"M2_ACTIONS_EXPORTED: {len(mesh.data.polygons)} faces, {len(mesh.data.vertices)} vertices")
 

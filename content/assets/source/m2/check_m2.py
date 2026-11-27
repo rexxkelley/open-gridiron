@@ -10,6 +10,10 @@ import bpy
 from mathutils import Vector
 
 SOURCE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SOURCE.parent / "m1"))
+from player_surface_checks import check_surfaces
+
 EXPORT = SOURCE.parents[1] / "export" / "m2"
 SIDES = (("L", 1), ("R", -1))
 CLIPS = {
@@ -249,7 +253,7 @@ def action_check():
     document, binary = read_glb(EXPORT / "player-actions.glb")
     assert len(document["skins"]) == 1 and len(document["skins"][0]["joints"]) == 19
     assert len(document["meshes"]) == 1 and len(document["meshes"][0]["primitives"]) == 8
-    assert not document.get("images")
+    triangles = check_surfaces(document)
     assert len(document["buffers"]) == 1 and "uri" not in document["buffers"][0]
     assert len(document["animations"]) == 8
     nodes = document["nodes"]
@@ -281,7 +285,7 @@ def action_check():
                 assert deviation < 1e-5, (name, target_name, path, deviation)
                 if path == "translation" and target_name == "Root":
                     assert max(Vector(value).length for value in values) < 1e-6
-    print("M2_ACTIONS_GLB_PASS: M1 19-joint hierarchy, 8 clips, 5 stationary sockets, embedded buffer")
+    print(f"M2_ACTIONS_GLB_PASS: M1 19-joint hierarchy, 8 clips, 5 stationary sockets, {triangles} triangles, embedded textile map")
     print("M2_CHECKS_PASS")
 
 

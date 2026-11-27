@@ -1,0 +1,31 @@
+# M7 shared player model
+
+The updated model follows OpenGridiron's stylized realism direction. It is built on the existing PracticeHumanoid rig and used by the locomotion, passing, contact and exhibition clients.
+
+- The helmet has a molded shell with real ventilation openings, a stripe fitted to the shell, a layered ear port, a bent-bar facemask, recessed hardware, and a separate chin cup and straps.
+- A continuous head mesh defines the jaw, cheeks, eye sockets and nose. The gloves have individually shaped fingers and wrist tabs. The cleats have shaped uppers, soleplates, studs and inset lacing.
+- The fitted jersey uses a reinforced neckline, integrated shoulder and sleeve shapes, cuff bindings, and projected original numerals. The padded pants use a single welded mesh with a common crotch seam and blended hip weights.
+- An original, generated 128 x 128 tangent-space textile normal tile is embedded in each player GLB. Jersey, pants and textile trim share it with different strengths. The eight material slots retain their stable names for the team tint. There are no external asset references.
+
+The editable Blender sources preserve separate equipment objects and reusable material nodes. The builders triangulate the joined export and store tangents so Godot receives the same normal-map basis. Colliders, rest bone transforms, sockets and gameplay event timing are governed by the existing rig and simulation contracts.
+
+## Verified results
+
+- One 40,234-triangle skinned mesh with eight material surfaces, up from 34,226 triangles. Godot measured a rest height of 1.914 m. All 19 bone names, parents, bind matrices and deform flags matched the previous player exactly.
+- The three GLBs contain 11 locomotion, eight passing and 17 contact clips. The Blender and Godot checks confirmed their original durations, stationary root, and imported textile maps. The gameplay tests covered foot planting, grip alignment, passing, contact, 11-on-11 practice and exhibition.
+- The 22-rig scripted sweep averaged 4.74 ms per frame with the previous model and 5.87 ms with the updated one. This is local whole-frame time from two OpenGL Compatibility runs per version with VSync off.
+- The roster uses this shared model with the existing team colors and athlete scale. The original digits and equipment designs are shared across the roster.
+
+## Reproduce
+
+Run from the repository root with Blender 5.3.0.
+
+```powershell
+blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m1/build.py
+blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m2/build_actions.py
+blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m3/build_contact.py
+$review = Join-Path ([IO.Path]::GetTempPath()) 'open-gridiron-model-review'
+blender -b --factory-startup content/assets/source/m1/player.blend --python-exit-code 1 --python content/assets/source/m1/render_evidence.py -- $review --model-review
+```
+
+Use the [M1](M1-character.md), [M2](M2-assets.md), and [M3](M3-assets.md) Blender and Godot asset checks for the clip sets and material import. The source checks also verify welded pants topology, embedded texture data, tangent attributes and a 48,000-triangle ceiling for the shared model.
