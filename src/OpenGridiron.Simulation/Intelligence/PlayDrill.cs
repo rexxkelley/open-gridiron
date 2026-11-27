@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
 
@@ -11,43 +13,82 @@ namespace OpenGridiron.Simulation.Intelligence;
 /// <summary>Constructs one 11v11 assignment-driven play repetition for the client and headless drivers.</summary>
 public static class PlayDrill
 {
-    public const string BackendId = "m4-play-v2";
+    public const string BackendId = "m4-play-v3";
     public static PlayerId QuarterbackId { get; } = new(1);
     public static ControllerId Controller { get; } = new(1);
+
+    private static readonly JsonSerializerOptions DigestJsonOptions = new() { IncludeFields = true };
 
     public static MatchRunner Create(PlayOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
+        PlayOptions frozen = Freeze(options);
         var configuration = new SimulationConfiguration(1, 60, FieldDimensions.Reference,
             SimulationConfiguration.DefaultPracticeRunoffMeters);
         var metadata = new ReplayMetadata(ContractVersion.Current, new MatchId(41), configuration,
-            ContentDigest(options), MatchRunner.RulesId, BackendId, "m4-play-practice",
+            ContentDigest(frozen), MatchRunner.RulesId, BackendId, "m4-play-practice",
             "m4-practice-local", MatchRunner.RandomAlgorithmId,
-            new DeterministicSeeds(options.Seed, options.Seed ^ 0xA8539FUL, options.Seed ^ 0x1AEC2BUL));
-        PlayerInitialization[] roster = BuildRoster(options);
-        return new MatchRunner(metadata, roster, options);
+            new DeterministicSeeds(frozen.Seed, frozen.Seed ^ 0xA8539FUL, frozen.Seed ^ 0x1AEC2BUL));
+        PlayerInitialization[] roster = BuildRoster(frozen);
+        return new MatchRunner(metadata, roster, frozen);
     }
 
-    /// <summary>Deterministic content identity for the joined play pair and coverage shell.</summary>
+    /// <summary>
+    /// Copies and canonicalizes caller-supplied play definitions and ability overrides into immutable arrays
+    /// sorted by slot so post-create mutations or slot reordering cannot alter live simulation state or hashes.
+    /// </summary>
+    internal static PlayOptions Freeze(PlayOptions options)
+    {
+        PlayDefinition offense = Canonicalize(options.Offense);
+        PlayDefinition defense = Canonicalize(options.Defense);
+        IReadOnlyList<SlotAbilityOverride>? overrides = options.AbilityOverrides is { Count: > 0 } list
+            ? [.. list.OrderBy(static entry => entry.Slot)]
+            : null;
+        return options with
+        {
+            Offense = offense,
+            Defense = defense,
+            AbilityOverrides = overrides
+        };
+    }
+
+    private static PlayDefinition Canonicalize(PlayDefinition definition) => definition with
+    {
+        Slots = [.. definition.Slots.OrderBy(static slot => slot.Slot)],
+        Assignments = [.. definition.Assignments.OrderBy(static assignment => assignment.Slot)]
+    };
+
+    /// <summary>
+    /// Deterministic content identity for the joined play pair, effective coverage shell, and optional ability
+    /// overrides. Excludes <see cref="PlayOptions.IncludeDecisionDiagnostics"/> so diagnostic tracing never alters
+    /// replay identity or simulation hashes.
+    /// </summary>
     public static string ContentDigest(PlayOptions options)
     {
         string offense = PlaybookLoader.ComputeDigest(options.Offense);
         string defense = PlaybookLoader.ComputeDigest(options.Defense);
+        CoverageShell effectiveShell = options.Defense.Shell ?? options.Shell;
+        string overrides = options.AbilityOverrides is { Count: > 0 }
+            ? JsonSerializer.Serialize(
+                options.AbilityOverrides.OrderBy(static entry => entry.Slot).ToArray(),
+                DigestJsonOptions)
+            : string.Empty;
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Concat(offense, defense, options.Shell.ToString())));
+            string.Concat(offense, defense, effectiveShell.ToString(), overrides)));
         return Convert.ToHexStringLower(bytes);
     }
 
     private static PlayerInitialization[] BuildRoster(PlayOptions options)
     {
-        var roster = new PlayerInitialization[options.Offense.Slots.Count + options.Defense.Slots.Count];
+        RoleAbilityProfiles.ResolvedRoster resolved = RoleAbilityProfiles.Resolve(options);
+        int offenseCount = options.Offense.Slots.Count;
+        var roster = new PlayerInitialization[resolved.Slots.Length];
         for (int slot = 0; slot < roster.Length; slot++)
         {
-            bool offense = slot < options.Offense.Slots.Count;
-            PlayDefinition definition = offense ? options.Offense : options.Defense;
-            int local = offense ? slot : slot - options.Offense.Slots.Count;
-            PlaySlot source = definition.Slots[local];
+            bool offense = slot < offenseCount;
+            int local = offense ? slot : slot - offenseCount;
+            PlaySlot source = resolved.Slots[slot];
             Vector3 position = new(source.AlignmentMeters.X, source.AlignmentMeters.Y, 0);
             double heading = offense ? 0 : -Math.PI;
             ControllerId? controller = offense
@@ -56,22 +97,10 @@ public static class PlayDrill
             roster[slot] = new PlayerInitialization(
                 new PlayerSnapshot(new EntityId(slot + 1), new PlayerId(slot + 1),
                     new TeamId(offense ? 1 : 2), position, Vector3.Zero, heading),
-                PhysicalFor(source.Role, offense),
+                resolved.Physicals[slot],
                 controller);
         }
 
         return roster;
     }
-
-    private static PlayerPhysicalProperties PhysicalFor(PositionRole role, bool offense) => role switch
-    {
-        PositionRole.Quarterback => LocomotionProfiles.Quarterback,
-        PositionRole.RunningBack or PositionRole.Fullback => LocomotionProfiles.RunningBack,
-        PositionRole.Receiver or PositionRole.TightEnd when offense => LocomotionProfiles.WideReceiver,
-        PositionRole.Cornerback or PositionRole.Safety => LocomotionProfiles.WideReceiver,
-        PositionRole.Linebacker => LocomotionProfiles.Linebacker,
-        PositionRole.End or PositionRole.DefensiveTackle => LocomotionProfiles.OffensiveLineman,
-        PositionRole.Center or PositionRole.Guard or PositionRole.Tackle => LocomotionProfiles.OffensiveLineman,
-        _ => LocomotionProfiles.WideReceiver
-    };
 }

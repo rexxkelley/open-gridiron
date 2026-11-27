@@ -31,8 +31,8 @@ internal static class CalibrateCli
     private const double PocketMeters = 2.0;
     private const double ShortDepthMeters = 10 * FootballUnits.MetersPerYard;
     private const double DeepDepthMeters = 20 * FootballUnits.MetersPerYard;
-    private const double ExplosiveRunMeters = 10 * FootballUnits.MetersPerYard;
-    private const double ExplosivePassMeters = 20 * FootballUnits.MetersPerYard;
+    private const double ExplosiveRunYards = 10;
+    private const double ExplosivePassYards = 20;
     private const double NoOpponentMeters = 1000;
     private const string DefaultPlaysRoot = "content/base/plays";
 
@@ -589,7 +589,7 @@ internal static class CalibrateCli
             double netYards;
             if (runPlay)
             {
-                netYards = lastOffensiveBallX;
+                netYards = lastOffensiveBallX / FootballUnits.MetersPerYard;
             }
             else if (passAttempts > 0 && completions == 0)
             {
@@ -598,7 +598,7 @@ internal static class CalibrateCli
             }
             else
             {
-                netYards = lastOffensiveBallX;
+                netYards = lastOffensiveBallX / FootballUnits.MetersPerYard;
             }
 
             double? pressureAtRelease = nearestAtPreparing is null
@@ -756,7 +756,7 @@ internal static class CalibrateCli
                     stuffed++;
                 }
 
-                if (repetition.NetYards >= ExplosiveRunMeters)
+                if (repetition.NetYards >= ExplosiveRunYards)
                 {
                     explosiveRuns++;
                 }
@@ -788,7 +788,11 @@ internal static class CalibrateCli
             interceptions += repetition.Interceptions;
             sackEvents += repetition.SackEvents;
             handoffs += repetition.HandoffEvents;
-            if (repetition.Outcome != PassOutcome.None)
+            if (repetition.Interceptions > 0)
+            {
+                passOutcomeCounts["Interception"] = passOutcomeCounts.GetValueOrDefault("Interception") + 1;
+            }
+            else if (repetition.Outcome != PassOutcome.None)
             {
                 string outcome = repetition.Outcome.ToString();
                 passOutcomeCounts[outcome] = passOutcomeCounts.GetValueOrDefault(outcome) + 1;
@@ -884,7 +888,7 @@ internal static class CalibrateCli
                 if (repetition.Completions > 0)
                 {
                     passingYards += repetition.NetYards;
-                    if (repetition.NetYards >= ExplosivePassMeters)
+                    if (repetition.NetYards >= ExplosivePassYards)
                     {
                         explosivePasses++;
                     }
@@ -1448,14 +1452,20 @@ internal static class CalibrateCli
     private static string[] BuildRosterRoles(PlayDefinition offense, PlayDefinition defense)
     {
         var roles = new string[22];
-        for (int index = 0; index < offense.Slots.Count && index < 11; index++)
+        foreach (PlaySlot slot in offense.Slots)
         {
-            roles[index] = offense.Slots[index].Role.ToString();
+            if (slot.Slot is >= 0 and < 11)
+            {
+                roles[slot.Slot] = slot.Role.ToString();
+            }
         }
 
-        for (int index = 0; index < defense.Slots.Count && index + 11 < roles.Length; index++)
+        foreach (PlaySlot slot in defense.Slots)
         {
-            roles[index + 11] = defense.Slots[index].Role.ToString();
+            if (slot.Slot is >= 0 and < 11)
+            {
+                roles[slot.Slot + 11] = slot.Role.ToString();
+            }
         }
 
         return roles;

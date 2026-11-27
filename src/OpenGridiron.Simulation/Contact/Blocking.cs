@@ -40,12 +40,12 @@ internal static class Blocking
     private const float LeverageDirectSwitchThreshold = 0.12f;
     private const float ShedThreshold = 0.06f;
 
-    private const float MaximumDriveSpeedMetersPerSecond = 0.9f;
+    private const float MaximumDriveSpeedMetersPerSecond = 1.25f;
     private const float ImpactSpeedPerApproachMetersPerSecond = 0.06f;
     private const float MaximumImpactSpeedMetersPerSecond = 0.6f;
     private const float MaximumLateralCueSpeedMetersPerSecond = 0.9f;
     private const float LateralCueGain = 0.18f;
-    private const float MaximumRushSpeedMetersPerSecond = 1.1f;
+    private const float MaximumRushSpeedMetersPerSecond = 1.35f;
 
     /// <summary>
     /// Establishes an engagement from an explicit <see cref="ContactActionKind.Block"/> intent. The manifold
@@ -149,7 +149,8 @@ internal static class Blocking
         ContactIntent blockerIntent,
         ContactIntent defenderIntent,
         float dt,
-        ref SplitMix64 random)
+        ref SplitMix64 random,
+        bool doubleTeamed = false)
     {
         ValidateTick(dt, nameof(dt));
         ValidateBody(blocker, nameof(blocker));
@@ -218,7 +219,7 @@ internal static class Blocking
             float side = RushSide(defender, tangent);
             float margin = RushMargin(
                 blocker, defender, tangent, blockerIntent.Aggressiveness,
-                defenderIntent.Aggressiveness, engagement.Leverage);
+                defenderIntent.Aggressiveness, engagement.Leverage, doubleTeamed);
             bool shed = margin > ShedThreshold;
             float rushScale = MaximumRushSpeedMetersPerSecond * dt;
             if (shed)
@@ -237,12 +238,11 @@ internal static class Blocking
             ApplyRushPressure(
                 technique, side, pressureScale, normal3, tangent3, ref blockerDisplacement,
                 ref defenderDisplacement);
-            defenderBalanceDelta -= 0.006f;
-            blockerBalanceDelta -= 0.002f;
-            // A defender who is winning the technique contest gains leverage even when the shed is
-            // stopped. That makes sustained Shed intents progress through the leverage state rather
-            // than repeating an identical independent roll.
-            if (margin > 0)
+            defenderBalanceDelta -= 0.004f;
+            blockerBalanceDelta -= margin > 0 ? 0.008f : 0.002f;
+            // A defender who is winning the technique contest gradually erodes leverage and blocker balance
+            // rather than snapping to DefenderAdvantage on tick 1.
+            if (margin > 0.025f)
             {
                 leverageScore = MathF.Min(leverageScore, -0.09f);
             }
@@ -252,7 +252,7 @@ internal static class Blocking
             }
             else
             {
-                leverageScore -= Math.Clamp(margin, -0.2f, 0.2f);
+                leverageScore -= Math.Clamp(margin * 1.8f, -0.14f, 0.14f);
             }
         }
 
@@ -416,15 +416,16 @@ internal static class Blocking
         Vector2 tangent,
         float blockerAggressiveness,
         float aggressiveness,
-        EngagementLeverage leverage)
+        EngagementLeverage leverage,
+        bool doubleTeamed = false)
     {
         float defenderCondition = 0.85f + 0.15f * defender.Balance;
         float blockerCondition = 0.85f + 0.15f * blocker.Balance;
         float anchor = MathF.Max(0, -blockerAggressiveness);
         float anchorEffort = 0.55f + 0.45f * anchor;
-        // Pass protection also gets a small general resistance bonus against speed and rip moves;
-        // the bull rush has the stronger anchor-specific test above.
-        float anchorGuard = 0.90f + 0.10f * anchor;
+        // Pass protection gets stronger anchor resistance against speed and rip moves while staying
+        // contestable in 1-on-1 pass rush battles; run blocking retains leverage without tick-1 sheds.
+        float anchorGuard = 0.94f + 0.045f * anchor;
         float margin;
         switch (ClassifyRush(aggressiveness))
         {
@@ -458,7 +459,7 @@ internal static class Blocking
                         0.30f * blocker.Attributes.ContactStability +
                         0.25f * blocker.Attributes.BlockTechnique;
                     blockerScore *= anchorGuard;
-                    float massEdge = Math.Clamp((blocker.MassKilograms - defender.MassKilograms) / 180, -0.20f, 0.20f);
+                    float massEdge = Math.Clamp((blocker.MassKilograms - defender.MassKilograms) / 260, -0.14f, 0.14f);
                     margin = defenderScore * defenderCondition + massEdge - blockerScore * blockerCondition;
                     break;
                 }
@@ -485,6 +486,12 @@ internal static class Blocking
             EngagementLeverage.BlockerAdvantage => -0.12f,
             _ => 0
         };
+        if (doubleTeamed)
+        {
+            // Coordinated double-team substantially bolsters interior resistance without making sheds impossible.
+            leverageBonus -= 0.14f;
+        }
+
         return margin + leverageBonus;
     }
 

@@ -1,0 +1,1056 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Numerics;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Passing;
+
+namespace OpenGridiron.Simulation.Intelligence;
+
+/// <summary>
+/// Coordinated offensive decision-making for 11v11 play execution: quarterback progressions, throwing window
+/// evaluation, pocket climb/slide, pressure response, committed scrambles, RB handoffs, and ball-carrier vision.
+/// Strictly bounded to committed snapshot geometry and the offensive play definition (never reads defensive
+/// assignments or coverage shell metadata).
+/// </summary>
+internal static class OffenseCoordination
+{
+    private const float SidelineAvoidanceMeters = 22.2f;
+    private const float HandoffReachMeters = 1.45f;
+    private const int DrawSellTicks = 14;
+    private const int HandoffMeshTick = 8;
+    private const float BasePressureAlertMeters = 2.85f;
+    private const float HeavyPressureMeters = 1.75f;
+    private const float CriticalSackTrapMeters = 1.50f;
+    private const float ThrowingLaneHalfWidthMeters = 1.35f;
+
+    /// <summary>True when the offensive play designates the running back (slot 1) as the primary runner.</summary>
+    internal static bool IsRunningBackHandoffPlay(PlayDefinition offense)
+    {
+        if (offense.Kind != PlayKind.Run)
+        {
+            return false;
+        }
+
+        foreach (PlayAssignment assignment in offense.Assignments)
+        {
+            if (assignment.Slot == 1 && assignment.Kind == AssignmentKind.Carry)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Full 11v11 quarterback decision engine: handles RB handoffs, QB draw/sweep, dropback rhythm, sequential
+    /// read progressions, throwing-window and lane evaluation, pass-style selection, pocket climb/slide,
+    /// checkdowns, and committed scramble escapes. Produces structured <see cref="PlayerDecisionDiagnostic"/>.
+    /// </summary>
+    internal static PlayIntent PlanQuarterbackPlay(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        int tick,
+        ulong seed,
+        PlayerIntelligenceProfile qbProfile,
+        PlayerPhysicalProperties[] physicals,
+        int[] routeCursors,
+        bool scrambleCommitted,
+        out DecisionTrace decision,
+        out PlayerDecisionDiagnostic diagnostic,
+        out bool nextScrambleCommitted)
+    {
+        nextScrambleCommitted = scrambleCommitted;
+        PlayerSnapshot qb = RequirePlayer(previous, 1);
+        Vector2 qbPos = Planar(qb);
+        Vector2 qbVel = PlanarVel(qb);
+
+        // 1. Designed Run Plays: RB Handoff vs QB Draw vs QB Sweep
+        if (offense.Kind == PlayKind.Run)
+        {
+            if (IsRunningBackHandoffPlay(offense))
+            {
+                return PlanHandoff(offense, previous, qb, tick, out decision, out diagnostic);
+            }
+
+            return PlanDesignedQuarterbackRun(offense, previous, qb, tick, qbProfile, out decision, out diagnostic);
+        }
+
+        // 2. Analyze live pocket pressure (interior vs left edge vs right edge)
+        AnalyzePocketPressure(previous, qb, out PlayerSnapshot? nearestRusher, out float pressureDist,
+            out float effectivePressure, out float leftEdgeThreat, out float rightEdgeThreat,
+            out float interiorThreat, out bool trapped);
+
+        // 3. Committed Scramble continuation (or once QB has crossed past -2.5m running forward)
+        if (scrambleCommitted || (qbPos.X >= -2.5f && qbVel.X > 1.5f))
+        {
+            nextScrambleCommitted = true;
+            MoveIntent scrambleMove = PlanBallCarrier(
+                offense, previous, qb, new Vector2(qbPos.X + 8f, qbPos.Y), qbProfile,
+                out DecisionReason carryReason, out Vector2 carryAim);
+            decision = DecisionTrace.Scramble;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, carryReason, null, carryAim, 1f, pressureDist, 0f);
+            return new PlayIntent(scrambleMove, default, default);
+        }
+
+        // 4. Concept-aware dropback depth and rhythm timing
+        ComputeConceptTiming(offense, qbProfile, out int dropTicks, out float dropDepth, out int firstReadTick);
+        bool urgentPressure = effectivePressure < HeavyPressureMeters ||
+            (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f);
+
+        if (tick < dropTicks && qbPos.X > -dropDepth && !urgentPressure)
+        {
+            decision = DecisionTrace.Dropback;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.DropbackTiming, null, new Vector2(-dropDepth, qbPos.Y),
+                0f, pressureDist, 0f);
+            return new PlayIntent(new MoveIntent(-0.78f, 0f, Sprint: false, KeepFacing: true), default, default);
+        }
+
+        // Compute pocket presence step (climb up vs slide away from interior/edge pressure)
+        MoveIntent pocketMove = PocketPresence(
+            qbPos, nearestRusher, leftEdgeThreat, rightEdgeThreat, interiorThreat,
+            out DecisionReason pocketReason, out Vector2 pocketAim);
+
+        if (tick < firstReadTick && (!urgentPressure || tick < 54))
+        {
+            decision = DecisionTrace.Read;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, pocketReason, null, pocketAim, 0f, pressureDist, 0f);
+            return new PlayIntent(pocketMove, default, default);
+        }
+
+        // 5. Sequential progression read: evaluate primary routes in concept progression order
+        //    Number of reads unlocked scales smoothly with elapsed ticks after firstReadTick.
+        int progressionDwell = Math.Clamp((int)MathF.Round(24f - 10f * qbProfile.ReactionSpeed), 12, 24);
+        int elapsedReadTicks = Math.Max(0, tick - firstReadTick);
+        int unlockedReads = urgentPressure ? 4 : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, 4);
+
+        Span<int> progressionSlots = stackalloc int[5];
+        int primaryCount = BuildProgressionOrder(offense, seed, progressionSlots);
+        int evaluateCount = Math.Min(primaryCount, unlockedReads);
+
+        float riskAdjust = (qbProfile.RiskTolerance - 0.5f) * 0.55f;
+        float lateRelax = Math.Clamp((elapsedReadTicks - 24) / 48f, 0f, 0.55f);
+        float minWindowScore = urgentPressure
+            ? 0.68f - riskAdjust
+            : MathF.Max(0.78f, 1.48f - riskAdjust - lateRelax);
+
+        PlayerSnapshot? bestTarget = null;
+        PlayAssignment? bestAssignment = null;
+        float bestScore = float.NegativeInfinity;
+        float bestSeparation = 0f;
+        PassStyle bestStyle = PassStyle.Touch;
+        DecisionReason bestReason = DecisionReason.ProgressionOpen;
+
+        for (int readIdx = 0; readIdx < evaluateCount; readIdx++)
+        {
+            int slotIndex = progressionSlots[readIdx];
+            PlayAssignment? assignment = FindAssignment(offense, slotIndex);
+            PlaySlot? slotDef = FindSlot(offense, slotIndex);
+            if (assignment is null || slotDef is null || !slotDef.Eligible)
+            {
+                continue;
+            }
+
+            PlayerSnapshot? receiver = FindPlayer(previous, slotIndex + 1);
+            if (receiver is null)
+            {
+                continue;
+            }
+
+            // Skip receivers who haven't cleared the LOS yet on deep routes unless urgent pressure
+            Vector2 recPos = Planar(receiver);
+            float routeDepth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
+            float minReleaseX = MathF.Min(routeDepth * 0.38f, 4.5f);
+            if (!urgentPressure && recPos.X < minReleaseX && tick < firstReadTick + 28)
+            {
+                continue;
+            }
+
+            // Evaluate throwing window (projected separation + closing speed + lane clearance + anticipation)
+            float score = EvaluateThrowingWindow(
+                previous, qb, receiver, slotDef, assignment, physicals[slotIndex], routeCursors[slotIndex],
+                qbProfile, readIdx, urgentPressure, out float separation, out PassStyle style, out bool anticipation);
+
+            if (score > bestScore && score >= minWindowScore)
+            {
+                bestScore = score;
+                bestTarget = receiver;
+                bestAssignment = assignment;
+                bestSeparation = separation;
+                bestStyle = style;
+                bestReason = urgentPressure
+                    ? DecisionReason.PressureHotRead
+                    : anticipation
+                        ? DecisionReason.AnticipationWindow
+                        : DecisionReason.ProgressionOpen;
+            }
+        }
+
+        if (bestTarget is not null && bestAssignment is not null)
+        {
+            decision = DecisionTrace.Throw;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, bestReason, bestTarget.PlayerId, Planar(bestTarget),
+                bestScore, pressureDist, bestSeparation);
+            // Set feet when throwing from a clean pocket so release accuracy reflects planted mechanics
+            MoveIntent releaseMove = urgentPressure ? pocketMove : default;
+            return new PlayIntent(
+                releaseMove, default,
+                new BallIntent(BallActionKind.Pass, bestTarget.PlayerId, bestStyle));
+        }
+
+        // 6. Checkdown evaluation (after progressing through primary reads OR under urgent pressure)
+        bool checkdownReady = urgentPressure || elapsedReadTicks >= progressionDwell * Math.Max(2, primaryCount - 1);
+        if (checkdownReady)
+        {
+            PlayerSnapshot? checkDown = FindBestCheckdown(
+                offense, previous, qb, urgentPressure, out float checkSep, out float checkScore);
+            if (checkDown is not null)
+            {
+                decision = DecisionTrace.CheckDown;
+                diagnostic = new PlayerDecisionDiagnostic(
+                    qb.PlayerId, DecisionReason.CheckDownSafe, checkDown.PlayerId, Planar(checkDown),
+                    checkScore, pressureDist, checkSep);
+                PassStyle checkStyle = urgentPressure ? PassStyle.Bullet : PassStyle.Touch;
+                MoveIntent checkMove = urgentPressure ? pocketMove : default;
+                return new PlayIntent(
+                    checkMove, default,
+                    new BallIntent(BallActionKind.Pass, checkDown.PlayerId, checkStyle));
+            }
+        }
+
+        // 7. Escape / Scramble evaluation under heavy pressure or late progression
+        bool wantsEscape = (effectivePressure < 2.05f && tick >= 96 && !trapped) ||
+            (tick >= 198 && !trapped);
+        if (wantsEscape && TryFindEscapeLane(previous, qbPos, out Vector2 escapeTarget, out float escapeClearance))
+        {
+            // Mobile / lower-pocket-patience QBs commit to scramble when lane is open; trapped QBs cannot teleport
+            float escapeThreshold = effectivePressure < HeavyPressureMeters ? 1.85f : 2.65f;
+            if (escapeClearance >= escapeThreshold)
+            {
+                nextScrambleCommitted = true;
+                decision = DecisionTrace.Scramble;
+                Vector2 dir = Vector2.Normalize(escapeTarget - qbPos);
+                diagnostic = new PlayerDecisionDiagnostic(
+                    qb.PlayerId, DecisionReason.ScrambleLaneOpen, null, escapeTarget,
+                    escapeClearance, pressureDist, 0f);
+                return new PlayIntent(
+                    new MoveIntent(Axis(dir.X), Axis(dir.Y), Sprint: dir.X > 0.25f),
+                    default, default);
+            }
+        }
+
+        // 8. Hold in pocket and work pocket presence (if trapped, may absorb a sack realistically)
+        decision = DecisionTrace.Read;
+        DecisionReason holdReason = trapped || pressureDist < CriticalSackTrapMeters
+            ? DecisionReason.CoverageTightHold
+            : pocketReason;
+        diagnostic = new PlayerDecisionDiagnostic(
+            qb.PlayerId, holdReason, null, pocketAim, 0f, pressureDist, 0f);
+        return new PlayIntent(pocketMove, default, default);
+    }
+
+    /// <summary>
+    /// Plans ball-carrier running vision for designed runs, RB inside/outside zone, QB scrambles, and WR YAC.
+    /// Samples candidate steering angles and chooses the highest-utility lane based on defender leverage,
+    /// closing velocity, blocker shields ahead, designed run lane, and field boundaries.
+    /// </summary>
+    internal static MoveIntent PlanBallCarrier(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot carrier,
+        Vector2 designedTarget,
+        PlayerIntelligenceProfile profile,
+        out DecisionReason reason,
+        out Vector2 bestAim)
+    {
+        Vector2 pos = Planar(carrier);
+        Vector2 toDesigned = designedTarget - pos;
+        float designedDist = toDesigned.Length();
+        bool beforeLine = pos.X < 1.0f;
+
+        Vector2 baseDir = beforeLine && designedDist > 0.5f
+            ? Vector2.Normalize(new Vector2(MathF.Max(0.25f, toDesigned.X), toDesigned.Y))
+            : Vector2.UnitX;
+        float baseAngle = MathF.Atan2(baseDir.Y, baseDir.X);
+
+        // Evaluate 7 candidate headings from -60 deg to +60 deg relative to base direction
+        ReadOnlySpan<float> offsets = [-1.05f, -0.70f, -0.35f, 0f, 0.35f, 0.70f, 1.05f];
+        float bestUtility = float.NegativeInfinity;
+        Vector2 bestDir = baseDir;
+        int bestIndex = 3;
+        float visionWeight = 0.75f + 0.50f * profile.Vision;
+
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            float angle = baseAngle + offsets[i];
+            Vector2 dir = new(MathF.Cos(angle), MathF.Sin(angle));
+            // Keep ball carriers attacking forward (never retreating backward behind the LOS on sweeps)
+            if ((!beforeLine && dir.X < 0.25f) || (beforeLine && dir.X < 0.12f))
+            {
+                continue;
+            }
+
+            Vector2 probeNear = pos + dir * 2.2f;
+            Vector2 probeMid = pos + dir * 4.5f;
+
+            // Sideline boundary penalty (never block forward progress toward the end zone)
+            if (MathF.Abs(probeNear.Y) > SidelineAvoidanceMeters)
+            {
+                continue;
+            }
+
+            float sidelinePenalty = MathF.Max(0f, MathF.Abs(probeMid.Y) - (SidelineAvoidanceMeters - 2.5f)) * 1.4f;
+
+            // Keep inside runs attacking downhill with burst instead of drifting sideways behind the LOS
+            bool isQbDrawCarry = carrier.PlayerId.Value == 1 && offense.Kind == PlayKind.Run &&
+                MathF.Abs(designedTarget.Y) <= 2.5f;
+            bool isInsideRun = offense.Kind == PlayKind.Run && MathF.Abs(designedTarget.Y) <= 2.5f;
+            if (isQbDrawCarry && beforeLine && MathF.Abs(offsets[i]) > 0.40f)
+            {
+                continue;
+            }
+
+            if (isInsideRun && beforeLine && dir.X < 0.35f)
+            {
+                continue;
+            }
+
+            // Forward progress + scheme alignment (QB draw stays disciplined in A-gap; RBs one-cut into open creases)
+            float alignmentPenalty = beforeLine ? (isQbDrawCarry ? 1.85f : 0.45f) : 0.42f;
+            float utility = dir.X * (isInsideRun && beforeLine ? 3.1f : 2.6f) - MathF.Abs(offsets[i]) * alignmentPenalty - sidelinePenalty;
+
+            // Evaluate defenders and blockers along this lane
+            foreach (PlayerSnapshot other in previous.Players)
+            {
+                if (other.PlayerId == carrier.PlayerId)
+                {
+                    continue;
+                }
+
+                Vector2 oPos = Planar(other);
+                Vector2 rel = oPos - pos;
+                float dist = rel.Length();
+                if (dist > 9.5f || dist < 0.05f)
+                {
+                    continue;
+                }
+
+                float along = Vector2.Dot(rel, dir);
+                if (along < -0.5f)
+                {
+                    continue;
+                }
+
+                float lateral = MathF.Abs(rel.X * dir.Y - rel.Y * dir.X);
+                if (other.TeamId != carrier.TeamId)
+                {
+                    // Account for defender velocity converging into this lane
+                    Vector2 futureDef = oPos + PlanarVel(other) * 0.35f;
+                    Vector2 fRel = futureDef - pos;
+                    float fAlong = Vector2.Dot(fRel, dir);
+                    float fLat = MathF.Abs(fRel.X * dir.Y - fRel.Y * dir.X);
+                    float effectiveLat = MathF.Min(lateral, fLat);
+                    float effectiveAlong = MathF.Max(0.4f, MathF.Min(along, fAlong));
+                    if (effectiveAlong < 6.5f && effectiveLat < 2.8f)
+                    {
+                        float threat = (2.8f - effectiveLat) / 2.8f * (6.5f - effectiveAlong) / 6.5f;
+                        utility -= threat * 5.2f * visionWeight;
+                    }
+                }
+                else if (beforeLine && along is > 0.6f and < 5.5f && lateral < 1.6f)
+                {
+                    // Mild bonus for running behind a lead blocker moving upfield
+                    Vector2 bVel = PlanarVel(other);
+                    if (Vector2.Dot(bVel, dir) > 0.5f)
+                    {
+                        utility += 0.55f * visionWeight;
+                    }
+                }
+            }
+
+            if (utility > bestUtility)
+            {
+                bestUtility = utility;
+                bestDir = dir;
+                bestIndex = i;
+            }
+        }
+
+        bestAim = pos + bestDir * 5.0f;
+        bool isYac = offense.Kind == PlayKind.Pass && carrier.PlayerId.Value != 1;
+        reason = isYac
+            ? DecisionReason.YacOpenField
+            : bestIndex is 0 or 1 or 5 or 6
+                ? DecisionReason.RunCutback
+                : beforeLine && MathF.Abs(designedTarget.Y) > 3f
+                    ? DecisionReason.RunFollowLead
+                    : DecisionReason.RunLaneCommit;
+
+        bool sprint = bestDir.X >= 0.35f || (beforeLine && MathF.Abs(designedTarget.Y) > 3f);
+        return new MoveIntent(Axis(bestDir.X), Axis(bestDir.Y), Sprint: sprint);
+    }
+
+    /// <summary>Plans the RB's approach to the mesh point before receiving the handoff.</summary>
+    internal static PlayIntent PlanRunningBackPreHandoff(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot back,
+        int tick,
+        out DecisionReason reason,
+        out Vector2 aimPoint)
+    {
+        PlayerSnapshot qb = RequirePlayer(previous, 1);
+        Vector2 backPos = Planar(back);
+        Vector2 qbPos = Planar(qb);
+        Vector2 lane = OffensePolicy.GetRunLane(offense);
+
+        // Mesh point sits cleanly near QB's play-side hip for a crisp tick-8 exchange into the lane
+        float meshY = Math.Clamp(qbPos.Y + MathF.Sign(lane.Y == 0f ? 1f : lane.Y) * 0.45f, -3f, 3f);
+        Vector2 meshPoint = new(qbPos.X + 0.40f, meshY);
+        aimPoint = meshPoint;
+        reason = DecisionReason.HandoffMesh;
+
+        Vector2 delta = meshPoint - backPos;
+        float dist = delta.Length();
+        if (dist <= 0.35f)
+        {
+            // Glide smoothly into the designed lane while waiting for exchange
+            Vector2 laneDir = Vector2.Normalize(new Vector2(MathF.Max(1.5f, lane.X - backPos.X), lane.Y - backPos.Y));
+            return new PlayIntent(new MoveIntent(Axis(laneDir.X * 0.7f), Axis(laneDir.Y * 0.7f), Sprint: false), default);
+        }
+
+        Vector2 dir = delta / dist;
+        float throttle = Math.Clamp(dist / 1.4f, 0.80f, 1.0f);
+        return new PlayIntent(new MoveIntent(Axis(dir.X * throttle), Axis(dir.Y * throttle), Sprint: true), default);
+    }
+
+    private static PlayIntent PlanHandoff(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        int tick,
+        out DecisionTrace decision,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        PlayerSnapshot? back = FindPlayer(previous, 2);
+        Vector2 qbPos = Planar(qb);
+        if (back is null)
+        {
+            decision = DecisionTrace.Carry;
+            MoveIntent fallback = PlanBallCarrier(
+                offense, previous, qb, OffensePolicy.GetRunLane(offense), PlayerIntelligenceProfile.Reference,
+                out DecisionReason reason, out Vector2 aim);
+            diagnostic = new PlayerDecisionDiagnostic(qb.PlayerId, reason, null, aim);
+            return new PlayIntent(fallback, default, default);
+        }
+
+        Vector2 backPos = Planar(back);
+        float dist = Vector2.Distance(qbPos, backPos);
+        Vector2 toBack = backPos - qbPos;
+        MoveIntent move = dist > 0.45f
+            ? new MoveIntent(Axis(toBack.X / dist * 0.55f), Axis(toBack.Y / dist * 0.55f), Sprint: false)
+            : default;
+
+        decision = DecisionTrace.Handoff;
+        diagnostic = new PlayerDecisionDiagnostic(
+            qb.PlayerId, DecisionReason.HandoffMesh, back.PlayerId, backPos, 1f, dist, 0f);
+
+        if (tick >= HandoffMeshTick && dist <= HandoffReachMeters)
+        {
+            return new PlayIntent(move, default, BallIntent.Handoff(back.PlayerId));
+        }
+
+        return new PlayIntent(move, default, default);
+    }
+
+    private static PlayIntent PlanDesignedQuarterbackRun(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        int tick,
+        PlayerIntelligenceProfile qbProfile,
+        out DecisionTrace decision,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        Vector2 lane = OffensePolicy.GetRunLane(offense);
+        bool isDraw = MathF.Abs(lane.Y) <= 2.5f;
+
+        if (isDraw && tick < DrawSellTicks)
+        {
+            // Authentic shotgun QB draw: brief pass-set sell so DL rush upfield and LBs drop into hooks
+            decision = DecisionTrace.Carry;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.DropbackTiming, null, Planar(qb) - new Vector2(0.8f, 0f));
+            return new PlayIntent(new MoveIntent(-0.45f, 0f, Sprint: false, KeepFacing: true), default, default);
+        }
+
+        MoveIntent move = PlanBallCarrier(
+            offense, previous, qb, lane, qbProfile, out DecisionReason reason, out Vector2 aim);
+        decision = DecisionTrace.Carry;
+        diagnostic = new PlayerDecisionDiagnostic(qb.PlayerId, reason, null, aim);
+        return new PlayIntent(move, default, default);
+    }
+
+    private static void ComputeConceptTiming(
+        PlayDefinition offense,
+        PlayerIntelligenceProfile qbProfile,
+        out int dropTicks,
+        out float dropDepth,
+        out int firstReadTick)
+    {
+        float shallowest = float.MaxValue;
+        float deepest = 0f;
+        foreach (PlayAssignment assignment in offense.Assignments)
+        {
+            if (assignment.Kind == AssignmentKind.PassRoute && assignment.Slot != 0)
+            {
+                float d = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
+                shallowest = MathF.Min(shallowest, d);
+                deepest = MathF.Max(deepest, d);
+            }
+        }
+
+        if (shallowest == float.MaxValue)
+        {
+            shallowest = 8f;
+            deepest = 12f;
+        }
+
+        // Quick game (slants / mesh) gets the ball out on rhythm ahead of a 4-man rush; levels/verticals
+        // develop deeper and legitimately test pass protection and blitz pickups.
+        int reactionBonus = (int)MathF.Round((qbProfile.ReactionSpeed - 0.75f) * 18f);
+        if (shallowest <= 6.5f)
+        {
+            dropTicks = 20;
+            dropDepth = 5.9f;
+            firstReadTick = Math.Clamp(88 - reactionBonus, 74, 100);
+        }
+        else if (deepest >= 17f)
+        {
+            dropTicks = 34;
+            dropDepth = 6.7f;
+            firstReadTick = Math.Clamp(136 - reactionBonus, 120, 150);
+        }
+        else
+        {
+            dropTicks = 28;
+            dropDepth = 6.3f;
+            firstReadTick = Math.Clamp(124 - reactionBonus, 108, 138);
+        }
+    }
+
+    private static int BuildProgressionOrder(PlayDefinition offense, ulong seed, Span<int> slots)
+    {
+        // Sort primary PassRoute receivers by authored depth (shallow/rhythm first, with seed tie-variation
+        // on deep concepts so vertical concepts read deep-to-short ~50% of the time and high-low naturally).
+        Span<int> candidates = stackalloc int[5];
+        Span<float> keys = stackalloc float[5];
+        int count = 0;
+        bool deepFirst = (seed & 1UL) == 1UL;
+
+        foreach (PlayAssignment assignment in offense.Assignments)
+        {
+            if (assignment.Kind != AssignmentKind.PassRoute || assignment.Slot == 0)
+            {
+                continue;
+            }
+
+            PlaySlot? slotDef = FindSlot(offense, assignment.Slot);
+            if (slotDef is null || !slotDef.Eligible)
+            {
+                continue;
+            }
+
+            float depth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
+            // Quick game reads short-to-deep; verticals/levels alternate high-low by seed
+            float key = deepFirst && depth >= 10f ? -depth : depth;
+            candidates[count] = assignment.Slot;
+            keys[count] = key;
+            count++;
+            if (count == slots.Length)
+            {
+                break;
+            }
+        }
+
+        // Insertion sort by key ascending, tie-break by ascending slot
+        for (int i = 1; i < count; i++)
+        {
+            int c = candidates[i];
+            float k = keys[i];
+            int j = i - 1;
+            while (j >= 0 && (keys[j] > k || (keys[j] == k && candidates[j] > c)))
+            {
+                candidates[j + 1] = candidates[j];
+                keys[j + 1] = keys[j];
+                j--;
+            }
+
+            candidates[j + 1] = c;
+            keys[j + 1] = k;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            slots[i] = candidates[i];
+        }
+
+        return count;
+    }
+
+    private static float EvaluateThrowingWindow(
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        PlayerSnapshot receiver,
+        PlaySlot receiverSlot,
+        PlayAssignment assignment,
+        PlayerPhysicalProperties receiverPhysical,
+        int routeCursor,
+        PlayerIntelligenceProfile qbProfile,
+        int readOrder,
+        bool urgentPressure,
+        out float projectedSeparation,
+        out PassStyle chosenStyle,
+        out bool anticipationWindow)
+    {
+        Vector2 qbPos = Planar(qb);
+        Vector2 recPos = Planar(receiver);
+        float range = Vector2.Distance(qbPos, recPos);
+
+        // Estimate flight horizon for projected arrival window
+        float targetDepth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
+        bool isDeepRoute = assignment.Route is RouteKind.Streak or RouteKind.Post or RouteKind.Corner &&
+            (recPos.X >= 10f || targetDepth >= 16f);
+        float estSpeed = isDeepRoute ? 18f : range < 15f ? 21f : 18.5f;
+        float horizon = Math.Clamp(range / estSpeed + 0.20f, 0.35f, 1.35f);
+
+        Vector3 projected3 = ReceiverRoutes.PredictForPlay(
+            assignment.Route,
+            new Vector3(receiverSlot.AlignmentMeters.X, receiverSlot.AlignmentMeters.Y, 0f),
+            receiver, routeCursor, horizon, receiverPhysical, targetDepth);
+        Vector2 projected = new(projected3.X, projected3.Y);
+
+        float currentNearest = float.MaxValue;
+        float projectedNearest = float.MaxValue;
+        float laneRisk = 0f;
+
+        Vector2 throwVec = projected - qbPos;
+        float throwLen = MathF.Max(0.1f, throwVec.Length());
+        Vector2 throwDir = throwVec / throwLen;
+
+        foreach (PlayerSnapshot def in previous.Players)
+        {
+            if (def.TeamId == qb.TeamId)
+            {
+                continue;
+            }
+
+            Vector2 defPos = Planar(def);
+            Vector2 defVel = PlanarVel(def);
+            float dNow = Vector2.Distance(recPos, defPos);
+            if (dNow < currentNearest)
+            {
+                currentNearest = dNow;
+            }
+
+            // Project defender closing toward the arrival point (bounded by realistic defender speed)
+            Vector2 toArrival = projected - defPos;
+            float toArrivalDist = toArrival.Length();
+            Vector2 defFuture = defPos + defVel * (horizon * 0.65f);
+            float dProj = Vector2.Distance(projected, defFuture);
+            // If defender is facing/closing directly toward receiver, tighten perceived window
+            if (toArrivalDist > 0.1f)
+            {
+                float closing = Vector2.Dot(defVel, toArrival / toArrivalDist);
+                if (closing > 2.0f)
+                {
+                    dProj -= MathF.Min(1.1f, (closing - 2.0f) * 0.22f);
+                }
+            }
+
+            if (dProj < projectedNearest)
+            {
+                projectedNearest = dProj;
+            }
+
+            // Throwing lane congestion: check underneath defenders between QB and target (not pass rushers right at LOS)
+            Vector2 qbToDef = defPos - qbPos;
+            float along = Vector2.Dot(qbToDef, throwDir);
+            if (along > 3.0f && along < throwLen - 1.2f)
+            {
+                float perp = MathF.Abs(qbToDef.X * throwDir.Y - qbToDef.Y * throwDir.X);
+                // Projected position of lurking zone/robber defender along the lane
+                Vector2 qbToDefFuture = defFuture - qbPos;
+                float perpFuture = MathF.Abs(qbToDefFuture.X * throwDir.Y - qbToDefFuture.Y * throwDir.X);
+                float minPerp = MathF.Min(perp, perpFuture);
+                if (minPerp < ThrowingLaneHalfWidthMeters)
+                {
+                    float severity = (ThrowingLaneHalfWidthMeters - minPerp) / ThrowingLaneHalfWidthMeters;
+                    laneRisk += severity * (isDeepRoute ? 0.85f : 2.1f);
+                }
+            }
+        }
+
+        projectedSeparation = MathF.Max(0f, MathF.Min(currentNearest, projectedNearest));
+
+        // Choose throw style authentically: crisp Bullet on quick/intermediate timing routes up to 22m,
+        // layered Touch on deeper windows, and high-arc Lob only on true deep bombs (>= 30m).
+        if (isDeepRoute && range >= 30.0f)
+        {
+            chosenStyle = PassStyle.Lob;
+        }
+        else if (range <= 22.0f && (projectedSeparation < 3.6f || urgentPressure ||
+            assignment.Route is RouteKind.Slant or RouteKind.Drag or RouteKind.Out or RouteKind.Dig or RouteKind.Curl))
+        {
+            chosenStyle = PassStyle.Bullet;
+        }
+        else
+        {
+            chosenStyle = PassStyle.Touch;
+        }
+
+        // Minimum separation floor (tighter for urgent pressure / higher risk tolerance)
+        float separationFloor = urgentPressure ? 0.90f : (1.58f - 0.28f * qbProfile.RiskTolerance);
+        if (projectedSeparation < separationFloor && currentNearest < separationFloor + 0.35f)
+        {
+            anticipationWindow = false;
+            return float.NegativeInfinity;
+        }
+
+        // Anticipation bonus: receiver is moving fast out of break with growing separation
+        anticipationWindow = projectedNearest > currentNearest + 0.35f && PlanarVel(receiver).Length() > 4.5f;
+        float anticipationBonus = anticipationWindow ? 0.55f * qbProfile.Awareness : 0f;
+
+        // Depth reward (modest so QB reads shell-opened underneath/intermediate routes instead of forcing streaks)
+        float depthReward = Math.Clamp(recPos.X, 0f, 18f) * 0.045f;
+        float progressionBonus = MathF.Max(0f, 0.45f - readOrder * 0.14f);
+        float distancePenalty = MathF.Max(0f, range - 26f) * 0.12f;
+
+        // Awareness amplifies lane-risk avoidance (low-awareness QBs throw into underneath robbers!)
+        float awarenessLaneFactor = 0.55f + 0.75f * qbProfile.Awareness;
+        return MathF.Min(projectedSeparation, 5.5f) * 0.85f +
+            depthReward +
+            anticipationBonus +
+            progressionBonus -
+            laneRisk * awarenessLaneFactor -
+            distancePenalty;
+    }
+
+    private static PlayerSnapshot? FindBestCheckdown(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        bool urgentPressure,
+        out float bestSeparation,
+        out float bestScore)
+    {
+        bestSeparation = 0f;
+        bestScore = float.NegativeInfinity;
+        PlayerSnapshot? chosen = null;
+        Vector2 qbPos = Planar(qb);
+
+        foreach (PlayAssignment assignment in offense.Assignments)
+        {
+            if (assignment.Kind != AssignmentKind.CheckRelease)
+            {
+                continue;
+            }
+
+            PlaySlot? slotDef = FindSlot(offense, assignment.Slot);
+            if (slotDef is null || !slotDef.Eligible)
+            {
+                continue;
+            }
+
+            PlayerSnapshot? back = FindPlayer(previous, assignment.Slot + 1);
+            if (back is null)
+            {
+                continue;
+            }
+
+            Vector2 backPos = Planar(back);
+            // Back must have separated slightly from the pocket/protection area to be a valid checkdown
+            if (!urgentPressure && Vector2.Distance(qbPos, backPos) < 2.2f)
+            {
+                continue;
+            }
+
+            float sep = NearestOpponentDistance(previous, back, backPos);
+            float floor = urgentPressure ? 0.9f : 1.35f;
+            if (sep < floor)
+            {
+                continue;
+            }
+
+            float score = sep + (backPos.X - qbPos.X) * 0.15f;
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestSeparation = sep;
+                chosen = back;
+            }
+        }
+
+        return chosen;
+    }
+
+    private static void AnalyzePocketPressure(
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        out PlayerSnapshot? nearestRusher,
+        out float nearestDistance,
+        out float effectivePressure,
+        out float leftEdgeThreat,
+        out float rightEdgeThreat,
+        out float interiorThreat,
+        out bool trapped)
+    {
+        Vector2 qbPos = Planar(qb);
+        nearestRusher = null;
+        nearestDistance = 100f;
+        effectivePressure = 100f;
+        leftEdgeThreat = 0f;
+        rightEdgeThreat = 0f;
+        interiorThreat = 0f;
+        int closeRushers = 0;
+        bool leftBlocked = false;
+        bool rightBlocked = false;
+
+        foreach (PlayerSnapshot def in previous.Players)
+        {
+            if (def.TeamId == qb.TeamId)
+            {
+                continue;
+            }
+
+            Vector2 dPos = Planar(def);
+            Vector2 toQb = qbPos - dPos;
+            float dist = toQb.Length();
+            if (dist < nearestDistance)
+            {
+                nearestDistance = dist;
+                nearestRusher = def;
+            }
+
+            if (dist > 8.5f)
+            {
+                continue;
+            }
+
+            Vector2 dVel = PlanarVel(def);
+            float closing = dist > 0.05f ? MathF.Max(0f, Vector2.Dot(dVel, toQb / dist)) : 0f;
+            // Time-adjusted effective pressure distance (scaled realistically so rushers genuinely enter the
+            // 2.5m pocket pressure zone before/during release rather than triggering early checkdowns at 3.8m)
+            float eff = dist - closing * 0.12f;
+            if (eff < effectivePressure)
+            {
+                effectivePressure = eff;
+            }
+
+            float threat = Math.Clamp((6.0f - eff) / 6.0f, 0f, 1f);
+            float dy = dPos.Y - qbPos.Y;
+            if (MathF.Abs(dy) <= 1.85f)
+            {
+                interiorThreat = MathF.Max(interiorThreat, threat);
+            }
+            else if (dy > 1.85f)
+            {
+                leftEdgeThreat = MathF.Max(leftEdgeThreat, threat);
+                if (dist < 3.0f)
+                {
+                    leftBlocked = true;
+                }
+            }
+            else
+            {
+                rightEdgeThreat = MathF.Max(rightEdgeThreat, threat);
+                if (dist < 3.0f)
+                {
+                    rightBlocked = true;
+                }
+            }
+
+            if (dist < 2.2f)
+            {
+                closeRushers++;
+            }
+        }
+
+        trapped = closeRushers >= 2 || (leftBlocked && rightBlocked && interiorThreat > 0.55f);
+    }
+
+    private static MoveIntent PocketPresence(
+        Vector2 qbPos,
+        PlayerSnapshot? nearestRusher,
+        float leftEdgeThreat,
+        float rightEdgeThreat,
+        float interiorThreat,
+        out DecisionReason reason,
+        out Vector2 aimPoint)
+    {
+        float moveX = 0f;
+        float moveY = 0f;
+        reason = DecisionReason.PocketSlide;
+
+        // Climb UP into a clean pocket when edge rushers are squeezing outside but interior is clear!
+        if ((leftEdgeThreat > 0.45f || rightEdgeThreat > 0.45f) && interiorThreat < 0.45f && qbPos.X < -4.2f)
+        {
+            moveX = 0.42f;
+            moveY = (rightEdgeThreat - leftEdgeThreat) * 0.32f;
+            reason = DecisionReason.PocketClimb;
+        }
+        else if (interiorThreat > 0.40f && nearestRusher is not null)
+        {
+            // Slide laterally away from interior rusher while keeping eyes downfield
+            float offset = qbPos.Y - Planar(nearestRusher).Y;
+            float side = offset >= 0f ? 1f : -1f;
+            // Bias slightly back if interior rusher is right in QB's face
+            moveX = interiorThreat > 0.70f && qbPos.X > -9.0f ? -0.35f : 0f;
+            moveY = side * 0.42f;
+            reason = DecisionReason.PocketSlide;
+        }
+        else if (MathF.Abs(leftEdgeThreat - rightEdgeThreat) > 0.20f)
+        {
+            moveY = (rightEdgeThreat - leftEdgeThreat) * 0.28f;
+            reason = DecisionReason.PocketSlide;
+        }
+
+        aimPoint = qbPos + new Vector2(moveX * 2f, moveY * 2f);
+        return new MoveIntent(Axis(moveX), Axis(moveY), Sprint: false, KeepFacing: true);
+    }
+
+    private static bool TryFindEscapeLane(
+        MatchSnapshot previous,
+        Vector2 qbPos,
+        out Vector2 bestEscape,
+        out float bestClearance)
+    {
+        ReadOnlySpan<Vector2> candidates =
+        [
+            new Vector2(qbPos.X + 5.0f, qbPos.Y + 4.5f),
+            new Vector2(qbPos.X + 5.0f, qbPos.Y - 4.5f),
+            new Vector2(qbPos.X + 6.0f, qbPos.Y),
+            new Vector2(qbPos.X + 1.5f, qbPos.Y + 6.5f),
+            new Vector2(qbPos.X + 1.5f, qbPos.Y - 6.5f)
+        ];
+
+        bestEscape = qbPos + Vector2.UnitX * 5f;
+        bestClearance = 0f;
+        bool found = false;
+
+        foreach (Vector2 target in candidates)
+        {
+            if (MathF.Abs(target.Y) > SidelineAvoidanceMeters)
+            {
+                continue;
+            }
+
+            Vector2 dir = Vector2.Normalize(target - qbPos);
+            float minClearance = 12f;
+            foreach (PlayerSnapshot def in previous.Players)
+            {
+                if (def.TeamId.Value == 1)
+                {
+                    continue;
+                }
+
+                Vector2 rel = Planar(def) - qbPos;
+                float along = Vector2.Dot(rel, dir);
+                if (along < -0.5f || along > 7.0f)
+                {
+                    continue;
+                }
+
+                float perp = MathF.Abs(rel.X * dir.Y - rel.Y * dir.X);
+                if (perp < minClearance)
+                {
+                    minClearance = perp;
+                }
+            }
+
+            if (minClearance > bestClearance)
+            {
+                bestClearance = minClearance;
+                bestEscape = target;
+                found = true;
+            }
+        }
+
+        return found;
+    }
+
+    private static float NearestOpponentDistance(MatchSnapshot previous, PlayerSnapshot self, Vector2 position)
+    {
+        float best = 100f;
+        foreach (PlayerSnapshot candidate in previous.Players)
+        {
+            if (candidate.TeamId == self.TeamId)
+            {
+                continue;
+            }
+
+            float d = Vector2.Distance(position, Planar(candidate));
+            if (d < best)
+            {
+                best = d;
+            }
+        }
+
+        return best;
+    }
+
+    private static PlayAssignment? FindAssignment(PlayDefinition definition, int slot)
+    {
+        foreach (PlayAssignment assignment in definition.Assignments)
+        {
+            if (assignment.Slot == slot)
+            {
+                return assignment;
+            }
+        }
+
+        return null;
+    }
+
+    private static PlaySlot? FindSlot(PlayDefinition definition, int slot)
+    {
+        foreach (PlaySlot candidate in definition.Slots)
+        {
+            if (candidate.Slot == slot)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private static PlayerSnapshot RequirePlayer(MatchSnapshot previous, int playerId) =>
+        FindPlayer(previous, playerId) ??
+        throw new ArgumentException("The committed snapshot does not contain the planned player.", nameof(previous));
+
+    private static PlayerSnapshot? FindPlayer(MatchSnapshot previous, int playerId)
+    {
+        foreach (PlayerSnapshot player in previous.Players)
+        {
+            if (player.PlayerId.Value == playerId)
+            {
+                return player;
+            }
+        }
+
+        return null;
+    }
+
+    private static Vector2 Planar(PlayerSnapshot player) =>
+        new(player.PositionMeters.X, player.PositionMeters.Y);
+
+    private static Vector2 PlanarVel(PlayerSnapshot player) =>
+        new(player.VelocityMetersPerSecond.X, player.VelocityMetersPerSecond.Y);
+
+    private static float Axis(float value) => value == 0f ? 0f : Math.Clamp(value, -1f, 1f);
+}

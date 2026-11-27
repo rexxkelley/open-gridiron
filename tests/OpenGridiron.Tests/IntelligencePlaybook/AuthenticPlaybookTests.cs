@@ -256,6 +256,10 @@ public sealed class AuthenticPlaybookTests
         AssertRoute(offense, 3, RouteKind.Post, 18);
         AssertRoute(offense, 4, RouteKind.Drag, 5);
         AssertRoute(offense, 5, RouteKind.Drag, 6);
+        PlaySlot tightEnd = offense.Slots.Single(static slot => slot.Slot == 4);
+        PlaySlot slotReceiver = offense.Slots.Single(static slot => slot.Slot == 5);
+        Assert.True(tightEnd.AlignmentMeters.Y * slotReceiver.AlignmentMeters.Y < 0,
+            "Mesh shallow drags must start on opposite sides of the formation so they cross.");
         AssertCheckReleaseFlat(offense, 1);
         AssertPassProtection(offense);
     }

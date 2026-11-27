@@ -54,12 +54,12 @@ internal static class Tackling
     private const float MaximumStepSeconds = 0.25f;
     private const float MaximumContactSpeedMetersPerSecond = 30f;
     private const float MaximumControlledClosingSpeedMetersPerSecond = 12f;
-    private const float BrokenDominanceThreshold = 0.55f;
-    private const float MomentumBrokenDominanceThreshold = 0.85f;
-    private const float CompletedDownScoreThreshold = 1.15f;
+    private const float BrokenDominanceThreshold = 0.32f;
+    private const float MomentumBrokenDominanceThreshold = 0.46f;
+    private const float CompletedDownScoreThreshold = 0.92f;
     private const float HighSpeedCarrierSpeedMetersPerSecond = 6f;
     private const float HighSpeedCarrierBalance = 0.65f;
-    private const float HighSpeedCompletionDominance = 1.65f;
+    private const float HighSpeedCompletionDominance = 1.12f;
     private const float DraggingCarrierSpeedMetersPerSecond = 3.5f;
     private const float PointBlankClosingSpeedMetersPerSecond = 2.5f;
     private const float PointBlankReachFraction = 0.75f;
@@ -272,7 +272,7 @@ internal static class Tackling
         float carrierBreak = CarrierLeverage(in carrier, carrierSpeed);
         float hold = TacklerHold(in tackler, in carrier, effectiveGrip);
         float breakPressure = carrierBreak / MathF.Max(hold, 0.03f);
-        float breakChance = Math.Clamp((breakPressure - 0.90f) * 0.65f, 0f, 0.90f);
+        float breakChance = Math.Clamp((breakPressure - 1.06f) * 0.42f, 0f, 0.78f);
         if (roll < breakChance)
         {
             float tacklerDelta = BoundedBalanceDelta(tackler.Balance,
@@ -354,7 +354,7 @@ internal static class Tackling
             return 0f;
         }
 
-        float deceleration = (2.0f + 3.0f * Math.Clamp(wrap.GripTension, 0f, MaximumGripTension)) *
+        float deceleration = (2.8f + 3.8f * Math.Clamp(wrap.GripTension, 0f, MaximumGripTension)) *
             (1.2f - 0.4f * carrier.Attributes.Strength);
         return MathF.Min(deceleration * dt, MaximumCarrierSpeedBleedMetersPerSecond);
     }

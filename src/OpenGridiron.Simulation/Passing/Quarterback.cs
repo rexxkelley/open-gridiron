@@ -46,6 +46,26 @@ internal static class Quarterback
         return Math.Max(1, (int)Math.Ceiling(seconds * tickRateHz));
     }
 
+    /// <summary>
+    /// Computes the exact drag- and gravity-inclusive ballistic flight time for a planned throw style so
+    /// route-lead prediction matches <see cref="Plan"/> without range/drag drift.
+    /// </summary>
+    internal static float EstimateFlightSeconds(
+        Vector3 origin,
+        Vector3 aim,
+        PassStyle style,
+        float velocityPreference,
+        QuarterbackAttributes skill,
+        FootballProperties ball,
+        float dt)
+    {
+        float preference = Math.Clamp(velocityPreference, -1f, 1f);
+        Vector3 fallback = FallbackDirection(0, origin, aim);
+        FlightSolution solution = BuildTrajectory(
+            origin, aim, skill.MaximumThrowMetersPerSecond, style, preference, ball, dt, fallback);
+        return Math.Clamp(solution.Seconds, 0.12f, MaximumFlightSeconds);
+    }
+
     internal static ThrowPlan Plan(
         PlayerSnapshot quarterback,
         Vector3 origin,
@@ -118,6 +138,9 @@ internal static class Quarterback
                 if (IsFinite(nextAim))
                 {
                     aim = nextAim;
+                    float orientation = OrientationPenalty(quarterback.HeadingRadians, origin, aim);
+                    solution = BuildTrajectory(
+                        origin, aim, SkillSpeedBudget(skill, movement, orientation), style, preference, ball, dt, fallbackDirection);
                 }
             }
             else
@@ -344,7 +367,7 @@ internal static class Quarterback
 
         float arcSeconds = MathF.Sqrt(2 * MathF.Max(horizontalDistance, 0.1f) / gravity);
         float styleSeconds = StyleFlightSeconds(
-            style, minimumSeconds, horizontalDistance, verticalDistance, gravity, arcSeconds, preference);
+            style, minimumSeconds, speedBudget, horizontalDistance, verticalDistance, gravity, arcSeconds, preference);
         styleSeconds = Math.Clamp(styleSeconds, minimumSeconds, MathF.Max(minimumSeconds, MaximumFlightSeconds));
         FlightSolution desired = RequiredVelocity(origin, aim, styleSeconds, ball, dt);
         if (!desired.Within(speedBudget) || desired.Error > HitToleranceMeters)
@@ -386,6 +409,7 @@ internal static class Quarterback
     private static float StyleFlightSeconds(
         PassStyle style,
         float minimumSeconds,
+        float speedBudget,
         float horizontalDistance,
         float verticalDistance,
         float gravity,
@@ -393,15 +417,25 @@ internal static class Quarterback
         float preference)
     {
         float bias = 1 - 0.10f * preference;
+        float touchSeconds = MathF.Max(
+            minimumSeconds,
+            FlightSecondsForElevation(
+                horizontalDistance, verticalDistance, TouchLaunchRadians, gravity, arcSeconds * 0.62f) * bias);
+        // Bullet uses a crisp, flat trajectory scaled by available speed budget so off-axis or moving throws
+        // lose release velocity proportionally while staying catchable on short/intermediate throws.
+        float budgetScale = Math.Clamp(speedBudget / 30f, 0.55f, 1.15f);
+        float bulletTargetSpeed = Math.Clamp(19.5f + horizontalDistance * 0.22f, 19.5f, 26.0f) *
+            budgetScale * (1 + 0.08f * preference);
+        float bulletSeconds = Math.Clamp(
+            horizontalDistance / MathF.Max(bulletTargetSpeed, 1f),
+            minimumSeconds,
+            MathF.Max(minimumSeconds, touchSeconds * 0.82f));
         return style switch
         {
-            PassStyle.Bullet => minimumSeconds * (1 + 0.12f * MathF.Max(0, -preference)),
-            PassStyle.Touch => MathF.Max(
-                minimumSeconds,
-                FlightSecondsForElevation(
-                    horizontalDistance, verticalDistance, TouchLaunchRadians, gravity, arcSeconds * 0.62f) * bias),
+            PassStyle.Bullet => MathF.Max(minimumSeconds, bulletSeconds * (1 + 0.08f * MathF.Max(0, -preference))),
+            PassStyle.Touch => touchSeconds,
             PassStyle.Lob => MathF.Max(
-                minimumSeconds,
+                touchSeconds * 1.15f,
                 FlightSecondsForElevation(
                     horizontalDistance, verticalDistance, LobLaunchRadians, gravity, arcSeconds * 0.95f) * bias),
             _ => minimumSeconds
@@ -552,24 +586,25 @@ internal static class Quarterback
             return velocity;
         }
 
-        float baseSigma = (1 - skill.Accuracy) * 0.07f
-            + (1 - skill.Mechanics) * 0.02f
-            + 0.0008f;
-        float movementSigma = MathF.Min(movement, 1.5f) * (1 - skill.MovingAccuracy) * 0.06f
+        float baseSigma = (1 - skill.Accuracy) * 0.044f
+            + (1 - skill.Mechanics) * 0.014f
+            + 0.0006f;
+        float movementSigma = MathF.Min(movement, 1.5f) * (1 - skill.MovingAccuracy) * 0.068f
             * (1.25f - 0.5f * skill.Footwork);
-        float orientationSigma = orientationPenalty * skill.OrientationSensitivity * 0.06f;
-        float distanceSigma = MathF.Min(distanceMeters / 40f, 1.5f) * 0.004f;
+        float stationaryScale = movement < 0.25f ? 0.45f : 1f;
+        float orientationSigma = orientationPenalty * skill.OrientationSensitivity * 0.048f * stationaryScale;
+        float distanceSigma = MathF.Min(distanceMeters / 35f, 1.6f) * 0.0075f;
         float styleFactor = style switch
         {
-            PassStyle.Bullet => 0.90f,
-            PassStyle.Lob => 1.15f,
+            PassStyle.Bullet => 0.88f,
+            PassStyle.Lob => 1.18f,
             _ => 1f
         };
         float sigma = (baseSigma + movementSigma + orientationSigma + distanceSigma) * styleFactor;
 
         float yaw = BoundedNormal(ref random) * sigma;
-        float pitch = BoundedNormal(ref random) * sigma * 0.7f;
-        float speedError = BoundedNormal(ref random) * (0.006f + 0.02f * (1 - skill.Mechanics));
+        float pitch = BoundedNormal(ref random) * sigma * 0.56f;
+        float speedError = BoundedNormal(ref random) * (0.005f + 0.018f * (1 - skill.Mechanics));
 
         float yawCosine = MathF.Cos(yaw);
         float yawSine = MathF.Sin(yaw);

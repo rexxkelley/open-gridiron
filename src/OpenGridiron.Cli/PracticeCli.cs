@@ -78,7 +78,7 @@ internal static class PracticeCli
             string defenseId = defensePool[play % defensePool.Length].Trim();
             PlayDefinition offense = Load(offenseId, offense: true);
             PlayDefinition defense = Load(defenseId, offense: false);
-            CoverageShell shell = ShellFor(defenseId);
+            CoverageShell shell = defense.Shell ?? ShellFor(defenseId);
             var options = new PlayOptions(offense, defense, shell, seed + (ulong)play);
             MatchRunner runner;
             try

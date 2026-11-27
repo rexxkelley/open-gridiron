@@ -494,7 +494,7 @@ internal sealed class PlayView
         bool playingDefense = !_options.ScriptedQuarterback && _focus.Value > _options.Offense.Slots.Count;
         bool runningAfterCatch = current.Passing?.Ball.Owner is { Value: > 1 } runner &&
             runner.Value <= _options.Offense.Slots.Count && !playingDefense;
-        string control = playingDefense ? $"Defense P{_focus.Value}" : runningAfterCatch ? "Ball carrier" : qb;
+        string control = playingDefense ? $"Defense P{_focus.Value}" : runningAfterCatch ? $"Ball carrier ({qb})" : qb;
         _status.Text = FormattableString.Invariant($"Play drill  {playNumber}{bound}  ·  {phaseText}\n{_options.Offense.Name}  /  {_options.Defense.Name}\n{control}  ·  Ball {ballPhase}{owner}{nextTarget}");
         _help.Text = phase switch
         {
@@ -520,8 +520,9 @@ internal sealed class PlayView
         var lines = new List<string>();
         if (_debug is PlayDebug.Film or PlayDebug.All)
         {
+            CoverageShell activeShell = _options.Defense.Shell ?? _options.Shell;
             lines.Add(FormattableString.Invariant(
-                $"Film overlay  ·  {_options.Offense.Id} vs {_options.Defense.Id}  ·  {_options.Shell}"));
+                $"Film overlay  ·  {_options.Offense.Id} vs {_options.Defense.Id}  ·  {activeShell}"));
             lines.Add($"Assignment projections: {current.Intelligence?.Players.Count ?? 0} rows (kind/route above each player)");
             lines.Add($"QB P{PlayDrill.QuarterbackId.Value} read: {decision} -> {targetText}");
             if (current.Intelligence is { BallHandler.Value: > 0 } intelligence)

@@ -181,12 +181,19 @@ internal static class Catching
         float quality = float.IsFinite(opportunity.Quality)
             ? Math.Clamp(opportunity.Quality, 0f, 1f)
             : 0f;
-        float chance = Math.Clamp(
-            hands * (0.15f + 0.85f * quality) * (0.7f + 0.3f * tracking), 0f, 1f);
+        float chance = ExecutionChance(hands, tracking, quality);
         // Consume exactly one draw for every eligible attempt, including a certain success or a
         // zero-hands failure, so the stream stays aligned with the number of executed attempts.
         double roll = random.NextUnitInterval();
         return roll < chance;
+    }
+
+    internal static float ExecutionChance(float hands, float tracking, float quality)
+    {
+        float handsFactor = Math.Clamp(hands * 1.15f, 0f, 0.98f);
+        float placement = 0.62f + 0.38f * MathF.Pow(Math.Clamp(quality, 0f, 1f), 0.35f);
+        float trackingFactor = 0.88f + 0.12f * Math.Clamp(tracking, 0f, 1f);
+        return Math.Clamp(handsFactor * placement * trackingFactor, 0f, 0.98f);
     }
 
     private static CatchKind Classify(

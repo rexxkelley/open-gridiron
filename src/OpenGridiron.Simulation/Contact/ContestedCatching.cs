@@ -51,7 +51,7 @@ internal static class ContestedCatching
 
         CatchCandidate[] buffer = SharedBuffer(participants.Length);
         int count = CollectCore(
-            from, to, ballVelocity, participants, skills, default, buffer, flagDefenders: false);
+            from, to, ballVelocity, participants, participants, skills, default, buffer, flagDefenders: false);
         return buffer.AsSpan(0, count);
     }
 
@@ -75,7 +75,7 @@ internal static class ContestedCatching
 
         CatchCandidate[] buffer = SharedBuffer(participants.Length);
         int count = CollectCore(
-            from, to, ballVelocity, participants, skills, defenderFlags, buffer, flagDefenders: true);
+            from, to, ballVelocity, participants, participants, skills, defenderFlags, buffer, flagDefenders: true);
         return buffer.AsSpan(0, count);
     }
 
@@ -91,7 +91,22 @@ internal static class ContestedCatching
         ReadOnlySpan<CatchAttributes> skills,
         ReadOnlySpan<bool> defenderFlags,
         Span<CatchCandidate> buffer) =>
-        CollectCore(from, to, ballVelocity, participants, skills, defenderFlags, buffer, flagDefenders: true);
+        CollectCore(from, to, ballVelocity, participants, participants, skills, defenderFlags, buffer, flagDefenders: true);
+
+    /// <summary>
+    /// Synchronized moving-player sweep overload: interpolates each participant from tick-start pose to
+    /// sweep-end pose so moving receivers and defenders are checked continuously against the ball sweep.
+    /// </summary>
+    internal static int Collect(
+        Vector3 from,
+        Vector3 to,
+        Vector3 ballVelocity,
+        ReadOnlySpan<ContactBody> previousParticipants,
+        ReadOnlySpan<ContactBody> currentParticipants,
+        ReadOnlySpan<CatchAttributes> skills,
+        ReadOnlySpan<bool> defenderFlags,
+        Span<CatchCandidate> buffer) =>
+        CollectCore(from, to, ballVelocity, previousParticipants, currentParticipants, skills, defenderFlags, buffer, flagDefenders: true);
 
     /// <summary>
     /// Resolves a contest in arbitration order. Exactly one seeded draw is consumed for each candidate that
@@ -212,15 +227,16 @@ internal static class ContestedCatching
         Vector3 from,
         Vector3 to,
         Vector3 ballVelocity,
+        ReadOnlySpan<ContactBody> previousParticipants,
         ReadOnlySpan<ContactBody> participants,
         ReadOnlySpan<CatchAttributes> skills,
         ReadOnlySpan<bool> defenderFlags,
         Span<CatchCandidate> buffer,
         bool flagDefenders)
     {
-        if (participants.Length != skills.Length)
+        if (participants.Length != skills.Length || previousParticipants.Length != participants.Length)
         {
-            throw new ArgumentException("Catch skills must be supplied for every participant.", nameof(skills));
+            throw new ArgumentException("Catch skills and previous poses must be supplied for every participant.", nameof(skills));
         }
 
         if (participants.Length > MaximumParticipants)
@@ -254,10 +270,11 @@ internal static class ContestedCatching
                 continue;
             }
 
-            PlayerSnapshot pose = ToSnapshot(participant);
+            PlayerSnapshot previousPose = ToSnapshot(previousParticipants[i]);
+            PlayerSnapshot currentPose = ToSnapshot(participant);
             PlayerPhysicalProperties physical = ToPhysical(participant);
             CatchOpportunity opportunity = Catching.Check(
-                from, to, ballVelocity, pose, pose, physical, skills[i]);
+                from, to, ballVelocity, previousPose, currentPose, physical, skills[i]);
             if (!opportunity.Eligible)
             {
                 continue;
@@ -295,7 +312,7 @@ internal static class ContestedCatching
         float quality = float.IsFinite(opportunity.Quality)
             ? Math.Clamp(opportunity.Quality, 0f, 1f)
             : 0f;
-        return Math.Clamp(hands * (0.15f + 0.85f * quality) * (0.7f + 0.3f * tracking), 0f, 1f);
+        return Catching.ExecutionChance(hands, tracking, quality);
     }
 
     private static float ResidualAfterFailure(double roll, float chance)
@@ -318,9 +335,15 @@ internal static class ContestedCatching
         in CatchCandidate candidate, CatchAttributes skill, in ContactBody defender, float residual)
     {
         float hands = FiniteClamp(skill.Hands, 0f, 1f, 0f);
+        if (hands <= 0f)
+        {
+            return false;
+        }
+
         float quality = FiniteClamp(candidate.Opportunity.Quality, 0f, 1f, 0f);
         float anticipation = FiniteClamp(defender.Attributes.Anticipation, 0f, 1f, 0.7f);
-        float deflectionChance = Math.Clamp(hands * (0.4f + 0.4f * quality + 0.2f * anticipation), 0f, 0.95f);
+        float deflectionChance = Math.Clamp(
+            MathF.Sqrt(hands) * (0.42f + 0.36f * quality + 0.22f * anticipation), 0f, 0.95f);
         return residual < deflectionChance;
     }
 

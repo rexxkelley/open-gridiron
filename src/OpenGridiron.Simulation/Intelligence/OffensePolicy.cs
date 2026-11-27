@@ -327,9 +327,72 @@ internal static partial class OffensePolicy
 
         MoveIntent move = Seek(position, Planar(target));
         ContactIntent contact = targetDistance <= BlockContactMeters
-            ? ContactIntent.Block(target.PlayerId)
+            ? ContactIntent.Block(target.PlayerId, PassAnchorEffort)
             : default;
         return new PlayIntent(move, contact, default);
+    }
+
+    /// <summary>
+    /// Coordinated 11v11 non-quarterback offensive plan supporting anchored pass sets, double-team help,
+    /// RB blitz pickup, pre-handoff mesh approach, scheme-aware run blocking, and structured diagnostics.
+    /// </summary>
+    internal static PlayIntent PlanForPlay(
+        PlayDefinition offense,
+        PlayAssignment assignment,
+        PlaySlot slot,
+        MatchSnapshot previous,
+        int playerSlot,
+        int tick,
+        int blockTarget,
+        bool isDoubleTeamHelp,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        PlayerSnapshot player = RequirePlayer(previous, playerSlot + 1);
+        Vector2 position = Planar(player);
+        Vector2 anchor = new(slot.AlignmentMeters.X, slot.AlignmentMeters.Y);
+
+        if (assignment.Kind == AssignmentKind.Carry)
+        {
+            // RB pre-handoff mesh approach (while QB still holds ball); once RB owns ball, PlayRuntime routes
+            // to OffenseCoordination.PlanBallCarrier directly.
+            PlayIntent mesh = OffenseCoordination.PlanRunningBackPreHandoff(
+                offense, previous, player, tick, out DecisionReason meshReason, out Vector2 meshAim);
+            diagnostic = new PlayerDecisionDiagnostic(player.PlayerId, meshReason, new PlayerId(1), meshAim);
+            return mesh;
+        }
+
+        if (assignment.Kind is AssignmentKind.PassProtect or AssignmentKind.RunBlock)
+        {
+            PlayIntent block = PlanAssignedBlock(
+                offense, assignment.Kind, slot, previous, position, anchor, blockTarget, tick,
+                isDoubleTeamHelp, out DecisionReason blockReason, out Vector2 blockAim);
+            diagnostic = new PlayerDecisionDiagnostic(
+                player.PlayerId, blockReason, blockTarget > 0 ? new PlayerId(blockTarget) : null, blockAim);
+            return block;
+        }
+
+        if (assignment.Kind == AssignmentKind.CheckRelease)
+        {
+            // If AssignBlocks detected an unblocked blitzer for the RB, pick up the blitz first!
+            if (blockTarget > 0)
+            {
+                PlayIntent pickup = PlanAssignedBlock(
+                    offense, AssignmentKind.CheckRelease, slot, previous, position, anchor, blockTarget, tick,
+                    isDoubleTeamHelp: false, out DecisionReason pickupReason, out Vector2 pickupAim);
+                diagnostic = new PlayerDecisionDiagnostic(
+                    player.PlayerId, pickupReason, new PlayerId(blockTarget), pickupAim);
+                return pickup;
+            }
+
+            PlayIntent check = CheckRelease(previous, player, position, anchor);
+            diagnostic = new PlayerDecisionDiagnostic(
+                player.PlayerId, DecisionReason.CheckReleaseHold, null, anchor);
+            return check;
+        }
+
+        MoveIntent routeMove = RunRoute(assignment.Route, anchor, position);
+        diagnostic = new PlayerDecisionDiagnostic(player.PlayerId, DecisionReason.RouteStem, null, position);
+        return new PlayIntent(routeMove, default, default);
     }
 
     private static PlayIntent CheckRelease(

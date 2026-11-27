@@ -188,4 +188,24 @@ internal static class ContactProfiles
         Strength: 0.88f, TackleTechnique: 0.66f, BlockTechnique: 0.45f, ShedTechnique: 0.84f,
         Balance: 0.76f, ContactStability: 0.82f, TackleReachMeters: 1.10f, Grip: 0.70f,
         Anticipation: 0.72f, BallSecurity: 0.42f, MomentumRetention: 0.82f, CollisionRadiusMeters: 0.43f);
+
+    public static ContactAttributes EdgeRusher { get; } = new(
+        Strength: 0.84f, TackleTechnique: 0.76f, BlockTechnique: 0.44f, ShedTechnique: 0.86f,
+        Balance: 0.79f, ContactStability: 0.82f, TackleReachMeters: 1.14f, Grip: 0.76f,
+        Anticipation: 0.78f, BallSecurity: 0.46f, MomentumRetention: 0.82f, CollisionRadiusMeters: 0.41f);
+
+    public static ContactAttributes Cornerback { get; } = new(
+        Strength: 0.64f, TackleTechnique: 0.80f, BlockTechnique: 0.36f, ShedTechnique: 0.50f,
+        Balance: 0.82f, ContactStability: 0.76f, TackleReachMeters: 1.08f, Grip: 0.78f,
+        Anticipation: 0.82f, BallSecurity: 0.60f, MomentumRetention: 0.72f, CollisionRadiusMeters: 0.35f);
+
+    public static ContactAttributes Safety { get; } = new(
+        Strength: 0.76f, TackleTechnique: 0.85f, BlockTechnique: 0.42f, ShedTechnique: 0.58f,
+        Balance: 0.82f, ContactStability: 0.82f, TackleReachMeters: 1.12f, Grip: 0.82f,
+        Anticipation: 0.82f, BallSecurity: 0.62f, MomentumRetention: 0.78f, CollisionRadiusMeters: 0.37f);
+
+    public static ContactAttributes TightEnd { get; } = new(
+        Strength: 0.80f, TackleTechnique: 0.42f, BlockTechnique: 0.74f, ShedTechnique: 0.46f,
+        Balance: 0.80f, ContactStability: 0.82f, TackleReachMeters: 1.06f, Grip: 0.62f,
+        Anticipation: 0.72f, BallSecurity: 0.82f, MomentumRetention: 0.82f, CollisionRadiusMeters: 0.39f);
 }

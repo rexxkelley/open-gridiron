@@ -43,7 +43,7 @@ public sealed class PlaybookDigestTests
     [Theory]
     [InlineData(SlantsFile, "9734e325c23135a48d531a59e497cf19165f09cb77770aae0bd27eb07e8b8309")]
     [InlineData(LevelsFile, "514f9d77093a23573f81872e851f01ecf5d1826fab90260286c46fd3a5910fa2")]
-    [InlineData(MeshFile, "b4fdbb16e3565587a21d89eaa3ada1e0a6c1f6de14710744923ee737c18fb893")]
+    [InlineData(MeshFile, "6937cb5def05cfe0d10cf7e1e55c52c7475c7b4d584b411ce2096a6c37cbb548")]
     [InlineData(VerticalsFile, "ccb37fcd9bf296c5facef43d7e89e6ebf689ef52169596b908cf3b544d56e256")]
     [InlineData(DrawFile, "88b8272eec3f4fd37276d78a8abc0d000cde5fc42a6c5cef72845f0ec75c6c96")]
     [InlineData(SweepFile, "9f0865a193b8623a2c3fab63a514009326956a7bf3def8ab079cee8a1cce9950")]
