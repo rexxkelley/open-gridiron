@@ -1,0 +1,32 @@
+{
+  "id": "field-goal",
+  "schemaVersion": 1,
+  "name": "Place Kick",
+  "shotgun": true,
+  "slots": [
+    { "slot": 0, "role": "Quarterback", "alignmentMeters": { "x": -6.4008, "y": 0 }, "eligible": false },
+    { "slot": 1, "role": "RunningBack", "alignmentMeters": { "x": -8.3, "y": -1.8 }, "eligible": false },
+    { "slot": 2, "role": "TightEnd", "alignmentMeters": { "x": 0, "y": -3.85 }, "eligible": false },
+    { "slot": 3, "role": "TightEnd", "alignmentMeters": { "x": 0, "y": 3.85 }, "eligible": false },
+    { "slot": 4, "role": "TightEnd", "alignmentMeters": { "x": -0.8, "y": -4.5 }, "eligible": false },
+    { "slot": 5, "role": "TightEnd", "alignmentMeters": { "x": -0.8, "y": 4.5 }, "eligible": false },
+    { "slot": 6, "role": "Center", "alignmentMeters": { "x": 0, "y": 0 }, "eligible": false },
+    { "slot": 7, "role": "Guard", "alignmentMeters": { "x": 0, "y": -1.25 }, "eligible": false },
+    { "slot": 8, "role": "Tackle", "alignmentMeters": { "x": 0, "y": -2.5 }, "eligible": false },
+    { "slot": 9, "role": "Guard", "alignmentMeters": { "x": 0, "y": 1.25 }, "eligible": false },
+    { "slot": 10, "role": "Tackle", "alignmentMeters": { "x": 0, "y": 2.5 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "PassProtect" },
+    { "slot": 1, "kind": "PassProtect" },
+    { "slot": 2, "kind": "PassProtect" },
+    { "slot": 3, "kind": "PassProtect" },
+    { "slot": 4, "kind": "PassProtect" },
+    { "slot": 5, "kind": "PassProtect" },
+    { "slot": 6, "kind": "PassProtect" },
+    { "slot": 7, "kind": "PassProtect" },
+    { "slot": 8, "kind": "PassProtect" },
+    { "slot": 9, "kind": "PassProtect" },
+    { "slot": 10, "kind": "PassProtect" }
+  ]
+}

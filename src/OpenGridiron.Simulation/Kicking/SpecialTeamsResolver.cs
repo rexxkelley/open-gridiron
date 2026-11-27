@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
+
+namespace OpenGridiron.Simulation.Kicking;
+
+/// <summary>Resolves an admitted kick without mutating the exhibition or its random streams.</summary>
+public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
+{
+    private readonly RulesetDefinition _ruleset;
+    private readonly Func<TeamSide, KickerAttributes>? _kickerLookup;
+    private readonly Func<TeamSide, KickerAttributes>? _punterLookup;
+
+    public SpecialTeamsResolver(
+        RulesetDefinition ruleset, Func<TeamSide, KickerAttributes>? kickerLookup = null,
+        Func<TeamSide, KickerAttributes>? punterLookup = null)
+    {
+        ArgumentNullException.ThrowIfNull(ruleset);
+        ruleset.Validate();
+        _ruleset = ruleset;
+        _kickerLookup = kickerLookup;
+        _punterLookup = punterLookup;
+    }
+
+    public KickOutcomeSnapshot Resolve(KickResolutionContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context.Snapshot, nameof(context));
+        if (!context.Intent.IsValid() || !Enum.IsDefined(context.KickingTeam) ||
+            context.KickingAttackSign is not (-1 or 1) ||
+            (context.Intent.Kind is KickKind.FieldGoal or KickKind.ExtraPoint or KickKind.Punt &&
+             context.Snapshot.DownDistance.LineOfScrimmageYardsFromOwnGoal is not (>= 0 and <= 100)))
+        {
+            throw new ArgumentException("The kick needs a valid intent, team, attack direction and spot.", nameof(context));
+        }
+
+        KickerAttributes attributes = context.Intent.Kind == KickKind.Punt
+            ? _punterLookup?.Invoke(context.KickingTeam) ?? KickerAttributes.PunterReference
+            : _kickerLookup?.Invoke(context.KickingTeam) ?? KickerAttributes.Reference;
+        attributes.Validate();
+        return KickingPhysics.Resolve(context, _ruleset, attributes);
+    }
+}

@@ -1,0 +1,32 @@
+{
+  "id": "punt-return",
+  "schemaVersion": 1,
+  "name": "Punt Return",
+  "shotgun": false,
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 0.9, "y": -4.4 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.75, "y": -1.65 }, "eligible": false },
+    { "slot": 2, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.75, "y": 1.65 }, "eligible": false },
+    { "slot": 3, "role": "End", "alignmentMeters": { "x": 0.9, "y": 4.4 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 2.6, "y": -6 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 2.6, "y": 6 }, "eligible": false },
+    { "slot": 6, "role": "Cornerback", "alignmentMeters": { "x": 1, "y": -19.5 }, "eligible": false },
+    { "slot": 7, "role": "Cornerback", "alignmentMeters": { "x": 1, "y": 19.5 }, "eligible": false },
+    { "slot": 8, "role": "Safety", "alignmentMeters": { "x": 13, "y": -10 }, "eligible": false },
+    { "slot": 9, "role": "Safety", "alignmentMeters": { "x": 13, "y": 10 }, "eligible": false },
+    { "slot": 10, "role": "RunningBack", "alignmentMeters": { "x": 39.3192, "y": 0 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "Rush" },
+    { "slot": 4, "kind": "RunBlock" },
+    { "slot": 5, "kind": "RunBlock" },
+    { "slot": 6, "kind": "RunBlock" },
+    { "slot": 7, "kind": "RunBlock" },
+    { "slot": 8, "kind": "RunBlock" },
+    { "slot": 9, "kind": "RunBlock" },
+    { "slot": 10, "kind": "Carry" }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "kickoff-return",
+  "schemaVersion": 1,
+  "name": "Dynamic Kickoff Return",
+  "shotgun": false,
+  "slots": [
+    { "slot": 0, "role": "TightEnd", "alignmentMeters": { "x": 27.432, "y": -21 }, "eligible": false },
+    { "slot": 1, "role": "Linebacker", "alignmentMeters": { "x": 27.432, "y": -15.5 }, "eligible": false },
+    { "slot": 2, "role": "TightEnd", "alignmentMeters": { "x": 27.432, "y": -10 }, "eligible": false },
+    { "slot": 3, "role": "Linebacker", "alignmentMeters": { "x": 27.432, "y": -4.5 }, "eligible": false },
+    { "slot": 4, "role": "TightEnd", "alignmentMeters": { "x": 27.432, "y": 1 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 27.432, "y": 6.5 }, "eligible": false },
+    { "slot": 6, "role": "TightEnd", "alignmentMeters": { "x": 27.432, "y": 12 }, "eligible": false },
+    { "slot": 7, "role": "Linebacker", "alignmentMeters": { "x": 27.432, "y": 17.5 }, "eligible": false },
+    { "slot": 8, "role": "Fullback", "alignmentMeters": { "x": 30, "y": 0 }, "eligible": false },
+    { "slot": 9, "role": "RunningBack", "alignmentMeters": { "x": 52.8, "y": -8 }, "eligible": false },
+    { "slot": 10, "role": "RunningBack", "alignmentMeters": { "x": 52.8, "y": 8 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "RunBlock" },
+    { "slot": 1, "kind": "RunBlock" },
+    { "slot": 2, "kind": "RunBlock" },
+    { "slot": 3, "kind": "RunBlock" },
+    { "slot": 4, "kind": "RunBlock" },
+    { "slot": 5, "kind": "RunBlock" },
+    { "slot": 6, "kind": "RunBlock" },
+    { "slot": 7, "kind": "RunBlock" },
+    { "slot": 8, "kind": "RunBlock" },
+    { "slot": 9, "kind": "Carry" },
+    { "slot": 10, "kind": "Carry" }
+  ]
+}

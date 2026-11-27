@@ -1,0 +1,32 @@
+{
+  "id": "kickoff-dynamic",
+  "schemaVersion": 1,
+  "name": "Dynamic Kickoff",
+  "shotgun": false,
+  "slots": [
+    { "slot": 0, "role": "Quarterback", "alignmentMeters": { "x": -0.75, "y": 0 }, "eligible": false },
+    { "slot": 1, "role": "Cornerback", "alignmentMeters": { "x": 22.86, "y": -21 }, "eligible": false },
+    { "slot": 2, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": -17 }, "eligible": false },
+    { "slot": 3, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": -13 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": -9 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": -4 }, "eligible": false },
+    { "slot": 6, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": 4 }, "eligible": false },
+    { "slot": 7, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": 9 }, "eligible": false },
+    { "slot": 8, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": 13 }, "eligible": false },
+    { "slot": 9, "role": "Linebacker", "alignmentMeters": { "x": 22.86, "y": 17 }, "eligible": false },
+    { "slot": 10, "role": "Cornerback", "alignmentMeters": { "x": 22.86, "y": 21 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Pursue" },
+    { "slot": 1, "kind": "Pursue" },
+    { "slot": 2, "kind": "Pursue" },
+    { "slot": 3, "kind": "Pursue" },
+    { "slot": 4, "kind": "Pursue" },
+    { "slot": 5, "kind": "Pursue" },
+    { "slot": 6, "kind": "Pursue" },
+    { "slot": 7, "kind": "Pursue" },
+    { "slot": 8, "kind": "Pursue" },
+    { "slot": 9, "kind": "Pursue" },
+    { "slot": 10, "kind": "Pursue" }
+  ]
+}
