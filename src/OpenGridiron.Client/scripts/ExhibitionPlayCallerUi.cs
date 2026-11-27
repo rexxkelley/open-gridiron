@@ -500,8 +500,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             foreach (PlayDefinition play in _defenseBook.Values)
             {
                 string playId = play.Id;
-                string shellLabel = play.Shell?.ToString() ?? "Man";
-                Button btn = ExhibitionMenuUi.CreateMenuButton($"{FormatPlayLabel(playId)}\n[{shellLabel.ToUpperInvariant()}]");
+                string badge = FormatDefenseBadge(play);
+                Button btn = ExhibitionMenuUi.CreateMenuButton($"{FormatPlayLabel(playId)}\n[{badge}]");
                 btn.CustomMinimumSize = new Vector2(0, 58);
                 btn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
                 btn.AddThemeFontSizeOverride("font_size", 13);
@@ -533,6 +533,61 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private static bool IsClockPlay(string playId) =>
         string.Equals(playId, "qb-spike", StringComparison.Ordinal) ||
         string.Equals(playId, "qb-kneel", StringComparison.Ordinal);
+
+    internal static string FormatDefenseBadge(PlayDefinition play)
+    {
+        ArgumentNullException.ThrowIfNull(play);
+        if (play.Id.Contains("prevent", StringComparison.OrdinalIgnoreCase))
+        {
+            return "PREVENT";
+        }
+
+        if (play.Id.Contains("quarters", StringComparison.OrdinalIgnoreCase))
+        {
+            return "COVER 4";
+        }
+
+        if (play.Id.Contains("palms", StringComparison.OrdinalIgnoreCase))
+        {
+            return "PALMS";
+        }
+
+        if (play.Id.Contains("split-field", StringComparison.OrdinalIgnoreCase))
+        {
+            return "SPLIT FIELD";
+        }
+
+        if (play.Id.Contains("match", StringComparison.OrdinalIgnoreCase))
+        {
+            return "MATCH";
+        }
+
+        if (play.Id.Contains("robber", StringComparison.OrdinalIgnoreCase))
+        {
+            return "ROBBER";
+        }
+
+        if (play.Shell.HasValue)
+        {
+            return play.Shell.Value switch
+            {
+                CoverageShell.Cover2 => "COVER 2",
+                CoverageShell.Cover3 => "COVER 3",
+                CoverageShell.Man => "MAN",
+                _ => play.Shell.Value.ToString().ToUpperInvariant()
+            };
+        }
+
+        if (play.Id.Contains("pressure", StringComparison.OrdinalIgnoreCase) ||
+            play.Id.Contains("blitz", StringComparison.OrdinalIgnoreCase))
+        {
+            return "PRESSURE";
+        }
+
+        int zoneCount = play.Assignments.Count(static a => a.Kind == AssignmentKind.ZoneCover);
+        int manCount = play.Assignments.Count(static a => a.Kind == AssignmentKind.ManCover);
+        return zoneCount >= manCount ? "ZONE" : "MAN";
+    }
 
     internal static int EstimateFieldGoalYards(DownDistanceState down) =>
         (int)MathF.Round((100f - down.LineOfScrimmageYardsFromOwnGoal) + 17f);
