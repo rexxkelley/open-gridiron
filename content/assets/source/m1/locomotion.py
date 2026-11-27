@@ -1,4 +1,4 @@
-"""Author and bake in-place practice gaits on the M1 rig at 30 FPS."""
+"""Author and bake in-place practice gaits on the M1 rig at 60 FPS."""
 
 from math import cos, pi, radians, sin, sqrt, tau
 
@@ -7,12 +7,12 @@ from mathutils import Quaternion, Vector
 
 
 SIDES = (("L", 1), ("R", -1))
-# Frames, speed in m/s, stance fraction, swing lift, pelvis drop, torso pitch, arm swing.
+# Frames at 30 Hz, speed in m/s, stance fraction, swing lift, pelvis drop, torso pitch, arm swing.
 GAITS = {
     "Walk": (30, 1.6, .60, .09, .063, 3, 23),
     "Jog": (24, 3.4, .40, .21, .090, 10, 32),
-    "Run": (22, 5.8, .30, .31, .120, 16, 46),
-    "Sprint": (20, 8.5, .22, .43, .130, 23, 61),
+    "Run": (22, 4.8, .30, .31, .120, 16, 46),
+    "Sprint": (20, 6.8, .22, .43, .130, 23, 61),
     "StrafeLeft": (24, 3.0, .55, .13, .159, 13, 12),
     "StrafeRight": (24, 3.0, .55, .13, .159, 13, 12),
     "Backpedal": (24, 2.7, .55, .15, .134, 15, 18),
@@ -94,7 +94,10 @@ def plant_feet(rig, targets):
         difference = thigh.head - target
         reach = .992 * (thigh.bone.length + shin.bone.length)
         vertical = sqrt(max(0, reach ** 2 - difference.x ** 2 - difference.y ** 2))
-        trim = max(trim, difference.z - vertical)
+        required = difference.z - vertical
+        # Soften the crossover when the other leg takes over the reach constraint.
+        crossover = max(0, .025 - abs(trim - required))
+        trim = max(trim, required) + crossover * crossover / .100
     pelvis = rig.pose.bones["Pelvis"]
     pelvis.location -= pelvis.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 0, trim))
     bpy.context.view_layer.update()
@@ -123,6 +126,15 @@ def cyclic(rig, boot_vertices, name, t):
         else:
             recovery = (phase - stance) / (1 - stance)
             stride = distance * (ease(recovery) - .5)
+            # The swing starts and ends with the ground-relative stance velocity.
+            # Keep the small lead/trail motion local to the ends of the swing.
+            edge = .12
+            swing_tangent = distance * (1 - stance) / stance
+            lead = 1 - recovery
+            if recovery < edge:
+                stride -= swing_tangent * recovery * (1 - recovery / edge) ** 2
+            elif lead < edge:
+                stride += swing_tangent * lead * (1 - lead / edge) ** 2
             height = lift * sin(pi * recovery) ** 1.4
             roll = 26 * (1 - ease(recovery / .48)) - 13 * ease((recovery - .62) / .38)
         if lateral:
@@ -193,6 +205,7 @@ def animate(rig):
         bone.rotation_mode = "QUATERNION"
     for name, frame_count in [("Idle", 60), *((name, row[0]) for name, row in GAITS.items()),
                               *((name, row[0]) for name, row in TRANSITIONS.items())]:
+        frame_count *= 2
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
         action.use_cyclic = name not in TRANSITIONS

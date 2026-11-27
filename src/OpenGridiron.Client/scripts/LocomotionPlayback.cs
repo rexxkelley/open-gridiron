@@ -13,13 +13,14 @@ internal sealed class LocomotionPlayback(Node3D model, AnimationPlayer player,
         ["Idle"] = 0,
         ["Walk"] = 1.6f,
         ["Jog"] = 3.4f,
-        ["Run"] = 5.8f,
-        ["Sprint"] = 8.5f,
+        ["Run"] = 4.8f,
+        ["Sprint"] = 6.8f,
         ["StrafeLeft"] = 1.65f,
         ["StrafeRight"] = 1.65f,
         ["Backpedal"] = 2.7f
     };
 
+    private readonly FootPlantModifier? _feet = FootPlantModifier.Attach(model, player);
     private readonly Vector3 _restRotation = model.Rotation;
     private Vector2 _targetLean;
     private Vector2 _lean;
@@ -55,6 +56,7 @@ internal sealed class LocomotionPlayback(Node3D model, AnimationPlayer player,
                 NominalSpeeds.TryGetValue(current, out float outgoingSpeed) && outgoingSpeed > 0;
             double phase = matchPhase ? player.CurrentAnimationPosition / player.CurrentAnimationLength : 0;
             player.Play(animation, snap ? 0 : 0.14);
+            _feet?.SetGait(gait);
             if (matchPhase)
             {
                 player.Seek(phase * player.CurrentAnimationLength, update: false);
@@ -67,11 +69,15 @@ internal sealed class LocomotionPlayback(Node3D model, AnimationPlayer player,
         return gait;
     }
 
-    public void ClearLean() => _targetLean = Vector2.Zero;
-
-    public void ResetLean()
+    public void ClearMotion()
     {
-        ClearLean();
+        _targetLean = Vector2.Zero;
+        _feet?.SetGait("Idle");
+    }
+
+    public void ResetMotion()
+    {
+        ClearMotion();
         _lean = Vector2.Zero;
         model.Rotation = _restRotation;
     }

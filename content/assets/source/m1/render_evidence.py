@@ -69,7 +69,7 @@ def main():
             action = bpy.data.actions[clip]
             rig.animation_data.action = action
             rig.animation_data.action_slot = action.slots[0]
-        scene.frame_set(frame)
+        scene.frame_set(1 + (frame - 1) * scene.render.fps // 30)
         camera.location = position
         point_at(camera, (0, 0, .94))
         scene.render.filepath = str(output / f"{name}.png")

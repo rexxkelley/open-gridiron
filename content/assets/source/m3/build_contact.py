@@ -2,7 +2,7 @@
 
 The M1 source is read-only input.  Appending copies its objects into this M3
 source exactly as the M2 action build does; the M1 action datablocks are removed
-and replaced with the sixteen M3 contact actions.  The saved .blend keeps every
+and replaced with the M3 contact actions.  The saved .blend keeps every
 editable mesh part, the 19-joint PracticeHumanoid rig and the action datablocks.
 The GLB joins the parts into one skinned mesh with the same exporter settings as
 M2 and embeds every action.

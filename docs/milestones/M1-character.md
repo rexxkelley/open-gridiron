@@ -1,6 +1,6 @@
 # M1 practice player and locomotion assets
 
-M1-04 and M1-05 deliver the first practice character and in-place clip library under the [M1 movement contract](M1-movement-contract.md). The original uniform has a shell helmet with an open face, a facemask and chinstrap, shoulder pads, jersey and geometric numerals, padded pants, receiver gloves and studded cleats. Individual pieces are editable in the [Blender source](../../content/assets/source/m1/player.blend). The [runtime GLB](../../content/assets/export/m1/player.glb) combines them into one skinned mesh with eight material surfaces, 34,226 triangles and a self-contained 1,191,040-byte payload. Attribution and terms are in [provenance](../../LICENSES/PROVENANCE.md#repository-assets).
+M1-04 and M1-05 deliver the first practice character and in-place clip library under the [M1 movement contract](M1-movement-contract.md). The original uniform has a shell helmet with an open face, a facemask and chinstrap, shoulder pads, jersey and geometric numerals, padded pants, receiver gloves and studded cleats. Individual pieces are editable in the [Blender source](../../content/assets/source/m1/player.blend). The [runtime GLB](../../content/assets/export/m1/player.glb) combines them into one skinned mesh with eight material surfaces, 34,226 triangles and a self-contained 1,252,764-byte payload. Attribution and terms are in [provenance](../../LICENSES/PROVENANCE.md#repository-assets).
 
 ## Rig and staging
 
@@ -11,7 +11,7 @@ M1-04 and M1-05 deliver the first practice character and in-place clip library u
 
 ## Clips
 
-Actions are sampled at 30 FPS. Durations exclude the duplicated end sample. In cycles, the named left-foot phase begins at zero and the right foot is half a cycle ahead. Percentages refer to each foot's own phase. Foot height is fitted to the lowest point on the modeled cleat, including its studs. Heel and toe roll move the contact point during stance, so the speeds describe the ankle path and do not guarantee exact contact-point locking in transitions or blended playback.
+Actions are sampled at 60 FPS. Durations exclude the duplicated end sample. In cycles, the named left-foot phase begins at zero and the right foot is half a cycle ahead. Percentages refer to each foot's own phase. Foot height is fitted to the lowest point on the modeled cleat, including its studs. Heel and toe roll move the contact point during stance, so the speeds describe the ankle path and do not guarantee exact contact-point locking in transitions or blended playback.
 
 | Clip | Duration (s) | Contract nominal (m/s) | Loop | Foot contact |
 |---|---:|---:|:---:|---|
@@ -25,7 +25,7 @@ Actions are sampled at 30 FPS. Durations exclude the duplicated end sample. In c
 | Brake | 0.700 | 4.0 | No | Left lead, reach to 27%, plant through 48%, recover to ready stance |
 | CutLeft / CutRight | 0.600 | 4.5 | No | Named side leads, lateral plant 27–48%, weight returns to ready stance |
 
-The strafe nominal is the contract's classification speed. The client uses the authored 1.65 m/s contact speed for playback scaling and caps shuffle cadence at 2.4×. Slide can remain at the fastest lateral speeds and during crossfades. Contact checks apply to authored ground samples. The runtime ships without foot IK.
+The table lists the contract's classification speeds. Playback scales Run, Sprint, and Strafe by their authored contact speeds of 4.8, 6.8, and 1.65 m/s respectively. The client caps shuffle cadence at 2.4x. The [M7 animation pass](M7-animation-polish.md) adds bounded foot planting during moving gait stance.
 
 ## Continuous locomotion in Godot
 

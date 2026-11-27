@@ -30,7 +30,9 @@ internal static class ContactChecks
             "The M3 contact GLB is not imported; run the Godot --import step after building the client.");
         Require(view.ContactRigCount == view.Actors.Count,
             "Every committed contact participant must resolve the M3 rig for --contact-check.");
-        CheckContinuousLocomotion(view.Actors.Values.First());
+        ContactActor riggedActor = view.Actors.Values.First();
+        CheckContinuousLocomotion(riggedActor);
+        CheckFootPlant(riggedActor);
 
         Transcript? presentation = null;
         int terminal = 0;
@@ -139,6 +141,50 @@ internal static class ContactChecks
             return new PlayerSnapshot(new EntityId(actor.PlayerId.Value), actor.PlayerId, new TeamId(1),
                 NumVector3.Zero, velocity, direction * heading);
         }
+    }
+
+    private static void CheckFootPlant(ContactActor actor)
+    {
+        var skeleton = (Skeleton3D)actor.Root.FindChildren("*", "Skeleton3D", owned: false).Single();
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        var plant = skeleton.GetNode<FootPlantModifier>("FootPlant");
+        int foot = skeleton.FindBone("Foot.L");
+        Vector3 start = actor.Root.Position;
+        Basis facing = actor.Root.Basis;
+        actor.UpdateMotion(new PracticeMotion(5, 0, 1, 0, 8, Vector2.Zero), snap: true);
+
+        Vector3 baseline = Vector3.Zero;
+        Vector3 planted = Vector3.Zero;
+        float rawTravel = 0;
+        float plantedTravel = 0;
+        const double phaseStep = 0.017;
+        float stepDistance = (float)(5 * phaseStep * player.CurrentAnimationLength / player.SpeedScale);
+        for (int sample = 0; sample < 10; sample++)
+        {
+            double phase = 0.06 + sample * phaseStep;
+            player.Seek(phase * player.CurrentAnimationLength, update: true);
+            actor.Root.Position = start + facing * new Vector3(sample * 0.009f, 0, sample * stepDistance);
+            Vector3 raw = skeleton.ToGlobal(skeleton.GetBoneGlobalPose(foot).Origin);
+            plant._ProcessModificationWithDelta(1.0 / 60);
+            Vector3 stabilized = skeleton.ToGlobal(skeleton.GetBoneGlobalPose(foot).Origin);
+            if (sample == 0)
+            {
+                baseline = raw;
+                planted = stabilized;
+            }
+
+            rawTravel = Mathf.Max(rawTravel, new Vector2(raw.X - baseline.X, raw.Z - baseline.Z).Length());
+            plantedTravel = Mathf.Max(plantedTravel,
+                new Vector2(stabilized.X - planted.X, stabilized.Z - planted.Z).Length());
+        }
+
+        Require(rawTravel > 0.05f && plantedTravel < rawTravel * 0.5f,
+            $"A planted cleat should travel less than half as far as the uncorrected foot. Raw={rawTravel}, planted={plantedTravel}.");
+        actor.PlayTackle(dive: false);
+        Require(!plant.Active, "A tackle should take over the legs from the foot plant.");
+        actor.Root.Position = start;
+        actor.Reset();
+        GD.Print(FormattableString.Invariant($"OPENGRIDIRON_FOOT_PLANT_OK raw_m={rawTravel:F3} planted_m={plantedTravel:F3}"));
     }
 
     private static void CheckInputs()

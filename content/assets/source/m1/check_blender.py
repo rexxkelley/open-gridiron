@@ -17,6 +17,7 @@ def check():
     rig = bpy.data.objects["PlayerRig"]
     scene = bpy.context.scene
     assert scene.unit_settings.system == "METRIC" and scene.unit_settings.scale_length == 1
+    assert scene.render.fps == 60
     assert len(rig.data.bones) == 19
     assert all(bone.use_deform != ("Socket" in bone.name) for bone in rig.data.bones)
     assert rig.data.bones["Root"].head_local.length == 0
@@ -33,6 +34,7 @@ def check():
     frames = {"Idle": 60, **{name: row[0] for name, row in GAITS.items()},
               **{name: row[0] for name, row in TRANSITIONS.items()}}
     for name, count in frames.items():
+        count *= 2
         action = bpy.data.actions[name]
         rig.animation_data.action = action
         rig.animation_data.action_slot = action.slots[0]

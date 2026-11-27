@@ -5,12 +5,12 @@ M3-07 contact animation package, built on the frozen [M3 contact contract](M3-co
 ## Asset summary
 
 - Source: [player-contact.blend](../../content/assets/source/m3/player-contact.blend), 1,174,796 bytes in this checkout, rebuilt by [build_contact.py](../../content/assets/source/m3/build_contact.py) from [animation.py](../../content/assets/source/m3/animation.py).
-- Canonical runtime asset: [player-contact.glb](../../content/assets/export/m3/player-contact.glb), **1,377,840 bytes** in this checkout.
-- Rig reuse: the build appends every object from [content/assets/source/m1/player.blend](../../content/assets/source/m1/player.blend) exactly as the M2 action build did. The M1 action datablocks are removed in the new source and replaced by the sixteen M3 actions. The M1 19-joint `PracticeHumanoid` hierarchy, mesh parts, materials, sockets, ground origin and axis conventions are unchanged.
-- The `.blend` keeps the editable M1 mesh parts, the 19-joint rig and all sixteen action datablocks. The GLB joins the parts into one skinned mesh with eight material primitives, one 19-joint skin and one embedded buffer.
+- Canonical runtime asset: [player-contact.glb](../../content/assets/export/m3/player-contact.glb), rebuilt by the [M7 animation pass](M7-animation-polish.md).
+- Rig reuse: the build appends every object from [content/assets/source/m1/player.blend](../../content/assets/source/m1/player.blend) exactly as the M2 action build did. The M1 action datablocks are removed in the new source and replaced by the M3 actions. The M1 19-joint `PracticeHumanoid` hierarchy, mesh parts, materials, sockets, ground origin and axis conventions are unchanged.
+- The `.blend` keeps the editable M1 mesh parts, the 19-joint rig and all seventeen action datablocks. The GLB joins the parts into one skinned mesh with eight material primitives, one 19-joint skin and one embedded buffer.
 - All clips are in place: `Root` translation and rotation are zero on every sample. `Pelvis` and the deform joints carry crouch, weight transfer, body line, fall and get-up. Feet are solved against the actual cleat vertices; wrists are solved with a two-bone arm solve.
 - Sampling: 60 FPS, one baked key per frame on every source curve. Constant GLB channels are reduced to two keys by the exporter; the animated channels retain every sample. Durations exclude the duplicated end sample.
-- The sixteen priority clips are the complete set. No optional extra clips were authored.
+- The M7 pass adds BullRushDrive for sustained defensive engagement.
 - No image textures, external meshes, fonts, motion capture, audio, team marks, downloads or external generative services are used.
 
 ## Provenance
@@ -53,8 +53,9 @@ The action name is the clip name in both the `.blend` and the GLB. Frame numbers
 | `OLStance` | 1.000 s | 60 | Yes | Set 1 @ 0.000 s; SwayLeft 16 @ 0.250 s; SwayRight 46 @ 0.750 s | Two-point pass-set stance; hands ready at chest, knees bent, subtle weight sway. |
 | `DLStance` | 1.000 s | 60 | Yes | Set 1 @ 0.000 s; SwayLeft 16 @ 0.250 s; SwayRight 46 @ 0.750 s | Two-point rush stance; lower hips than the OL stance, hands on thighs, subtle sway. |
 | `BlockEngage` | 0.600 s | 36 | No | Engage 8 @ 0.117 s; Impact 16 @ 0.250 s; Lock 30 @ 0.483 s | First punch and lock. Starts at `OLStance`, hands punch to the defender's chest, then lock. |
-| `BlockDrive` | 0.800 s | 48 | No | Load 8 @ 0.117 s; Drive 20 @ 0.317 s; Plant 40 @ 0.650 s | Sustained drive with locked hands and alternating short steps. Replay while leverage holds. |
+| `BlockDrive` | 0.800 s | 48 | Yes | Load 8 @ 0.117 s; Drive 20 @ 0.317 s; Plant 40 @ 0.650 s | Sustained drive with locked hands and alternating short steps. Replay while leverage holds. |
 | `BullRush` | 0.800 s | 48 | No | Burst 8 @ 0.117 s; Contact 20 @ 0.317 s; Drive 40 @ 0.650 s | Low burst into a high-handed power rush. Starts at `DLStance`; use when the rush technique is a bull rush. |
+| `BullRushDrive` | 0.800 s | 48 | Yes | LeftStep 13 @ 0.200 s, RightStep 37 @ 0.600 s | Sustained power rush with alternating steps and hands at contact height. |
 | `BlockShed` | 0.700 s | 42 | No | Engage 6 @ 0.083 s; Swipe 18 @ 0.283 s; Shed 30 @ 0.483 s; Settle 42 @ 0.683 s | Rip/swim swipe, turn and step to shed; ends in a ready stance. |
 | `CatchElevated` | 0.900 s | 54 | No | Plant 8 @ 0.117 s; Jump 20 @ 0.317 s; Catch 30 @ 0.483 s; Land 46 @ 0.750 s | Two-hand elevated catch. Hands reach 2.08 m at the catch marker; airborne feet, then land. |
 | `PassBreakup` | 0.800 s | 48 | No | Shuffle 8 @ 0.117 s; Plant 18 @ 0.283 s; Swat 28 @ 0.450 s; Land 40 @ 0.650 s | Backpedal, plant, jump and swat with the right hand. Right wrist is 1.821 m at the swat marker. |
@@ -76,8 +77,8 @@ All clips are authored at nominal playback speed **1.0**. Playback may be scaled
 | `OLStance` | 1.0 | 0.15 s | 0.12 s | Loop; blend to `BlockEngage` on the committed engagement. |
 | `DLStance` | 1.0 | 0.15 s | 0.12 s | Loop; blend to `BullRush`/`BlockShed` on the committed rush or shed. |
 | `BlockEngage` | 1.0 | 0.10 s | 0.12 s | Lock at 0.483 s; transition to `BlockDrive` while engaged. |
-| `BlockDrive` | 1.0 | 0.10 s | 0.15 s | Replay the drive section or crossfade to `BlockShed` when leverage breaks. |
-| `BullRush` | 1.0 | 0.10 s | 0.15 s | Contact at 0.317 s; keep the hands locked through the drive. |
+| `BlockDrive` | 1.0 | 0.10 s | 0.15 s | Loop the drive while leverage holds. Crossfade to `BlockShed` when it breaks. |
+| `BullRush` | 1.0 | 0.10 s | 0.15 s | Contact at 0.317 s. Crossfade to `BullRushDrive` as engagement continues. |
 | `BlockShed` | 1.0 | 0.08 s | 0.15 s | Exit to ready or rush after the settle. |
 | `CatchElevated` | 1.0 | 0.10 s | 0.15 s | Align the catch marker with the committed catch opportunity; switch the ball to the authoritative state at that event. |
 | `PassBreakup` | 1.0 | 0.08 s | 0.15 s | Align the swat marker with the contest; blend to landing/ready. |
@@ -127,7 +128,7 @@ blender -b --factory-startup --python-exit-code 1 --python content/assets/source
 blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m3/render_evidence.py -- "$env:TEMP\og-m3-evidence"
 ```
 
-The build reported sixteen actions at 60 FPS, one action per required name, and wrote `player-contact.glb` with 17,356 faces and 17,546 vertices. Maximum wrist-target error was 0.0000 m for fourteen clips, 0.0028 m for `CatchElevated` and 0.0106 m for `FallForward` (both within the 1 cm acceptance used here). The source check passed all sixteen clips with `Root` drift `0.000000 m`, identity socket transforms, a stationary root, 97 source curves with `frames + 1` keys each, loop endpoint seams below `1e-5`, and lowest cleat soles at or above −0.0000 m. The lowest evaluated mesh points in the deep poses were −0.0016 m (`Grounded`), −0.0022 m (`FallForward`), −0.0067 m (`TackleDive`) and 0.0000 m (`GetUp` push); all are inside the 1 cm assertion and are recorded as minor pad/sock compression.
+The original M3 build reported sixteen actions at 60 FPS, one action per required name, and wrote `player-contact.glb` with 17,356 faces and 17,546 vertices. Maximum wrist-target error was 0.0000 m for fourteen clips, 0.0028 m for `CatchElevated` and 0.0106 m for `FallForward` (both within the 1 cm acceptance used here). The source check passed all sixteen clips with `Root` drift `0.000000 m`, identity socket transforms, a stationary root, 97 source curves with `frames + 1` keys each, loop endpoint seams below `1e-5`, and lowest cleat soles at or above −0.0000 m. The lowest evaluated mesh points in the deep poses were −0.0016 m (`Grounded`), −0.0022 m (`FallForward`), −0.0067 m (`TackleDive`) and 0.0000 m (`GetUp` push); all are inside the 1 cm assertion and are recorded as minor pad/sock compression.
 
 The GLB check passed: 19-joint skin, one mesh with eight material primitives, 16 animations, 57 channels per animation (13–14 sampled channels with `frames + 1` keys and 43–44 constant channels with two keys), exact durations, constant `Root` translation/rotation, constant sockets, one embedded buffer, no external URIs and no images. It printed `M3_GLB_PASS` and `M3_CHECKS_PASS`. The GLB is **1,377,840 bytes**.
 

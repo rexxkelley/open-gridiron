@@ -23,6 +23,7 @@ internal static class ContactAnimationPlan
     public const string BlockEngage = "BlockEngage";
     public const string BlockDrive = "BlockDrive";
     public const string BullRush = "BullRush";
+    public const string BullRushDrive = "BullRushDrive";
     public const string BlockShed = "BlockShed";
     public const string CatchElevated = "CatchElevated";
     public const string PassBreakup = "PassBreakup";

@@ -9,8 +9,14 @@ and deform joints move.
 
 from math import cos, radians, sqrt
 
+from pathlib import Path
+import sys
+
 import bpy
 from mathutils import Quaternion, Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from action_curves import elbow_plane, sample, smooth_band
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",
@@ -112,14 +118,15 @@ def plant_feet(rig, targets):
 
 def pole_for(side, target, shoulder):
     sign = 1 if side == "L" else -1
-    if target.y - shoulder.y > .06:
-        return Vector((sign, .70, .10))
-    if target.z - shoulder.z > .18:
-        return Vector((sign, .45, .15))
-    return Vector((sign, .15, -.60))
+    rise = target.z - shoulder.z
+    reach = target.y - shoulder.y
+    tucked = Vector((sign, .15, -.60))
+    backswing = Vector((sign, .70, .10))
+    overhead = Vector((sign, .45, .15))
+    pole = tucked.lerp(backswing, smooth_band(reach, -.06, .18))
+    return pole.lerp(overhead, smooth_band(rise, .03, .33))
 
-
-def arm(rig, side, target):
+def arm(rig, side, target, bend_history):
     upper = rig.pose.bones[f"UpperArm.{side}"]
     fore = rig.pose.bones[f"Forearm.{side}"]
     shoulder = upper.head.copy()
@@ -127,16 +134,14 @@ def arm(rig, side, target):
     upper_length, lower_length = upper.bone.length, fore.bone.length
     maximum = (upper_length + lower_length) * .995
     error = max(0.0, direction.length - maximum)
-    length = min(direction.length, maximum)
+    length = max(abs(upper_length - lower_length) + .0001, min(direction.length, maximum))
     if direction.length < 1e-5:
         return error
     direction.normalize()
     along = (upper_length * upper_length - lower_length * lower_length + length * length) / (2 * length)
     pole = pole_for(side, Vector(target), shoulder)
-    bend = pole - direction * pole.dot(direction)
-    if bend.length < 1e-4:
-        bend = Vector((0, 0, -1)) - direction * direction.z
-    bend.normalize()
+    bend = elbow_plane(direction, pole, bend_history.get(side), radians(480 / FPS))
+    bend_history[side] = (direction.copy(), bend)
     elbow = shoulder + direction * along + bend * sqrt(max(0, upper_length * upper_length - along * along))
     wrist = shoulder + direction * length
     upper_rest = fore.bone.head_local - upper.bone.head_local
@@ -155,7 +160,7 @@ def body_pose(rig, values):
     world_rotation(rig, "Head", pitch(values["head_pitch"]) @ yaw(values["head_yaw"]))
 
 
-def apply_pose(rig, boot_vertices, values):
+def apply_pose(rig, boot_vertices, values, bend_history):
     root = rig.pose.bones["Root"]
     root.location = (0, 0, 0)
     root.rotation_quaternion = Quaternion()
@@ -172,41 +177,8 @@ def apply_pose(rig, boot_vertices, values):
     plant_feet(rig, targets)
     errors = []
     for side, _ in SIDES:
-        errors.append(arm(rig, side, values[f"hand_{side}"]))
+        errors.append(arm(rig, side, values[f"hand_{side}"], bend_history))
     return max(errors)
-
-
-def _catmull(p0, p1, p2, p3, u):
-    return .5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u
-                 + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u)
-
-
-def _value(p0, p1, p2, p3, u):
-    if isinstance(p1, tuple):
-        return tuple(_value(a, b, c, d, u) for a, b, c, d in zip(p0, p1, p2, p3))
-    return _catmull(p0, p1, p2, p3, u)
-
-
-def sample(keys, t, cyclic):
-    if t <= keys[0][0]:
-        return keys[0][1]
-    if t >= keys[-1][0]:
-        return keys[-1][1]
-    for index in range(len(keys) - 1):
-        if keys[index][0] <= t <= keys[index + 1][0]:
-            break
-    if cyclic:
-        unique = len(keys) - 1
-        previous = keys[(index - 1) % unique][1]
-        following = keys[(index + 2) % unique][1]
-    else:
-        previous = keys[max(0, index - 1)][1]
-        following = keys[min(len(keys) - 1, index + 2)][1]
-    current = keys[index][1]
-    nxt = keys[index + 1][1]
-    u = (t - keys[index][0]) / (keys[index + 1][0] - keys[index][0])
-    return {name: _value(previous[name], current[name], nxt[name], following[name], u)
-            for name in current}
 
 
 def ready(head_yaw=0.0, chest_yaw=0.0):
@@ -382,11 +354,16 @@ def bake_action(rig, boot_vertices, name, frame_count, cyclic):
     rig.animation_data.action = action
     previous = {}
     maximum_error = 0.0
+    bend_history = {}
+    if cyclic:
+        # Seed the bend from a preceding loop so the first frame has the same history as the last.
+        for step in range(frame_count):
+            apply_pose(rig, boot_vertices, sample(keys, step / frame_count, cyclic), bend_history)
     for step in range(frame_count + 1):
         frame = step + 1
         t = step / frame_count
         values = sample(keys, t, cyclic)
-        maximum_error = max(maximum_error, apply_pose(rig, boot_vertices, values))
+        maximum_error = max(maximum_error, apply_pose(rig, boot_vertices, values, bend_history))
         for bone in rig.pose.bones:
             bone.rotation_mode = "QUATERNION"
             rotation = bone.rotation_quaternion.copy()

@@ -14,8 +14,14 @@ frame.  Phase markers are stored as action pose markers and in CLIPS below.
 
 from math import radians, sqrt
 
+from pathlib import Path
+import sys
+
 import bpy
 from mathutils import Quaternion, Vector
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from action_curves import elbow_plane, sample, smooth_band
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",
@@ -97,7 +103,7 @@ CLIPS = {
         "speed": 1.0, "blend_in": 0.10, "blend_out": 0.12,
     },
     "BlockDrive": {
-        "frames": 48, "loop": False,
+        "frames": 48, "loop": True,
         "phases": {"Load": 8, "Drive": 20, "Plant": 40},
         "speed": 1.0, "blend_in": 0.10, "blend_out": 0.15,
     },
@@ -105,6 +111,11 @@ CLIPS = {
         "frames": 48, "loop": False,
         "phases": {"Burst": 8, "Contact": 20, "Drive": 40},
         "speed": 1.0, "blend_in": 0.10, "blend_out": 0.15,
+    },
+    "BullRushDrive": {
+        "frames": 48, "loop": True,
+        "phases": {"LeftStep": 13, "RightStep": 37},
+        "speed": 1.0, "blend_in": 0.12, "blend_out": 0.15,
     },
     "BlockShed": {
         "frames": 42, "loop": False,
@@ -206,21 +217,17 @@ def plant_feet(rig, targets, pole):
 def pole_for(side, target, shoulder):
     sign = 1 if side == "L" else -1
     rise = target.z - shoulder.z
-    ahead = target.y - shoulder.y
-    if rise > .18:
-        return Vector((sign, .45, .15))
-    if target.z < .55:
-        # Bracing hands close to the floor: keep the elbow up and out.
-        return Vector((sign, .25, .95))
-    if ahead < -.10 and abs(rise) < .28:
-        # Wrap and punch targets: elbow behind the wrist.
-        return Vector((sign, .80, .05))
-    if ahead > .06:
-        return Vector((sign, .70, .10))
-    return Vector((sign, .15, -.60))
+    reach = target.y - shoulder.y
+    tucked = Vector((sign, .15, -.60))
+    backswing = Vector((sign, .70, .10))
+    overhead = Vector((sign, .45, .15))
+    pole = tucked.lerp(backswing, smooth_band(reach, -.06, .18))
+    punch = smooth_band(-reach, .02, .22) * (1 - smooth_band(abs(rise), .13, .40))
+    pole = pole.lerp(Vector((sign, .80, .05)), punch)
+    pole = pole.lerp(Vector((sign, .25, .95)), 1 - smooth_band(target.z, .40, .70))
+    return pole.lerp(overhead, smooth_band(rise, .03, .33))
 
-
-def arm(rig, side, target, pole=None):
+def arm(rig, side, target, bend_history):
     upper = rig.pose.bones[f"UpperArm.{side}"]
     fore = rig.pose.bones[f"Forearm.{side}"]
     shoulder = upper.head.copy()
@@ -228,16 +235,14 @@ def arm(rig, side, target, pole=None):
     upper_length, lower_length = upper.bone.length, fore.bone.length
     maximum = (upper_length + lower_length) * .995
     error = max(0.0, direction.length - maximum)
-    length = min(direction.length, maximum)
+    length = max(abs(upper_length - lower_length) + .0001, min(direction.length, maximum))
     if direction.length < 1e-5:
         return error
     direction.normalize()
     along = (upper_length * upper_length - lower_length * lower_length + length * length) / (2 * length)
-    pole = pole if pole is not None else pole_for(side, Vector(target), shoulder)
-    bend = pole - direction * pole.dot(direction)
-    if bend.length < 1e-4:
-        bend = Vector((0, 0, -1)) - direction * direction.z
-    bend.normalize()
+    pole = pole_for(side, Vector(target), shoulder)
+    bend = elbow_plane(direction, pole, bend_history.get(side), radians(480 / FPS))
+    bend_history[side] = (direction.copy(), bend)
     elbow = shoulder + direction * along + bend * sqrt(max(0, upper_length * upper_length - along * along))
     wrist = shoulder + direction * length
     upper_rest = fore.bone.head_local - upper.bone.head_local
@@ -258,7 +263,7 @@ def body_pose(rig, values):
     world_rotation(rig, "Head", head)
 
 
-def apply_pose(rig, boot_vertices, values):
+def apply_pose(rig, boot_vertices, values, bend_history):
     root = rig.pose.bones["Root"]
     root.location = (0, 0, 0)
     root.rotation_quaternion = Quaternion()
@@ -275,41 +280,8 @@ def apply_pose(rig, boot_vertices, values):
     plant_feet(rig, targets, values["knee_pole"])
     errors = []
     for side, _ in SIDES:
-        errors.append(arm(rig, side, values[f"hand_{side}"]))
+        errors.append(arm(rig, side, values[f"hand_{side}"], bend_history))
     return max(errors)
-
-
-def _catmull(p0, p1, p2, p3, u):
-    return .5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u * u
-                 + (-p0 + 3 * p1 - 3 * p2 + p3) * u * u * u)
-
-
-def _value(p0, p1, p2, p3, u):
-    if isinstance(p1, tuple):
-        return tuple(_value(a, b, c, d, u) for a, b, c, d in zip(p0, p1, p2, p3))
-    return _catmull(p0, p1, p2, p3, u)
-
-
-def sample(keys, t, cyclic):
-    if t <= keys[0][0]:
-        return keys[0][1]
-    if t >= keys[-1][0]:
-        return keys[-1][1]
-    for index in range(len(keys) - 1):
-        if keys[index][0] <= t <= keys[index + 1][0]:
-            break
-    if cyclic:
-        unique = len(keys) - 1
-        previous = keys[(index - 1) % unique][1]
-        following = keys[(index + 2) % unique][1]
-    else:
-        previous = keys[max(0, index - 1)][1]
-        following = keys[min(len(keys) - 1, index + 2)][1]
-    current = keys[index][1]
-    nxt = keys[index + 1][1]
-    u = (t - keys[index][0]) / (keys[index + 1][0] - keys[index][0])
-    return {name: _value(previous[name], current[name], nxt[name], following[name], u)
-            for name in current}
 
 
 def ready():
@@ -413,12 +385,12 @@ def stumble():
                      chest_pitch=6, chest_bank=-10, chest_yaw=6,
                      head_pitch=-8, head_yaw=-8,
                      foot_L=(.210, -.020, 0, 0), foot_R=(-.210, .160, 0, 0),
-                     hand_L=(.420, -.100, 1.500), hand_R=(-.400, -.020, 1.350))),
+                     hand_L=(.420, -.100, 1.500), hand_R=(-.470, -.155, 1.380))),
         (0.405, pose(pelvis=(-.060, .100, -.180), pelvis_bank=-8, pelvis_yaw=4,
                      chest_pitch=10, chest_bank=-5, chest_yaw=10,
                      head_pitch=6, head_yaw=6,
                      foot_L=(.240, .060, 0, 0), foot_R=(-.220, .200, .100, 15),
-                     hand_L=(.400, .020, 1.300), hand_R=(-.360, .100, 1.200))),
+                     hand_L=(.400, .020, 1.300), hand_R=(-.440, -.015, 1.210))),
         (0.70, pose(pelvis=(-.020, .040, -.200), pelvis_bank=-3,
                     chest_pitch=18, chest_bank=-2, chest_yaw=4,
                     head_pitch=2, head_yaw=2,
@@ -573,10 +545,11 @@ def block_engage():
 
 
 def block_drive():
+    start = pose(pelvis=(.010, -.040, -.270), chest_pitch=24, head_pitch=-5,
+                 foot_L=(.260, -.210, 0, 0), foot_R=(-.260, .130, 0, 0),
+                 hand_L=(.200, -.430, 1.270), hand_R=(-.200, -.430, 1.270))
     return [
-        (0.0, pose(pelvis=(.010, -.040, -.270), chest_pitch=24, head_pitch=-5,
-                   foot_L=(.260, -.210, 0, 0), foot_R=(-.260, .130, 0, 0),
-                   hand_L=(.200, -.430, 1.270), hand_R=(-.200, -.430, 1.270))),
+        (0.0, start),
         (0.146, pose(pelvis=(.010, .040, -.280), chest_pitch=28, head_pitch=-6,
                      foot_L=(.260, -.220, 0, 0), foot_R=(-.260, .140, 0, 0),
                      hand_L=(.200, -.380, 1.260), hand_R=(-.200, -.380, 1.260))),
@@ -592,9 +565,7 @@ def block_drive():
         (0.812, pose(pelvis=(.010, -.050, -.255), chest_pitch=22, head_pitch=-4,
                      foot_L=(.260, -.200, 0, 0), foot_R=(-.250, -.160, 0, 0),
                      hand_L=(.200, -.430, 1.265), hand_R=(-.200, -.430, 1.265))),
-        (1.0, pose(pelvis=(.010, -.040, -.260), chest_pitch=22, head_pitch=-3,
-                   foot_L=(.260, -.210, 0, 0), foot_R=(-.250, -.120, 0, 0),
-                   hand_L=(.200, -.420, 1.260), hand_R=(-.200, -.420, 1.260))),
+        (1.0, start),
     ]
 
 
@@ -625,6 +596,24 @@ def bull_rush():
                    chest_pitch=33, head_pitch=-8,
                    foot_L=(.240, -.200, 0, 0), foot_R=(-.240, .100, 0, 0),
                    hand_L=(.210, -.410, 1.300), hand_R=(-.210, -.410, 1.300))),
+    ]
+
+
+def bull_rush_drive():
+    def drive(shift, lean, left, right):
+        return pose(pelvis=(shift, -.047, -.300), pelvis_pitch=3, chest_pitch=lean,
+                    chest_bank=shift * 100, head_pitch=-9, foot_L=left, foot_R=right,
+                    hand_L=(.218, -.414, 1.305), hand_R=(-.218, -.414, 1.305))
+
+    left = (.240, -.200, 0, 0)
+    right = (-.240, .100, 0, 0)
+    start = drive(0, 33, left, right)
+    return [
+        (0.0, start),
+        (.25, drive(-.040, 35, (.240, -.118, .080, 8), right)),
+        (.50, drive(.010, 33, left, right)),
+        (.75, drive(.040, 35, left, (-.240, .165, .075, 8))),
+        (1.0, start),
     ]
 
 
@@ -747,6 +736,7 @@ KEYS = {
     "BlockEngage": block_engage,
     "BlockDrive": block_drive,
     "BullRush": bull_rush,
+    "BullRushDrive": bull_rush_drive,
     "BlockShed": block_shed,
     "CatchElevated": catch_elevated,
     "PassBreakup": pass_breakup,
@@ -766,11 +756,16 @@ def bake_action(rig, boot_vertices, name):
     maximum_error = 0.0
     for marker, frame in spec["phases"].items():
         action.pose_markers.new(marker).frame = frame
+    bend_history = {}
+    if cyclic:
+        # Seed the bend from a preceding loop so the first frame has the same history as the last.
+        for step in range(frame_count):
+            apply_pose(rig, boot_vertices, sample(keys, step / frame_count, cyclic), bend_history)
     for step in range(frame_count + 1):
         frame = step + 1
         t = step / frame_count
         values = sample(keys, t, cyclic)
-        maximum_error = max(maximum_error, apply_pose(rig, boot_vertices, values))
+        maximum_error = max(maximum_error, apply_pose(rig, boot_vertices, values, bend_history))
         for bone in rig.pose.bones:
             bone.rotation_mode = "QUATERNION"
             rotation = bone.rotation_quaternion.copy()

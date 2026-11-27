@@ -282,8 +282,8 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.unit_settings.system = "METRIC"
-    scene.render.fps = 30
-    scene.frame_start, scene.frame_end = 1, 61
+    scene.render.fps = 60
+    scene.frame_start, scene.frame_end = 1, 121
     rig = skeleton()
     body(rig)
     if "--model-only" not in sys.argv:

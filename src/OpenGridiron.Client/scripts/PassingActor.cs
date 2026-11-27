@@ -375,7 +375,7 @@ internal sealed class PassingRig
     public void Reset()
     {
         _player.Stop();
-        _locomotion.ResetLean();
+        _locomotion.ResetMotion();
         _oneShot = null;
         _playing = null;
         _preSnap = true;
@@ -396,7 +396,7 @@ internal sealed class PassingRig
         if (snap)
         {
             _player.Stop();
-            _locomotion.ResetLean();
+            _locomotion.ResetMotion();
             _oneShot = null;
             _playing = null;
             PlayStance();
@@ -432,7 +432,7 @@ internal sealed class PassingRig
             return;
         }
 
-        _locomotion.ClearLean();
+        _locomotion.ClearMotion();
         _player.Play(animation, 0.07);
         Animation? played = _player.GetAnimation(animation);
         _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), true);
@@ -452,7 +452,7 @@ internal sealed class PassingRig
                 _playing = stance;
             }
 
-            _locomotion.ClearLean();
+            _locomotion.ClearMotion();
             _player.SpeedScale = 1;
         }
     }

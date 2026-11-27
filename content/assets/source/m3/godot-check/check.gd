@@ -4,9 +4,9 @@ const DURATIONS := {
 	"TackleWrap": 0.8, "TackleDive": 1.0, "Stumble": 0.7, "BrokenTackle": 0.8,
 	"FallForward": 0.75, "Grounded": 1.2, "GetUp": 1.3, "OLStance": 1.0,
 	"DLStance": 1.0, "BlockEngage": 0.6, "BlockDrive": 0.8, "BullRush": 0.8,
-	"BlockShed": 0.7, "CatchElevated": 0.9, "PassBreakup": 0.8, "CarryProtect": 0.8,
+	"BullRushDrive": 0.8, "BlockShed": 0.7, "CatchElevated": 0.9, "PassBreakup": 0.8, "CarryProtect": 0.8,
 }
-const LOOPS := ["Grounded", "OLStance", "DLStance", "CarryProtect"]
+const LOOPS := ["Grounded", "OLStance", "DLStance", "CarryProtect", "BlockDrive", "BullRushDrive"]
 
 var failures: int
 
@@ -76,7 +76,7 @@ func check_player() -> void:
 	require(materials.size() == 8 and "Helmet" in materials and "Jersey" in materials,
 			"Eight M1 material surfaces include Jersey and Helmet")
 	require(player.get_animation_list().size() == DURATIONS.size(),
-			"Exactly sixteen imported clips")
+			"All contact clips imported")
 	var root_index := skeleton.find_bone("Root")
 	var hand_index := skeleton.find_bone("HandSocket.R")
 	var left_index := skeleton.find_bone("HandSocket.L")

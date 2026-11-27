@@ -167,7 +167,7 @@ internal sealed class PracticeRig
         if (snap)
         {
             _player.Stop();
-            _locomotion.ResetLean();
+            _locomotion.ResetMotion();
             _playing = null;
         }
 

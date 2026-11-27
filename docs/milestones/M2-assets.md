@@ -14,7 +14,7 @@ M2-06 art package, implemented from the frozen [M2 passing contract](M2-passing-
 ## Gameplay action library
 
 - Source: [player-actions.blend](../../content/assets/source/m2/player-actions.blend), rebuilt by [build_actions.py](../../content/assets/source/m2/build_actions.py) from [animation.py](../../content/assets/source/m2/animation.py).
-- Canonical runtime asset: [player-actions.glb](../../content/assets/export/m2/player-actions.glb), 1,148,224 bytes in this checkout.
+- Canonical runtime asset: [player-actions.glb](../../content/assets/export/m2/player-actions.glb), 1,148,644 bytes in this checkout.
 - Rig reuse: the builder appends all objects from `content/assets/source/m1/player.blend`, removes the M1 action datablocks, and authors the M2 actions on the same 19-joint `PracticeHumanoid` hierarchy. `Root` stays at the ground origin. The five sockets keep identity local transforms. The M1 source/exports are read-only inputs and are not edited.
 - The `.blend` keeps the editable M1 mesh parts and every action. The GLB joins the parts into one skinned mesh with eight material primitives and one 19-joint skin, then embeds the eight sampled actions. The GLB repeats the M1 mesh so the library is self-contained; it contains no football and no authority data.
 - All clips are sampled at 30 FPS. `Root` translation and rotation are zero in every sample. The pelvis carries crouch and weight shift, and feet are solved against the actual cleat vertices. The right-hand socket stays in the forearm's local frame; only the shoulder, upper arm and forearm are animated.
@@ -32,6 +32,8 @@ M2-06 art package, implemented from the frozen [M2 passing contract](M2-passing-
 | `CatchLow` | 0.900 s | 1–28 | No | Low scoop | Deep crouch at frame 6, hands at 0.62 m at 11, gather at 16, chest by 22, ready at 28. |
 
 Loop seams for `PreSnap` and `Carry` match all 19 bone matrices within 1e-5. One-shot clips do not claim matching endpoints: `Throw` ends in follow-through, `Dropback` in a set stance and `CatchRun` in a stride.
+
+The [M7 animation pass](M7-animation-polish.md) updates pose interpolation and elbow tracking across these actions. The table retains the original timing markers.
 
 ### Right-hand placement reference
 

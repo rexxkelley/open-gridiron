@@ -214,7 +214,9 @@ internal sealed class ContactActor
             {
                 if (active.Defender == PlayerId)
                 {
-                    state = ContactAnimationPlan.BullRush;
+                    state = _rig?.HasClip(ContactAnimationPlan.BullRushDrive) == true
+                        ? ContactAnimationPlan.BullRushDrive
+                        : ContactAnimationPlan.BlockDrive;
                     stateSpeed = active.Leverage switch
                     {
                         EngagementLeverage.DefenderAdvantage => 1,
@@ -429,7 +431,7 @@ internal sealed class ContactRig
         "Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal", "PreSnap",
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
-        ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRush
+        ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive
     ];
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {
@@ -440,6 +442,7 @@ internal sealed class ContactRig
         [ContactAnimationPlan.CatchElevated] = 0.75f,
         [ContactAnimationPlan.BrokenTackle] = 0.683f,
         [ContactAnimationPlan.BlockEngage] = 0.483f,
+        [ContactAnimationPlan.BullRush] = 0.65f,
         [ContactAnimationPlan.PassBreakup] = 0.65f,
         [ContactAnimationPlan.TackleWrap] = 0.65f,
         [ContactAnimationPlan.TackleDive] = 0.883f
@@ -675,7 +678,7 @@ internal sealed class ContactRig
         _oneShotExitSeconds = null;
         _oneShotHoldRemainingSeconds = 0;
         _playing = null;
-        _locomotion.ResetLean();
+        _locomotion.ResetMotion();
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
@@ -812,7 +815,7 @@ internal sealed class ContactRig
             _playing = clip;
         }
 
-        _locomotion.ClearLean();
+        _locomotion.ClearMotion();
         _player.SpeedScale = Mathf.Clamp(playbackScale, 0.5f, 1.5f);
     }
 
@@ -830,7 +833,7 @@ internal sealed class ContactRig
             return;
         }
 
-        _locomotion.ClearLean();
+        _locomotion.ClearMotion();
         _player.Play(animation, blend);
         Animation? played = _player.GetAnimation(animation);
         _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), update: false);
