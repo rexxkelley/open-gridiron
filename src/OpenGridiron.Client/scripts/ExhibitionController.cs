@@ -172,6 +172,13 @@ public sealed partial class ExhibitionController : Node3D
     internal void HandleLivePlayInputForCheck(InputEvent @event) =>
         HandleLivePlayInput(@event, _bundle.Match.Snapshot);
 
+    /// <summary>Feeds one input event through the controller's unhandled input handler for headless pause checks.</summary>
+    internal void HandleUnhandledInputForCheck(InputEvent @event) => _UnhandledInput(@event);
+
+    internal bool IsPausedForCheck => _paused;
+
+    internal void SetPausedForCheck(bool paused) => SetPaused(paused);
+
     internal ExhibitionCommit AdvanceOneTickPresentingForCheck() =>
         AdvanceOneAuthoritativeTick(presentTransitions: true);
 
@@ -589,10 +596,27 @@ public sealed partial class ExhibitionController : Node3D
 
     private void SetPaused(bool paused)
     {
+        if (_paused == paused)
+        {
+            return;
+        }
+
         _paused = paused;
         _playView?.SetPaused(paused);
         _kickPresentation?.SetPaused(paused);
-        _hud.ShowPauseMenu(paused);
+
+        if (paused)
+        {
+            // Suspend play caller first (captures prior focus & hides its layer) before showing Pause Menu.
+            _playCaller.SetPausedSuspension(true);
+            _hud.ShowPauseMenu(true);
+        }
+        else
+        {
+            // Hide Pause Menu first, then cleanly restore play caller visibility & exact prior focus.
+            _hud.ShowPauseMenu(false);
+            _playCaller.SetPausedSuspension(false);
+        }
     }
 
     private void HandleCommit(ExhibitionCommit commit, bool presentTransitions)

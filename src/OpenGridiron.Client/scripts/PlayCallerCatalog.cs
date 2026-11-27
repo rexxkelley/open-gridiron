@@ -1,0 +1,1116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using System.Globalization;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Strategy;
+
+namespace OpenGridiron.Client;
+
+/// <summary>Top-level browsing category shared across both Offense and Defense play calling.</summary>
+public enum PlayCallerCategory
+{
+    Suggestions,
+    Formation,
+    PlayType,
+    Favorites,
+    Recent
+}
+
+/// <summary>Distinguishes scrimmage plays from special-teams actions inside the play-caller grid.</summary>
+public enum PlayCardActionKind
+{
+    OffensePlay,
+    DefensePlay,
+    SpecialTeamsKick,
+    TryOption
+}
+
+/// <summary>Structured presentation metadata derived directly from a committed <see cref="PlayDefinition"/>.</summary>
+public sealed record PlayMetadata(
+    string Id,
+    string DisplayName,
+    bool IsOffense,
+    string FormationGroup,
+    string FormationLabel,
+    string PersonnelLabel,
+    string ConceptGroup,
+    string ConceptBadge,
+    string PrimaryTag,
+    string AssignmentSummary,
+    bool IsClockPlay,
+    bool IsBlitz,
+    bool IsMatchCoverage,
+    bool IsPrevent,
+    bool IsManCoverage,
+    bool IsZoneCoverage,
+    int RusherCount,
+    int RouteCount,
+    float MaxRouteDepthMeters);
+
+/// <summary>One selectable card displayed in the play-caller grid.</summary>
+public sealed record PlayCallerCardItem(
+    string Key,
+    PlayCardActionKind ActionKind,
+    string Title,
+    string FormationLabel,
+    string ConceptBadge,
+    string DetailSummary,
+    string? CoachReason,
+    PlayDefinition? Play,
+    PlayMetadata? Metadata,
+    KickKind? KickKind = null,
+    TryOption? TryOption = null);
+
+/// <summary>
+/// Deterministic play classification, filtering, situational suggestion ranking, favorites,
+/// and recent-call history for <see cref="ExhibitionPlayCallerUi"/>. Reads committed
+/// <see cref="PlayDefinition"/> data and public <see cref="GameSituationEvaluator"/> assessments
+/// without ever mutating simulation state.
+/// </summary>
+public sealed class PlayCallerCatalog
+{
+    public const string AllFilter = "All";
+    private const int MaxRecentPerSide = 8;
+    private const int MaxSuggestions = 6;
+
+    private static readonly string[] OffenseFormationOrder =
+    [
+        AllFilter, "Shotgun", "Singleback", "I-Form", "Pistol", "Empty", "Goal Line", "Clock"
+    ];
+
+    private static readonly string[] OffenseConceptOrder =
+    [
+        AllFilter, "Pass", "Run", "Clock", "Special Teams"
+    ];
+
+    private static readonly string[] DefenseFormationOrder =
+    [
+        AllFilter, "Base", "Nickel", "Dime", "Goal Line", "Prevent"
+    ];
+
+    private static readonly string[] DefenseConceptOrder =
+    [
+        AllFilter, "Zone", "Man", "Match", "Blitz", "Prevent"
+    ];
+
+    private readonly HashSet<string> _offenseFavorites = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _defenseFavorites = new(StringComparer.Ordinal);
+    private readonly List<string> _offenseRecent = [];
+    private readonly List<string> _defenseRecent = [];
+
+    public IReadOnlyCollection<string> OffenseFavorites => _offenseFavorites;
+    public IReadOnlyCollection<string> DefenseFavorites => _defenseFavorites;
+    public IReadOnlyList<string> OffenseRecent => _offenseRecent;
+    public IReadOnlyList<string> DefenseRecent => _defenseRecent;
+
+    public bool IsFavorite(bool isOffense, string playId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(playId);
+        return (isOffense ? _offenseFavorites : _defenseFavorites).Contains(playId);
+    }
+
+    public bool ToggleFavorite(bool isOffense, string playId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(playId);
+        HashSet<string> set = isOffense ? _offenseFavorites : _defenseFavorites;
+        if (set.Remove(playId))
+        {
+            return false;
+        }
+
+        set.Add(playId);
+        return true;
+    }
+
+    public void RecordRecent(bool isOffense, string playId)
+    {
+        if (string.IsNullOrWhiteSpace(playId))
+        {
+            return;
+        }
+
+        List<string> list = isOffense ? _offenseRecent : _defenseRecent;
+        list.RemoveAll(existing => string.Equals(existing, playId, StringComparison.Ordinal));
+        list.Insert(0, playId);
+        if (list.Count > MaxRecentPerSide)
+        {
+            list.RemoveRange(MaxRecentPerSide, list.Count - MaxRecentPerSide);
+        }
+    }
+
+    public static IReadOnlyList<string> GetSubFilters(
+        bool isOffense,
+        PlayCallerCategory category,
+        IReadOnlyDictionary<string, PlayDefinition> playbook,
+        bool includeSpecialTeams)
+    {
+        ArgumentNullException.ThrowIfNull(playbook);
+
+        if (category == PlayCallerCategory.Formation)
+        {
+            string[] order = isOffense ? OffenseFormationOrder : DefenseFormationOrder;
+            var present = new HashSet<string>(StringComparer.Ordinal);
+            foreach (PlayDefinition play in playbook.Values)
+            {
+                present.Add(Classify(play, isOffense).FormationGroup);
+            }
+
+            var filters = new List<string> { AllFilter };
+            foreach (string candidate in order)
+            {
+                if (!string.Equals(candidate, AllFilter, StringComparison.Ordinal) && present.Contains(candidate))
+                {
+                    filters.Add(candidate);
+                }
+            }
+
+            foreach (string extra in present.OrderBy(static f => f, StringComparer.Ordinal))
+            {
+                if (!filters.Contains(extra, StringComparer.Ordinal))
+                {
+                    filters.Add(extra);
+                }
+            }
+
+            return filters;
+        }
+
+        if (category == PlayCallerCategory.PlayType)
+        {
+            string[] order = isOffense ? OffenseConceptOrder : DefenseConceptOrder;
+            var filters = new List<string>(order.Length);
+            foreach (string candidate in order)
+            {
+                if (isOffense && string.Equals(candidate, "Special Teams", StringComparison.Ordinal) && !includeSpecialTeams)
+                {
+                    continue;
+                }
+
+                filters.Add(candidate);
+            }
+
+            return filters;
+        }
+
+        return Array.Empty<string>();
+    }
+
+    public IReadOnlyList<PlayCallerCardItem> BuildCards(
+        ExhibitionSnapshot snapshot,
+        TeamSide callingTeam,
+        TeamDefinition teamDef,
+        bool isOffense,
+        PlayCallerCategory category,
+        string? subFilter,
+        IReadOnlyDictionary<string, PlayDefinition> playbook)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(teamDef);
+        ArgumentNullException.ThrowIfNull(playbook);
+
+        bool includeSpecialTeams = isOffense && !snapshot.DownDistance.IsTryAttempt && !snapshot.DownDistance.IsKickoff;
+        string activeFilter = string.IsNullOrWhiteSpace(subFilter) ? AllFilter : subFilter;
+
+        return category switch
+        {
+            PlayCallerCategory.Suggestions => BuildSuggestions(snapshot, callingTeam, teamDef, isOffense, playbook, includeSpecialTeams),
+            PlayCallerCategory.Formation => BuildFormationCards(isOffense, activeFilter, playbook),
+            PlayCallerCategory.PlayType => BuildConceptCards(snapshot, isOffense, activeFilter, playbook, includeSpecialTeams),
+            PlayCallerCategory.Favorites => BuildFavoritesCards(isOffense, playbook),
+            PlayCallerCategory.Recent => BuildRecentCards(isOffense, playbook),
+            _ => BuildFormationCards(isOffense, AllFilter, playbook)
+        };
+    }
+
+    public static PlayMetadata Classify(PlayDefinition play, bool isOffense)
+    {
+        ArgumentNullException.ThrowIfNull(play);
+        return isOffense ? ClassifyOffense(play) : ClassifyDefense(play);
+    }
+
+    public static string CategoryLabel(PlayCallerCategory category, int countHint = -1) => category switch
+    {
+        PlayCallerCategory.Suggestions => "Suggestions",
+        PlayCallerCategory.Formation => "Formation",
+        PlayCallerCategory.PlayType => "Concept",
+        PlayCallerCategory.Favorites => countHint > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"Favorites ({countHint})")
+            : "Favorites",
+        PlayCallerCategory.Recent => countHint > 0
+            ? string.Create(CultureInfo.InvariantCulture, $"Recent ({countHint})")
+            : "Recent",
+        _ => category.ToString()
+    };
+
+    private static PlayMetadata ClassifyOffense(PlayDefinition play)
+    {
+        bool isKneel = string.Equals(play.Id, "qb-kneel", StringComparison.OrdinalIgnoreCase) ||
+            (play.Kind == PlayKind.Run &&
+             play.Assignments.Any(static a => a.Slot == 0 && a.Kind == AssignmentKind.Carry && a.DepthMeters < 0f));
+        bool hasRoutes = play.Assignments.Any(static a =>
+            a.Slot > 0 && a.Kind is AssignmentKind.PassRoute or AssignmentKind.CheckRelease);
+        bool isSpike = string.Equals(play.Id, "qb-spike", StringComparison.OrdinalIgnoreCase) ||
+            (play.Kind == PlayKind.Pass && !hasRoutes);
+        bool isClock = isKneel || isSpike;
+
+        int rbCount = play.Slots.Count(static s => s.Role is PositionRole.RunningBack or PositionRole.Fullback);
+        int teCount = play.Slots.Count(static s => s.Role == PositionRole.TightEnd);
+        int fbCount = play.Slots.Count(static s => s.Role == PositionRole.Fullback);
+        string personnel = string.Create(CultureInfo.InvariantCulture, $"{rbCount}{teCount} Pers");
+
+        (string formationGroup, string formationLabel) = DeriveOffenseFormation(play, rbCount, fbCount, teCount, isClock);
+
+        var routes = new List<(RouteKind Route, float Depth)>();
+        float maxDepth = 0f;
+        int blockers = 0;
+        int passProtectors = 0;
+        PlayAssignment? carry = null;
+        bool backHandoff = false;
+
+        foreach (PlayAssignment a in play.Assignments)
+        {
+            switch (a.Kind)
+            {
+                case AssignmentKind.PassRoute when a.Slot > 0:
+                    routes.Add((a.Route, a.DepthMeters));
+                    if (a.DepthMeters > maxDepth)
+                    {
+                        maxDepth = a.DepthMeters;
+                    }
+
+                    break;
+                case AssignmentKind.CheckRelease when a.Slot > 0:
+                    routes.Add((a.Route, a.DepthMeters));
+                    break;
+                case AssignmentKind.RunBlock:
+                    blockers++;
+                    break;
+                case AssignmentKind.PassProtect:
+                    passProtectors++;
+                    break;
+                case AssignmentKind.Carry:
+                    if (a.Slot == 1)
+                    {
+                        backHandoff = true;
+                        carry = a;
+                    }
+                    else
+                    {
+                        carry ??= a;
+                    }
+
+                    break;
+            }
+        }
+
+        string conceptGroup;
+        string conceptBadge;
+        string primaryTag;
+        string summary;
+
+        if (isClock)
+        {
+            conceptGroup = "Clock";
+            conceptBadge = isKneel ? "CLOCK · KNEEL" : "CLOCK · SPIKE";
+            primaryTag = "CLOCK";
+            summary = isKneel
+                ? "Victory kneel to drain clock safely"
+                : "Immediate spike to stop game clock";
+        }
+        else if (play.Kind == PlayKind.Run)
+        {
+            conceptGroup = "Run";
+            bool qbRun = !backHandoff;
+            bool outside = carry is not null && MathF.Abs(carry.ZoneCenter.Y) > 2.5f;
+            string runSubtype = play.Id.Contains("sneak", StringComparison.OrdinalIgnoreCase) ? "QB SNEAK"
+                : play.Id.Contains("draw", StringComparison.OrdinalIgnoreCase) ? "QB DRAW"
+                : play.Id.Contains("sweep", StringComparison.OrdinalIgnoreCase) ? (qbRun ? "QB SWEEP" : "SWEEP")
+                : play.Id.Contains("toss", StringComparison.OrdinalIgnoreCase) ? "TOSS"
+                : play.Id.Contains("counter", StringComparison.OrdinalIgnoreCase) ? "COUNTER"
+                : play.Id.Contains("power", StringComparison.OrdinalIgnoreCase) ? "POWER"
+                : play.Id.Contains("iso", StringComparison.OrdinalIgnoreCase) ? "ISO"
+                : play.Id.Contains("dive", StringComparison.OrdinalIgnoreCase) ? "DIVE"
+                : outside ? "OUTSIDE RUN"
+                : "INSIDE RUN";
+            conceptBadge = $"RUN · {runSubtype}";
+            primaryTag = "RUN";
+            string carrierText = qbRun ? "QB keeper" : "RB handoff";
+            string laneText = outside ? "perimeter edge" : "interior gap";
+            summary = string.Create(CultureInfo.InvariantCulture,
+                $"{carrierText} ({laneText}) · {blockers} run blockers");
+        }
+        else
+        {
+            conceptGroup = "Pass";
+            string passSubtype = play.Id.Contains("screen", StringComparison.OrdinalIgnoreCase) ? "SCREEN"
+                : play.Id.Contains("two-minute", StringComparison.OrdinalIgnoreCase) ? "SIDELINE"
+                : play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase) || play.Id.Contains("redzone", StringComparison.OrdinalIgnoreCase) ? "RED ZONE"
+                : maxDepth >= 18f ? "DEEP PASS"
+                : maxDepth <= 10.5f ? "QUICK PASS"
+                : "MID PASS";
+            conceptBadge = $"PASS · {passSubtype}";
+            primaryTag = "PASS";
+            string routePreview = routes.Count > 0
+                ? string.Join(" · ", routes.Select(static r => r.Route.ToString()).Distinct().Take(4))
+                : "Protection";
+            summary = string.Create(CultureInfo.InvariantCulture,
+                $"Routes: {routePreview} · {passProtectors} in pro");
+        }
+
+        string displayName = string.IsNullOrWhiteSpace(play.Name) ? FormatIdFallback(play.Id) : play.Name;
+        return new PlayMetadata(
+            play.Id,
+            displayName,
+            IsOffense: true,
+            FormationGroup: formationGroup,
+            FormationLabel: formationLabel,
+            PersonnelLabel: personnel,
+            ConceptGroup: conceptGroup,
+            ConceptBadge: conceptBadge,
+            PrimaryTag: primaryTag,
+            AssignmentSummary: summary,
+            IsClockPlay: isClock,
+            IsBlitz: false,
+            IsMatchCoverage: false,
+            IsPrevent: false,
+            IsManCoverage: false,
+            IsZoneCoverage: false,
+            RusherCount: 0,
+            RouteCount: routes.Count,
+            MaxRouteDepthMeters: maxDepth);
+    }
+
+    private static (string Group, string Label) DeriveOffenseFormation(
+        PlayDefinition play, int rbCount, int fbCount, int teCount, bool isClock)
+    {
+        string id = play.Id;
+        if (isClock)
+        {
+            return ("Clock", string.Equals(id, "qb-kneel", StringComparison.OrdinalIgnoreCase) ? "Victory" : "Clock");
+        }
+
+        if (id.StartsWith("goal-line-", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("Goal Line", play.Shotgun ? "Goal Line Gun" : "Goal Line Heavy");
+        }
+
+        if (id.StartsWith("empty-", StringComparison.OrdinalIgnoreCase) || rbCount == 0)
+        {
+            return ("Empty", "Empty 5-Wide");
+        }
+
+        if (id.StartsWith("pistol-", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("Pistol", "Pistol");
+        }
+
+        if (id.StartsWith("strong-i-", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("I-Form", "Strong I-Form");
+        }
+
+        if (id.StartsWith("weak-i-", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("I-Form", "Weak I-Form");
+        }
+
+        if (id.StartsWith("i-form-", StringComparison.OrdinalIgnoreCase) || fbCount > 0)
+        {
+            return ("I-Form", "I-Form");
+        }
+
+        if (id.StartsWith("singleback-", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("Singleback", teCount >= 2 ? "Singleback Ace" : "Singleback");
+        }
+
+        if (play.Shotgun)
+        {
+            return ("Shotgun", "Shotgun");
+        }
+
+        return ("Singleback", "Under Center");
+    }
+
+    private static PlayMetadata ClassifyDefense(PlayDefinition play)
+    {
+        int dlCount = play.Slots.Count(static s => s.Role is PositionRole.End or PositionRole.DefensiveTackle);
+        int lbCount = play.Slots.Count(static s => s.Role == PositionRole.Linebacker);
+        int dbCount = play.Slots.Count(static s => s.Role is PositionRole.Cornerback or PositionRole.Safety);
+
+        int rushers = 0;
+        int manCount = 0;
+        int zoneCount = 0;
+        int containCount = 0;
+        int deepZones = 0;
+        float maxZoneDepth = 0f;
+        bool nonLinemanBlitz = false;
+
+        var roleBySlot = new Dictionary<int, PositionRole>(play.Slots.Count);
+        foreach (PlaySlot slot in play.Slots)
+        {
+            roleBySlot[slot.Slot] = slot.Role;
+        }
+
+        foreach (PlayAssignment a in play.Assignments)
+        {
+            switch (a.Kind)
+            {
+                case AssignmentKind.Rush:
+                    rushers++;
+                    if (roleBySlot.TryGetValue(a.Slot, out PositionRole role) &&
+                        role is not (PositionRole.End or PositionRole.DefensiveTackle))
+                    {
+                        nonLinemanBlitz = true;
+                    }
+
+                    break;
+                case AssignmentKind.ManCover:
+                    manCount++;
+                    break;
+                case AssignmentKind.ZoneCover:
+                    zoneCount++;
+                    if (a.DepthMeters > maxZoneDepth)
+                    {
+                        maxZoneDepth = a.DepthMeters;
+                    }
+
+                    if (a.DepthMeters >= 15f)
+                    {
+                        deepZones++;
+                    }
+
+                    break;
+                case AssignmentKind.Contain:
+                    containCount++;
+                    break;
+            }
+        }
+
+        string id = play.Id;
+        bool isPrevent = id.Contains("prevent", StringComparison.OrdinalIgnoreCase) ||
+            (rushers <= 3 && deepZones >= 4 && maxZoneDepth >= 20f);
+        bool isGoalLine = id.Contains("goal-line", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("bear", StringComparison.OrdinalIgnoreCase) ||
+            dlCount + lbCount >= 8;
+        bool isBlitz = rushers >= 5 || (nonLinemanBlitz && rushers >= 5);
+        bool isMatch = id.Contains("match", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("palms", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("split-field", StringComparison.OrdinalIgnoreCase) ||
+            id.Contains("quarters", StringComparison.OrdinalIgnoreCase) && !isPrevent;
+        bool isMan = play.Shell == CoverageShell.Man || manCount >= 4;
+        bool isZone = !isMan && (zoneCount > 0 || play.Shell is CoverageShell.Cover2 or CoverageShell.Cover3);
+
+        (string formationGroup, string formationLabel) = DeriveDefenseFormation(id, dlCount, lbCount, dbCount, isPrevent, isGoalLine);
+        string personnel = string.Create(CultureInfo.InvariantCulture, $"{dlCount}-{lbCount}-{dbCount}");
+
+        string badge = DeriveDefenseBadge(play, isPrevent, isGoalLine, isBlitz, isMatch, isMan);
+        string conceptGroup = isPrevent ? "Prevent"
+            : isBlitz ? "Blitz"
+            : isMatch ? "Match"
+            : isMan ? "Man"
+            : "Zone";
+
+        string coveragePart = isMan
+            ? string.Create(CultureInfo.InvariantCulture, $"{manCount} Man{(zoneCount > 0 ? $" · {zoneCount} Deep/Robber" : string.Empty)}")
+            : string.Create(CultureInfo.InvariantCulture, $"{deepZones} Deep · {Math.Max(0, zoneCount - deepZones)} Under{(containCount > 0 ? $" · {containCount} Contain" : string.Empty)}");
+        string rushPart = isBlitz
+            ? string.Create(CultureInfo.InvariantCulture, $"{rushers} Rush (BLITZ)")
+            : string.Create(CultureInfo.InvariantCulture, $"{rushers} Rush");
+        string summary = $"{rushPart} · {coveragePart}";
+
+        string displayName = string.IsNullOrWhiteSpace(play.Name) ? FormatIdFallback(play.Id) : play.Name;
+        return new PlayMetadata(
+            play.Id,
+            displayName,
+            IsOffense: false,
+            FormationGroup: formationGroup,
+            FormationLabel: formationLabel,
+            PersonnelLabel: personnel,
+            ConceptGroup: conceptGroup,
+            ConceptBadge: badge,
+            PrimaryTag: badge,
+            AssignmentSummary: summary,
+            IsClockPlay: false,
+            IsBlitz: isBlitz,
+            IsMatchCoverage: isMatch,
+            IsPrevent: isPrevent,
+            IsManCoverage: isMan,
+            IsZoneCoverage: isZone,
+            RusherCount: rushers,
+            RouteCount: 0,
+            MaxRouteDepthMeters: maxZoneDepth);
+    }
+
+    private static (string Group, string Label) DeriveDefenseFormation(
+        string id, int dlCount, int lbCount, int dbCount, bool isPrevent, bool isGoalLine)
+    {
+        if (isPrevent)
+        {
+            return ("Prevent", "Prevent 3-2-6");
+        }
+
+        if (isGoalLine)
+        {
+            return ("Goal Line", string.Create(CultureInfo.InvariantCulture, $"Goal Line {dlCount}-{lbCount}"));
+        }
+
+        if (id.StartsWith("dime-", StringComparison.OrdinalIgnoreCase) || dbCount >= 6)
+        {
+            return ("Dime", string.Create(CultureInfo.InvariantCulture, $"Dime {dlCount}-{lbCount}-{dbCount}"));
+        }
+
+        if (id.StartsWith("nickel-", StringComparison.OrdinalIgnoreCase) || dbCount == 5)
+        {
+            return ("Nickel", string.Create(CultureInfo.InvariantCulture, $"Nickel {dlCount}-{lbCount}-{dbCount}"));
+        }
+
+        if (id.StartsWith("base-34", StringComparison.OrdinalIgnoreCase) || (dlCount == 3 && lbCount == 4))
+        {
+            return ("Base", "Base 3-4");
+        }
+
+        if (id.StartsWith("base-43", StringComparison.OrdinalIgnoreCase) || (dlCount == 4 && lbCount == 3))
+        {
+            return ("Base", "Base 4-3");
+        }
+
+        return ("Base", string.Create(CultureInfo.InvariantCulture, $"Base {dlCount}-{lbCount}"));
+    }
+
+    internal static string DeriveDefenseBadge(
+        PlayDefinition play,
+        bool isPrevent,
+        bool isGoalLine,
+        bool isBlitz,
+        bool isMatch,
+        bool isMan)
+    {
+        if (isPrevent)
+        {
+            return "PREVENT";
+        }
+
+        if (isGoalLine)
+        {
+            return isBlitz ? "GOAL LINE BLITZ" : "GOAL LINE";
+        }
+
+        if (play.Id.Contains("palms", StringComparison.OrdinalIgnoreCase))
+        {
+            return "PALMS MATCH";
+        }
+
+        if (play.Id.Contains("split-field", StringComparison.OrdinalIgnoreCase))
+        {
+            return "SPLIT FIELD";
+        }
+
+        if (play.Id.Contains("quarters", StringComparison.OrdinalIgnoreCase))
+        {
+            return "COVER 4";
+        }
+
+        if (play.Id.Contains("robber", StringComparison.OrdinalIgnoreCase))
+        {
+            return "MAN ROBBER";
+        }
+
+        if (isMatch)
+        {
+            return play.Shell == CoverageShell.Cover3 ? "COVER 3 MATCH" : "MATCH";
+        }
+
+        if (isBlitz)
+        {
+            return isMan ? "MAN BLITZ" : "ZONE BLITZ";
+        }
+
+        if (play.Shell.HasValue)
+        {
+            return play.Shell.Value switch
+            {
+                CoverageShell.Cover2 => "COVER 2",
+                CoverageShell.Cover3 => "COVER 3",
+                CoverageShell.Man => "COVER 1 MAN",
+                _ => play.Shell.Value.ToString().ToUpperInvariant()
+            };
+        }
+
+        return isMan ? "MAN" : "ZONE";
+    }
+
+    private static List<PlayCallerCardItem> BuildFormationCards(
+        bool isOffense, string filter, IReadOnlyDictionary<string, PlayDefinition> playbook)
+    {
+        var results = new List<PlayCallerCardItem>();
+        foreach (PlayDefinition play in playbook.Values.OrderBy(static p => p.Id, StringComparer.Ordinal))
+        {
+            PlayMetadata meta = Classify(play, isOffense);
+            if (!string.Equals(filter, AllFilter, StringComparison.Ordinal) &&
+                !string.Equals(meta.FormationGroup, filter, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            results.Add(ToPlayCard(play, meta, coachReason: null));
+        }
+
+        return results;
+    }
+
+    private static List<PlayCallerCardItem> BuildConceptCards(
+        ExhibitionSnapshot snapshot,
+        bool isOffense,
+        string filter,
+        IReadOnlyDictionary<string, PlayDefinition> playbook,
+        bool includeSpecialTeams)
+    {
+        var results = new List<PlayCallerCardItem>();
+        bool onlySpecialTeams = isOffense && string.Equals(filter, "Special Teams", StringComparison.Ordinal);
+
+        if (!onlySpecialTeams)
+        {
+            foreach (PlayDefinition play in playbook.Values.OrderBy(static p => p.Id, StringComparer.Ordinal))
+            {
+                PlayMetadata meta = Classify(play, isOffense);
+                if (!MatchesConceptFilter(meta, isOffense, filter))
+                {
+                    continue;
+                }
+
+                results.Add(ToPlayCard(play, meta, coachReason: null));
+            }
+        }
+
+        if (includeSpecialTeams &&
+            (string.Equals(filter, AllFilter, StringComparison.Ordinal) || onlySpecialTeams))
+        {
+            results.Add(CreateFieldGoalCard(snapshot.DownDistance, coachReason: null));
+            results.Add(CreatePuntCard(coachReason: null));
+        }
+
+        return results;
+    }
+
+    private static bool MatchesConceptFilter(PlayMetadata meta, bool isOffense, string filter)
+    {
+        if (string.Equals(filter, AllFilter, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (isOffense)
+        {
+            return string.Equals(meta.ConceptGroup, filter, StringComparison.Ordinal);
+        }
+
+        return filter switch
+        {
+            "Zone" => meta.IsZoneCoverage && !meta.IsPrevent,
+            "Man" => meta.IsManCoverage,
+            "Match" => meta.IsMatchCoverage,
+            "Blitz" => meta.IsBlitz,
+            "Prevent" => meta.IsPrevent,
+            _ => string.Equals(meta.ConceptGroup, filter, StringComparison.Ordinal)
+        };
+    }
+
+    private List<PlayCallerCardItem> BuildFavoritesCards(
+        bool isOffense, IReadOnlyDictionary<string, PlayDefinition> playbook)
+    {
+        HashSet<string> favorites = isOffense ? _offenseFavorites : _defenseFavorites;
+        var results = new List<PlayCallerCardItem>();
+        foreach (string playId in favorites.OrderBy(static id => id, StringComparer.Ordinal))
+        {
+            if (playbook.TryGetValue(playId, out PlayDefinition? play))
+            {
+                results.Add(ToPlayCard(play, Classify(play, isOffense), coachReason: "FAVORITE"));
+            }
+        }
+
+        return results;
+    }
+
+    private List<PlayCallerCardItem> BuildRecentCards(
+        bool isOffense, IReadOnlyDictionary<string, PlayDefinition> playbook)
+    {
+        List<string> recents = isOffense ? _offenseRecent : _defenseRecent;
+        var results = new List<PlayCallerCardItem>();
+        for (int i = 0; i < recents.Count; i++)
+        {
+            if (playbook.TryGetValue(recents[i], out PlayDefinition? play))
+            {
+                string reason = i == 0 ? "LAST CALL" : string.Create(CultureInfo.InvariantCulture, $"RECENT #{i + 1}");
+                results.Add(ToPlayCard(play, Classify(play, isOffense), coachReason: reason));
+            }
+        }
+
+        return results;
+    }
+
+    private static List<PlayCallerCardItem> BuildSuggestions(
+        ExhibitionSnapshot snapshot,
+        TeamSide callingTeam,
+        TeamDefinition teamDef,
+        bool isOffense,
+        IReadOnlyDictionary<string, PlayDefinition> playbook,
+        bool includeSpecialTeams)
+    {
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(snapshot, callingTeam, teamDef.Tendencies);
+        var scored = new List<(PlayCallerCardItem Card, float Score)>();
+
+        if (isOffense)
+        {
+            if (includeSpecialTeams && snapshot.DownDistance.Down >= 4)
+            {
+                if (situation.FourthDownDecision == FourthDownDecision.FieldGoal)
+                {
+                    scored.Add((CreateFieldGoalCard(snapshot.DownDistance, "COACH PICK · FG RANGE"), 100f));
+                }
+                else if (situation.FourthDownDecision == FourthDownDecision.Punt)
+                {
+                    scored.Add((CreatePuntCard("COACH PICK · FIELD POSITION"), 100f));
+                }
+            }
+            else if (includeSpecialTeams && situation.QuarterSecondsRemaining <= 6f &&
+                     (situation.Quarter == 2 || situation.Quarter >= 4 || situation.IsOvertime) &&
+                     situation.ScoreDifferential is >= -3 and <= 0 &&
+                     situation.EstimatedFieldGoalDistanceYards <= situation.MaxFieldGoalRangeYards + 2f)
+            {
+                scored.Add((CreateFieldGoalCard(snapshot.DownDistance, "LAST-SECOND FG"), 110f));
+            }
+
+            foreach (PlayDefinition play in playbook.Values)
+            {
+                PlayMetadata meta = Classify(play, isOffense: true);
+                (float score, string reason) = ScoreOffenseSuggestion(play, meta, situation, teamDef.Tendencies);
+                scored.Add((ToPlayCard(play, meta, reason), score));
+            }
+        }
+        else
+        {
+            foreach (PlayDefinition play in playbook.Values)
+            {
+                PlayMetadata meta = Classify(play, isOffense: false);
+                (float score, string reason) = ScoreDefenseSuggestion(play, meta, situation, teamDef.Tendencies);
+                scored.Add((ToPlayCard(play, meta, reason), score));
+            }
+        }
+
+        scored.Sort(static (a, b) =>
+        {
+            int cmp = b.Score.CompareTo(a.Score);
+            return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(a.Card.Key, b.Card.Key);
+        });
+
+        var selected = new List<PlayCallerCardItem>(MaxSuggestions);
+        for (int i = 0; i < scored.Count && selected.Count < MaxSuggestions; i++)
+        {
+            selected.Add(scored[i].Card);
+        }
+
+        return selected;
+    }
+
+    private static (float Score, string Reason) ScoreOffenseSuggestion(
+        PlayDefinition play, PlayMetadata meta, GameSituationAssessment situation, CoachingTendencies tendencies)
+    {
+        if (situation.ShouldKneel && string.Equals(play.Id, "qb-kneel", StringComparison.OrdinalIgnoreCase))
+        {
+            return (120f, "VICTORY KNEEL");
+        }
+
+        if (situation.ShouldSpike && string.Equals(play.Id, "qb-spike", StringComparison.OrdinalIgnoreCase))
+        {
+            return (120f, "STOP THE CLOCK");
+        }
+
+        if (meta.IsClockPlay)
+        {
+            return (-50f, "CLOCK PLAY");
+        }
+
+        float score = 10f;
+        string reason = meta.ConceptGroup == "Run" ? "BALANCED RUN" : "BALANCED PASS";
+
+        if (situation.Mode is SituationalMode.TwoMinuteDrill or SituationalMode.Desperation)
+        {
+            if (play.Id.Contains("two-minute", StringComparison.OrdinalIgnoreCase))
+            {
+                score += 45f;
+                reason = "2-MIN SIDELINE";
+            }
+            else if (play.Kind == PlayKind.Pass)
+            {
+                score += meta.MaxRouteDepthMeters >= 15f ? 28f : 22f;
+                reason = "HURRY-UP PASS";
+            }
+            else
+            {
+                score -= 12f;
+            }
+        }
+        else if (situation.IsGoalLine)
+        {
+            if (play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase))
+            {
+                score += 42f;
+                reason = "GOAL LINE CALL";
+            }
+            else if (play.Kind == PlayKind.Run)
+            {
+                score += 20f;
+                reason = "SHORT YARDAGE";
+            }
+            else if (meta.MaxRouteDepthMeters <= 12f)
+            {
+                score += 18f;
+                reason = "RED ZONE QUICK";
+            }
+            else
+            {
+                score -= 10f;
+            }
+        }
+        else if (situation.IsRedZone)
+        {
+            if (play.Id.Contains("redzone", StringComparison.OrdinalIgnoreCase) ||
+                play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase))
+            {
+                score += 34f;
+                reason = "RED ZONE CALL";
+            }
+            else if (play.Kind == PlayKind.Pass && meta.MaxRouteDepthMeters <= 13f)
+            {
+                score += 18f;
+                reason = "RED ZONE PASS";
+            }
+            else if (play.Kind == PlayKind.Run)
+            {
+                score += 14f;
+                reason = "RED ZONE RUN";
+            }
+        }
+        else if (situation.Mode == SituationalMode.FourMinuteClockControl)
+        {
+            if (play.Kind == PlayKind.Run)
+            {
+                score += 32f;
+                reason = "BURN CLOCK";
+            }
+            else
+            {
+                score -= 8f;
+            }
+        }
+        else if (situation.Down >= 3 && situation.DistanceBucket == DistanceBucket.Long)
+        {
+            if (play.Kind == PlayKind.Pass && meta.MaxRouteDepthMeters >= MathF.Min(16f, situation.YardsToGain * 0.9144f))
+            {
+                score += 34f;
+                reason = "PAST THE STICKS";
+            }
+            else if (play.Id.Contains("screen", StringComparison.OrdinalIgnoreCase))
+            {
+                score += 24f;
+                reason = "3RD & LONG SCREEN";
+            }
+            else if (play.Kind == PlayKind.Run)
+            {
+                score -= 10f;
+            }
+        }
+        else if (situation.DistanceBucket == DistanceBucket.Short)
+        {
+            if (play.Kind == PlayKind.Run && !play.Id.Contains("outside", StringComparison.OrdinalIgnoreCase))
+            {
+                score += 28f;
+                reason = "SHORT YARDAGE";
+            }
+            else if (play.Kind == PlayKind.Pass && meta.MaxRouteDepthMeters <= 11f)
+            {
+                score += 20f;
+                reason = "QUICK HIT";
+            }
+        }
+        else
+        {
+            score += play.Kind == PlayKind.Pass
+                ? tendencies.PassRate * 16f
+                : (1f - tendencies.PassRate) * 16f;
+            if (play.Kind == PlayKind.Pass && meta.MaxRouteDepthMeters >= 18f)
+            {
+                score += tendencies.DeepShotRate * 14f;
+                reason = "SHOT PLAY";
+            }
+            else if (play.Id.Contains("slants", StringComparison.OrdinalIgnoreCase) ||
+                     play.Id.Contains("mesh", StringComparison.OrdinalIgnoreCase) ||
+                     play.Id.Contains("curl", StringComparison.OrdinalIgnoreCase))
+            {
+                score += 8f;
+                reason = "HIGH PERCENTAGE";
+            }
+            else if (play.Id.Contains("inside-zone", StringComparison.OrdinalIgnoreCase) ||
+                     play.Id.Contains("power", StringComparison.OrdinalIgnoreCase) ||
+                     play.Id.Contains("iso", StringComparison.OrdinalIgnoreCase))
+            {
+                score += 8f;
+                reason = "EARLY DOWN RUN";
+            }
+        }
+
+        // Mild penalty for goal-line specialty plays in open field.
+        if (!situation.IsRedZone && play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase))
+        {
+            score -= 18f;
+        }
+
+        return (score, reason);
+    }
+
+    private static (float Score, string Reason) ScoreDefenseSuggestion(
+        PlayDefinition play, PlayMetadata meta, GameSituationAssessment situation, CoachingTendencies tendencies)
+    {
+        float score = 10f;
+        string reason = meta.ConceptBadge;
+
+        if (situation.IsPreventDefenseSituation)
+        {
+            if (meta.IsPrevent)
+            {
+                score += 60f;
+                reason = "PROTECT DEEP";
+            }
+            else if (meta.FormationGroup == "Dime" && !meta.IsBlitz)
+            {
+                score += 38f;
+                reason = "DIME DEEP SHELL";
+            }
+            else if (meta.FormationGroup == "Goal Line")
+            {
+                score -= 25f;
+            }
+        }
+        else if (situation.IsGoalLine || (situation.Down >= 3 && situation.DistanceBucket == DistanceBucket.Short))
+        {
+            if (meta.FormationGroup == "Goal Line")
+            {
+                score += 50f;
+                reason = "STUFF THE BOX";
+            }
+            else if (meta.IsManCoverage)
+            {
+                score += 26f;
+                reason = "TIGHT MAN";
+            }
+            else if (meta.IsPrevent)
+            {
+                score -= 30f;
+            }
+        }
+        else if (situation.Down >= 3 && situation.DistanceBucket == DistanceBucket.Long)
+        {
+            if (meta.FormationGroup == "Dime")
+            {
+                score += 36f;
+                reason = "3RD & LONG DIME";
+            }
+            else if (meta.IsMatchCoverage || meta.IsZoneCoverage)
+            {
+                score += 24f;
+                reason = "PASS COVERAGE";
+            }
+
+            if (meta.IsBlitz)
+            {
+                score += 12f + tendencies.BlitzRate * 20f;
+                reason = "3RD DOWN PRESSURE";
+            }
+
+            if (meta.FormationGroup == "Goal Line")
+            {
+                score -= 20f;
+            }
+        }
+        else
+        {
+            if (meta.FormationGroup is "Base" or "Nickel")
+            {
+                score += 20f;
+                reason = meta.IsMatchCoverage ? "MATCH SHELL" : meta.IsZoneCoverage ? "BALANCED ZONE" : "MAN LOOK";
+            }
+
+            if (meta.IsBlitz)
+            {
+                score += (tendencies.BlitzRate - 0.25f) * 35f;
+                reason = "PRESSURE CALL";
+            }
+
+            if (meta.IsPrevent)
+            {
+                score -= 20f;
+            }
+
+            if (meta.FormationGroup == "Goal Line")
+            {
+                score -= 14f;
+            }
+        }
+
+        return (score, reason);
+    }
+
+    private static PlayCallerCardItem ToPlayCard(PlayDefinition play, PlayMetadata meta, string? coachReason) => new(
+        Key: play.Id,
+        ActionKind: meta.IsOffense ? PlayCardActionKind.OffensePlay : PlayCardActionKind.DefensePlay,
+        Title: meta.DisplayName,
+        FormationLabel: $"{meta.FormationLabel} · {meta.PersonnelLabel}",
+        ConceptBadge: meta.ConceptBadge,
+        DetailSummary: meta.AssignmentSummary,
+        CoachReason: coachReason,
+        Play: play,
+        Metadata: meta);
+
+    internal static PlayCallerCardItem CreateFieldGoalCard(DownDistanceState down, string? coachReason)
+    {
+        int fgYards = ExhibitionPlayCallerUi.EstimateFieldGoalYards(down);
+        return new PlayCallerCardItem(
+            Key: "st-field-goal",
+            ActionKind: PlayCardActionKind.SpecialTeamsKick,
+            Title: string.Create(CultureInfo.InvariantCulture, $"Field Goal ({fgYards} yd)"),
+            FormationLabel: "Field Goal Unit",
+            ConceptBadge: "SPECIAL TEAMS",
+            DetailSummary: string.Create(CultureInfo.InvariantCulture, $"Attempt {fgYards}-yard place kick for 3 pts"),
+            CoachReason: coachReason,
+            Play: null,
+            Metadata: null,
+            KickKind: KickKind.FieldGoal);
+    }
+
+    internal static PlayCallerCardItem CreatePuntCard(string? coachReason) => new(
+        Key: "st-punt",
+        ActionKind: PlayCardActionKind.SpecialTeamsKick,
+        Title: "Standard Punt",
+        FormationLabel: "Punt Protection",
+        ConceptBadge: "SPECIAL TEAMS",
+        DetailSummary: "Pin opponent deep and flip field position",
+        CoachReason: coachReason,
+        Play: null,
+        Metadata: null,
+        KickKind: KickKind.Punt);
+
+    private static string FormatIdFallback(string playId)
+    {
+        string[] parts = playId.Split('-', StringSplitOptions.RemoveEmptyEntries);
+        for (int i = 0; i < parts.Length; i++)
+        {
+            string part = parts[i];
+            parts[i] = part.Equals("qb", StringComparison.OrdinalIgnoreCase)
+                ? "QB"
+                : char.ToUpperInvariant(part[0]) + part[1..];
+        }
+
+        return string.Join(' ', parts);
+    }
+}

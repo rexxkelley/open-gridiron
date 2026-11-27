@@ -56,7 +56,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Button _declinePenaltyBtn;
     private PlayRuling? _lastDisplayedDpiRuling;
 
-    // Pause menu
+    // Pause menu (dedicated topmost CanvasLayer so it always renders cleanly above the play caller)
+    private readonly CanvasLayer _pauseLayer;
     private readonly Control _pauseRoot;
     private readonly Button _resumeBtn;
 
@@ -189,8 +190,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         (_penaltyPanel, _penaltyTitle, _penaltyDetail, _penaltyButtonsRow, _acceptPenaltyBtn, _declinePenaltyBtn) =
             BuildPenaltyPanel();
 
-        // 5. Pause Menu
-        (_pauseRoot, _resumeBtn) = BuildPauseMenu();
+        // 5. Pause Menu (on dedicated higher CanvasLayer above PlayCaller=18 and KickMeter=25)
+        (_pauseLayer, _pauseRoot, _resumeBtn) = BuildPauseMenu();
 
         // 6. Halftime Summary
         (_halftimeRoot, _halftimeScoreLabel, _halftimeStatsLabel, _halftimeContinueBtn) = BuildHalftimeModal();
@@ -209,7 +210,9 @@ public sealed partial class ExhibitionHud : CanvasLayer
     public event Action? MainMenuRequested;
     public event Action? ExportReportRequested;
 
-    public bool IsPauseMenuVisible => _pauseRoot.Visible;
+    public bool IsPauseMenuVisible => _pauseLayer.Visible && _pauseRoot.Visible;
+    public int PauseOverlayLayerIndex => _pauseLayer.Layer;
+    internal Button ResumeButtonForCheck => _resumeBtn;
     public bool IsCoinTossVisible => _coinTossRoot.Visible;
     public bool IsPenaltyPromptVisible => _penaltyPanel.Visible && _penaltyButtonsRow.Visible;
     public bool IsHalftimeVisible => _halftimeRoot.Visible;
@@ -337,10 +340,33 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
     public void ShowPauseMenu(bool show)
     {
+        _pauseLayer.Visible = show;
         _pauseRoot.Visible = show;
         if (show && IsInsideTree())
         {
             _resumeBtn.GrabFocus();
+        }
+        else if (!show && IsInsideTree())
+        {
+            Control? focused = GetViewport()?.GuiGetFocusOwner();
+            if (focused is not null && _pauseRoot.IsAncestorOf(focused))
+            {
+                focused.ReleaseFocus();
+            }
+        }
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (!IsPauseMenuVisible || !@event.IsPressed() || @event.IsEcho())
+        {
+            return;
+        }
+
+        if (@event is InputEventJoypadButton { ButtonIndex: JoyButton.B })
+        {
+            GetViewport()?.SetInputAsHandled();
+            ResumeRequested?.Invoke();
         }
     }
 
@@ -589,20 +615,51 @@ public sealed partial class ExhibitionHud : CanvasLayer
         return (panel, title, detail, row, accept, decline);
     }
 
-    private (Control Root, Button ResumeBtn) BuildPauseMenu()
+    private (CanvasLayer Layer, Control Root, Button ResumeBtn) BuildPauseMenu()
     {
-        var center = new CenterContainer
+        var pauseLayer = new CanvasLayer
+        {
+            Name = "PauseOverlayLayer",
+            Layer = 30,
+            Visible = false
+        };
+        AddChild(pauseLayer);
+
+        var overlayRoot = new Control
         {
             Name = "PauseMenu",
             AnchorLeft = 0,
             AnchorRight = 1,
             AnchorTop = 0,
             AnchorBottom = 1,
+            MouseFilter = Control.MouseFilterEnum.Stop,
             Visible = false
         };
-        AddChild(center);
+        pauseLayer.AddChild(overlayRoot);
 
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(360, 0) };
+        // Full-screen translucent dimmer blocks pointer clicks and cleanly separates pause menu from field/HUD.
+        overlayRoot.AddChild(new ColorRect
+        {
+            Name = "PauseBackdrop",
+            AnchorLeft = 0,
+            AnchorRight = 1,
+            AnchorTop = 0,
+            AnchorBottom = 1,
+            Color = new Color("#050a10cc"),
+            MouseFilter = Control.MouseFilterEnum.Stop
+        });
+
+        var center = new CenterContainer
+        {
+            AnchorLeft = 0,
+            AnchorRight = 1,
+            AnchorTop = 0,
+            AnchorBottom = 1,
+            MouseFilter = Control.MouseFilterEnum.Stop
+        };
+        overlayRoot.AddChild(center);
+
+        var card = new PanelContainer { CustomMinimumSize = new Vector2(380, 0) };
         card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreatePanelStyle(new Color("#4ebaff")));
         center.AddChild(card);
 
@@ -615,22 +672,47 @@ public sealed partial class ExhibitionHud : CanvasLayer
         vbox.AddChild(title);
 
         Button resume = ExhibitionMenuUi.CreateMenuButton("Resume", primary: true);
-        resume.Pressed += () => ResumeRequested?.Invoke();
+        resume.Name = "PauseBtn_Resume";
+        resume.Pressed += () =>
+        {
+            if (IsInsideTree())
+            {
+                GetViewport()?.SetInputAsHandled();
+            }
+
+            ResumeRequested?.Invoke();
+        };
         vbox.AddChild(resume);
 
         Button settings = ExhibitionMenuUi.CreateMenuButton("Audio & Feel Settings");
+        settings.Name = "PauseBtn_Settings";
         settings.Pressed += () => SettingsRequested?.Invoke();
         vbox.AddChild(settings);
 
         Button rematch = ExhibitionMenuUi.CreateMenuButton("Restart Exhibition");
+        rematch.Name = "PauseBtn_Rematch";
         rematch.Pressed += () => RematchRequested?.Invoke();
         vbox.AddChild(rematch);
 
         Button menu = ExhibitionMenuUi.CreateMenuButton("Exit to Main Menu");
+        menu.Name = "PauseBtn_MainMenu";
         menu.Pressed += () => MainMenuRequested?.Invoke();
         vbox.AddChild(menu);
 
-        return (center, resume);
+        // Trap keyboard/gamepad focus cleanly inside the Pause Menu so it never escapes to underlying UI.
+        Button[] pauseButtons = [resume, settings, rematch, menu];
+        for (int i = 0; i < pauseButtons.Length; i++)
+        {
+            Button btn = pauseButtons[i];
+            Button prev = pauseButtons[(i - 1 + pauseButtons.Length) % pauseButtons.Length];
+            Button next = pauseButtons[(i + 1) % pauseButtons.Length];
+            btn.FocusNeighborTop = new NodePath("../" + prev.Name);
+            btn.FocusNeighborBottom = new NodePath("../" + next.Name);
+            btn.FocusNeighborLeft = new NodePath(".");
+            btn.FocusNeighborRight = new NodePath(".");
+        }
+
+        return (pauseLayer, overlayRoot, resume);
     }
 
     private (Control Root, Label ScoreLabel, RichTextLabel StatsLabel, Button ContinueBtn) BuildHalftimeModal()

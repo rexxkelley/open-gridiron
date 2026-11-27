@@ -36,6 +36,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     private readonly Button _playExhibitionButton;
     private readonly Button _kickoffButton;
     private readonly Button _settingsCloseButton;
+    private Control? _standaloneReturnFocus;
 
     // Away card widgets
     private readonly PanelContainer _awayCard;
@@ -73,7 +74,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     public ExhibitionMenuUi(ImmutableArray<TeamDefinition> teams, GameplayFeelConfig feel)
     {
         Name = "ExhibitionMenuUi";
-        Layer = 20;
+        Layer = 35;
         _teams = teams.Length >= 2 ? teams : TeamCatalog.LoadDefaultTeams().Teams;
         _feel = feel ?? GameplayFeelConfig.Default;
         _awayTeamIndex = 0;
@@ -162,6 +163,15 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
 
     public void ShowSettingsModal(bool standalone = false)
     {
+        if (standalone && IsInsideTree())
+        {
+            _standaloneReturnFocus = GetViewport()?.GuiGetFocusOwner();
+        }
+        else if (!standalone)
+        {
+            _standaloneReturnFocus = null;
+        }
+
         Visible = true;
         if (standalone)
         {
@@ -185,7 +195,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         }
     }
 
-    public override void _UnhandledInput(InputEvent @event)
+    public override void _Input(InputEvent @event)
     {
         if (!Visible || !@event.IsPressed() || @event.IsEcho())
         {
@@ -203,12 +213,12 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         if (_settingsPanel.Visible)
         {
             CloseSettings();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
         }
         else if (_setupPanel.Visible)
         {
             ShowMainMenu();
-            GetViewport().SetInputAsHandled();
+            GetViewport()?.SetInputAsHandled();
         }
     }
 
@@ -653,6 +663,13 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         else
         {
             Visible = false;
+            if (_standaloneReturnFocus is not null && IsInstanceValid(_standaloneReturnFocus) &&
+                _standaloneReturnFocus.IsVisibleInTree())
+            {
+                _standaloneReturnFocus.GrabFocus();
+            }
+
+            _standaloneReturnFocus = null;
         }
     }
 

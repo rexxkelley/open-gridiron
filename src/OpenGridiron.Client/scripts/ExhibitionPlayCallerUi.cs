@@ -7,29 +7,40 @@ using OpenGridiron.Contracts;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// Offense and Defense play-calling panel grouped by concept (Pass / Run / Clock / Special Teams / Try),
-/// plus a compact pre-snap Audible, Timeout, and Snap bar. Fully navigable with keyboard and gamepad.
+/// Controller-first Offense, Defense, and Special Teams play-calling overlay featuring procedural
+/// 2D play diagrams generated directly from committed <see cref="PlayDefinition"/> data,
+/// visible category tabs (Suggestions, Formation, Concept, Favorites, Recent) on both sides of
+/// the ball, sub-filter pills, a live focused-play inspector, and a compact pre-snap bar.
 /// </summary>
 public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 {
-    private enum OffenseTab
-    {
-        All,
-        Pass,
-        Run,
-        Clock,
-        SpecialTeams
-    }
+    private readonly PlayCallerCatalog _catalog = new();
 
     private readonly PanelContainer _callerPanel;
     private readonly StyleBoxFlat _callerStyle;
     private readonly Label _callerHeader;
     private readonly Label _situationLabel;
     private readonly HBoxContainer _tabsRow;
+    private readonly HBoxContainer _subFiltersRow;
+    private readonly ScrollContainer _gridScroll;
     private readonly GridContainer _playGrid;
+    private readonly Label _emptyStateLabel;
     private readonly HBoxContainer _footerRow;
+    private readonly Label _hintLabel;
     private readonly Button _timeoutButton;
 
+    // Right-hand focused-play inspector
+    private readonly PanelContainer _inspectorPanel;
+    private readonly PlayDiagramControl _inspectorDiagram;
+    private readonly Label _inspectorTitle;
+    private readonly Label _inspectorFormation;
+    private readonly Label _inspectorBadge;
+    private readonly StyleBoxFlat _inspectorBadgeStyle;
+    private readonly Label _inspectorCoachReason;
+    private readonly Label _inspectorSummary;
+    private readonly Button _inspectorFavoriteButton;
+
+    // Compact pre-snap audible & snap bar
     private readonly PanelContainer _preSnapPanel;
     private readonly StyleBoxFlat _preSnapStyle;
     private readonly Label _preSnapTitle;
@@ -37,7 +48,18 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Button _preSnapTimeoutButton;
     private readonly Button _preSnapSnapButton;
 
-    private OffenseTab _activeTab = OffenseTab.All;
+    private readonly Dictionary<string, Button> _cardButtonsByKey = new(StringComparer.Ordinal);
+    private readonly List<PlayCallerCardItem> _currentCards = [];
+    private readonly List<string> _visibleCategoryLabels = [];
+    private readonly List<string> _visibleSubFilterLabels = [];
+
+    private PlayCallerCategory _offenseCategory = PlayCallerCategory.Suggestions;
+    private PlayCallerCategory _defenseCategory = PlayCallerCategory.Suggestions;
+    private string _offenseFormationFilter = PlayCallerCatalog.AllFilter;
+    private string _offenseConceptFilter = PlayCallerCatalog.AllFilter;
+    private string _defenseFormationFilter = PlayCallerCatalog.AllFilter;
+    private string _defenseConceptFilter = PlayCallerCatalog.AllFilter;
+
     private bool _showingOffense;
     private bool _showingTryChoice;
     private bool _showingKickoff;
@@ -47,18 +69,26 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private IReadOnlyDictionary<string, PlayDefinition>? _defenseBook;
     private TeamSide _callingTeam;
     private TeamDefinition? _callingTeamDef;
+    private PlayCallerCardItem? _focusedCard;
+    private bool _leftTriggerHeld;
+    private bool _rightTriggerHeld;
+
+    // Pause exclusivity & exact focus restore state
+    private bool _isSuspendedForPause;
+    private string? _savedFocusCardKey;
+    private Control? _savedFocusControl;
 
     public ExhibitionPlayCallerUi()
     {
         Name = "ExhibitionPlayCallerUi";
         Layer = 18;
 
-        // Play Selection overlay panel (bottom-center so field stays visible above).
         _callerStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#4ebaff"));
-        _callerStyle.ContentMarginLeft = 18;
-        _callerStyle.ContentMarginRight = 18;
-        _callerStyle.ContentMarginTop = 14;
-        _callerStyle.ContentMarginBottom = 14;
+        _callerStyle.BgColor = new Color("#0b151ef2");
+        _callerStyle.ContentMarginLeft = 16;
+        _callerStyle.ContentMarginRight = 16;
+        _callerStyle.ContentMarginTop = 12;
+        _callerStyle.ContentMarginBottom = 12;
 
         _callerPanel = new PanelContainer
         {
@@ -67,20 +97,22 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AnchorRight = 0.5f,
             AnchorTop = 1f,
             AnchorBottom = 1f,
-            OffsetLeft = -420,
-            OffsetRight = 420,
-            OffsetTop = -310,
-            OffsetBottom = -18,
+            OffsetLeft = -530,
+            OffsetRight = 530,
+            OffsetTop = -428,
+            OffsetBottom = -12,
             Visible = false
         };
         _callerPanel.AddThemeStyleboxOverride("panel", _callerStyle);
         AddChild(_callerPanel);
 
         var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 8);
+        vbox.AddThemeConstantOverride("separation", 6);
         _callerPanel.AddChild(vbox);
 
+        // Header row
         var topRow = new HBoxContainer();
+        topRow.AddThemeConstantOverride("separation", 12);
         vbox.AddChild(topRow);
 
         _callerHeader = new Label
@@ -101,43 +133,179 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _situationLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
         topRow.AddChild(_situationLabel);
 
-        _tabsRow = new HBoxContainer();
+        _timeoutButton = ExhibitionMenuUi.CreateMenuButton("Timeout (T)");
+        _timeoutButton.CustomMinimumSize = new Vector2(124, 30);
+        _timeoutButton.AddThemeFontSizeOverride("font_size", 13);
+        _timeoutButton.Pressed += () =>
+        {
+            if (!_isSuspendedForPause)
+            {
+                TimeoutRequested?.Invoke();
+            }
+        };
+        topRow.AddChild(_timeoutButton);
+
+        // Top-level Category Tabs row (visible on BOTH offense and defense)
+        _tabsRow = new HBoxContainer { Name = "CategoryTabsRow" };
         _tabsRow.AddThemeConstantOverride("separation", 6);
         vbox.AddChild(_tabsRow);
 
-        var scroll = new ScrollContainer
+        // Secondary Sub-Filter pill row (visible on Formation and Concept tabs)
+        _subFiltersRow = new HBoxContainer { Name = "SubFiltersRow", Visible = false };
+        _subFiltersRow.AddThemeConstantOverride("separation", 5);
+        vbox.AddChild(_subFiltersRow);
+
+        // Main Split: Play Cards Grid (left) + Live Focused Play Inspector (right)
+        var bodyRow = new HBoxContainer
         {
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 148)
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
-        vbox.AddChild(scroll);
+        bodyRow.AddThemeConstantOverride("separation", 12);
+        vbox.AddChild(bodyRow);
+
+        var gridColumn = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
+        };
+        gridColumn.AddThemeConstantOverride("separation", 4);
+        bodyRow.AddChild(gridColumn);
+
+        _emptyStateLabel = new Label
+        {
+            Text = "No plays in this view yet. Press F / Y on any play to star a favorite.",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Visible = false
+        };
+        _emptyStateLabel.AddThemeFontSizeOverride("font_size", 14);
+        _emptyStateLabel.AddThemeColorOverride("font_color", new Color("#9bb6c9"));
+        gridColumn.AddChild(_emptyStateLabel);
+
+        _gridScroll = new ScrollContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 224),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
+        };
+        gridColumn.AddChild(_gridScroll);
 
         _playGrid = new GridContainer
         {
+            Name = "PlayCardGrid",
             Columns = 3,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         _playGrid.AddThemeConstantOverride("h_separation", 8);
         _playGrid.AddThemeConstantOverride("v_separation", 8);
-        scroll.AddChild(_playGrid);
+        _gridScroll.AddChild(_playGrid);
 
+        // Focused Play Preview Inspector (right sidebar)
+        _inspectorPanel = new PanelContainer
+        {
+            Name = "FocusedPlayInspector",
+            CustomMinimumSize = new Vector2(280, 0),
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
+        };
+        var inspectorStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#2d4759"));
+        inspectorStyle.BgColor = new Color("#101d28f0");
+        inspectorStyle.ContentMarginLeft = 10;
+        inspectorStyle.ContentMarginRight = 10;
+        inspectorStyle.ContentMarginTop = 8;
+        inspectorStyle.ContentMarginBottom = 8;
+        _inspectorPanel.AddThemeStyleboxOverride("panel", inspectorStyle);
+        bodyRow.AddChild(_inspectorPanel);
+
+        var inspBox = new VBoxContainer();
+        inspBox.AddThemeConstantOverride("separation", 5);
+        _inspectorPanel.AddChild(inspBox);
+
+        _inspectorDiagram = new PlayDiagramControl
+        {
+            Name = "InspectorDiagram",
+            CustomMinimumSize = new Vector2(256, 134),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        inspBox.AddChild(_inspectorDiagram);
+
+        _inspectorTitle = new Label
+        {
+            Text = "Select a Play",
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _inspectorTitle.AddThemeFontSizeOverride("font_size", 15);
+        _inspectorTitle.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        inspBox.AddChild(_inspectorTitle);
+
+        var badgeRow = new HBoxContainer();
+        badgeRow.AddThemeConstantOverride("separation", 6);
+        inspBox.AddChild(badgeRow);
+
+        _inspectorFormation = new Label
+        {
+            Text = string.Empty,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        _inspectorFormation.AddThemeFontSizeOverride("font_size", 11);
+        _inspectorFormation.AddThemeColorOverride("font_color", new Color("#9cc2da"));
+        badgeRow.AddChild(_inspectorFormation);
+
+        _inspectorBadgeStyle = CreatePillStyle(new Color("#1c4a6b"), new Color("#58bfff"));
+        var badgeWrap = new PanelContainer();
+        badgeWrap.AddThemeStyleboxOverride("panel", _inspectorBadgeStyle);
+        badgeRow.AddChild(badgeWrap);
+
+        _inspectorBadge = new Label
+        {
+            Text = string.Empty,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _inspectorBadge.AddThemeFontSizeOverride("font_size", 10);
+        _inspectorBadge.AddThemeColorOverride("font_color", new Color("#ffffff"));
+        badgeWrap.AddChild(_inspectorBadge);
+
+        _inspectorCoachReason = new Label
+        {
+            Text = string.Empty,
+            Visible = false
+        };
+        _inspectorCoachReason.AddThemeFontSizeOverride("font_size", 11);
+        _inspectorCoachReason.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        inspBox.AddChild(_inspectorCoachReason);
+
+        _inspectorSummary = new Label
+        {
+            Text = string.Empty,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
+        };
+        _inspectorSummary.AddThemeFontSizeOverride("font_size", 11);
+        _inspectorSummary.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        inspBox.AddChild(_inspectorSummary);
+
+        _inspectorFavoriteButton = ExhibitionMenuUi.CreateMenuButton("☆ Favorite (F / Y)");
+        _inspectorFavoriteButton.CustomMinimumSize = new Vector2(0, 28);
+        _inspectorFavoriteButton.AddThemeFontSizeOverride("font_size", 12);
+        _inspectorFavoriteButton.FocusMode = Control.FocusModeEnum.None; // Toggled via F/Y or click so grid navigation stays crisp.
+        _inspectorFavoriteButton.Pressed += ToggleFocusedFavorite;
+        inspBox.AddChild(_inspectorFavoriteButton);
+
+        // Footer Row
         _footerRow = new HBoxContainer();
         _footerRow.AddThemeConstantOverride("separation", 10);
         vbox.AddChild(_footerRow);
 
-        var hintLabel = new Label
+        _hintLabel = new Label
         {
-            Text = "Arrows / D-Pad: Browse   |   Enter / A: Call Play   |   Q/E or LB/RB: Category",
+            Text = "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
-        hintLabel.AddThemeFontSizeOverride("font_size", 12);
-        hintLabel.AddThemeColorOverride("font_color", new Color("#9bb6c9"));
-        _footerRow.AddChild(hintLabel);
-
-        _timeoutButton = ExhibitionMenuUi.CreateMenuButton("Timeout (T)");
-        _timeoutButton.CustomMinimumSize = new Vector2(140, 34);
-        _timeoutButton.Pressed += () => TimeoutRequested?.Invoke();
-        _footerRow.AddChild(_timeoutButton);
+        _hintLabel.AddThemeFontSizeOverride("font_size", 11);
+        _hintLabel.AddThemeColorOverride("font_color", new Color("#9bb6c9"));
+        _footerRow.AddChild(_hintLabel);
 
         // Compact Pre-Snap Audible & Action bar (bottom-center, thin strip).
         _preSnapStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#4ebaff"));
@@ -153,8 +321,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AnchorRight = 0.5f,
             AnchorTop = 1f,
             AnchorBottom = 1f,
-            OffsetLeft = -410,
-            OffsetRight = 410,
+            OffsetLeft = -420,
+            OffsetRight = 420,
             OffsetTop = -84,
             OffsetBottom = -14,
             Visible = false
@@ -185,12 +353,24 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         _preSnapTimeoutButton = ExhibitionMenuUi.CreateMenuButton("TO (T)");
         _preSnapTimeoutButton.CustomMinimumSize = new Vector2(82, 32);
-        _preSnapTimeoutButton.Pressed += () => TimeoutRequested?.Invoke();
+        _preSnapTimeoutButton.Pressed += () =>
+        {
+            if (!_isSuspendedForPause)
+            {
+                TimeoutRequested?.Invoke();
+            }
+        };
         preRow.AddChild(_preSnapTimeoutButton);
 
         _preSnapSnapButton = ExhibitionMenuUi.CreateMenuButton("SNAP (Enter/A)", primary: true);
         _preSnapSnapButton.CustomMinimumSize = new Vector2(150, 32);
-        _preSnapSnapButton.Pressed += () => SnapRequested?.Invoke();
+        _preSnapSnapButton.Pressed += () =>
+        {
+            if (!_isSuspendedForPause)
+            {
+                SnapRequested?.Invoke();
+            }
+        };
         preRow.AddChild(_preSnapSnapButton);
     }
 
@@ -204,6 +384,42 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     public bool IsPlayCallerVisible => _callerPanel.Visible;
     public bool IsPreSnapBarVisible => _preSnapPanel.Visible;
+    public bool IsSuspendedForPause => _isSuspendedForPause;
+    public bool IsEffectivelyVisible => Visible && (_callerPanel.Visible || _preSnapPanel.Visible);
+    public PlayCallerCatalog Catalog => _catalog;
+    public PlayCallerCategory ActiveCategory => _showingOffense ? _offenseCategory : _defenseCategory;
+    public string ActiveSubFilter => GetCurrentSubFilter();
+    public IReadOnlyList<PlayCallerCardItem> VisibleCards => _currentCards;
+    public PlayCallerCardItem? FocusedCard => _focusedCard;
+    public PlayDiagramModel? InspectorDiagramModel => _inspectorDiagram.Model;
+    public bool AreCategoryTabsVisible => _tabsRow.Visible;
+    public IReadOnlyList<string> VisibleCategoryLabels => _visibleCategoryLabels;
+    public IReadOnlyList<string> VisibleSubFilterLabels => _visibleSubFilterLabels;
+
+    /// <summary>
+    /// Suspends visual display and all input/focus handling while the Pause Menu is active,
+    /// and cleanly restores exact prior visibility and focused play selection upon resume.
+    /// </summary>
+    public void SetPausedSuspension(bool suspended)
+    {
+        if (_isSuspendedForPause == suspended)
+        {
+            return;
+        }
+
+        if (suspended)
+        {
+            CaptureFocusBeforePause();
+            ReleaseMenuFocus();
+            _isSuspendedForPause = true;
+            Visible = false;
+            return;
+        }
+
+        _isSuspendedForPause = false;
+        Visible = true;
+        RestoreFocusAfterPause();
+    }
 
     public void ShowPlaySelection(
         ExhibitionSnapshot snapshot,
@@ -230,6 +446,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         _preSnapPanel.Visible = false;
         _callerPanel.Visible = true;
+        Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = showTryChoice
             ? $"{team.Abbreviation} · PAT / 2-POINT CONVERSION"
@@ -258,6 +475,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         _preSnapPanel.Visible = false;
         _callerPanel.Visible = true;
+        Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = $"{team.Abbreviation} · KICKOFF CALL";
         _situationLabel.Text = FormatSituation(snapshot);
@@ -276,6 +494,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _snapshot = snapshot;
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = true;
+        Visible = !_isSuspendedForPause;
         ReleaseMenuFocus();
         _preSnapStyle.BorderColor = new Color(callingTeam.PrimaryColorHex);
 
@@ -296,7 +515,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Button btn = ExhibitionMenuUi.CreateMenuButton("Audible: " + ShortPlayName(playId));
                 btn.CustomMinimumSize = new Vector2(0, 32);
                 btn.AddThemeFontSizeOverride("font_size", 12);
-                btn.Pressed += () => AudibleRequested?.Invoke(captured);
+                btn.Pressed += () =>
+                {
+                    if (!_isSuspendedForPause)
+                    {
+                        AudibleRequested?.Invoke(captured);
+                    }
+                };
                 _audibleRow.AddChild(btn);
             }
 
@@ -309,14 +534,26 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                         string.Create(CultureInfo.InvariantCulture, $"FG ({fgYards}yd)"));
                     fgBtn.CustomMinimumSize = new Vector2(0, 32);
                     fgBtn.AddThemeFontSizeOverride("font_size", 12);
-                    fgBtn.Pressed += () => SpecialTeamsKickRequested?.Invoke(KickKind.FieldGoal);
+                    fgBtn.Pressed += () =>
+                    {
+                        if (!_isSuspendedForPause)
+                        {
+                            SpecialTeamsKickRequested?.Invoke(KickKind.FieldGoal);
+                        }
+                    };
                     _audibleRow.AddChild(fgBtn);
                 }
 
                 Button puntBtn = ExhibitionMenuUi.CreateMenuButton("Punt");
                 puntBtn.CustomMinimumSize = new Vector2(0, 32);
                 puntBtn.AddThemeFontSizeOverride("font_size", 12);
-                puntBtn.Pressed += () => SpecialTeamsKickRequested?.Invoke(KickKind.Punt);
+                puntBtn.Pressed += () =>
+                {
+                    if (!_isSuspendedForPause)
+                    {
+                        SpecialTeamsKickRequested?.Invoke(KickKind.Punt);
+                    }
+                };
                 _audibleRow.AddChild(puntBtn);
             }
         }
@@ -334,7 +571,800 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     {
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = false;
+        _savedFocusCardKey = null;
+        _savedFocusControl = null;
         ReleaseMenuFocus();
+    }
+
+    internal void HandleInputForCheck(InputEvent @event) => _UnhandledInput(@event);
+
+    internal void SelectCategoryForCheck(PlayCallerCategory category)
+    {
+        SetActiveCategory(category);
+        RebuildTabsAndGrid();
+    }
+
+    internal void SelectSubFilterForCheck(string filter)
+    {
+        SetCurrentSubFilter(filter);
+        RebuildTabsAndGrid();
+    }
+
+    internal bool FocusCardByKeyForCheck(string key)
+    {
+        if (!_cardButtonsByKey.TryGetValue(key, out Button? button))
+        {
+            return false;
+        }
+
+        if (!_isSuspendedForPause && IsInsideTree())
+        {
+            button.GrabFocus();
+        }
+
+        PlayCallerCardItem? item = _currentCards.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.Ordinal));
+        if (item is not null)
+        {
+            UpdateInspector(item);
+        }
+
+        return true;
+    }
+
+    internal bool ActivateFocusedCardForCheck()
+    {
+        if (_isSuspendedForPause || _focusedCard is null)
+        {
+            return false;
+        }
+
+        ActivateCard(_focusedCard);
+        return true;
+    }
+
+    internal string? GetCurrentFocusedCardKey()
+    {
+        if (!IsInsideTree())
+        {
+            return _focusedCard?.Key;
+        }
+
+        Control? owner = GetViewport()?.GuiGetFocusOwner();
+        if (owner is null)
+        {
+            return null;
+        }
+
+        foreach (KeyValuePair<string, Button> pair in _cardButtonsByKey)
+        {
+            if (ReferenceEquals(pair.Value, owner))
+            {
+                return pair.Key;
+            }
+        }
+
+        return null;
+    }
+
+    public override void _UnhandledInput(InputEvent @event)
+    {
+        if (_isSuspendedForPause || !Visible)
+        {
+            return;
+        }
+
+        // Gamepad LT / RT analog triggers for sub-filter cycling (edge-triggered).
+        if (_callerPanel.Visible && !_showingTryChoice && !_showingKickoff &&
+            @event is InputEventJoypadMotion motion &&
+            motion.Axis is JoyAxis.TriggerLeft or JoyAxis.TriggerRight)
+        {
+            bool pressedNow = motion.AxisValue >= 0.65f;
+            if (motion.Axis == JoyAxis.TriggerLeft)
+            {
+                if (pressedNow && !_leftTriggerHeld && CycleSubFilter(-1))
+                {
+                    GetViewport()?.SetInputAsHandled();
+                }
+
+                _leftTriggerHeld = pressedNow;
+            }
+            else
+            {
+                if (pressedNow && !_rightTriggerHeld && CycleSubFilter(1))
+                {
+                    GetViewport()?.SetInputAsHandled();
+                }
+
+                _rightTriggerHeld = pressedNow;
+            }
+
+            return;
+        }
+
+        if (!@event.IsPressed() || @event.IsEcho())
+        {
+            return;
+        }
+
+        if (_callerPanel.Visible && !_showingTryChoice && !_showingKickoff)
+        {
+            bool prevCategory = @event is InputEventKey { PhysicalKeycode: Key.Q } ||
+                @event is InputEventJoypadButton { ButtonIndex: JoyButton.LeftShoulder };
+            bool nextCategory = @event is InputEventKey { PhysicalKeycode: Key.E } ||
+                @event is InputEventJoypadButton { ButtonIndex: JoyButton.RightShoulder };
+            if (prevCategory || nextCategory)
+            {
+                PlayCallerCategory[] categories = Enum.GetValues<PlayCallerCategory>();
+                int index = Array.IndexOf(categories, ActiveCategory);
+                int next = (index + (nextCategory ? 1 : -1) + categories.Length) % categories.Length;
+                SetActiveCategory(categories[next]);
+                RebuildTabsAndGrid();
+                GetViewport()?.SetInputAsHandled();
+                return;
+            }
+
+            bool prevFilter = @event is InputEventKey { PhysicalKeycode: Key.Z or Key.Bracketleft };
+            bool nextFilter = @event is InputEventKey { PhysicalKeycode: Key.C or Key.Bracketright };
+            if ((prevFilter || nextFilter) && CycleSubFilter(nextFilter ? 1 : -1))
+            {
+                GetViewport()?.SetInputAsHandled();
+                return;
+            }
+
+            bool toggleFavorite = @event is InputEventKey { PhysicalKeycode: Key.F } ||
+                @event is InputEventJoypadButton { ButtonIndex: JoyButton.Y };
+            if (toggleFavorite && _focusedCard?.Play is not null)
+            {
+                ToggleFocusedFavorite();
+                GetViewport()?.SetInputAsHandled();
+                return;
+            }
+        }
+
+        if ((_callerPanel.Visible || _preSnapPanel.Visible) &&
+            @event is InputEventKey { PhysicalKeycode: Key.T } &&
+            (_timeoutButton.Visible || _preSnapTimeoutButton.Visible))
+        {
+            TimeoutRequested?.Invoke();
+            GetViewport()?.SetInputAsHandled();
+        }
+    }
+
+    private bool CycleSubFilter(int delta)
+    {
+        if (_visibleSubFilterLabels.Count <= 1)
+        {
+            return false;
+        }
+
+        string current = GetCurrentSubFilter();
+        int idx = _visibleSubFilterLabels.IndexOf(current);
+        if (idx < 0)
+        {
+            idx = 0;
+        }
+
+        int next = (idx + delta + _visibleSubFilterLabels.Count) % _visibleSubFilterLabels.Count;
+        SetCurrentSubFilter(_visibleSubFilterLabels[next]);
+        RebuildTabsAndGrid();
+        return true;
+    }
+
+    private void ToggleFocusedFavorite()
+    {
+        if (_isSuspendedForPause || _focusedCard?.Play is not { } play)
+        {
+            return;
+        }
+
+        string focusedKey = _focusedCard.Key;
+        _catalog.ToggleFavorite(_showingOffense, play.Id);
+        RebuildTabsAndGrid(preferFocusKey: focusedKey);
+    }
+
+    private void RebuildTabsAndGrid(string? preferFocusKey = null)
+    {
+        ClearChildren(_tabsRow);
+        ClearChildren(_subFiltersRow);
+        ClearChildren(_playGrid);
+        _cardButtonsByKey.Clear();
+        _currentCards.Clear();
+        _visibleCategoryLabels.Clear();
+        _visibleSubFilterLabels.Clear();
+        _emptyStateLabel.Visible = false;
+        _gridScroll.Visible = true;
+
+        Color accent = _callingTeamDef is not null ? new Color(_callingTeamDef.PrimaryColorHex) : new Color("#4ebaff");
+        Button? focusTarget = null;
+
+        if (_showingKickoff)
+        {
+            _tabsRow.Visible = false;
+            _subFiltersRow.Visible = false;
+            _playGrid.Columns = 2;
+            _hintLabel.Text = "Left / Right or D-Pad: Choose Kickoff   |   Enter / A: Confirm";
+
+            var stdItem = new PlayCallerCardItem(
+                Key: "kickoff-standard",
+                ActionKind: PlayCardActionKind.SpecialTeamsKick,
+                Title: "Standard Kickoff",
+                FormationLabel: "Kickoff Coverage",
+                ConceptBadge: "SPECIAL TEAMS",
+                DetailSummary: "Deep boot into dynamic landing zone",
+                CoachReason: "RECOMMENDED",
+                Play: null,
+                Metadata: null,
+                KickKind: KickKind.Kickoff);
+            var onsideItem = new PlayCallerCardItem(
+                Key: "kickoff-onside",
+                ActionKind: PlayCardActionKind.SpecialTeamsKick,
+                Title: _canOnside ? "Onside Kick" : "Onside Kick (Must Trail)",
+                FormationLabel: "Hands Team",
+                ConceptBadge: "SPECIAL TEAMS",
+                DetailSummary: _canOnside
+                    ? "Attempt short 10-yard recovery kick (Trailing)"
+                    : "Only legal when trailing in the 4th quarter",
+                CoachReason: _canOnside ? "AGGRESSIVE" : null,
+                Play: null,
+                Metadata: null,
+                KickKind: KickKind.OnsideKick);
+
+            _currentCards.Add(stdItem);
+            _currentCards.Add(onsideItem);
+
+            Button stdBtn = CreatePlayCardButton(stdItem, accent, disabled: false, tallCard: true);
+            Button onsideBtn = CreatePlayCardButton(onsideItem, accent, disabled: !_canOnside, tallCard: true);
+            _playGrid.AddChild(stdBtn);
+            _playGrid.AddChild(onsideBtn);
+            _cardButtonsByKey[stdItem.Key] = stdBtn;
+            _cardButtonsByKey[onsideItem.Key] = onsideBtn;
+            focusTarget = stdBtn;
+            UpdateInspector(stdItem);
+        }
+        else if (_showingTryChoice)
+        {
+            _tabsRow.Visible = false;
+            _subFiltersRow.Visible = false;
+            _playGrid.Columns = 2;
+            _hintLabel.Text = "Left / Right or D-Pad: Choose Conversion   |   Enter / A: Confirm";
+
+            var patItem = new PlayCallerCardItem(
+                Key: "try-pat",
+                ActionKind: PlayCardActionKind.TryOption,
+                Title: "Extra Point (1 PT)",
+                FormationLabel: "PAT Unit · 15-yd Line",
+                ConceptBadge: "SPECIAL TEAMS",
+                DetailSummary: "Kick 33-yard extra point through the uprights",
+                CoachReason: "STANDARD PAT",
+                Play: null,
+                Metadata: null,
+                TryOption: TryOption.ExtraPoint);
+            var twoPtItem = new PlayCallerCardItem(
+                Key: "try-2pt",
+                ActionKind: PlayCardActionKind.TryOption,
+                Title: "2-Point Conversion (2 PTS)",
+                FormationLabel: "Goal Line · 2-yd Line",
+                ConceptBadge: "SCRIMMAGE",
+                DetailSummary: "Run or pass play from the 2-yard line for 2 points",
+                CoachReason: "GO FOR TWO",
+                Play: null,
+                Metadata: null,
+                TryOption: TryOption.TwoPoint);
+
+            _currentCards.Add(patItem);
+            _currentCards.Add(twoPtItem);
+
+            Button patBtn = CreatePlayCardButton(patItem, accent, disabled: false, tallCard: true);
+            Button twoPtBtn = CreatePlayCardButton(twoPtItem, accent, disabled: false, tallCard: true);
+            _playGrid.AddChild(patBtn);
+            _playGrid.AddChild(twoPtBtn);
+            _cardButtonsByKey[patItem.Key] = patBtn;
+            _cardButtonsByKey[twoPtItem.Key] = twoPtBtn;
+            focusTarget = patBtn;
+            UpdateInspector(patItem);
+        }
+        else if (_snapshot is not null && _callingTeamDef is not null)
+        {
+            IReadOnlyDictionary<string, PlayDefinition>? playbook = _showingOffense ? _offenseBook : _defenseBook;
+            if (playbook is not null)
+            {
+                _tabsRow.Visible = true;
+                _playGrid.Columns = 3;
+                _hintLabel.Text =
+                    "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite";
+
+                // Bumper hint left
+                var lbHint = new Label { Text = "[Q/LB]", VerticalAlignment = VerticalAlignment.Center };
+                lbHint.AddThemeFontSizeOverride("font_size", 11);
+                lbHint.AddThemeColorOverride("font_color", new Color("#7ea3bd"));
+                _tabsRow.AddChild(lbHint);
+
+                foreach (PlayCallerCategory category in Enum.GetValues<PlayCallerCategory>())
+                {
+                    PlayCallerCategory captured = category;
+                    int countHint = category switch
+                    {
+                        PlayCallerCategory.Favorites => (_showingOffense ? _catalog.OffenseFavorites : _catalog.DefenseFavorites).Count,
+                        PlayCallerCategory.Recent => (_showingOffense ? _catalog.OffenseRecent : _catalog.DefenseRecent).Count,
+                        _ => -1
+                    };
+                    string label = PlayCallerCatalog.CategoryLabel(category, countHint);
+                    _visibleCategoryLabels.Add(label);
+                    Button tabBtn = ExhibitionMenuUi.CreateMenuButton(label, primary: category == ActiveCategory);
+                    tabBtn.CustomMinimumSize = new Vector2(0, 28);
+                    tabBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+                    tabBtn.AddThemeFontSizeOverride("font_size", 12);
+                    tabBtn.FocusMode = Control.FocusModeEnum.None; // Cycled with Q/E or LB/RB or mouse click so D-pad stays in grid.
+                    tabBtn.Pressed += () =>
+                    {
+                        if (_isSuspendedForPause)
+                        {
+                            return;
+                        }
+
+                        SetActiveCategory(captured);
+                        RebuildTabsAndGrid();
+                    };
+                    _tabsRow.AddChild(tabBtn);
+                }
+
+                var rbHint = new Label { Text = "[E/RB]", VerticalAlignment = VerticalAlignment.Center };
+                rbHint.AddThemeFontSizeOverride("font_size", 11);
+                rbHint.AddThemeColorOverride("font_color", new Color("#7ea3bd"));
+                _tabsRow.AddChild(rbHint);
+
+                // Sub-filters row for Formation & Concept tabs
+                bool includeSt = _showingOffense && !_snapshot.DownDistance.IsTryAttempt && !_snapshot.DownDistance.IsKickoff;
+                IReadOnlyList<string> subFilters = PlayCallerCatalog.GetSubFilters(_showingOffense, ActiveCategory, playbook, includeSt);
+                if (subFilters.Count > 0)
+                {
+                    _subFiltersRow.Visible = true;
+                    string activeFilter = GetCurrentSubFilter();
+                    if (!subFilters.Contains(activeFilter, StringComparer.Ordinal))
+                    {
+                        activeFilter = subFilters[0];
+                        SetCurrentSubFilter(activeFilter);
+                    }
+
+                    var filterHint = new Label { Text = "[Z/C]", VerticalAlignment = VerticalAlignment.Center };
+                    filterHint.AddThemeFontSizeOverride("font_size", 11);
+                    filterHint.AddThemeColorOverride("font_color", new Color("#7ea3bd"));
+                    _subFiltersRow.AddChild(filterHint);
+
+                    foreach (string filter in subFilters)
+                    {
+                        string captured = filter;
+                        _visibleSubFilterLabels.Add(filter);
+                        bool selected = string.Equals(filter, activeFilter, StringComparison.Ordinal);
+                        Button pill = ExhibitionMenuUi.CreateMenuButton(filter, primary: selected);
+                        pill.CustomMinimumSize = new Vector2(0, 24);
+                        pill.AddThemeFontSizeOverride("font_size", 11);
+                        pill.FocusMode = Control.FocusModeEnum.None;
+                        pill.Pressed += () =>
+                        {
+                            if (_isSuspendedForPause)
+                            {
+                                return;
+                            }
+
+                            SetCurrentSubFilter(captured);
+                            RebuildTabsAndGrid();
+                        };
+                        _subFiltersRow.AddChild(pill);
+                    }
+                }
+                else
+                {
+                    _subFiltersRow.Visible = false;
+                }
+
+                IReadOnlyList<PlayCallerCardItem> cards = _catalog.BuildCards(
+                    _snapshot, _callingTeam, _callingTeamDef, _showingOffense, ActiveCategory, GetCurrentSubFilter(), playbook);
+                foreach (PlayCallerCardItem card in cards)
+                {
+                    _currentCards.Add(card);
+                    Button cardBtn = CreatePlayCardButton(card, accent, disabled: false, tallCard: false);
+                    _playGrid.AddChild(cardBtn);
+                    _cardButtonsByKey[card.Key] = cardBtn;
+                }
+
+                if (_currentCards.Count == 0)
+                {
+                    _gridScroll.Visible = false;
+                    _emptyStateLabel.Visible = true;
+                    _emptyStateLabel.Text = ActiveCategory == PlayCallerCategory.Favorites
+                        ? "No favorite plays yet.\nBrowse Suggestions, Formation, or Concept and press F (or Gamepad Y) to star plays."
+                        : "No recent calls yet.\nPlays you call during this game will appear here for quick repeat access.";
+                    UpdateInspector(null);
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(preferFocusKey) &&
+                        _cardButtonsByKey.TryGetValue(preferFocusKey, out Button? preferredBtn))
+                    {
+                        focusTarget = preferredBtn;
+                        PlayCallerCardItem? preferredItem = _currentCards.FirstOrDefault(
+                            c => string.Equals(c.Key, preferFocusKey, StringComparison.Ordinal));
+                        UpdateInspector(preferredItem ?? _currentCards[0]);
+                    }
+                    else
+                    {
+                        focusTarget = _cardButtonsByKey[_currentCards[0].Key];
+                        UpdateInspector(_currentCards[0]);
+                    }
+                }
+            }
+        }
+
+        WireGridFocusNeighbors();
+
+        if (!_isSuspendedForPause && focusTarget is not null && IsInsideTree())
+        {
+            focusTarget.GrabFocus();
+        }
+    }
+
+    private Button CreatePlayCardButton(PlayCallerCardItem item, Color accent, bool disabled, bool tallCard)
+    {
+        var btn = new Button
+        {
+            Name = "Card_" + item.Key,
+            FocusMode = Control.FocusModeEnum.All,
+            Disabled = disabled,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, tallCard ? 170 : 122),
+            ClipText = true
+        };
+
+        btn.AddThemeStyleboxOverride("normal", CreateCardStyle(new Color("#13222f"), new Color("#2e485c"), 1));
+        btn.AddThemeStyleboxOverride("hover", CreateCardStyle(new Color("#1a3144"), new Color("#64c8ff"), 2));
+        btn.AddThemeStyleboxOverride("focus", CreateCardStyle(new Color("#1c384f"), new Color("#ffd36e"), 2));
+        btn.AddThemeStyleboxOverride("pressed", CreateCardStyle(new Color("#144261"), new Color("#ffd36e"), 2));
+        btn.AddThemeStyleboxOverride("disabled", CreateCardStyle(new Color("#111920"), new Color("#253440"), 1));
+
+        var cardVbox = new VBoxContainer
+        {
+            AnchorLeft = 0,
+            AnchorRight = 1,
+            AnchorTop = 0,
+            AnchorBottom = 1,
+            OffsetLeft = 6,
+            OffsetRight = -6,
+            OffsetTop = 5,
+            OffsetBottom = -5,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        cardVbox.AddThemeConstantOverride("separation", 3);
+        btn.AddChild(cardVbox);
+
+        // Title + star row
+        var titleRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        titleRow.AddThemeConstantOverride("separation", 4);
+        cardVbox.AddChild(titleRow);
+
+        var titleLabel = new Label
+        {
+            Text = item.Title,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        titleLabel.AddThemeFontSizeOverride("font_size", 12);
+        titleLabel.AddThemeColorOverride("font_color", disabled ? new Color("#6e8291") : new Color("#f3f8fc"));
+        titleRow.AddChild(titleLabel);
+
+        bool isFav = item.Play is not null && _catalog.IsFavorite(_showingOffense, item.Play.Id);
+        if (isFav)
+        {
+            var starLabel = new Label
+            {
+                Text = "★",
+                MouseFilter = Control.MouseFilterEnum.Ignore
+            };
+            starLabel.AddThemeFontSizeOverride("font_size", 12);
+            starLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+            titleRow.AddChild(starLabel);
+        }
+
+        // Procedural Play Diagram
+        PlayDiagramModel diagramModel = BuildDiagramForCard(item);
+        var diagram = new PlayDiagramControl
+        {
+            CustomMinimumSize = new Vector2(0, tallCard ? 108 : 74),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill
+        };
+        diagram.SetModel(diagramModel, accent, largeMode: tallCard);
+        cardVbox.AddChild(diagram);
+
+        // Bottom metadata row: Formation + Concept/Shell Badge
+        var metaRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        metaRow.AddThemeConstantOverride("separation", 4);
+        cardVbox.AddChild(metaRow);
+
+        var formLabel = new Label
+        {
+            Text = item.FormationLabel,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        formLabel.AddThemeFontSizeOverride("font_size", 10);
+        formLabel.AddThemeColorOverride("font_color", new Color("#9bb6c9"));
+        metaRow.AddChild(formLabel);
+
+        (Color badgeBg, Color badgeBorder) = BadgeColorsFor(item);
+        var badgePanel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        badgePanel.AddThemeStyleboxOverride("panel", CreatePillStyle(badgeBg, badgeBorder));
+        metaRow.AddChild(badgePanel);
+
+        var badgeLabel = new Label
+        {
+            Text = item.ConceptBadge,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        badgeLabel.AddThemeFontSizeOverride("font_size", 9);
+        badgeLabel.AddThemeColorOverride("font_color", new Color("#ffffff"));
+        badgePanel.AddChild(badgeLabel);
+
+        PlayCallerCardItem captured = item;
+        btn.FocusEntered += () =>
+        {
+            diagram.SetHighlighted(true);
+            UpdateInspector(captured);
+            if (_gridScroll.Visible && IsInsideTree())
+            {
+                _gridScroll.EnsureControlVisible(btn);
+            }
+        };
+        btn.FocusExited += () => diagram.SetHighlighted(false);
+        btn.MouseEntered += () => UpdateInspector(captured);
+        btn.Pressed += () =>
+        {
+            if (!_isSuspendedForPause)
+            {
+                ActivateCard(captured);
+            }
+        };
+
+        return btn;
+    }
+
+    private void WireGridFocusNeighbors()
+    {
+        int count = _currentCards.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        int cols = Math.Max(1, _playGrid.Columns);
+        var buttons = new List<Button>(count);
+        foreach (PlayCallerCardItem card in _currentCards)
+        {
+            if (_cardButtonsByKey.TryGetValue(card.Key, out Button? button))
+            {
+                buttons.Add(button);
+            }
+        }
+
+        for (int i = 0; i < buttons.Count; i++)
+        {
+            Button btn = buttons[i];
+            int row = i / cols;
+            int col = i % cols;
+            int rowStart = row * cols;
+            int rowEnd = Math.Min(buttons.Count - 1, rowStart + cols - 1);
+
+            Button left = i > rowStart ? buttons[i - 1] : buttons[rowEnd];
+            Button right = i < rowEnd ? buttons[i + 1] : buttons[rowStart];
+            int upIdx = i - cols;
+            int downIdx = i + cols;
+            Button up = upIdx >= 0 ? buttons[upIdx] : btn;
+            Button down = downIdx < buttons.Count ? buttons[downIdx] : btn;
+
+            btn.FocusNeighborLeft = new NodePath("../" + left.Name);
+            btn.FocusNeighborRight = new NodePath("../" + right.Name);
+            btn.FocusNeighborTop = up == btn ? new NodePath(".") : new NodePath("../" + up.Name);
+            btn.FocusNeighborBottom = down == btn ? new NodePath(".") : new NodePath("../" + down.Name);
+        }
+    }
+
+    private void ActivateCard(PlayCallerCardItem item)
+    {
+        switch (item.ActionKind)
+        {
+            case PlayCardActionKind.OffensePlay when item.Play is not null:
+                _catalog.RecordRecent(isOffense: true, item.Play.Id);
+                OffensePlaySelected?.Invoke(item.Play.Id);
+                break;
+            case PlayCardActionKind.DefensePlay when item.Play is not null:
+                _catalog.RecordRecent(isOffense: false, item.Play.Id);
+                DefensePlaySelected?.Invoke(item.Play.Id);
+                break;
+            case PlayCardActionKind.SpecialTeamsKick when item.KickKind is { } kickKind:
+                SpecialTeamsKickRequested?.Invoke(kickKind);
+                break;
+            case PlayCardActionKind.TryOption when item.TryOption is { } tryOption:
+                TryOptionSelected?.Invoke(tryOption);
+                break;
+        }
+    }
+
+    private void UpdateInspector(PlayCallerCardItem? item)
+    {
+        _focusedCard = item;
+        Color accent = _callingTeamDef is not null ? new Color(_callingTeamDef.PrimaryColorHex) : new Color("#4ebaff");
+
+        if (item is null)
+        {
+            _inspectorDiagram.SetModel(null, accent, largeMode: true);
+            _inspectorTitle.Text = "No Play Selected";
+            _inspectorFormation.Text = string.Empty;
+            _inspectorBadge.Text = "--";
+            _inspectorCoachReason.Visible = false;
+            _inspectorSummary.Text = string.Empty;
+            _inspectorFavoriteButton.Visible = false;
+            return;
+        }
+
+        _inspectorDiagram.SetModel(BuildDiagramForCard(item), accent, largeMode: true);
+        _inspectorTitle.Text = item.Title;
+        _inspectorFormation.Text = item.FormationLabel;
+        _inspectorBadge.Text = item.ConceptBadge;
+        (Color bg, Color border) = BadgeColorsFor(item);
+        _inspectorBadgeStyle.BgColor = bg;
+        _inspectorBadgeStyle.BorderColor = border;
+
+        _inspectorCoachReason.Visible = !string.IsNullOrWhiteSpace(item.CoachReason);
+        _inspectorCoachReason.Text = item.CoachReason is { Length: > 0 } ? $"★ {item.CoachReason}" : string.Empty;
+        _inspectorSummary.Text = item.DetailSummary;
+
+        bool canFavorite = item.Play is not null;
+        _inspectorFavoriteButton.Visible = canFavorite;
+        if (canFavorite && item.Play is not null)
+        {
+            bool fav = _catalog.IsFavorite(_showingOffense, item.Play.Id);
+            _inspectorFavoriteButton.Text = fav ? "★ Favorited (F / Y)" : "☆ Add Favorite (F / Y)";
+        }
+    }
+
+    private static PlayDiagramModel BuildDiagramForCard(PlayCallerCardItem item)
+    {
+        if (item.Play is not null)
+        {
+            return PlayDiagramModel.Build(item.Play, item.ActionKind == PlayCardActionKind.OffensePlay);
+        }
+
+        if (item.KickKind is { } kickKind)
+        {
+            return PlayDiagramModel.BuildSpecialTeams(kickKind);
+        }
+
+        if (item.TryOption is { } tryOption)
+        {
+            return PlayDiagramModel.BuildTryOption(tryOption);
+        }
+
+        return PlayDiagramModel.BuildSpecialTeams(KickKind.FieldGoal);
+    }
+
+    private static (Color Bg, Color Border) BadgeColorsFor(PlayCallerCardItem item)
+    {
+        if (item.ActionKind is PlayCardActionKind.SpecialTeamsKick or PlayCardActionKind.TryOption)
+        {
+            return (new Color("#1e4a35"), new Color("#4ee476"));
+        }
+
+        if (item.Metadata is { } m)
+        {
+            if (m.IsOffense)
+            {
+                if (m.IsClockPlay)
+                {
+                    return (new Color("#3c3d47"), new Color("#a8c2d4"));
+                }
+
+                return m.ConceptGroup == "Run"
+                    ? (new Color("#5c3317"), new Color("#ff922b"))
+                    : (new Color("#184261"), new Color("#58bfff"));
+            }
+
+            if (m.IsPrevent)
+            {
+                return (new Color("#1e2e5c"), new Color("#60a5fa"));
+            }
+
+            if (m.IsBlitz)
+            {
+                return (new Color("#5e1c2b"), new Color("#ff4d6d"));
+            }
+
+            if (m.IsMatchCoverage)
+            {
+                return (new Color("#3c245e"), new Color("#c084fc"));
+            }
+
+            if (m.IsManCoverage)
+            {
+                return (new Color("#592246"), new Color("#f472b6"));
+            }
+
+            return (new Color("#15474a"), new Color("#2dd4bf"));
+        }
+
+        return (new Color("#1d3b52"), new Color("#4ebaff"));
+    }
+
+    private void CaptureFocusBeforePause()
+    {
+        _savedFocusCardKey = null;
+        _savedFocusControl = null;
+
+        if (!IsInsideTree())
+        {
+            return;
+        }
+
+        Control? owner = GetViewport()?.GuiGetFocusOwner();
+        if (owner is null)
+        {
+            return;
+        }
+
+        foreach (KeyValuePair<string, Button> pair in _cardButtonsByKey)
+        {
+            if (ReferenceEquals(pair.Value, owner))
+            {
+                _savedFocusCardKey = pair.Key;
+                return;
+            }
+        }
+
+        if (_callerPanel.IsAncestorOf(owner) || _preSnapPanel.IsAncestorOf(owner))
+        {
+            _savedFocusControl = owner;
+        }
+    }
+
+    private void RestoreFocusAfterPause()
+    {
+        if (!IsInsideTree())
+        {
+            return;
+        }
+
+        if (_callerPanel.Visible)
+        {
+            if (!string.IsNullOrWhiteSpace(_savedFocusCardKey) &&
+                _cardButtonsByKey.TryGetValue(_savedFocusCardKey, out Button? savedCard) &&
+                IsInstanceValid(savedCard) && savedCard.IsVisibleInTree() && !savedCard.Disabled)
+            {
+                savedCard.GrabFocus();
+            }
+            else if (_savedFocusControl is not null && IsInstanceValid(_savedFocusControl) &&
+                     _callerPanel.IsAncestorOf(_savedFocusControl) && _savedFocusControl.IsVisibleInTree())
+            {
+                _savedFocusControl.GrabFocus();
+            }
+            else if (_currentCards.Count > 0 &&
+                     _cardButtonsByKey.TryGetValue(_currentCards[0].Key, out Button? firstBtn) &&
+                     IsInstanceValid(firstBtn) && firstBtn.IsVisibleInTree() && !firstBtn.Disabled)
+            {
+                firstBtn.GrabFocus();
+            }
+        }
+        else if (_preSnapPanel.Visible)
+        {
+            if (_savedFocusControl is not null && IsInstanceValid(_savedFocusControl) &&
+                _preSnapPanel.IsAncestorOf(_savedFocusControl) && _savedFocusControl.IsVisibleInTree())
+            {
+                _savedFocusControl.GrabFocus();
+            }
+        }
+
+        _savedFocusCardKey = null;
+        _savedFocusControl = null;
     }
 
     private void ReleaseMenuFocus()
@@ -351,242 +1381,50 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
     }
 
-    public override void _UnhandledInput(InputEvent @event)
+    private void SetActiveCategory(PlayCallerCategory category)
     {
-        if (!@event.IsPressed() || @event.IsEcho())
+        if (_showingOffense)
         {
-            return;
+            _offenseCategory = category;
         }
-
-        if (_callerPanel.Visible && _showingOffense && !_showingTryChoice && !_showingKickoff)
+        else
         {
-            bool prevTab = @event is InputEventKey { PhysicalKeycode: Key.Q } ||
-                @event is InputEventJoypadButton { ButtonIndex: JoyButton.LeftShoulder };
-            bool nextTab = @event is InputEventKey { PhysicalKeycode: Key.E } ||
-                @event is InputEventJoypadButton { ButtonIndex: JoyButton.RightShoulder };
-            if (prevTab || nextTab)
-            {
-                int count = Enum.GetValues<OffenseTab>().Length;
-                _activeTab = (OffenseTab)(((int)_activeTab + (nextTab ? 1 : -1) + count) % count);
-                RebuildTabsAndGrid();
-                GetViewport().SetInputAsHandled();
-                return;
-            }
-        }
-
-        if ((_callerPanel.Visible || _preSnapPanel.Visible) &&
-            @event is InputEventKey { PhysicalKeycode: Key.T } &&
-            (_timeoutButton.Visible || _preSnapTimeoutButton.Visible))
-        {
-            TimeoutRequested?.Invoke();
-            GetViewport().SetInputAsHandled();
+            _defenseCategory = category;
         }
     }
 
-    private void RebuildTabsAndGrid()
+    private string GetCurrentSubFilter() => (_showingOffense, ActiveCategory) switch
     {
-        ClearChildren(_tabsRow);
-        ClearChildren(_playGrid);
+        (true, PlayCallerCategory.Formation) => _offenseFormationFilter,
+        (true, PlayCallerCategory.PlayType) => _offenseConceptFilter,
+        (false, PlayCallerCategory.Formation) => _defenseFormationFilter,
+        (false, PlayCallerCategory.PlayType) => _defenseConceptFilter,
+        _ => PlayCallerCatalog.AllFilter
+    };
 
-        Button? firstFocus = null;
-
-        if (_showingKickoff)
+    private void SetCurrentSubFilter(string filter)
+    {
+        switch ((_showingOffense, ActiveCategory))
         {
-            _tabsRow.Visible = false;
-            _playGrid.Columns = 2;
-            Button standardBtn = ExhibitionMenuUi.CreateMenuButton("Standard Kickoff\nDeep boot to landing zone", primary: true);
-            standardBtn.CustomMinimumSize = new Vector2(0, 66);
-            standardBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            standardBtn.Pressed += () => SpecialTeamsKickRequested?.Invoke(KickKind.Kickoff);
-            _playGrid.AddChild(standardBtn);
-            firstFocus = standardBtn;
-
-            Button onsideBtn = ExhibitionMenuUi.CreateMenuButton(_canOnside
-                ? "Onside Kick\nAttempt short recovery (Trailing)"
-                : "Onside Kick (Unavailable - Must Trail)");
-            onsideBtn.CustomMinimumSize = new Vector2(0, 66);
-            onsideBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            onsideBtn.Disabled = !_canOnside;
-            onsideBtn.Pressed += () => SpecialTeamsKickRequested?.Invoke(KickKind.OnsideKick);
-            _playGrid.AddChild(onsideBtn);
-        }
-        else if (_showingTryChoice)
-        {
-            _tabsRow.Visible = false;
-            _playGrid.Columns = 2;
-            Button patBtn = ExhibitionMenuUi.CreateMenuButton("Extra Point (1 PT)\nKick from 15-yd line", primary: true);
-            patBtn.CustomMinimumSize = new Vector2(0, 72);
-            patBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            patBtn.Pressed += () => TryOptionSelected?.Invoke(TryOption.ExtraPoint);
-            _playGrid.AddChild(patBtn);
-            firstFocus = patBtn;
-
-            Button twoPtBtn = ExhibitionMenuUi.CreateMenuButton("2-Point Conversion (2 PTS)\nScrimmage play from 2-yd line");
-            twoPtBtn.CustomMinimumSize = new Vector2(0, 72);
-            twoPtBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-            twoPtBtn.Pressed += () => TryOptionSelected?.Invoke(TryOption.TwoPoint);
-            _playGrid.AddChild(twoPtBtn);
-        }
-        else if (_showingOffense && _offenseBook is not null)
-        {
-            _tabsRow.Visible = true;
-            _playGrid.Columns = 3;
-            foreach (OffenseTab tab in Enum.GetValues<OffenseTab>())
-            {
-                OffenseTab captured = tab;
-                string label = tab switch
-                {
-                    OffenseTab.SpecialTeams => "Special Teams",
-                    _ => tab.ToString()
-                };
-                Button tabBtn = ExhibitionMenuUi.CreateMenuButton(label, primary: tab == _activeTab);
-                tabBtn.CustomMinimumSize = new Vector2(0, 30);
-                tabBtn.AddThemeFontSizeOverride("font_size", 13);
-                tabBtn.Pressed += () =>
-                {
-                    _activeTab = captured;
-                    RebuildTabsAndGrid();
-                };
-                _tabsRow.AddChild(tabBtn);
-            }
-
-            if (_activeTab is OffenseTab.All or OffenseTab.Pass or OffenseTab.Run or OffenseTab.Clock)
-            {
-                foreach (PlayDefinition play in _offenseBook.Values)
-                {
-                    if (!MatchesOffenseTab(play, _activeTab))
-                    {
-                        continue;
-                    }
-
-                    string playId = play.Id;
-                    string tag = IsClockPlay(playId) ? "CLOCK" : play.Kind == PlayKind.Pass ? "PASS" : "RUN";
-                    Button btn = ExhibitionMenuUi.CreateMenuButton($"{FormatPlayLabel(playId)}\n[{tag}]");
-                    btn.CustomMinimumSize = new Vector2(0, 56);
-                    btn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-                    btn.AddThemeFontSizeOverride("font_size", 13);
-                    btn.Pressed += () => OffensePlaySelected?.Invoke(playId);
-                    _playGrid.AddChild(btn);
-                    firstFocus ??= btn;
-                }
-            }
-
-            if (_activeTab is OffenseTab.All or OffenseTab.SpecialTeams &&
-                _snapshot is { DownDistance.IsTryAttempt: false })
-            {
-                int fgYards = EstimateFieldGoalYards(_snapshot.DownDistance);
-                Button fgBtn = ExhibitionMenuUi.CreateMenuButton(
-                    string.Create(CultureInfo.InvariantCulture, $"Field Goal ({fgYards} YD)\n[SPECIAL TEAMS]"));
-                fgBtn.CustomMinimumSize = new Vector2(0, 56);
-                fgBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-                fgBtn.AddThemeFontSizeOverride("font_size", 13);
-                fgBtn.Pressed += () => SpecialTeamsKickRequested?.Invoke(KickKind.FieldGoal);
-                _playGrid.AddChild(fgBtn);
-                firstFocus ??= fgBtn;
-
-                Button puntBtn = ExhibitionMenuUi.CreateMenuButton("Punt\n[SPECIAL TEAMS]");
-                puntBtn.CustomMinimumSize = new Vector2(0, 56);
-                puntBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-                puntBtn.AddThemeFontSizeOverride("font_size", 13);
-                puntBtn.Pressed += () => SpecialTeamsKickRequested?.Invoke(KickKind.Punt);
-                _playGrid.AddChild(puntBtn);
-                firstFocus ??= puntBtn;
-            }
-        }
-        else if (!_showingOffense && _defenseBook is not null)
-        {
-            _tabsRow.Visible = false;
-            _playGrid.Columns = 3;
-            foreach (PlayDefinition play in _defenseBook.Values)
-            {
-                string playId = play.Id;
-                string badge = FormatDefenseBadge(play);
-                Button btn = ExhibitionMenuUi.CreateMenuButton($"{FormatPlayLabel(playId)}\n[{badge}]");
-                btn.CustomMinimumSize = new Vector2(0, 58);
-                btn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-                btn.AddThemeFontSizeOverride("font_size", 13);
-                btn.Pressed += () => DefensePlaySelected?.Invoke(playId);
-                _playGrid.AddChild(btn);
-                firstFocus ??= btn;
-            }
-        }
-
-        if (firstFocus is not null && IsInsideTree())
-        {
-            firstFocus.GrabFocus();
+            case (true, PlayCallerCategory.Formation):
+                _offenseFormationFilter = filter;
+                break;
+            case (true, PlayCallerCategory.PlayType):
+                _offenseConceptFilter = filter;
+                break;
+            case (false, PlayCallerCategory.Formation):
+                _defenseFormationFilter = filter;
+                break;
+            case (false, PlayCallerCategory.PlayType):
+                _defenseConceptFilter = filter;
+                break;
         }
     }
-
-    private static bool MatchesOffenseTab(PlayDefinition play, OffenseTab tab)
-    {
-        bool clock = IsClockPlay(play.Id);
-        return tab switch
-        {
-            OffenseTab.All => true,
-            OffenseTab.Pass => play.Kind == PlayKind.Pass && !clock,
-            OffenseTab.Run => play.Kind == PlayKind.Run && !clock,
-            OffenseTab.Clock => clock,
-            _ => false
-        };
-    }
-
-    private static bool IsClockPlay(string playId) =>
-        string.Equals(playId, "qb-spike", StringComparison.Ordinal) ||
-        string.Equals(playId, "qb-kneel", StringComparison.Ordinal);
 
     internal static string FormatDefenseBadge(PlayDefinition play)
     {
         ArgumentNullException.ThrowIfNull(play);
-        if (play.Id.Contains("prevent", StringComparison.OrdinalIgnoreCase))
-        {
-            return "PREVENT";
-        }
-
-        if (play.Id.Contains("quarters", StringComparison.OrdinalIgnoreCase))
-        {
-            return "COVER 4";
-        }
-
-        if (play.Id.Contains("palms", StringComparison.OrdinalIgnoreCase))
-        {
-            return "PALMS";
-        }
-
-        if (play.Id.Contains("split-field", StringComparison.OrdinalIgnoreCase))
-        {
-            return "SPLIT FIELD";
-        }
-
-        if (play.Id.Contains("match", StringComparison.OrdinalIgnoreCase))
-        {
-            return "MATCH";
-        }
-
-        if (play.Id.Contains("robber", StringComparison.OrdinalIgnoreCase))
-        {
-            return "ROBBER";
-        }
-
-        if (play.Shell.HasValue)
-        {
-            return play.Shell.Value switch
-            {
-                CoverageShell.Cover2 => "COVER 2",
-                CoverageShell.Cover3 => "COVER 3",
-                CoverageShell.Man => "MAN",
-                _ => play.Shell.Value.ToString().ToUpperInvariant()
-            };
-        }
-
-        if (play.Id.Contains("pressure", StringComparison.OrdinalIgnoreCase) ||
-            play.Id.Contains("blitz", StringComparison.OrdinalIgnoreCase))
-        {
-            return "PRESSURE";
-        }
-
-        int zoneCount = play.Assignments.Count(static a => a.Kind == AssignmentKind.ZoneCover);
-        int manCount = play.Assignments.Count(static a => a.Kind == AssignmentKind.ManCover);
-        return zoneCount >= manCount ? "ZONE" : "MAN";
+        return PlayCallerCatalog.Classify(play, isOffense: false).ConceptBadge;
     }
 
     internal static int EstimateFieldGoalYards(DownDistanceState down) =>
@@ -646,6 +1484,38 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         "shotgun-verticals" => "Verticals",
         "qb-spike" => "QB Spike",
         _ => FormatPlayLabel(playId)
+    };
+
+    private static StyleBoxFlat CreateCardStyle(Color bg, Color border, int borderWidth) => new()
+    {
+        BgColor = bg,
+        BorderColor = border,
+        BorderWidthLeft = borderWidth,
+        BorderWidthRight = borderWidth,
+        BorderWidthTop = borderWidth,
+        BorderWidthBottom = borderWidth,
+        CornerRadiusTopLeft = 7,
+        CornerRadiusTopRight = 7,
+        CornerRadiusBottomLeft = 7,
+        CornerRadiusBottomRight = 7
+    };
+
+    private static StyleBoxFlat CreatePillStyle(Color bg, Color border) => new()
+    {
+        BgColor = bg,
+        BorderColor = border,
+        BorderWidthLeft = 1,
+        BorderWidthRight = 1,
+        BorderWidthTop = 1,
+        BorderWidthBottom = 1,
+        CornerRadiusTopLeft = 4,
+        CornerRadiusTopRight = 4,
+        CornerRadiusBottomLeft = 4,
+        CornerRadiusBottomRight = 4,
+        ContentMarginLeft = 5,
+        ContentMarginRight = 5,
+        ContentMarginTop = 1,
+        ContentMarginBottom = 1
     };
 
     private static void ClearChildren(Node parent)
