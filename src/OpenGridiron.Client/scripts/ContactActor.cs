@@ -130,6 +130,7 @@ internal sealed class ContactActor
     public float Height => _height;
     public bool HasRig => _rig is not null;
     public bool ShowingRig => _rig?.Visible == true;
+    public PlayerHands? Hands => _capsuleMode ? null : _rig?.Hands;
     public string RigSource => _rig?.Source ?? "capsule";
     public string? PlayingClip => _rig?.Playing;
     public string? LastStartedClip => _rig?.LastStartedClip;
@@ -312,7 +313,7 @@ internal sealed class ContactActor
 
     public void ReleaseThrow()
     {
-        if (_rig?.TryContinueThrow(minPositionSeconds: 0.50f, earlyExitSeconds: 0.86f) == true)
+        if (_rig?.TryContinueThrow(releaseSeconds: 0.60f, earlyExitSeconds: 0.86f) == true)
         {
             return;
         }
@@ -472,9 +473,11 @@ internal sealed class ContactRig
         _player = player;
         _clips = clips;
         _locomotion = new LocomotionPlayback(model, player, clips);
+        Hands = PlayerHands.Attach(model, player);
         Source = source;
     }
 
+    public PlayerHands? Hands { get; }
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
     public string Source { get; }
     public string? Playing => _playing;
@@ -679,6 +682,7 @@ internal sealed class ContactRig
         _oneShotHoldRemainingSeconds = 0;
         _playing = null;
         _locomotion.ResetMotion();
+        Hands?.ResetAlignment();
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
@@ -746,11 +750,16 @@ internal sealed class ContactRig
         }
     }
 
-    public bool TryContinueThrow(float minPositionSeconds, float earlyExitSeconds)
+    public bool TryContinueThrow(float releaseSeconds, float earlyExitSeconds)
     {
-        if (_playing != "Throw" || !_player.IsPlaying() || _player.CurrentAnimationPosition < minPositionSeconds)
+        if (_playing != "Throw" || !_player.IsPlaying())
         {
             return false;
+        }
+
+        if (_player.CurrentAnimationPosition < releaseSeconds)
+        {
+            _player.Seek(releaseSeconds, update: false);
         }
 
         _player.SpeedScale = 1.0f;

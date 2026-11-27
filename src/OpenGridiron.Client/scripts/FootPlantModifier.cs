@@ -17,11 +17,7 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
 
     private struct Leg(Skeleton3D skeleton, int thigh, int shin, int foot)
     {
-        public readonly int Thigh = thigh;
-        public readonly int Shin = shin;
-        public readonly int Foot = foot;
-        public readonly float ThighLength = skeleton.GetBoneRest(shin).Origin.Length();
-        public readonly float ShinLength = skeleton.GetBoneRest(foot).Origin.Length();
+        public readonly TwoBonePose Chain = new(skeleton, thigh, shin, foot);
         public readonly Basis RestFoot = skeleton.GetBoneGlobalRest(foot).Basis.Inverse();
         public Vector3? Anchor;
         public float PreviousPhase;
@@ -118,7 +114,7 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
             return;
         }
 
-        Transform3D animatedFoot = skeleton.GetBoneGlobalPose(leg.Foot);
+        Transform3D animatedFoot = skeleton.GetBoneGlobalPose(leg.Chain.End);
         Transform3D worldFoot = world * animatedFoot;
         Vector3 ankle = worldFoot.Origin;
         if (leg.Anchor is not { } anchor || ankle.DistanceSquaredTo(anchor) > 0.36f)
@@ -139,40 +135,6 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
             return;
         }
 
-        SolveLeg(skeleton, leg, animatedFoot, local * (ankle + offset));
-    }
-
-    private static void SolveLeg(Skeleton3D skeleton, Leg leg, Transform3D foot, Vector3 target)
-    {
-        Transform3D thigh = skeleton.GetBoneGlobalPose(leg.Thigh);
-        Transform3D shin = skeleton.GetBoneGlobalPose(leg.Shin);
-        Vector3 reach = target - thigh.Origin;
-        float length = Mathf.Clamp(reach.Length(), Mathf.Abs(leg.ThighLength - leg.ShinLength) + 0.001f,
-            leg.ThighLength + leg.ShinLength - 0.001f);
-        Vector3 direction = reach.Normalized();
-        Vector3 thighVector = shin.Origin - thigh.Origin;
-        Vector3 bend = thighVector - direction * thighVector.Dot(direction);
-        if (bend.LengthSquared() < 0.000001f)
-        {
-            return;
-        }
-
-        float along = (leg.ThighLength * leg.ThighLength - leg.ShinLength * leg.ShinLength + length * length) /
-            (2 * length);
-        float height = Mathf.Sqrt(Mathf.Max(0, leg.ThighLength * leg.ThighLength - along * along));
-        Vector3 knee = thigh.Origin + direction * along + bend.Normalized() * height;
-        Vector3 ankle = thigh.Origin + direction * length;
-        var thighTurn = new Quaternion(thighVector.Normalized(), (knee - thigh.Origin).Normalized());
-        var shinTurn = new Quaternion((foot.Origin - shin.Origin).Normalized(), (ankle - knee).Normalized());
-
-        SetGlobalRotation(skeleton, leg.Thigh, new Basis(thighTurn) * thigh.Basis);
-        SetGlobalRotation(skeleton, leg.Shin, new Basis(shinTurn) * shin.Basis);
-        SetGlobalRotation(skeleton, leg.Foot, foot.Basis);
-    }
-
-    private static void SetGlobalRotation(Skeleton3D skeleton, int bone, Basis rotation)
-    {
-        Basis parent = skeleton.GetBoneGlobalPose(skeleton.GetBoneParent(bone)).Basis;
-        skeleton.SetBonePoseRotation(bone, (parent.Inverse() * rotation).GetRotationQuaternion());
+        leg.Chain.Solve(skeleton, animatedFoot, local * (ankle + offset), preserveEndOrientation: true);
     }
 }

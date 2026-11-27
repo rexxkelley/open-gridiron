@@ -211,7 +211,9 @@ internal sealed class PassingView
             _ball.SetSnap();
         }
 
-        _ball.Update(previous.Passing?.Ball, current.Passing?.Ball, alpha);
+        PassingActor? owner = current.Passing?.Ball.Owner is { } ownerId ? _actors.GetValueOrDefault(ownerId) : null;
+        _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, _stepSeconds,
+            owner?.Hands, owner?.PlayingClip, owner?.Height ?? 0);
         _snapBall = false;
         UpdateHud(current, paused, style, placement, rejection, message);
         DrawDebug(current);

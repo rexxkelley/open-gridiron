@@ -60,6 +60,7 @@ internal sealed class ContactView
     private PlayerId? _drivenPlayer;
     private PlayerId? _explicitTarget;
     private PlayerId? _protectPlayer;
+    private (PlayerId Tackler, PlayerId Carrier)? _confirmedTackle;
     private bool _repEnded;
     private PlayCameraContext? _playCameraContext;
     private Vector3 _cameraFocus;
@@ -223,6 +224,7 @@ internal sealed class ContactView
         _log.Clear();
         _repEnded = initial.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         _protectPlayer = null;
+        _confirmedTackle = null;
         _snapBall = true;
         _snapCamera = true;
         _playCameraContext = null;
@@ -258,6 +260,7 @@ internal sealed class ContactView
         _hudDirty = true;
         _snapBall = previous.Tick.Value + 1 != result.Snapshot.Tick.Value;
         IndexContactStates();
+        ObserveTackle(result.Events);
         foreach (SimulationEvent simulationEvent in result.Events)
         {
             ProcessEvent(simulationEvent, result.Snapshot);
@@ -308,8 +311,10 @@ internal sealed class ContactView
             _ball.SetSnap();
         }
 
-        _ball.Update(previous.Passing?.Ball, current.Passing?.Ball, alpha,
-            current.Passing?.Diagnostics.PredictedLandingMeters, _showBallLandingReticle);
+        ContactActor? owner = current.Passing?.Ball.Owner is { } ownerId ? ActorFor(ownerId) : null;
+        _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, 1.0 / _tickRate,
+            owner?.Hands, owner?.PlayingClip, owner?.Height ?? 0, _showBallLandingReticle);
+        PresentContactHands();
         _snapBall = false;
         var hud = (current.Tick.Value, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
         if (_manageHud && (_hudDirty || _lastHud != hud))
@@ -730,6 +735,12 @@ internal sealed class ContactView
                 break;
             case SimulationEventKind.ContactEngaged:
                 ActorFor(simulationEvent.PlayerId)?.PlayBlockEngage();
+                int blocker = RosterIndex(simulationEvent.PlayerId);
+                if (blocker >= 0 && _engagements[blocker] is { } pair && pair.Blocker == simulationEvent.PlayerId)
+                {
+                    ActorFor(pair.Defender)?.PlayBullRush();
+                }
+
                 break;
             case SimulationEventKind.BlockShed:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? shedder))
@@ -819,6 +830,90 @@ internal sealed class ContactView
             if (defender >= 0)
             {
                 _engagements[defender] ??= engagement;
+            }
+        }
+    }
+
+    private void ObserveTackle(IReadOnlyList<SimulationEvent> events)
+    {
+        if (_current.Contact?.Diagnostics is not { LastTackler: { } tackler } contact)
+        {
+            _confirmedTackle = null;
+            return;
+        }
+
+        if (contact.LastTackleOutcome is TackleOutcome.Wrapped or TackleOutcome.DraggingCarrier &&
+            _current.Passing?.Ball.Owner is { } carrier && ContactStatusFor(tackler) == ContactStatus.Wrapping &&
+            ContactStatusFor(carrier) == ContactStatus.Wrapped)
+        {
+            _confirmedTackle = (tackler, carrier);
+            return;
+        }
+
+        if (contact.LastTackleOutcome is TackleOutcome.Completed or TackleOutcome.Assisted)
+        {
+            foreach (SimulationEvent ev in events)
+            {
+                if (ev.Kind == SimulationEventKind.CarrierDowned && ev.PlayerId != tackler)
+                {
+                    _confirmedTackle = (tackler, ev.PlayerId);
+                    return;
+                }
+            }
+
+            if (_confirmedTackle is { } prior && ContactStatusFor(prior.Carrier) == ContactStatus.Downed)
+            {
+                return;
+            }
+        }
+
+        if (_confirmedTackle is { } active && _current.Passing?.Ball.Owner == active.Carrier &&
+            ContactStatusFor(active.Tackler) == ContactStatus.Wrapping &&
+            ContactStatusFor(active.Carrier) == ContactStatus.Wrapped)
+        {
+            return;
+        }
+
+        _confirmedTackle = null;
+    }
+
+    private ContactStatus ContactStatusFor(PlayerId player)
+    {
+        int index = RosterIndex(player);
+        return index >= 0 ? _contacts[index].Status : ContactStatus.Open;
+    }
+
+    private void PresentContactHands()
+    {
+        foreach (ContactActor actor in _actors.Values)
+        {
+            if (actor.Hands is not { } hands)
+            {
+                continue;
+            }
+
+            if (_confirmedTackle is { } tackle && tackle.Tackler == actor.PlayerId &&
+                (actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive ||
+                 ContactStatusFor(actor.PlayerId) == ContactStatus.Wrapping))
+            {
+                ContactGrip grip = actor.PlayingClip == ContactAnimationPlan.TackleDive ? ContactGrip.Dive : ContactGrip.Wrap;
+                hands.SetContact(ActorFor(tackle.Carrier), grip,
+                    fitTacklePose: actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive);
+                continue;
+            }
+
+            int index = RosterIndex(actor.PlayerId);
+            EngagementSnapshot? engagement = index >= 0 ? _engagements[index] : null;
+            if (engagement is { } pair && actor.PlayingClip is
+                ContactAnimationPlan.BlockEngage or ContactAnimationPlan.BlockDrive or
+                ContactAnimationPlan.BullRush or ContactAnimationPlan.BullRushDrive)
+            {
+                PlayerId opponent = pair.Blocker == actor.PlayerId ? pair.Defender : pair.Blocker;
+                hands.SetContact(ActorFor(opponent), ContactGrip.Block);
+            }
+            else
+            {
+                hands.SetContact(null, ContactGrip.None);
             }
         }
     }

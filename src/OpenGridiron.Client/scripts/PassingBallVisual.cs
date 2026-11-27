@@ -5,7 +5,7 @@ using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Client;
 
-/// <summary>Authoritative ball pose with a canonical GLB or an original procedural fallback.</summary>
+/// <summary>Snapshot-driven football with a skeletal grip while possessed and a canonical GLB or an original procedural fallback.</summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification =
     "Godot owns the ball nodes through the scene tree and reference-counts mesh resources.")]
 internal sealed class PassingBallVisual
@@ -16,6 +16,11 @@ internal sealed class PassingBallVisual
     private readonly StandardMaterial3D _shadowMaterial;
     private readonly MeshInstance3D _landingReticle;
     private bool _snap = true;
+    private PlayerHands? _heldHands;
+    private PlayerHands? _releaseHands;
+    private PlayerId? _displayOwner;
+    private Vector3? _gatherPoint;
+    private long _gatherTick;
 
     public PassingBallVisual(Node3D scene)
     {
@@ -85,6 +90,10 @@ internal sealed class PassingBallVisual
 
     public void Reset()
     {
+        BindHands(null);
+        ClearReleaseHands();
+        _displayOwner = null;
+        _gatherPoint = null;
         _root.Visible = false;
         _groundShadow.Visible = false;
         _landingReticle.Visible = false;
@@ -93,30 +102,182 @@ internal sealed class PassingBallVisual
 
     public void SetSnap() => _snap = true;
 
-    public void Update(BallSnapshot? previous, BallSnapshot? current, float alpha,
-        System.Numerics.Vector3? predictedLandingMeters = null, bool showLandingReticle = true)
+    public void Update(PassingSnapshot? previous, PassingSnapshot? current, SimulationTick tick, float alpha,
+        double stepSeconds, PlayerHands? ownerHands, string? clip, float ownerHeight,
+        bool showLandingReticle = true)
     {
-        if (current is not { } ball || !PassingVisualMath.IsFinite(ball.PositionMeters) ||
+        if (current?.Ball is not { } ball || !PassingVisualMath.IsFinite(ball.PositionMeters) ||
             !PassingVisualMath.IsFinite(ball.Orientation))
         {
-            _root.Visible = false;
-            _groundShadow.Visible = false;
-            _landingReticle.Visible = false;
+            Reset();
             return;
         }
 
+        BallSnapshot? prior = previous?.Ball;
         Vector3 position = PracticeField.Point(ball.PositionMeters);
-        Vector3 from = previous is { } prior && PassingVisualMath.IsFinite(prior.PositionMeters)
-            ? PracticeField.Point(prior.PositionMeters)
+        Vector3 from = prior is { } previousBall && PassingVisualMath.IsFinite(previousBall.PositionMeters)
+            ? PracticeField.Point(previousBall.PositionMeters)
             : position;
-        bool teleport = _snap || previous is null || from.DistanceSquaredTo(position) > 9;
-        _root.Position = teleport ? position : PassingVisualMath.InterpolatePosition(from, position, alpha);
-        _root.Quaternion = teleport
-            ? PassingVisualMath.ToGodot(ball.Orientation)
-            : PassingVisualMath.InterpolateOrientation(PassingVisualMath.ToGodot(previous!.Value.Orientation),
-                PassingVisualMath.ToGodot(ball.Orientation), alpha);
-        _root.Visible = true;
+        bool snap = _snap || prior is null || from.DistanceSquaredTo(position) > 9;
+        bool launch = ball.Phase == BallPhase.InFlight && prior is { Phase: BallPhase.Preparing };
+        PlayerHands? releasing = launch ? _releaseHands ?? _heldHands : null;
+        if (ball.Owner != _displayOwner || snap)
+        {
+            _gatherPoint = !snap && ball.Owner.HasValue && prior is { } incoming
+                ? incoming.Owner is not null && _root.Visible
+                    ? _root.GlobalPosition
+                    : from + PracticeField.Point(incoming.VelocityMetersPerSecond) * (float)(stepSeconds * 0.5)
+                : null;
+            _gatherTick = tick.Value;
+            _displayOwner = ball.Owner;
+        }
 
+        BindHands(ball.Owner.HasValue ? ownerHands : null);
+        _root.Visible = true;
+        if (_heldHands is { } hands)
+        {
+            ClearReleaseHands();
+            float gatherAge = (float)((tick.Value - _gatherTick + alpha) * stepSeconds);
+            ConfigureGrip(hands, clip, ball.Phase, position, ownerHeight, gatherAge);
+            UpdateHeldPose();
+        }
+        else
+        {
+            UpdateReleaseHands(current, tick, alpha, stepSeconds, releasing);
+            Vector3 release = PracticeField.Point(current.Diagnostics.ReleasePositionMeters);
+            if (launch)
+            {
+                from = release;
+            }
+
+            _root.Position = snap ? position : PassingVisualMath.InterpolatePosition(from, position, alpha);
+            _root.Quaternion = snap || launch
+                ? PassingVisualMath.ToGodot(ball.Orientation)
+                : PassingVisualMath.InterpolateOrientation(PassingVisualMath.ToGodot(prior!.Value.Orientation),
+                    PassingVisualMath.ToGodot(ball.Orientation), alpha);
+            UpdateGroundShadow();
+        }
+
+        System.Numerics.Vector3? predictedLandingMeters = current.Diagnostics.PredictedLandingMeters;
+        if (showLandingReticle && ball.Phase == BallPhase.InFlight &&
+            predictedLandingMeters is { } landing && PassingVisualMath.IsFinite(landing))
+        {
+            Vector3 landingPoint = PracticeField.Point(landing);
+            _landingReticle.Position = new Vector3(landingPoint.X, 0.038f, landingPoint.Z);
+            _landingReticle.Visible = true;
+        }
+        else
+        {
+            _landingReticle.Visible = false;
+        }
+
+        _snap = false;
+    }
+
+    private void BindHands(PlayerHands? hands)
+    {
+        if (_heldHands == hands)
+        {
+            return;
+        }
+
+        if (_heldHands is { } old && GodotObject.IsInstanceValid(old))
+        {
+            old.Skeleton.SkeletonUpdated -= UpdateHeldPose;
+            old.SetBallGrip(BallGrip.None);
+        }
+
+        _heldHands = hands;
+        if (hands is not null)
+        {
+            hands.Skeleton.SkeletonUpdated += UpdateHeldPose;
+        }
+    }
+
+    private void ConfigureGrip(PlayerHands hands, string? clip, BallPhase phase, Vector3 snapshotPoint,
+        float height, float gatherAge)
+    {
+        if (phase == BallPhase.Preparing && clip == "Throw")
+        {
+            // The preparation snapshot has the proxy carry point. The release tick supplies its exact origin.
+            Vector3 releaseHint = snapshotPoint + Vector3.Up * (0.24f * height);
+            float weight = Mathf.SmoothStep(0.42f, 0.60f, (float)hands.ClipSeconds);
+            hands.SetBallGrip(BallGrip.Throw, releaseHint, weight);
+        }
+        else if (clip is "ReceiveSnap" or "Dropback" or "PreSnap")
+        {
+            float weight = 1 - Mathf.SmoothStep(0.035f, 0.15f, gatherAge);
+            hands.SetBallGrip(BallGrip.TwoHands, _gatherPoint, weight);
+        }
+        else if (clip is "CatchRun" or "CatchHigh" or "CatchLow" or "CatchElevated" && hands.ClipSeconds < 0.68)
+        {
+            float weight = 1 - Mathf.SmoothStep(0.035f, 0.15f, gatherAge);
+            float mix = 1 - Mathf.SmoothStep(0.50f, clip == "CatchRun" ? 0.58f : 0.68f, (float)hands.ClipSeconds);
+            hands.SetBallGrip(BallGrip.TwoHands, _gatherPoint, weight, mix);
+        }
+        else if (_gatherPoint is { } arrival && gatherAge < 0.18f &&
+                 (clip is null || LocomotionPlayback.IsGait(clip)))
+        {
+            float settle = Mathf.SmoothStep(0.035f, 0.18f, gatherAge);
+            Vector3 tucked = hands.CarryPalm() + hands.Skeleton.GlobalBasis.X.Normalized() * 0.07f;
+            hands.SetBallGrip(BallGrip.TwoHands, arrival.Lerp(tucked, settle), twoHandMix: 1 - settle);
+        }
+        else
+        {
+            bool locomoting = clip is null || LocomotionPlayback.IsGait(clip);
+            hands.SetBallGrip(locomoting ? BallGrip.Carry : BallGrip.AuthoredTuck);
+        }
+    }
+
+    private void UpdateReleaseHands(PassingSnapshot passing, SimulationTick tick, float alpha, double stepSeconds,
+        PlayerHands? releasing)
+    {
+        if (releasing is not null)
+        {
+            _releaseHands = releasing;
+        }
+
+        if (_releaseHands is not { } thrower)
+        {
+            return;
+        }
+
+        float age = (float)((tick.Value - passing.PhaseStartedTick.Value + alpha) * stepSeconds);
+        if (passing.Ball.Phase != BallPhase.InFlight || age >= 0.08f || !GodotObject.IsInstanceValid(thrower))
+        {
+            ClearReleaseHands();
+            return;
+        }
+
+        thrower.SetBallGrip(BallGrip.Throw, PracticeField.Point(passing.Diagnostics.ReleasePositionMeters),
+            1 - Mathf.SmoothStep(0.02f, 0.08f, age));
+    }
+
+    private void ClearReleaseHands()
+    {
+        if (_releaseHands is { } hands && GodotObject.IsInstanceValid(hands))
+        {
+            hands.SetBallGrip(BallGrip.None);
+        }
+
+        _releaseHands = null;
+    }
+
+    private void UpdateHeldPose()
+    {
+        if (!GodotObject.IsInstanceValid(_root) || _heldHands is not { } hands || !hands.IsVisibleInTree())
+        {
+            return;
+        }
+
+        Transform3D grip = hands.HeldBallPose();
+        _root.GlobalPosition = grip.Origin;
+        _root.GlobalBasis = new Basis(grip.Basis.GetRotationQuaternion() * PassingVisualMath.BallCorrection.Inverse());
+        UpdateGroundShadow();
+    }
+
+    private void UpdateGroundShadow()
+    {
         float height = _root.Position.Y;
         if (height > 0.08f)
         {
@@ -131,20 +292,6 @@ internal sealed class PassingBallVisual
         {
             _groundShadow.Visible = false;
         }
-
-        if (showLandingReticle && ball.Phase == BallPhase.InFlight &&
-            predictedLandingMeters is { } landing && PassingVisualMath.IsFinite(landing))
-        {
-            Vector3 landingPoint = PracticeField.Point(landing);
-            _landingReticle.Position = new Vector3(landingPoint.X, 0.038f, landingPoint.Z);
-            _landingReticle.Visible = true;
-        }
-        else
-        {
-            _landingReticle.Visible = false;
-        }
-
-        _snap = false;
     }
 
     private bool TryAttachAsset()

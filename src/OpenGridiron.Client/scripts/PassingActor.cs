@@ -81,6 +81,9 @@ internal sealed class PassingActor
     public PlayerId PlayerId { get; }
     public bool HasRig => _rig is not null;
     public bool ShowingRig => _rig?.Visible == true;
+    public float Height => _height;
+    public string? PlayingClip => _rig?.Playing;
+    public PlayerHands? Hands => _capsuleMode ? null : _rig?.Hands;
     public string RigSource => _rig?.Source ?? "capsule";
     public IReadOnlyCollection<string> Clips => _rig?.Clips ?? Array.Empty<string>();
     public IReadOnlyCollection<string> UnboundClips => _rig?.UnboundClips ?? Array.Empty<string>();
@@ -137,7 +140,7 @@ internal sealed class PassingActor
                 _rig.PlayOneShot("Throw", SpeedUntil(passing, tick, stepSeconds, ThrowReleaseSeconds));
                 break;
             case SimulationEventKind.PassReleased when simulationEvent.PlayerId.Value == 1:
-                _rig.PlayOneShot("Throw", seekSeconds: ThrowReleaseSeconds);
+                _rig.ReleaseThrow(ThrowReleaseSeconds);
                 break;
             case SimulationEventKind.CatchOpportunity:
             case SimulationEventKind.CatchCompleted:
@@ -222,10 +225,12 @@ internal sealed class PassingRig
         _player = player;
         _clips = clips;
         _locomotion = new LocomotionPlayback(model, player, clips);
+        Hands = PlayerHands.Attach(model, player);
         Source = source;
         BorrowedLocomotion = borrowedLocomotion;
     }
 
+    public PlayerHands? Hands { get; }
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
     public string Source { get; }
     public bool BorrowedLocomotion { get; }
@@ -376,6 +381,7 @@ internal sealed class PassingRig
     {
         _player.Stop();
         _locomotion.ResetMotion();
+        Hands?.ResetAlignment();
         _oneShot = null;
         _playing = null;
         _preSnap = true;
@@ -423,6 +429,22 @@ internal sealed class PassingRig
     }
 
     public void AdvanceLean(double seconds) => _locomotion.AdvanceLean(seconds);
+
+    public void ReleaseThrow(float releaseSeconds)
+    {
+        if (_playing != "Throw" || !_player.IsPlaying())
+        {
+            PlayOneShot("Throw", seekSeconds: releaseSeconds);
+            return;
+        }
+
+        if (_player.CurrentAnimationPosition < releaseSeconds)
+        {
+            _player.Seek(releaseSeconds, update: false);
+        }
+
+        _player.SpeedScale = 1;
+    }
 
     public void PlayOneShot(string clip, float speedScale = 1, float seekSeconds = 0)
     {

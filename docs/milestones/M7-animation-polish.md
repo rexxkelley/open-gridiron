@@ -20,7 +20,7 @@ The Blender audit samples each source clip at 60 Hz. Elbow step is the maximum c
 | Sprint wrist acceleration | 93.5 m/s^2 | 51.9 m/s^2 |
 | Godot run fixture, planted ankle drift | 81 mm | under 1 mm |
 
-The elevated catch retains an abrupt reach and landing. Its wrist acceleration increased from 63.4 to 71.8 m/s^2 alongside the lower elbow step. Stumble also retains an abrupt recovery. These checks cover single-rig motion and a controlled stance segment. Full-speed crossfades can still slide when a correction exceeds the leg's reach. Paired contact and ball alignment need close-up review across player sizes and approach angles.
+The elevated catch retains an abrupt reach and landing. Its wrist acceleration increased from 63.4 to 71.8 m/s^2 alongside the lower elbow step. Stumble also retains an abrupt recovery. These checks cover single-rig motion and a controlled stance segment. Full-speed crossfades can still slide when a correction exceeds the leg's reach. The [ball and paired contact follow-up](M7-contact-alignment.md) documents the close-up checks and pose fitting.
 
 A local 22-rig practice play averaged 4.63 ms per frame before and 4.75 ms after, using two runs per version with VSync off, the OpenGL Compatibility renderer, and the same scripted input. This is whole-frame time on the local machine. I inspected rendered gameplay turn frames and sampled throw, catch, stumble, dive, block, and rush poses.
 

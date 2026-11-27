@@ -33,6 +33,8 @@ internal static class ContactChecks
         ContactActor riggedActor = view.Actors.Values.First();
         CheckContinuousLocomotion(riggedActor);
         CheckFootPlant(riggedActor);
+        CheckBallGrip(view.Ball, riggedActor);
+        CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
 
         Transcript? presentation = null;
         int terminal = 0;
@@ -185,6 +187,144 @@ internal static class ContactChecks
         actor.Root.Position = start;
         actor.Reset();
         GD.Print(FormattableString.Invariant($"OPENGRIDIRON_FOOT_PLANT_OK raw_m={rawTravel:F3} planted_m={plantedTravel:F3}"));
+    }
+
+    private static void CheckBallGrip(PassingBallVisual football, ContactActor actor)
+    {
+        const double step = 1.0 / 60;
+        var hands = actor.Hands ?? throw new InvalidOperationException("Expected the PracticeHumanoid hand sockets.");
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        actor.Reset();
+        player.Advance(0.1);
+        Vector3 proxy = actor.Root.GlobalPosition + Vector3.Up * (actor.Height * 0.58f) +
+            actor.Root.GlobalBasis * new Vector3(-0.16f, 0, 0.20f);
+        var possessed = BallAt(BallPhase.Possessed, actor.PlayerId, proxy, 1);
+        football.Reset();
+        football.Update(possessed, possessed, new SimulationTick(1), 1, step, hands, "Idle", actor.Height);
+        Evaluate();
+        float oldCarryGap = proxy.DistanceTo(hands.HeldBallPose().Origin);
+        Require(football.Root.GlobalPosition.DistanceTo(hands.Palm(right: true)) < 0.065f,
+            "A carried ball should stay against the throwing palm.");
+        Require(oldCarryGap > 0.04f, "The carry fixture should separate the skeletal grip from the body proxy.");
+
+        actor.PrepareThrow(0.6f);
+        player.Advance(0);
+        player.Advance(0.50);
+        actor.ReleaseThrow();
+        player.Seek(0.60, update: true);
+        var preparing = BallAt(BallPhase.Preparing, actor.PlayerId, proxy, 2);
+        football.Update(possessed, preparing, new SimulationTick(2), 1, step, hands, "Throw", actor.Height);
+        Vector3 releasePoint = proxy + Vector3.Up * (actor.Height * 0.24f);
+        Evaluate();
+        float launchGap = football.Root.GlobalPosition.DistanceTo(releasePoint);
+        Require(launchGap < 0.09f, $"The QB should bring the ball to the release point. Gap={launchGap}.");
+        Vector3 firstFlight = releasePoint + actor.Root.GlobalBasis.Z * 0.26f;
+        var released = BallAt(BallPhase.InFlight, null, firstFlight, 3, releasePoint);
+        football.Update(preparing, released, new SimulationTick(3), 0.5f, step, null, null, 0);
+        Evaluate();
+        Require(football.Root.GlobalPosition.DistanceTo(releasePoint.Lerp(firstFlight, 0.5f)) < 0.001f,
+            "The first flight frame should interpolate from the authoritative launch point.");
+
+        actor.Reset();
+        actor.PlayCatch(actor.Height * 0.73f);
+        player.Advance(0);
+        player.Advance(0.12);
+        player.Seek(0.37, update: true);
+        Vector3 authoredCatch = hands.Palm(right: true).Lerp(hands.Palm(right: false), 0.5f);
+        Vector3 arrival = authoredCatch + actor.Root.GlobalBasis.X * 0.11f + Vector3.Up * 0.05f;
+        var incoming = BallAt(BallPhase.InFlight, null, arrival, 4);
+        var secured = BallAt(BallPhase.Possessed, actor.PlayerId, proxy, 5);
+        football.Update(released, incoming, new SimulationTick(4), 1, step, null, null, 0);
+        football.Update(incoming, secured, new SimulationTick(5), 1, step, hands, "CatchRun", actor.Height);
+        Evaluate();
+        float catchGap = football.Root.GlobalPosition.DistanceTo(arrival);
+        Require(catchGap < 0.06f && catchGap < authoredCatch.DistanceTo(arrival),
+            $"The catcher should gather the ball where it arrived. Gap={catchGap}.");
+        Require(football.Root.GlobalPosition.DistanceTo(hands.Palm(right: true).Lerp(hands.Palm(right: false), 0.5f)) < 0.01f,
+            "A secured catch should draw the ball between the two palms.");
+
+        actor.ToggleModel();
+        football.Update(secured, secured, new SimulationTick(6), 1, step, actor.Hands, "CatchRun", actor.Height);
+        Require(football.Root.GlobalPosition.DistanceTo(proxy) < 0.001f,
+            "The capsule view should keep the snapshot ball.");
+        actor.ToggleModel();
+        football.Reset();
+        actor.Reset();
+        GD.Print(FormattableString.Invariant($"OPENGRIDIRON_BALL_GRIP_OK body_proxy_gap_m={oldCarryGap:F3} launch_gap_m={launchGap:F3} catch_gap_m={catchGap:F3}"));
+
+        void Evaluate()
+        {
+            hands._ProcessModificationWithDelta(step);
+            hands.Skeleton.EmitSignal(Skeleton3D.SignalName.SkeletonUpdated);
+        }
+
+        static PassingSnapshot BallAt(BallPhase phase, PlayerId? owner, Vector3 point, long tick, Vector3 release = default) =>
+            new(new BallSnapshot(new FootballId(1), phase, owner, ToSimulation(point), NumVector3.Zero,
+                System.Numerics.Quaternion.Identity, NumVector3.Zero), new SimulationTick(tick),
+                default(PassDiagnostics) with { ReleasePositionMeters = ToSimulation(release) });
+
+        static NumVector3 ToSimulation(Vector3 point) => new(point.X, -point.Z, point.Y);
+    }
+
+    private static void CheckPairedHands(ContactActor attacker, ContactActor target)
+    {
+        var hands = attacker.Hands ?? throw new InvalidOperationException("Expected a rigged contact attacker.");
+        var player = (AnimationPlayer)attacker.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        Transform3D attackerStart = attacker.Root.Transform;
+        Transform3D targetStart = target.Root.Transform;
+        attacker.Root.Transform = new Transform3D(Basis.Identity, Vector3.Zero);
+        target.Reset();
+        float rawTotal = 0;
+        float alignedTotal = 0;
+        foreach (ContactGrip grip in new[] { ContactGrip.Block, ContactGrip.Wrap, ContactGrip.Dive })
+        {
+            foreach (float angle in new[] { -0.42f, 0f, 0.42f })
+            {
+                attacker.Reset();
+                target.Root.Position = new Vector3(Mathf.Sin(angle), 0, Mathf.Cos(angle)) * 0.72f;
+                target.Root.Rotation = new Vector3(0, angle + Mathf.Pi, 0);
+                if (grip == ContactGrip.Block)
+                {
+                    attacker.PlayBlockEngage();
+                }
+                else
+                {
+                    attacker.PlayTackle(dive: grip == ContactGrip.Dive);
+                }
+
+                player.Advance(0);
+                player.Advance(0.16);
+                double marker = grip == ContactGrip.Block ? ContactAnimationPlan.BlockEngageImpactSeconds
+                    : ContactAnimationPlan.TackleSeekSeconds(grip == ContactGrip.Dive);
+                player.Seek(marker, update: true);
+                Transform3D rootBefore = attacker.Root.Transform;
+                var goals = hands.ContactTargets(target, grip)!.Value;
+                float raw = Gap();
+                hands.SetContact(target, grip, fitTacklePose: grip != ContactGrip.Block);
+                hands._ProcessModificationWithDelta(0.1);
+                float aligned = Gap();
+                Require(attacker.Root.Transform == rootBefore, "Pair fitting affects the rig pose only.");
+                Require(aligned < raw && aligned < 0.10f, $"Pair alignment should bring the hands closer for {grip} at {angle}. Raw={raw}, aligned={aligned}.");
+                rawTotal += raw;
+                alignedTotal += aligned;
+                GD.Print(FormattableString.Invariant($"OPENGRIDIRON_CONTACT_GAP grip={grip} angle_rad={angle:F2} raw_m={raw:F3} aligned_m={aligned:F3}"));
+
+                float Gap() => (hands.Palm(right: true).DistanceTo(goals.Right) + hands.Palm(right: false).DistanceTo(goals.Left)) / 2;
+            }
+        }
+
+        hands.SetContact(null, ContactGrip.None);
+        for (int frame = 0; frame < 20; frame++)
+        {
+            hands._ProcessModificationWithDelta(1.0 / 60);
+        }
+
+        Require(!hands.Active, "Pair alignment should fade away when there is no committed contact.");
+        attacker.Root.Transform = attackerStart;
+        target.Root.Transform = targetStart;
+        attacker.Reset();
+        target.Reset();
+        GD.Print(FormattableString.Invariant($"OPENGRIDIRON_PAIRED_HANDS_OK pairs=9 raw_m={rawTotal / 9:F3} aligned_m={alignedTotal / 9:F3}"));
     }
 
     private static void CheckInputs()
