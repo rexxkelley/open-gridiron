@@ -3,7 +3,9 @@
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Strategy;
 using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Client;
@@ -38,6 +40,7 @@ internal static class PlayCallerChecks
         try
         {
             VerifyPlaybookCatalogAndDiagrams(controller);
+            VerifySituationalSuggestions(host, controller);
             VerifyOffenseAndDefenseCategoryBrowsing(controller);
             VerifyPhaseSpecificSpecialTeams(host, controller);
             VerifyPauseExclusivityAndFocusRestore(host, controller, catalog);
@@ -48,7 +51,7 @@ internal static class PlayCallerChecks
             controller.QueueFree();
         }
 
-        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK offense=26 defense=14 diagrams=procedural pauseExclusivity=verified");
+        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK offense=26 defense=14 diagrams=procedural pauseExclusivity=verified suggestions=situation-aware gamepad=verified");
     }
 
     private static void VerifyPlaybookCatalogAndDiagrams(ExhibitionController controller)
@@ -173,6 +176,236 @@ internal static class PlayCallerChecks
         foreach (TryOption opt in Enum.GetValues<TryOption>())
         {
             VerifyDiagramBounds(PlayDiagramModel.BuildTryOption(opt), "try-" + opt, expectedPlayers: 8);
+        }
+    }
+
+    private static void VerifySituationalSuggestions(Node3D host, ExhibitionController controller)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        ArgumentNullException.ThrowIfNull(controller);
+
+        var catalog = new PlayCallerCatalog();
+        TeamDefinition home = controller.HomeTeam;
+        IReadOnlyDictionary<string, PlayDefinition> offenseBook = controller.Match.OffensePlaybook;
+        IReadOnlyDictionary<string, PlayDefinition> defenseBook = controller.Match.DefensePlaybook;
+
+        // 1. Short yardage: the sneak is the recommendation and carries the actual down and distance.
+        ExhibitionSnapshot shortSnap = CreateSituationSnapshot(
+            controller, quarter: 3, remainingSeconds: 480, down: 3, yardsToGain: 1f,
+            ownYards: 38f, homeScore: 10, awayScore: 10, possession: TeamSide.Home);
+        IReadOnlyList<PlayCallerCardItem> shortCards = BuildSuggestions(
+            catalog, shortSnap, TeamSide.Home, home, isOffense: true, offenseBook);
+        Require(shortCards.Count > 0, "Short-yardage suggestions must not be empty.");
+        Require(shortCards[0].Key == "goal-line-qb-sneak",
+            $"Short-yardage suggestions must lead with the sneak, got '{shortCards[0].Key}'.");
+        Require(shortCards[0].CoachReason is { } shortReason &&
+                shortReason.Contains("3RD & 1", StringComparison.Ordinal) &&
+                shortReason.Contains("QB SNEAK", StringComparison.Ordinal),
+            $"Short-yardage rationale must carry 3RD & 1 and QB SNEAK, got '{shortCards[0].CoachReason}'.");
+        RequireAllLegal(shortSnap, shortCards, "short-yardage");
+        Require(shortCards.All(static card => card.ActionKind == PlayCardActionKind.OffensePlay),
+            "Short-yardage suggestions must be scrimmage plays, not special teams.");
+
+        // 2. Fourth-and-long: the decision screen recommends the punt, and the scrimmage suggestions
+        //    after Go For It are conversion plays only. A kick is not a legal scrimmage suggestion.
+        ExhibitionSnapshot puntSnap = CreateSituationSnapshot(
+            controller, quarter: 1, remainingSeconds: 600, down: 4, yardsToGain: 8f,
+            ownYards: 25f, homeScore: 7, awayScore: 7, possession: TeamSide.Home);
+        PlayCallerDecisionAdvice puntAdvice = PlayCallerCatalog.RecommendFourthDown(
+            puntSnap, home, fieldGoalAvailable: true);
+        Require(puntAdvice.RecommendedKey == "fourth-punt",
+            $"4th & 8 at the 25 must recommend a punt, got '{puntAdvice.RecommendedKey}'.");
+        Require(puntAdvice.CoachReason.Contains("4TH & 8", StringComparison.Ordinal) &&
+                puntAdvice.CoachReason.Contains("PIN DEEP", StringComparison.Ordinal),
+            $"Punt rationale must carry 4TH & 8 and the field-position reason, got '{puntAdvice.CoachReason}'.");
+        IReadOnlyList<PlayCallerCardItem> puntGoCards = BuildSuggestions(
+            catalog, puntSnap, TeamSide.Home, home, isOffense: true, offenseBook);
+        Require(puntGoCards.Count > 0 &&
+                puntGoCards.All(static card => card.ActionKind == PlayCardActionKind.OffensePlay),
+            "After Go For It the suggestions must be scrimmage plays; the decision screen owns the kicks.");
+        RequireAllLegal(puntSnap, puntGoCards, "fourth-and-long go-for-it");
+        Require(!PlayCallerCatalog.IsSuggestionLegal(puntSnap, PlayCallerCatalog.CreatePuntCard(null)),
+            "A punt card must not be legal as a scrimmage suggestion in PlaySelection.");
+
+        // 3. Field-goal range: a 39-yard attempt at the opponent 22 is the recommendation.
+        ExhibitionSnapshot fgSnap = CreateSituationSnapshot(
+            controller, quarter: 2, remainingSeconds: 420, down: 4, yardsToGain: 6f,
+            ownYards: 78f, homeScore: 10, awayScore: 10, possession: TeamSide.Home);
+        PlayCallerDecisionAdvice fgAdvice = PlayCallerCatalog.RecommendFourthDown(
+            fgSnap, home, fieldGoalAvailable: true);
+        Require(fgAdvice.RecommendedKey == "fourth-field-goal",
+            $"4th & 6 at the opponent 22 must recommend a field goal, got '{fgAdvice.RecommendedKey}'.");
+        Require(fgAdvice.CoachReason.Contains("FG 39 YD", StringComparison.Ordinal),
+            $"Field-goal rationale must carry the 39-yard distance, got '{fgAdvice.CoachReason}'.");
+        Require(fgAdvice.Detail.Contains("make from 39 yd", StringComparison.Ordinal),
+            $"Field-goal detail must carry the distance and make estimate, got '{fgAdvice.Detail}'.");
+        Require(!PlayCallerCatalog.IsSuggestionLegal(puntSnap, PlayCallerCatalog.CreateFieldGoalCard(puntSnap.DownDistance, null)),
+            "A field-goal card must not be legal as a 4th-down scrimmage suggestion in PlaySelection.");
+
+        ExhibitionSnapshot lastSecondFgSnap = CreateSituationSnapshot(
+            controller, quarter: 2, remainingSeconds: 3, down: 2, yardsToGain: 5f,
+            ownYards: 78f, homeScore: 10, awayScore: 10, possession: TeamSide.Home);
+        IReadOnlyList<PlayCallerCardItem> lastSecondFgCards = BuildSuggestions(
+            catalog, lastSecondFgSnap, TeamSide.Home, home, isOffense: true, offenseBook);
+        Require(lastSecondFgCards.Count > 0 && lastSecondFgCards[0].Key == "st-field-goal",
+            "A last-second field goal on second down must lead the suggestions.");
+        Require(lastSecondFgCards[0].CoachReason is { } lastSecondFgReason &&
+                lastSecondFgReason.Contains("Q2 0:03", StringComparison.Ordinal) &&
+                lastSecondFgReason.Contains("LAST-SECOND FG", StringComparison.Ordinal),
+            $"Last-second field-goal rationale must carry Q2 0:03 and LAST-SECOND FG, got '{lastSecondFgCards[0].CoachReason}'.");
+        RequireAllLegal(lastSecondFgSnap, lastSecondFgCards, "last-second field goal");
+
+        // 4. Fourth-and-long in a late deficit: going for it is correct and the play rationale says why.
+        ExhibitionSnapshot goSnap = CreateSituationSnapshot(
+            controller, quarter: 4, remainingSeconds: 45, down: 4, yardsToGain: 4f,
+            ownYards: 74f, homeScore: 17, awayScore: 21, possession: TeamSide.Home);
+        PlayCallerDecisionAdvice goAdvice = PlayCallerCatalog.RecommendFourthDown(
+            goSnap, home, fieldGoalAvailable: true);
+        Require(goAdvice.RecommendedKey == "fourth-go",
+            $"Trailing by 4 with 45s left must recommend going for it, got '{goAdvice.RecommendedKey}'.");
+        Require(goAdvice.CoachReason.Contains("4TH & 4", StringComparison.Ordinal) &&
+                goAdvice.CoachReason.Contains("NEED TD", StringComparison.Ordinal),
+            $"Go-for-it rationale must explain the touchdown need, got '{goAdvice.CoachReason}'.");
+        IReadOnlyList<PlayCallerCardItem> goCards = BuildSuggestions(
+            catalog, goSnap, TeamSide.Home, home, isOffense: true, offenseBook);
+        Require(goCards.Count > 0 && goCards[0].ActionKind == PlayCardActionKind.OffensePlay,
+            "Go-for-it suggestions must lead with a scrimmage conversion call.");
+        Require(goCards[0].CoachReason is { } goPlayReason &&
+                goPlayReason.Contains("4TH & 4", StringComparison.Ordinal) &&
+                goPlayReason.Contains("GO", StringComparison.Ordinal),
+            $"Go-for-it suggestion rationale must carry the fourth-down conversion, got '{goCards[0].CoachReason}'.");
+        RequireAllLegal(goSnap, goCards, "fourth-down go-for-it");
+
+        // 5. End of half: a leading offense is told to run the clock out.
+        ExhibitionSnapshot halfSnap = CreateSituationSnapshot(
+            controller, quarter: 2, remainingSeconds: 32, down: 1, yardsToGain: 10f,
+            ownYards: 42f, homeScore: 17, awayScore: 10, possession: TeamSide.Home);
+        Require(GameSituationEvaluator.Evaluate(
+                halfSnap, TeamSide.Home, home.Tendencies).IsEndOfHalf,
+            "The Q2 0:32 snapshot must evaluate as end of half.");
+        IReadOnlyList<PlayCallerCardItem> halfCards = BuildSuggestions(
+            catalog, halfSnap, TeamSide.Home, home, isOffense: true, offenseBook);
+        Require(halfCards.Count > 0 && halfCards[0].Metadata?.ConceptGroup == "Run",
+            "Leading at the end of the half must lead with a run.");
+        Require(halfCards[0].CoachReason is { } halfReason &&
+                halfReason.Contains("Q2 0:32", StringComparison.Ordinal) &&
+                halfReason.Contains("RUN OUT THE HALF", StringComparison.Ordinal),
+            $"End-of-half rationale must carry Q2 0:32 and RUN OUT THE HALF, got '{halfCards[0].CoachReason}'.");
+        RequireAllLegal(halfSnap, halfCards, "end-of-half clock drain");
+
+        // 6. Protecting a late lead: the offense burns clock and the defense plays prevent coverage.
+        ExhibitionSnapshot leadSnap = CreateSituationSnapshot(
+            controller, quarter: 4, remainingSeconds: 200, down: 2, yardsToGain: 6f,
+            ownYards: 40f, homeScore: 24, awayScore: 17, possession: TeamSide.Home);
+        Require(GameSituationEvaluator.Evaluate(
+                leadSnap, TeamSide.Home, home.Tendencies).IsProtectingLead,
+            "The Q4 3:20 lead snapshot must evaluate as protecting a lead.");
+        IReadOnlyList<PlayCallerCardItem> leadCards = BuildSuggestions(
+            catalog, leadSnap, TeamSide.Home, home, isOffense: true, offenseBook);
+        Require(leadCards.Count > 0 && leadCards[0].Metadata?.ConceptGroup == "Run",
+            "Protecting a late lead must lead with a clock-drain run.");
+        Require(leadCards[0].CoachReason is { } leadReason &&
+                leadReason.Contains("Q4 3:20", StringComparison.Ordinal) &&
+                leadReason.Contains("+7", StringComparison.Ordinal) &&
+                leadReason.Contains("BURN CLOCK", StringComparison.Ordinal),
+            $"Clock-drain rationale must carry Q4 3:20, +7 and BURN CLOCK, got '{leadCards[0].CoachReason}'.");
+        RequireAllLegal(leadSnap, leadCards, "late-lead clock drain");
+
+        ExhibitionSnapshot preventSnap = CreateSituationSnapshot(
+            controller, quarter: 4, remainingSeconds: 48, down: 2, yardsToGain: 10f,
+            ownYards: 45f, homeScore: 24, awayScore: 17, possession: TeamSide.Away);
+        IReadOnlyList<PlayCallerCardItem> preventCards = BuildSuggestions(
+            catalog, preventSnap, TeamSide.Home, home, isOffense: false, defenseBook);
+        Require(preventCards.Count > 0 && preventCards[0].Metadata?.IsPrevent == true,
+            "Protecting a late lead on defense must lead with a prevent call.");
+        Require(preventCards[0].CoachReason is { } preventReason &&
+                preventReason.Contains("Q4 0:48", StringComparison.Ordinal) &&
+                preventReason.Contains("+7", StringComparison.Ordinal) &&
+                preventReason.Contains("PREVENT DEEP", StringComparison.Ordinal),
+            $"Prevent rationale must carry Q4 0:48, +7 and PREVENT DEEP, got '{preventCards[0].CoachReason}'.");
+        RequireAllLegal(preventSnap, preventCards, "late-lead prevent");
+
+        // 7. Try chart: the two-point recommendation carries the score/time context.
+        ExhibitionSnapshot trySnap = CreateSituationSnapshot(
+            controller, quarter: 4, remainingSeconds: 120, down: 1, yardsToGain: 2f,
+            ownYards: 98f, homeScore: 20, awayScore: 22, possession: TeamSide.Home,
+            clockRunning: false, isTry: true);
+        PlayCallerDecisionAdvice tryAdvice = PlayCallerCatalog.RecommendTry(trySnap, home);
+        Require(tryAdvice.RecommendedKey == "try-2pt",
+            $"Down 2 in Q4 must recommend the two-point try, got '{tryAdvice.RecommendedKey}'.");
+        Require(tryAdvice.CoachReason.Contains("Q4 2:00", StringComparison.Ordinal) &&
+                tryAdvice.CoachReason.Contains("GO FOR TWO", StringComparison.Ordinal),
+            $"Try rationale must carry Q4 2:00 and GO FOR TWO, got '{tryAdvice.CoachReason}'.");
+
+        var menuCaller = new ExhibitionPlayCallerUi();
+        host.AddChild(menuCaller);
+        try
+        {
+            menuCaller.ShowFourthDownDecision(puntSnap, TeamSide.Home, home, fieldGoalAvailable: true);
+            Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-punt",
+                "The punt decision must focus the recommended punt card.");
+            PlayCallerCardItem puntCard = menuCaller.VisibleCards.Single(static card => card.Key == "fourth-punt");
+            Require(puntCard.CoachReason == puntAdvice.CoachReason,
+                "The fourth-down punt card must display the situational coach pick.");
+            Require(puntCard.DetailSummary == puntAdvice.Detail,
+                "The fourth-down punt card must display the situational rationale.");
+
+            menuCaller.ShowFourthDownDecision(fgSnap, TeamSide.Home, home, fieldGoalAvailable: true);
+            Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-field-goal",
+                "The field-goal decision must focus the recommended kick card.");
+            PlayCallerCardItem fgCard = menuCaller.VisibleCards.Single(static card => card.Key == "fourth-field-goal");
+            Require(fgCard.CoachReason == fgAdvice.CoachReason,
+                "The field-goal card must display the coach pick.");
+            Require(fgCard.DetailSummary == fgAdvice.Detail,
+                "The field-goal card must display the distance rationale.");
+
+            menuCaller.ShowFourthDownDecision(goSnap, TeamSide.Home, home, fieldGoalAvailable: true);
+            Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-go",
+                "The go-for-it decision must focus the recommended go card.");
+            PlayCallerCardItem goCard = menuCaller.VisibleCards.Single(static card => card.Key == "fourth-go");
+            Require(goCard.CoachReason == goAdvice.CoachReason,
+                "The go-for-it card must display the coach pick.");
+
+            menuCaller.ShowPlaySelection(trySnap, TeamSide.Home, isOffense: true, home,
+                offenseBook, defenseBook, showTryChoice: true);
+            Require(menuCaller.GetCurrentFocusedCardKey() == "try-2pt",
+                "The try menu must focus the recommended two-point card.");
+            PlayCallerCardItem tryCard = menuCaller.VisibleCards.Single(static card => card.Key == "try-2pt");
+            Require(tryCard.CoachReason == tryAdvice.CoachReason,
+                "The two-point card must display the try chart coach pick.");
+            Require(tryCard.DetailSummary == tryAdvice.Detail,
+                "The two-point card must display the try chart rationale.");
+        }
+        finally
+        {
+            host.RemoveChild(menuCaller);
+            menuCaller.QueueFree();
+        }
+
+        // 8. Gamepad activation: focus the suggested card and press A through the caller input path.
+        var suggestionCaller = new ExhibitionPlayCallerUi();
+        host.AddChild(suggestionCaller);
+        string? gamepadSelection = null;
+        Action<string> gamepadSpy = playId => gamepadSelection = playId;
+        suggestionCaller.OffensePlaySelected += gamepadSpy;
+        try
+        {
+            suggestionCaller.ShowPlaySelection(shortSnap, TeamSide.Home, isOffense: true, home,
+                offenseBook, defenseBook, showTryChoice: false);
+            Require(suggestionCaller.VisibleCards.Count > 0 &&
+                    suggestionCaller.VisibleCards[0].Key == "goal-line-qb-sneak",
+                "The suggestion caller must open on the short-yardage sneak.");
+            Require(suggestionCaller.FocusCardByKeyForCheck("goal-line-qb-sneak"),
+                "The suggestion caller must focus the sneak card.");
+            suggestionCaller.HandleInputForCheck(JoyPress(JoyButton.A));
+            Require(gamepadSelection == "goal-line-qb-sneak",
+                $"Gamepad A on the focused suggestion must call it immediately, got '{gamepadSelection ?? "<none>"}'.");
+        }
+        finally
+        {
+            suggestionCaller.OffensePlaySelected -= gamepadSpy;
+            host.RemoveChild(suggestionCaller);
+            suggestionCaller.QueueFree();
         }
     }
 
@@ -328,9 +561,45 @@ internal static class PlayCallerChecks
         Require(caller.VisibleCards.Count == 1 && caller.VisibleCards[0].Key == "shotgun-slants",
             "Offense Recent tab must display recently called shotgun-slants.");
 
+        // The authority accepts the recommended scrimmage call in the committed PlaySelection phase.
+        VerifySuggestedPlayAuthorityConsistency(controller, offenseTeam, offDef);
+
         // Restore Defense play caller for subsequent pause checks.
         caller.ShowPlaySelection(controller.Match.Snapshot, defenseTeam, isOffense: false, defDef,
             controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false);
+    }
+
+    private static void VerifySuggestedPlayAuthorityConsistency(
+        ExhibitionController controller, TeamSide offenseTeam, TeamDefinition offenseTeamDef)
+    {
+        ExhibitionSnapshot snap = controller.Match.Snapshot;
+        Require(snap.Phase == ExhibitionPhase.PlaySelection,
+            "Suggestion authority consistency must run in committed PlaySelection.");
+        Require(!controller.TrySubmitGameCommand(offenseTeam, ExhibitionCommandKind.KickIntent,
+                kick: new KickIntent(KickKind.Punt, 0.85f, 0f, 0.6f)),
+            "A punt intent must be rejected in PlaySelection; the fourth-down decision screen owns it.");
+
+        var catalog = new PlayCallerCatalog();
+        IReadOnlyList<PlayCallerCardItem> suggestions = catalog.BuildCards(
+            snap, offenseTeam, offenseTeamDef, isOffense: true,
+            PlayCallerCategory.Suggestions, null, controller.Match.OffensePlaybook);
+        PlayCallerCardItem suggestion = suggestions.First(static card =>
+            card.ActionKind == PlayCardActionKind.OffensePlay && card.Play is not null);
+        Require(PlayCallerCatalog.IsSuggestionLegal(snap, suggestion),
+            $"Suggested play '{suggestion.Key}' must be legal in PlaySelection.");
+        Require(controller.TrySubmitGameCommand(offenseTeam, ExhibitionCommandKind.SelectOffensePlay,
+                playId: suggestion.Play!.Id),
+            $"The authority must admit suggested play '{suggestion.Key}' in PlaySelection.");
+        controller.AdvanceOneAuthoritativeTick();
+        Require(controller.Match.Snapshot.SelectedOffensePlayId == suggestion.Play.Id,
+            $"Suggested play '{suggestion.Key}' must commit in the authority.");
+
+        Require(controller.TrySubmitGameCommand(offenseTeam, ExhibitionCommandKind.SelectOffensePlay,
+                playId: "shotgun-slants"),
+            "The restoration call must be admitted after the suggestion check.");
+        controller.AdvanceOneAuthoritativeTick();
+        Require(controller.Match.Snapshot.SelectedOffensePlayId == "shotgun-slants",
+            "The restoration call must restore the committed offense selection.");
     }
 
     private static void VerifyPhaseSpecificSpecialTeams(Node3D host, ExhibitionController controller)
@@ -577,6 +846,79 @@ internal static class PlayCallerChecks
         }
 
         throw new InvalidOperationException("Failed to advance exhibition match to scrimmage PlaySelection.");
+    }
+
+    private static IReadOnlyList<PlayCallerCardItem> BuildSuggestions(
+        PlayCallerCatalog catalog,
+        ExhibitionSnapshot snapshot,
+        TeamSide callingTeam,
+        TeamDefinition team,
+        bool isOffense,
+        IReadOnlyDictionary<string, PlayDefinition> playbook) =>
+        catalog.BuildCards(snapshot, callingTeam, team, isOffense, PlayCallerCategory.Suggestions, null, playbook);
+
+    private static void RequireAllLegal(
+        ExhibitionSnapshot snapshot, IReadOnlyList<PlayCallerCardItem> cards, string label)
+    {
+        foreach (PlayCallerCardItem card in cards)
+        {
+            Require(PlayCallerCatalog.IsSuggestionLegal(snapshot, card),
+                $"{label} suggestion '{card.Key}' must be legal for {snapshot.Phase} and down {snapshot.DownDistance.Down}.");
+        }
+    }
+
+    private static ExhibitionSnapshot CreateSituationSnapshot(
+        ExhibitionController controller,
+        int quarter,
+        int remainingSeconds,
+        int down,
+        float yardsToGain,
+        float ownYards,
+        int homeScore,
+        int awayScore,
+        TeamSide possession,
+        bool clockRunning = true,
+        int homeTimeouts = 3,
+        int awayTimeouts = 3,
+        bool isTry = false)
+    {
+        ExhibitionConfig config = controller.Match.Snapshot.Config;
+        int quarterTicks = config.Ruleset.QuarterLengthSeconds * ExhibitionMatch.TickRateHz;
+        var clock = new GameClockState(
+            quarter,
+            false,
+            0,
+            remainingSeconds * ExhibitionMatch.TickRateHz,
+            clockRunning,
+            remainingSeconds <= config.Ruleset.TwoMinuteWarningSeconds,
+            quarterTicks);
+        var playClock = new PlayClockState(25 * ExhibitionMatch.TickRateHz, true, 40);
+        float lineToGain = MathF.Min(100f, ownYards + yardsToGain);
+        var downState = new DownDistanceState(
+            down, yardsToGain, ownYards, lineToGain, lineToGain >= 100f, 1, isTry, false);
+        var score = new ScoreState(
+            homeScore, awayScore, [0, 0, 0, 0], [0, 0, 0, 0], homeTimeouts, awayTimeouts);
+        return new ExhibitionSnapshot(
+            new MatchId(9),
+            new SimulationTick(900),
+            ExhibitionPhase.PlaySelection,
+            config,
+            possession,
+            null,
+            score,
+            clock,
+            playClock,
+            downState,
+            null,
+            null,
+            null,
+            [],
+            null,
+            12,
+            3,
+            null,
+            false,
+            "suggestion-check");
     }
 
     private static void VerifyDiagramBounds(PlayDiagramModel model, string playId, int expectedPlayers)
