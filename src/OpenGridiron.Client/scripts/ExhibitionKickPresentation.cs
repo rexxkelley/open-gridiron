@@ -742,10 +742,28 @@ internal sealed class ExhibitionKickPresentation
         }
 
         int count = live.Players.Players.Count;
+        PlayerSnapshot? controlled = null;
+        if (live.ControlledPlayer is { } controlledEntity)
+        {
+            for (int index = 0; index < count; index++)
+            {
+                if (live.Players.Players[index].EntityId == controlledEntity)
+                {
+                    controlled = live.Players.Players[index];
+                    break;
+                }
+            }
+        }
+
+        if (controlled is not null)
+        {
+            return controlled.PositionMeters;
+        }
+
         FieldPoint ball = live.Ball.PositionMeters;
         FieldPoint? best = null;
         float bestDistance = float.PositiveInfinity;
-        for (int index = Math.Min(11, count); index < count; index++)
+        for (int index = 0; index < count; index++)
         {
             FieldPoint point = live.Players.Players[index].PositionMeters;
             float dx = point.X - ball.X;

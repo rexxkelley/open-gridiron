@@ -61,6 +61,8 @@ public sealed partial class ExhibitionController : Node3D
     private float _liveKickTackleEffort;
     private TeamSide _liveKickKickingSide;
     private bool _liveKickOutcomeShown;
+    private readonly HashSet<PlayerId> _liveKickKickingPlayers = [];
+    private readonly HashSet<PlayerId> _liveKickReceivingPlayers = [];
     private bool _kickBannerShown;
     private bool _pendingGather;
     private bool _gatherWithKickActors;
@@ -1192,6 +1194,17 @@ public sealed partial class ExhibitionController : Node3D
             _liveKickTackleBuffer = 0;
             _liveKickOutcomeShown = false;
             _lastLiveControlledEntity = live.ControlledPlayer;
+            _liveKickKickingPlayers.Clear();
+            _liveKickReceivingPlayers.Clear();
+            foreach (RosterPlayerDefinition player in TeamFor(_liveKickKickingSide).Roster)
+            {
+                _liveKickKickingPlayers.Add(player.PlayerId);
+            }
+
+            foreach (RosterPlayerDefinition player in TeamFor(OtherTeam(_liveKickKickingSide)).Roster)
+            {
+                _liveKickReceivingPlayers.Add(player.PlayerId);
+            }
             ExhibitionKickPresentation view = KickView(commit.Before);
             KickKind kind = commit.Play?.Kick?.Kind ??
                 (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
@@ -1273,9 +1286,22 @@ public sealed partial class ExhibitionController : Node3D
         _activeRosterIdentities = [];
         for (int index = 0; index < live.Players.Players.Count; index++)
         {
-            if (kickView.GetActorIdentity(index) is { } identity)
+            PlayerSnapshot pose = live.Players.Players[index];
+            ActorRosterIdentity? identity = null;
+            for (int slot = 0; slot < 22; slot++)
             {
-                _activeRosterIdentities[live.Players.Players[index].PlayerId] = identity;
+                ActorRosterIdentity? candidate = kickView.GetActorIdentity(slot);
+                if (candidate is not null && candidate.RosterPlayer.PlayerId == pose.PlayerId)
+                {
+                    identity = candidate;
+                    break;
+                }
+            }
+
+            identity ??= kickView.GetActorIdentity(index);
+            if (identity is not null)
+            {
+                _activeRosterIdentities[pose.PlayerId] = identity;
             }
         }
 
@@ -1350,7 +1376,7 @@ public sealed partial class ExhibitionController : Node3D
         if (last is not null)
         {
             _huddlePose = last.Players;
-            _huddlePoseOffense = _liveKickKickingSide;
+            _huddlePoseOffense = commit.After.Possession;
             if (last.Outcome is { } outcome)
             {
                 ShowLiveKickOutcomeCue(commit, outcome);
@@ -1400,27 +1426,32 @@ public sealed partial class ExhibitionController : Node3D
 
     private void SwitchLiveKickActor(KickLiveSnapshot live)
     {
-        IReadOnlyList<PlayerSnapshot> players = live.Players.Players;
-        if (players.Count <= 11)
+        TeamSide humanSide = ControlOf(_liveKickKickingSide) == ControlMode.Human
+            ? _liveKickKickingSide
+            : OtherTeam(_liveKickKickingSide);
+        HashSet<PlayerId> teamIds = humanSide == _liveKickKickingSide
+            ? _liveKickKickingPlayers
+            : _liveKickReceivingPlayers;
+        var candidates = new List<PlayerId>(teamIds.Count);
+        foreach (PlayerSnapshot pose in live.Players.Players)
+        {
+            if (teamIds.Contains(pose.PlayerId))
+            {
+                candidates.Add(pose.PlayerId);
+            }
+        }
+
+        if (candidates.Count < 2)
         {
             return;
         }
 
         PlayerId current = _liveKickControlledOverride ??
-            LivePlayerIdForEntity(live, live.ControlledPlayer) ?? players[11].PlayerId;
-        int currentIndex = -1;
-        for (int index = 11; index < players.Count; index++)
-        {
-            if (players[index].PlayerId == current)
-            {
-                currentIndex = index;
-                break;
-            }
-        }
-
-        int nextIndex = currentIndex < 11 ? 11 : (currentIndex - 11 + 1) % (players.Count - 11) + 11;
-        _liveKickControlledOverride = players[nextIndex].PlayerId;
-        _playView?.SetManualControl(_liveKickControlledOverride.Value, controllingDefense: false);
+            LivePlayerIdForEntity(live, live.ControlledPlayer) ?? candidates[0];
+        int currentIndex = candidates.IndexOf(current);
+        PlayerId next = candidates[(currentIndex + 1) % candidates.Count];
+        _liveKickControlledOverride = next;
+        _playView?.SetManualControl(next, controllingDefense: humanSide == _liveKickKickingSide);
         _playView?.OnUiSound(PlayUiSound.Switch);
         ApplyLiveKickActorCues(live);
     }
@@ -1459,19 +1490,8 @@ public sealed partial class ExhibitionController : Node3D
         SubmitPlayCommand(team, controller, live.Players, player, move, default, contact);
     }
 
-    private static bool IsKickingLivePlayer(KickLiveSnapshot live, PlayerId player)
-    {
-        IReadOnlyList<PlayerSnapshot> players = live.Players.Players;
-        for (int index = 0; index < players.Count; index++)
-        {
-            if (players[index].PlayerId == player)
-            {
-                return index < 11;
-            }
-        }
-
-        return false;
-    }
+    private bool IsKickingLivePlayer(KickLiveSnapshot live, PlayerId player) =>
+        _liveKickKickingPlayers.Contains(player);
 
     private static PlayerId? LivePlayerIdForEntity(KickLiveSnapshot live, EntityId? entity)
     {
