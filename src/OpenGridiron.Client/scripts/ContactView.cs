@@ -818,7 +818,8 @@ internal sealed class ContactView
                     {
                         if (_playMode && _previous.Passing is { } pass)
                         {
-                            contestActor.PlayCatch(pass.Ball.PositionMeters.Z);
+                            contestActor.PlayCatch(pass.Ball.PositionMeters.Z,
+                                _current.Passing?.Diagnostics.CatchKind ?? CatchKind.None);
                         }
                         else
                         {

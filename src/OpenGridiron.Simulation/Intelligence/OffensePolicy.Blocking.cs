@@ -16,6 +16,8 @@ internal static partial class OffensePolicy
     private const float BlitzPickupEffort = -0.75f;
     private const float RunDriveEffort = 0.85f;
     private const int DrawPassSetTicks = 14;
+    private const int ZoneClimbTick = 19;
+    internal const int CheckReleaseTicks = 42;
 
     /// <summary>
     /// Assigns each eligible blocker a coordinated opponent (unique threat first, then intentional interior
@@ -47,7 +49,9 @@ internal static partial class OffensePolicy
         Vector2 quarterbackPosition = Planar(quarterback);
         Vector2 carrierPosition = Planar(carrier);
         Vector2 runLane = RunLane(offense);
-        bool isOutsideRun = offense.Kind == PlayKind.Run && MathF.Abs(runLane.Y) > 2.5f;
+        bool handoffRun = OffenseCoordination.IsRunningBackHandoffPlay(offense);
+        bool hasLead = HasLeadBack(offense);
+        bool isOutsideRun = offense.Kind == PlayKind.Run && !hasLead && MathF.Abs(runLane.Y) > 2.5f;
         bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
 
         Span<int> opponents = stackalloc int[OpponentCount];
@@ -85,6 +89,12 @@ internal static partial class OffensePolicy
             PlaySlot slotDef = FindSlot(offense, slot)!;
             Vector2 anchor = slotDef.AlignmentMeters;
             Vector2 position = Planar(RequirePlayer(previous, slot + 1));
+            bool lead = slotDef.Role == PositionRole.Fullback && hasLead;
+            bool pull = IsPullGuard(slotDef, runLane, hasLead);
+            if (pull && !HasClearedPull(position, runLane))
+            {
+                continue;
+            }
 
             for (int defender = 0; defender < count; defender++)
             {
@@ -99,19 +109,17 @@ internal static partial class OffensePolicy
                     Vector2 toQb = quarterbackPosition - opponent;
                     float closing = pressureDistance > 0.1f ? Vector2.Dot(oppVel, toQb / pressureDistance) : 0f;
                     bool isPocketThreat = opponent.X <= 4.5f && MathF.Abs(opponent.Y) <= 7.5f ||
-                        (pressureDistance <= RusherRadiusMeters && closing > 1.2f && opponent.X <= 6.5f) ||
+                        pressureDistance <= RusherRadiusMeters && closing > 1.2f && opponent.X <= 6.5f ||
                         pressureDistance <= ReadinessPressureMeters + 1.5f;
 
                     if (isPocketThreat && distance <= 7.5f &&
                         (laneOffset <= PassLaneWidthMeters || pressureDistance <= 4.5f))
                     {
-                        // Tackles strongly prefer outside/edge threats; interior OL prefer interior A/B gaps.
                         float roleBias = slotDef.Role == PositionRole.Tackle && MathF.Sign(anchor.Y) == MathF.Sign(opponent.Y) &&
                             MathF.Abs(opponent.Y) >= 2.0f
                             ? -0.65f
                             : slotDef.Role is PositionRole.Center or PositionRole.Guard && MathF.Abs(opponent.Y) <= 2.2f
-                                ? -0.45f
-                                : 0f;
+                                ? -0.45f : 0f;
                         costs[slot * OpponentCount + defender] =
                             distance + 0.55f * laneOffset + 0.30f * pressureDistance - MathF.Max(0f, closing) * 0.25f + roleBias;
                     }
@@ -122,15 +130,19 @@ internal static partial class OffensePolicy
                     float laneDist = MathF.Abs(opponent.Y - runLane.Y);
                     bool relevant = distance <= RunReachMeters && opponent.X >= carrierPosition.X - 1.5f &&
                         opponent.X <= MathF.Max(carrierPosition.X + 12f, 10f);
-                    if (relevant)
+                    bool lineRole = slotDef.Role is PositionRole.Center or PositionRole.Guard or PositionRole.Tackle;
+                    bool initialCombo = handoffRun && lineRole && !pull && previous.Tick.Value < ZoneClimbTick;
+                    if (relevant && (!initialCombo || opponent.X <= 2.65f) &&
+                        (!(lead || pull) || laneDist <= 3.1f))
                     {
                         float outsideBias = isOutsideRun && MathF.Sign(opponent.Y) == MathF.Sign(runLane.Y) ? -0.55f : 0f;
                         float rbLeadBias = isQbDraw && slotDef.Role == PositionRole.RunningBack &&
                             opponent.X >= 1.5f && MathF.Abs(opponent.Y - runLane.Y) <= 4.5f
                             ? -1.4f
                             : 0f;
-                        costs[slot * OpponentCount + defender] =
-                            distance + 0.22f * laneOffset + 0.28f * laneDist + outsideBias + rbLeadBias;
+                        float leadBias = lead && opponent.X >= 1.8f ? -1.4f : 0f;
+                        costs[slot * OpponentCount + defender] = distance + 0.22f * laneOffset +
+                            (lead || pull ? 0.95f : 0.28f) * laneDist + outsideBias + rbLeadBias + leadBias;
                     }
                 }
             }
@@ -211,7 +223,9 @@ internal static partial class OffensePolicy
             }
 
             PlaySlot slotDef = FindSlot(offense, slot)!;
-            if (slotDef.Role is not (PositionRole.Center or PositionRole.Guard or PositionRole.Tackle))
+            if (slotDef.Role is not (PositionRole.Center or PositionRole.Guard or PositionRole.Tackle) ||
+                IsPullGuard(slotDef, runLane, hasLead) ||
+                handoffRun && kinds[slot] == AssignmentKind.RunBlock && previous.Tick.Value >= ZoneClimbTick)
             {
                 continue;
             }
@@ -271,31 +285,53 @@ internal static partial class OffensePolicy
             }
 
             int rbSlot = assignment.Slot;
+            int heldTarget = ExistingPickup(previous, rbSlot, opponents[..count], claimed);
+            if (heldTarget > 0)
+            {
+                targets[rbSlot] = heldTarget;
+                continue;
+            }
+
             Vector2 rbPos = Planar(RequirePlayer(previous, rbSlot + 1));
+            bool checkWindowEnded = previous.Tick.Value >= CheckReleaseTicks - 1;
+            if (previous.Passing?.Ball.Phase is BallPhase.InFlight or BallPhase.Loose ||
+                checkWindowEnded && (rbPos.X > 0.25f || previous.Tick.Value > CheckReleaseTicks + 17))
+            {
+                continue;
+            }
+
             int blitzerIndex = -1;
+            int chipIndex = -1;
             float bestBlitzerScore = float.PositiveInfinity;
+            float chipDistance = 2.4f;
 
             for (int defender = 0; defender < count; defender++)
             {
-                if (claimed[defender])
-                {
-                    continue;
-                }
-
                 Vector2 opp = opponentPositions[defender];
                 Vector2 oppVel = opponentVelocities[defender];
                 float qbDist = Vector2.Distance(quarterbackPosition, opp);
                 Vector2 toQb = quarterbackPosition - opp;
                 float closing = qbDist > 0.1f ? Vector2.Dot(oppVel, toQb / qbDist) : 0f;
 
-                bool isBlitzer = opp.X <= 4.5f && MathF.Abs(opp.Y) <= 6.5f &&
-                    (qbDist <= 8.5f && closing > 1.0f || qbDist <= 5.5f);
-                if (!isBlitzer)
+                float rbDist = Vector2.Distance(rbPos, opp);
+                if (claimed[defender])
+                {
+                    if (previous.Tick.Value < 28 && rbPos.Y * opp.Y > 0f && MathF.Abs(opp.Y) >= 2.6f &&
+                        rbDist < chipDistance && closing > 0.8f)
+                    {
+                        chipDistance = rbDist;
+                        chipIndex = defender;
+                    }
+
+                    continue;
+                }
+
+                if (!IsPocketThreat(opp, qbDist, closing) || qbDist > 9.5f || rbDist > 9.5f ||
+                    checkWindowEnded && (rbDist > 3.2f || oppVel.X > -0.75f))
                 {
                     continue;
                 }
 
-                float rbDist = Vector2.Distance(rbPos, opp);
                 float score = qbDist + 0.4f * rbDist - closing * 0.35f;
                 if (score < bestBlitzerScore)
                 {
@@ -313,8 +349,59 @@ internal static partial class OffensePolicy
                     reasons[rbSlot] = DecisionReason.BlitzPickup;
                 }
             }
+            else if (chipIndex >= 0 && !isDoubleTeamHelp.IsEmpty)
+            {
+                targets[rbSlot] = opponents[chipIndex];
+                isDoubleTeamHelp[rbSlot] = true;
+            }
         }
     }
+
+    private static int ExistingPickup(MatchSnapshot previous, int slot, ReadOnlySpan<int> opponents,
+        Span<bool> claimed)
+    {
+        if (previous.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                int defender = opponents.IndexOf(engagement.Defender.Value);
+                if (engagement.Blocker.Value == slot + 1 && defender >= 0 && !claimed[defender])
+                {
+                    claimed[defender] = true;
+                    return engagement.Defender.Value;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    private static bool IsPocketThreat(Vector2 opponent, float distance, float closing) =>
+        MathF.Abs(opponent.Y) <= 8f &&
+        (opponent.X <= 2.2f || opponent.X <= 6.5f && closing > 1.2f && distance <= RusherRadiusMeters || distance <= 3.5f);
+
+    private static bool HasLeadBack(PlayDefinition offense)
+    {
+        if (offense.Kind == PlayKind.Run)
+        {
+            foreach (PlaySlot slot in offense.Slots)
+            {
+                if (slot.Role == PositionRole.Fullback && FindAssignment(offense, slot.Slot)?.Kind == AssignmentKind.RunBlock)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsPullGuard(PlaySlot slot, Vector2 lane, bool hasLead) =>
+        hasLead && MathF.Abs(lane.Y) is > 2.5f and <= 5f && slot.Role == PositionRole.Guard &&
+        slot.AlignmentMeters.Y * lane.Y < 0f;
+
+    private static bool HasClearedPull(Vector2 position, Vector2 lane) =>
+        position.Y * MathF.Sign(lane.Y) >= MathF.Abs(lane.Y) - 1.15f;
 
     internal static PlayIntent PlanAssignedBlock(
         PlayDefinition offense,
@@ -335,8 +422,12 @@ internal static partial class OffensePolicy
         Vector2 qbPos = Planar(RequirePlayer(previous, 1));
         Vector2 carrierPos = Planar(Carrier(previous));
         Vector2 runLane = RunLane(offense);
-        bool isOutsideRun = offense.Kind == PlayKind.Run && MathF.Abs(runLane.Y) > 2.5f;
+        bool handoffRun = OffenseCoordination.IsRunningBackHandoffPlay(offense);
+        bool hasLead = HasLeadBack(offense);
+        bool isOutsideRun = offense.Kind == PlayKind.Run && !hasLead && MathF.Abs(runLane.Y) > 2.5f;
         bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
+        bool pull = IsPullGuard(slotDef, runLane, hasLead);
+        bool lead = slotDef.Role == PositionRole.Fullback && hasLead;
 
         PlayerSnapshot? defender = targetId > 0 ? FindPlayer(previous, targetId) : null;
 
@@ -358,6 +449,16 @@ internal static partial class OffensePolicy
             return new PlayIntent(setMove with { Sprint = false, KeepFacing = true }, setContact);
         }
 
+        if (pull && !HasClearedPull(position, runLane) && tick <= 60)
+        {
+            // Clear the heels of the down blocks before turning up into the play-side gap.
+            aimPoint = position.X > -0.75f && position.Y * MathF.Sign(runLane.Y) < 0f
+                ? new Vector2(-1.45f, anchor.Y + MathF.Sign(runLane.Y) * 0.45f)
+                : new Vector2(-1.20f, runLane.Y - MathF.Sign(runLane.Y) * 0.45f);
+            reason = DecisionReason.RunPullLead;
+            return new PlayIntent(Seek(position, aimPoint), default);
+        }
+
         if (defender is null)
         {
             if (isPassBlock)
@@ -369,12 +470,12 @@ internal static partial class OffensePolicy
             }
 
             // Run blocker with no immediate assigned defender climbs toward second level along the run lane
-            Vector2 climbTarget = slotDef.Role == PositionRole.RunningBack && isQbDraw
+            Vector2 climbTarget = lead || pull || slotDef.Role == PositionRole.RunningBack && isQbDraw
                 ? new Vector2(MathF.Max(carrierPos.X + 3.5f, 2.5f), runLane.Y)
                 : new Vector2(MathF.Max(anchor.X + 3.0f, carrierPos.X + 3.5f),
-                    isOutsideRun ? MathF.Sign(runLane.Y) * MathF.Min(MathF.Abs(anchor.Y) + 2.5f, 12f) : anchor.Y);
+                    isOutsideRun ? anchor.Y + MathF.Sign(runLane.Y) * 1.45f : anchor.Y);
             aimPoint = climbTarget;
-            reason = slotDef.Role == PositionRole.RunningBack
+            reason = lead || pull || slotDef.Role == PositionRole.RunningBack
                 ? DecisionReason.RunPullLead
                 : DecisionReason.SecondLevelClimb;
             MoveIntent climb = Seek(position, climbTarget);
@@ -398,7 +499,7 @@ internal static partial class OffensePolicy
                 float sideSign = position.Y >= opponent.Y ? 1f : -1f;
                 Vector2 perp = new(-leverageDir.Y, leverageDir.X);
                 desiredPoint = opponent + leverageDir * 0.65f + perp * (sideSign * 0.55f);
-                blockEffort = DoubleTeamHelpEffort;
+                blockEffort = blitzPickup ? -0.35f : DoubleTeamHelpEffort;
                 reason = DecisionReason.DoubleTeamCombo;
             }
             else if (blitzPickup)
@@ -410,10 +511,14 @@ internal static partial class OffensePolicy
             }
             else
             {
-                // Standard pass set: don't chase past the LOS; mirror rusher into the parabolic pocket arc!
                 Vector2 leadOpp = opponent + oppVel * 0.10f;
+                bool edgeSet = !offense.Shotgun && slotDef.Role == PositionRole.Tackle && anchor.Y * opponent.Y > 0f;
                 Vector2 mirror = leadOpp + leverageDir * 0.65f;
-                // Keep pass protectors from lunging way past the LOS on early ticks
+                if (edgeSet)
+                {
+                    mirror.Y -= MathF.Sign(anchor.Y) * 0.18f;
+                }
+
                 if (tick < 20 && mirror.X > pocketLandmark.X + 0.8f)
                 {
                     mirror.X = MathF.Min(mirror.X, anchor.X - 0.15f);
@@ -426,24 +531,27 @@ internal static partial class OffensePolicy
         }
         else
         {
-            // Run blocking: drive/seal leverage based on inside vs outside run scheme
-            if (isOutsideRun)
+            if (lead || pull)
             {
-                // Outside reach/seal: get outside shoulder on defender to turn him inside away from sideline!
-                float outsideSign = MathF.Sign(runLane.Y == 0f ? 1f : runLane.Y);
+                float side = MathF.Sign(runLane.Y);
+                float leverage = pull ? side : (opponent.Y >= runLane.Y ? -1f : 1f);
+                desiredPoint = opponent + new Vector2(-0.50f, leverage * 0.40f);
+                reason = DecisionReason.RunPullLead;
+            }
+            else if (isOutsideRun)
+            {
+                float outsideSign = MathF.Sign(runLane.Y);
                 desiredPoint = opponent + new Vector2(-0.35f, outsideSign * 0.55f);
-                reason = slotDef.Role is PositionRole.RunningBack or PositionRole.Guard
-                    ? DecisionReason.RunPullLead
-                    : DecisionReason.RunReachSeal;
+                reason = DecisionReason.RunReachSeal;
             }
             else
             {
-                // Inside run: drive through the defender's frame and seal him away from the run lane!
                 float awayFromLane = opponent.Y >= runLane.Y ? 1f : -1f;
-                desiredPoint = opponent + new Vector2(-0.20f, -awayFromLane * 0.22f);
+                float shoulder = handoffRun && isDoubleTeamHelp ? MathF.CopySign(0.62f, position.Y - opponent.Y) : -awayFromLane * 0.22f;
+                desiredPoint = opponent + new Vector2(handoffRun ? -0.35f : -0.20f, shoulder);
                 reason = slotDef.Role == PositionRole.RunningBack
                     ? DecisionReason.RunPullLead
-                    : DecisionReason.RunDriveBlock;
+                    : handoffRun && isDoubleTeamHelp ? DecisionReason.DoubleTeamCombo : DecisionReason.RunDriveBlock;
             }
 
             blockEffort = RunDriveEffort;
@@ -459,7 +567,7 @@ internal static partial class OffensePolicy
         return new PlayIntent(
             move with
             {
-                Sprint = !isPassBlock && move.Sprint,
+                Sprint = (!isPassBlock || blitzPickup && !isDoubleTeamHelp) && move.Sprint,
                 KeepFacing = isPassBlock && !blitzPickup
             },
             contact);

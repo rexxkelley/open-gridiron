@@ -910,10 +910,13 @@ public sealed partial class ExhibitionMatch : IDisposable
         FatigueTracker defenseFatigue = _possession == TeamSide.Home ? _awayFatigue : _homeFatigue;
         int offenseCount = Math.Min(_activeOffenseLineup.Length, current.Players.Count);
         int defenseCount = Math.Min(_activeDefenseLineup.Length, Math.Max(0, current.Players.Count - 11));
+        PlayerId? carrier = previous.Passing?.Ball.Owner;
         for (int index = 0; index < offenseCount; index++)
         {
+            PlayerId player = current.Players[index].PlayerId;
             AccumulatePlayerFatigue(offenseFatigue, _activeOffenseLineup[index].PlayerId,
-                previous.Players[index], current.Players[index], current);
+                previous.Players[index], current.Players[index], current,
+                carrier == player ? _runner!.UsedSprintLastTick(player) : null);
         }
 
         for (int index = 0; index < defenseCount; index++)
@@ -925,11 +928,11 @@ public sealed partial class ExhibitionMatch : IDisposable
     }
 
     private static void AccumulatePlayerFatigue(FatigueTracker tracker, PlayerId rosterId,
-        PlayerSnapshot previous, PlayerSnapshot current, MatchSnapshot snapshot)
+        PlayerSnapshot previous, PlayerSnapshot current, MatchSnapshot snapshot, bool? carrierSprint = null)
     {
         float dist = Math.Clamp(Vector3.Distance(previous.PositionMeters, current.PositionMeters), 0f, 5f);
         float speed = Math.Clamp(current.VelocityMetersPerSecond.Length(), 0f, 15f);
-        bool sprinting = speed >= 5.5f;
+        bool sprinting = carrierSprint ?? speed >= 5.5f;
         bool contact = false;
         if (snapshot.Contact is { } contactSnap)
         {

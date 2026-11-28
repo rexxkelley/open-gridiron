@@ -15,9 +15,7 @@ namespace OpenGridiron.Simulation.Intelligence;
 internal static class OffenseCoordination
 {
     private const float SidelineAvoidanceMeters = 22.2f;
-    private const float HandoffReachMeters = 1.45f;
     private const int DrawSellTicks = 14;
-    private const int HandoffMeshTick = 8;
     private const float BasePressureAlertMeters = 2.85f;
     private const float HeavyPressureMeters = 1.75f;
     private const float CriticalSackTrapMeters = 1.50f;
@@ -108,13 +106,15 @@ internal static class OffenseCoordination
         bool urgentPressure = effectivePressure < HeavyPressureMeters ||
             (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f);
 
-        if (tick < dropTicks && qbPos.X > -dropDepth && !urgentPressure)
+        MoveIntent drop = DropbackMove(offense, qbPos, tick, dropTicks, dropDepth);
+        if (drop != default && (!urgentPressure || !offense.Shotgun &&
+            tick <= 16 && nearestRusher is not null && nearestRusher.PositionMeters.X >= 0.25f))
         {
             decision = DecisionTrace.Dropback;
             diagnostic = new PlayerDecisionDiagnostic(
                 qb.PlayerId, DecisionReason.DropbackTiming, null, new Vector2(-dropDepth, qbPos.Y),
                 0f, pressureDist, 0f);
-            return new PlayIntent(new MoveIntent(-0.78f, 0f, Sprint: false, KeepFacing: true), default, default);
+            return new PlayIntent(drop, default, default);
         }
 
         // Compute pocket presence step (climb up vs slide away from interior/edge pressure)
@@ -414,27 +414,49 @@ internal static class OffenseCoordination
     {
         PlayerSnapshot qb = RequirePlayer(previous, 1);
         Vector2 backPos = Planar(back);
-        Vector2 qbPos = Planar(qb);
         Vector2 lane = OffensePolicy.GetRunLane(offense);
-
-        // Mesh point sits cleanly near QB's play-side hip for a crisp tick-8 exchange into the lane
-        float meshY = Math.Clamp(qbPos.Y + MathF.Sign(lane.Y == 0f ? 1f : lane.Y) * 0.45f, -3f, 3f);
-        Vector2 meshPoint = new(qbPos.X + 0.40f, meshY);
+        Vector2 qbPos = Planar(qb);
+        float side = RunSide(offense, lane);
+        bool meshLive = previous.Passing?.Ball.Owner == qb.PlayerId && tick <= ExchangeEnd(offense);
+        Vector2 meshPoint = meshLive
+            ? new Vector2(qbPos.X - (offense.Shotgun ? 0.20f : 0.45f), qbPos.Y - side * 0.25f)
+            : new Vector2(MathF.Max(lane.X, qbPos.X + 2f), lane.Y);
         aimPoint = meshPoint;
-        reason = DecisionReason.HandoffMesh;
+        reason = meshLive ? DecisionReason.HandoffMesh : DecisionReason.RunLaneCommit;
 
         Vector2 delta = meshPoint - backPos;
         float dist = delta.Length();
-        if (dist <= 0.35f)
+        if (dist <= 0.30f)
         {
-            // Glide smoothly into the designed lane while waiting for exchange
-            Vector2 laneDir = Vector2.Normalize(new Vector2(MathF.Max(1.5f, lane.X - backPos.X), lane.Y - backPos.Y));
-            return new PlayIntent(new MoveIntent(Axis(laneDir.X * 0.7f), Axis(laneDir.Y * 0.7f), Sprint: false), default);
+            return default;
         }
 
         Vector2 dir = delta / dist;
-        float throttle = Math.Clamp(dist / 1.4f, 0.80f, 1.0f);
-        return new PlayIntent(new MoveIntent(Axis(dir.X * throttle), Axis(dir.Y * throttle), Sprint: true), default);
+        float throttle = Math.Clamp(dist / 1.25f, 0.55f, 1.0f);
+        return new PlayIntent(new MoveIntent(Axis(dir.X * throttle), Axis(dir.Y * throttle), Sprint: !offense.Shotgun), default);
+    }
+
+    internal static bool IsExchangeOpen(PlayDefinition offense, long tick) =>
+        tick >= (offense.Shotgun ? 12 : 23) && tick <= ExchangeEnd(offense);
+
+    internal static int ExchangeEnd(PlayDefinition offense) => offense.Shotgun ? 48 : 58;
+
+    internal const float HandoffReachMeters = 1.45f;
+
+    private static float RunSide(PlayDefinition offense, Vector2 lane) => lane.Y == 0f
+        ? MathF.CopySign(1f, -(FindSlot(offense, 1)?.AlignmentMeters.Y ?? 0f))
+        : MathF.Sign(lane.Y);
+
+    internal static MoveIntent QuarterbackExchangeMove(PlayDefinition offense, Vector2 position)
+    {
+        Vector2 start = FindSlot(offense, 0)!.AlignmentMeters;
+        Vector2 lane = OffensePolicy.GetRunLane(offense);
+        float side = RunSide(offense, lane);
+        Vector2 landmark = start + (offense.Shotgun
+            ? new Vector2(-0.12f, -side * 0.38f)
+            : new Vector2(-1.72f, side * 0.38f));
+        Vector2 delta = (landmark - position) * 1.2f;
+        return new MoveIntent(Axis(delta.X), Axis(delta.Y), Sprint: false, KeepFacing: offense.Shotgun);
     }
 
     private static PlayIntent PlanHandoff(
@@ -447,7 +469,7 @@ internal static class OffenseCoordination
     {
         PlayerSnapshot? back = FindPlayer(previous, 2);
         Vector2 qbPos = Planar(qb);
-        if (back is null)
+        if (back is null || tick > ExchangeEnd(offense))
         {
             decision = DecisionTrace.Carry;
             MoveIntent fallback = PlanBallCarrier(
@@ -459,16 +481,13 @@ internal static class OffenseCoordination
 
         Vector2 backPos = Planar(back);
         float dist = Vector2.Distance(qbPos, backPos);
-        Vector2 toBack = backPos - qbPos;
-        MoveIntent move = dist > 0.45f
-            ? new MoveIntent(Axis(toBack.X / dist * 0.55f), Axis(toBack.Y / dist * 0.55f), Sprint: false)
-            : default;
+        MoveIntent move = QuarterbackExchangeMove(offense, qbPos);
 
         decision = DecisionTrace.Handoff;
         diagnostic = new PlayerDecisionDiagnostic(
             qb.PlayerId, DecisionReason.HandoffMesh, back.PlayerId, backPos, 1f, dist, 0f);
 
-        if (tick >= HandoffMeshTick && dist <= HandoffReachMeters)
+        if (IsExchangeOpen(offense, tick) && dist <= HandoffReachMeters)
         {
             return new PlayIntent(move, default, BallIntent.Handoff(back.PlayerId));
         }
@@ -527,27 +546,45 @@ internal static class OffenseCoordination
             deepest = 12f;
         }
 
-        // Quick game (slants / mesh) gets the ball out on rhythm ahead of a 4-man rush; levels/verticals
-        // develop deeper and legitimately test pass protection and blitz pickups.
         int reactionBonus = (int)MathF.Round((qbProfile.ReactionSpeed - 0.75f) * 18f);
+        float alignmentDepth = -FindSlot(offense, 0)!.AlignmentMeters.X;
+        bool deepAlignment = offense.Shotgun || alignmentDepth >= 2f;
         if (shallowest <= 6.5f)
         {
-            dropTicks = 20;
-            dropDepth = 5.9f;
+            dropTicks = deepAlignment ? 20 : 48;
+            dropDepth = offense.Shotgun ? 5.9f : deepAlignment ? alignmentDepth + 0.40f : 3.3f;
             firstReadTick = Math.Clamp(88 - reactionBonus, 74, 100);
         }
         else if (deepest >= 17f)
         {
-            dropTicks = 34;
-            dropDepth = 6.7f;
+            dropTicks = deepAlignment ? 34 : 86;
+            dropDepth = offense.Shotgun ? 6.7f : deepAlignment ? alignmentDepth + 1.20f : 5.45f;
             firstReadTick = Math.Clamp(136 - reactionBonus, 120, 150);
         }
         else
         {
-            dropTicks = 28;
-            dropDepth = 6.3f;
+            dropTicks = deepAlignment ? 28 : 68;
+            dropDepth = offense.Shotgun ? 6.3f : deepAlignment ? alignmentDepth + 0.80f : 4.45f;
             firstReadTick = Math.Clamp(124 - reactionBonus, 108, 138);
         }
+    }
+
+    internal static MoveIntent AssistedDropback(PlayDefinition offense, Vector2 position, int tick)
+    {
+        ComputeConceptTiming(offense, PlayerIntelligenceProfile.Reference, out int ticks, out float depth, out _);
+        return DropbackMove(offense, position, tick, ticks, depth);
+    }
+
+    private static MoveIntent DropbackMove(PlayDefinition offense, Vector2 position, int tick, int ticks, float depth)
+    {
+        float remaining = position.X + depth;
+        if (tick >= ticks || remaining <= (offense.Shotgun ? 0f : 0.12f))
+        {
+            return default;
+        }
+
+        float tempo = offense.Shotgun ? 0.78f : Math.Clamp(remaining * 1.5f, 0.28f, 1f);
+        return new MoveIntent(-tempo, 0, Sprint: false, KeepFacing: true);
     }
 
     private static int BuildProgressionOrder(PlayDefinition offense, ulong seed, Span<int> slots)

@@ -102,7 +102,8 @@ public sealed class SimulationIntelligenceTests
     public void RunningBackHandoffPlayExecutesCleanExchangeAndTerminates(
         string offenseId, string defenseId, CoverageShell shell)
     {
-        var options = new PlayOptions(Load(offenseId, offense: true), Load(defenseId, offense: false), shell, Seed: 1005);
+        var options = new PlayOptions(Load(offenseId, offense: true), Load(defenseId, offense: false), shell,
+            Seed: 1005, FullField: true);
         using MatchRunner runner = PlayDrill.Create(options);
 
         bool handoffCompleted = false;
@@ -124,7 +125,7 @@ public sealed class SimulationIntelligenceTests
 
         Assert.True(handoffCompleted, $"{offenseId} never emitted HandoffCompleted for RB (P2).");
         Assert.True(rbOwnedBall, $"{offenseId} never transferred possession to RB (P2).");
-        Assert.True(ended, $"{offenseId} did not terminate cleanly.");
+        Assert.True(ended, $"{offenseId} did not terminate cleanly; runner at {runner.Snapshot.Players[1].PositionMeters}.");
     }
 
     [Fact]

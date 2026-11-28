@@ -224,8 +224,9 @@ public sealed class BatchFiveDefenseScenarios(ITestOutputHelper output)
             Assert.Equal(ContactRepState.Ended, result.RepState);
             if (offense == "shotgun-outside-zone")
             {
-                Assert.Equal(2, attempts);
-                Assert.Equal(TackleOutcome.Assisted, result.LastTackleOutcome);
+                // The revised mesh changes the timing of pursuit in this fixture.
+                Assert.Equal(1, attempts);
+                Assert.Equal(TackleOutcome.Completed, result.LastTackleOutcome);
             }
             else
             {

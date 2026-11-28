@@ -161,6 +161,12 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     public SimulationConfiguration Configuration => Metadata.Configuration;
     public MatchSnapshot Snapshot => Volatile.Read(ref _snapshot);
 
+    internal bool UsedSprintLastTick(PlayerId player)
+    {
+        MoveIntent move = _intents[_playerSlots[player]];
+        return move.Sprint && (move.Longitudinal != 0 || move.Lateral != 0);
+    }
+
     /// <summary>Initializes an original synthetic roster with one controller per player and seeded poses.</summary>
     public static MatchRunner CreateDrill(ReplayMetadata metadata, int playerCount = 1)
     {
@@ -498,7 +504,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             BallIntent policyAction = default;
             PlayState? stagedPlay =
                 _play?.Plan(_playState!, _snapshot, tick, _intents, _contactIntents, _commanded,
-                    out policyAction);
+                    action, out policyAction);
             if (_play is not null && policyAction.Kind != BallActionKind.None)
             {
                 // A policy read takes precedence unless the human committed a ball action this tick.
@@ -506,11 +512,15 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             }
             // Validate staged poses through the shared projection constructors before publishing anything.
             float stepSeconds = (float)Configuration.StepSeconds;
+            int carrierSlot = _play is not null &&
+                _snapshot.Passing?.Ball is { Phase: BallPhase.Possessed, Owner.Value: > 0 and <= 11 } ball
+                ? ball.Owner!.Value.Value - 1 : -1;
             foreach (int slot in _entityOrder)
             {
                 _nextPlayers[slot] = _locomotion
                     ? PlayerLocomotion.Advance(_snapshot.Players[slot], _intents[slot],
-                        _roster[slot].PhysicalProperties, stepSeconds, _practiceHalfExtents)
+                        _roster[slot].PhysicalProperties, stepSeconds, _practiceHalfExtents,
+                        carrierBurst: slot == carrierSlot && _commanded[slot])
                     : DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
             }
 

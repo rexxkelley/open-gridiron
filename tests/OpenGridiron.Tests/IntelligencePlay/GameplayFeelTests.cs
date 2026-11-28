@@ -98,27 +98,25 @@ public sealed class GameplayFeelTests
         using MatchRunner runner = PlayDrill.Create(options);
         var commands = new Commands(runner);
         StepResult handoff = default!;
-        bool handed = false;
-        for (int tick = 0; tick < 24 && !handed; tick++)
+        for (int tick = 0; tick < PlayDrill.ExchangeEndTick(options.Offense); tick++)
         {
-            MatchSnapshot snapshot = runner.Snapshot;
-            float separation = Vector3.Distance(snapshot.Players[0].PositionMeters,
-                snapshot.Players[1].PositionMeters);
-            if (snapshot.Tick.Value >= 8 && separation <= 2.7f)
+            CommandReceipt receipt = commands.Submit(ControllerOne, QuarterbackId, default,
+                BallIntent.Handoff(RunningBackId));
+            Assert.True(receipt.IsScheduled, $"The handoff was rejected: {receipt.Rejection}.");
+            StepResult step = runner.AdvanceOneTick();
+            if (step.Events.Any(static fact => fact.Kind == SimulationEventKind.HandoffCompleted))
             {
-                CommandReceipt receipt = commands.Submit(ControllerOne, QuarterbackId, default,
-                    BallIntent.Handoff(RunningBackId));
-                Assert.True(receipt.IsScheduled, $"The handoff was rejected: {receipt.Rejection}.");
-                handoff = runner.AdvanceOneTick();
-                handed = true;
+                handoff = step;
                 break;
             }
 
-            runner.AdvanceOneTick();
+            Assert.Equal(QuarterbackId, step.Snapshot.Passing!.Ball.Owner);
         }
 
-        Assert.True(handed, "The running back never reached handoff range by tick 24.");
-        Assert.InRange(handoff.Snapshot.Tick.Value, 8, 16);
+        Assert.NotNull(handoff);
+        Assert.InRange(handoff.Snapshot.Tick.Value, 12, 36);
+        Assert.InRange(Vector3.Distance(handoff.Snapshot.Players[0].PositionMeters,
+            handoff.Snapshot.Players[1].PositionMeters), 0f, 1.45f);
         Assert.Contains(handoff.Events, static fact => fact.Kind == SimulationEventKind.HandoffCompleted &&
             fact.PlayerId == RunningBackId);
         Assert.Contains(handoff.Events, static fact => fact.Kind == SimulationEventKind.PossessionAcquired &&

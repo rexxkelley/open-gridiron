@@ -616,13 +616,15 @@ internal sealed class ContactActor
     public void PlayCatchElevated() => _rig?.PlayOneShot(ContactAnimationPlan.CatchElevated,
         ContactAnimationPlan.CatchElevatedCatchSeconds, 0.1f);
 
-    public void PlayCatch(float ballHeight)
+    public void PlayCatch(float ballHeight, CatchKind kind = CatchKind.None)
     {
-        if (ballHeight > _height + 0.15f)
+        if (kind is CatchKind.High or CatchKind.OverShoulder ||
+            kind == CatchKind.None && ballHeight > _height + 0.15f)
         {
             PlayCatchElevated();
         }
-        else if (ballHeight < 0.75f && _rig?.HasClip("CatchLow") == true)
+        else if ((kind == CatchKind.Low || kind == CatchKind.None && ballHeight < 0.75f) &&
+            _rig?.HasClip("CatchLow") == true)
         {
             _rig.PlayOneShot("CatchLow", 0.53f, 0.08, earlyExitSeconds: 0.75f);
         }

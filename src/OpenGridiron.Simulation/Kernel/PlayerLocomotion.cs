@@ -42,7 +42,7 @@ internal static class PlayerLocomotion
     }
 
     internal static PlayerSnapshot Advance(PlayerSnapshot previous, MoveIntent intent,
-        PlayerPhysicalProperties physical, float stepSeconds, Vector2 halfExtents)
+        PlayerPhysicalProperties physical, float stepSeconds, Vector2 halfExtents, bool carrierBurst = false)
     {
         var input = new Vector2(intent.Longitudinal, intent.Lateral);
         var velocity = new Vector2(previous.VelocityMetersPerSecond.X, previous.VelocityMetersPerSecond.Y);
@@ -58,6 +58,7 @@ internal static class PlayerLocomotion
         double heading = previous.HeadingRadians;
         Vector2 target = Vector2.Zero;
         float forwardCap = physical.MaxSpeedMetersPerSecond;
+        float accelerationScale = 1f;
         if (inputLength > SpeedEpsilon)
         {
             Vector2 desired = input / inputLength;
@@ -73,6 +74,7 @@ internal static class PlayerLocomotion
             if (intent.Sprint && alignment >= SprintForwardAlignment)
             {
                 forwardCap = physical.MaxSprintSpeedMetersPerSecond;
+                accelerationScale = carrierBurst ? 1.18f : 1f;
             }
 
             float directionalCap = alignment >= 0
@@ -81,7 +83,8 @@ internal static class PlayerLocomotion
             target = desired * (directionalCap * MathF.Min(inputLength, 1));
         }
 
-        velocity += VelocityChange(velocity, speed, target, physical, stepSeconds, steering);
+        velocity += VelocityChange(velocity, speed, target, physical, stepSeconds, steering,
+            accelerationScale);
         // Existing sprint momentum survives a reduced cap. Steering cannot add speed above it.
         float maximumSpeed = MathF.Min(physical.MaxSprintSpeedMetersPerSecond, MathF.Max(speed, forwardCap));
         float nextSpeed = velocity.Length();
@@ -108,14 +111,14 @@ internal static class PlayerLocomotion
     }
 
     private static Vector2 VelocityChange(Vector2 velocity, float speed, Vector2 target,
-        PlayerPhysicalProperties physical, float stepSeconds, float steering)
+        PlayerPhysicalProperties physical, float stepSeconds, float steering, float accelerationScale)
     {
         float acceleration = physical.AccelerationMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
         float braking = physical.BrakingMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
         Vector2 difference = target - velocity;
         if (speed <= SpeedEpsilon)
         {
-            return ClampLength(difference, target == Vector2.Zero ? braking : acceleration);
+            return ClampLength(difference, target == Vector2.Zero ? braking : acceleration * accelerationScale);
         }
 
         Vector2 travel = velocity / speed;
@@ -128,7 +131,7 @@ internal static class PlayerLocomotion
 
         float along = targetAlongTravel - speed;
         Vector2 across = difference - travel * along;
-        float forwardBudget = along < 0 ? braking : acceleration;
+        float forwardBudget = along < 0 ? braking : acceleration * accelerationScale;
         float sideBudget = acceleration * steering * MathF.Min(physical.TurnRateRadiansPerSecond / 7, 1.25f);
         // A shared traction budget avoids applying full braking and full lateral thrust simultaneously.
         float forwardUse = Math.Clamp(along / forwardBudget, -1, 1);

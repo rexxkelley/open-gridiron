@@ -15,9 +15,12 @@ namespace OpenGridiron.Simulation.Intelligence;
 /// <summary>Constructs one 11v11 assignment-driven play repetition for the client and headless drivers.</summary>
 public static class PlayDrill
 {
-    public const string BackendId = "m4-play-v4";
+    public const string BackendId = "m4-play-v5";
     public static PlayerId QuarterbackId { get; } = new(1);
     public static ControllerId Controller { get; } = new(1);
+
+    /// <summary>Last play tick on which a designed exchange can be executed by authority.</summary>
+    public static int ExchangeEndTick(PlayDefinition offense) => OffenseCoordination.ExchangeEnd(offense);
 
     private static readonly JsonSerializerOptions DigestJsonOptions = new() { IncludeFields = true };
 

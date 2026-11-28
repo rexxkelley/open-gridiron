@@ -378,7 +378,7 @@ internal static partial class OffensePolicy
             {
                 PlayIntent pickup = PlanAssignedBlock(
                     offense, AssignmentKind.CheckRelease, slot, previous, position, anchor, blockTarget, tick,
-                    isDoubleTeamHelp: false, out DecisionReason pickupReason, out Vector2 pickupAim);
+                    isDoubleTeamHelp, out DecisionReason pickupReason, out Vector2 pickupAim);
                 diagnostic = new PlayerDecisionDiagnostic(
                     player.PlayerId, pickupReason, new PlayerId(blockTarget), pickupAim);
                 return pickup;

@@ -92,7 +92,7 @@ public partial class PlayPractice : Node3D
     private PassStyleMode _passStyle;
     private bool _spectatorAutoQb;
     private bool _handoffPlay;
-    private int _handoffBufferTicks;
+    private bool _handoffQueued;
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
     private int _runnerProtectBufferTicks;
@@ -287,7 +287,7 @@ public partial class PlayPractice : Node3D
             {
                 if (_handoffPlay && directIcon == 0)
                 {
-                    _handoffBufferTicks = _feel.InputBufferTicks;
+                    _handoffQueued = true;
                     _message = "Handoff queued";
                 }
                 else if (directIcon < _receiverTargets.Count)
@@ -540,7 +540,7 @@ public partial class PlayPractice : Node3D
                     _defenseInput.Clear();
                     break;
                 case SimulationEventKind.HandoffCompleted:
-                    _handoffBufferTicks = 0;
+                    _handoffQueued = false;
                     _message = FormattableString.Invariant($"Handoff P{fact.PlayerId.Value}");
                     break;
                 case SimulationEventKind.PracticeRepEnded:
@@ -688,14 +688,14 @@ public partial class PlayPractice : Node3D
             {
                 _throwGesture = null;
                 _pendingPass = default;
-                _handoffBufferTicks = 0;
+                _handoffQueued = false;
             }
         }
         else
         {
             _throwGesture = null;
             _pendingPass = default;
-            _handoffBufferTicks = 0;
+            _handoffQueued = false;
         }
 
         bool runnerProtectBuffered = _runnerProtectBufferTicks > 0;
@@ -733,23 +733,14 @@ public partial class PlayPractice : Node3D
         _pendingPass = default;
         if (pass.Kind == BallActionKind.Pass)
         {
-            _handoffBufferTicks = 0;
+            _handoffQueued = false;
             return pass;
         }
 
-        bool manualHandoff = false;
-        if (_handoffBufferTicks > 0)
-        {
-            _handoffBufferTicks--;
-            manualHandoff = true;
-        }
-
-        // Check the upcoming authority tick. Sprint during the mesh lets the quarterback keep the ball.
-        bool autoHandoff = _handoffPlay && _feel.AutoHandoffMesh && !movement.Sprint &&
-            _ticks + 1 is >= 6 and <= 24 &&
-            FieldPosition.DistanceSquared(Player(PlayDrill.QuarterbackId).PositionMeters,
-                Player(RunningBack).PositionMeters) <= 2.6f * 2.6f;
-        return _handoffPlay && (manualHandoff || autoHandoff) ? BallIntent.Handoff(RunningBack) : default;
+        // Request the mesh while it is available. Authority owns the exchange and its range.
+        bool autoHandoff = _feel.AutoHandoffMesh && !movement.Sprint;
+        return _handoffPlay && _ticks < PlayDrill.ExchangeEndTick(_options.Offense) && (_handoffQueued || autoHandoff)
+            ? BallIntent.Handoff(RunningBack) : default;
     }
 
     private void SubmitDefense()
@@ -788,7 +779,7 @@ public partial class PlayPractice : Node3D
         }
         else if (CanThrow() && _handoffPlay)
         {
-            _handoffBufferTicks = _feel.InputBufferTicks;
+            _handoffQueued = true;
             _message = "Handoff queued";
         }
         else if (_phase == PlayPhase.Live && !_spectatorAutoQb && !_controllingDefense &&
@@ -943,7 +934,7 @@ public partial class PlayPractice : Node3D
     {
         _pendingPass = default;
         _throwGesture = null;
-        _handoffBufferTicks = 0;
+        _handoffQueued = false;
         _defenseInput.Clear();
         _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;
@@ -1286,7 +1277,7 @@ public partial class PlayPractice : Node3D
             ["--play", "--offense", "shotgun-inside-zone", "--defense", "cover3-blitz", "--seed", "43"]).Options;
         BeginPlay(handoff, keepResult: false);
         SnapPlay();
-        while (ControlledPlayer == PlayDrill.QuarterbackId && _ticks < 24)
+        while (ControlledPlayer == PlayDrill.QuarterbackId && _ticks < PlayDrill.ExchangeEndTick(_options.Offense))
         {
             Advance();
         }

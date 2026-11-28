@@ -272,12 +272,18 @@ public sealed class LateGameAiDecisionTests
 
         bool sawKneelCall = false;
         int kneelPlayTicksMilked = 0;
+        var kneelPhases = new List<string>();
         for (int tick = 0; tick < 80_000 && match.Snapshot.Phase != ExhibitionPhase.Final; tick++)
         {
             ExhibitionCommit commit = match.AdvanceOneTick();
             if (commit.After.SelectedOffensePlayId == "qb-kneel")
             {
                 sawKneelCall = true;
+                if (commit.Before.Phase != commit.After.Phase)
+                {
+                    kneelPhases.Add($"{commit.After.Phase} down {commit.After.DownDistance.Down}, " +
+                        $"clock {commit.After.GameClock.RemainingTicks}, running={commit.After.GameClock.Running}");
+                }
                 if (commit.After.Phase == ExhibitionPhase.PreSnap && commit.After.GameClock.Running)
                 {
                     kneelPlayTicksMilked++;
@@ -288,7 +294,8 @@ public sealed class LateGameAiDecisionTests
         Assert.Equal(ExhibitionPhase.Final, match.Snapshot.Phase);
         Assert.NotNull(match.Snapshot.Winner);
         Assert.True(sawKneelCall, "Expected leading AI offense to enter victory-formation qb-kneel in late Q4.");
-        Assert.True(kneelPlayTicksMilked > 15 * Hz, $"Expected AI kneel to milk play clock down to ~2s; milked {kneelPlayTicksMilked} ticks.");
+        Assert.True(kneelPlayTicksMilked > 15 * Hz, $"Expected AI kneel to milk play clock down to ~2s; " +
+            $"milked {kneelPlayTicksMilked} ticks. {string.Join(", ", kneelPhases)}");
         Assert.Contains(coach.DecisionTraces, static t =>
             t.Category == "PlayOffense" && t.Decision == "qb-kneel" && t.Reason == "victory-kneel-clinch");
     }
@@ -308,7 +315,8 @@ public sealed class LateGameAiDecisionTests
             if (clock.Running && clock.Quarter == 4 && !_q4Trimmed)
             {
                 _q4Trimmed = true;
-                return clock with { RemainingTicks = 70 * Hz, Running = true, TwoMinuteWarningTriggered = true };
+                // Leave a legal third-down kneel even if the opening play stops the clock.
+                return clock with { RemainingTicks = 42 * Hz, Running = true, TwoMinuteWarningTriggered = true };
             }
 
             return _inner.TickClock(clock);

@@ -94,7 +94,7 @@ public sealed partial class ExhibitionController : Node3D
     private ReadOnlyCollection<PlayerId> _receiverTargets = Array.AsReadOnly(Array.Empty<PlayerId>());
     private PassStyleMode _passStyle;
     private bool _handoffPlay;
-    private int _handoffBufferTicks;
+    private bool _handoffQueued;
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
     private int _runnerProtectBufferTicks;
@@ -1706,7 +1706,7 @@ public sealed partial class ExhibitionController : Node3D
             {
                 if (_handoffPlay && joypad.HasValue && directIcon == 0)
                 {
-                    _handoffBufferTicks = _feel.InputBufferTicks;
+                    _handoffQueued = true;
                 }
                 else if (directIcon < _receiverTargets.Count)
                 {
@@ -1772,7 +1772,7 @@ public sealed partial class ExhibitionController : Node3D
                 {
                     if (_handoffPlay)
                     {
-                        _handoffBufferTicks = _feel.InputBufferTicks;
+                        _handoffQueued = true;
                     }
                     else
                     {
@@ -1826,20 +1826,20 @@ public sealed partial class ExhibitionController : Node3D
 
                 if (passState.CanThrowForwardPass)
                 {
-                    ball = ReadQuarterbackAction(playSnap, move);
+                    ball = ReadQuarterbackAction(move);
                 }
                 else
                 {
                     _throwGesture = null;
                     _pendingPass = default;
-                    _handoffBufferTicks = 0;
+                    _handoffQueued = false;
                 }
             }
             else
             {
                 _throwGesture = null;
                 _pendingPass = default;
-                _handoffBufferTicks = 0;
+                _handoffQueued = false;
             }
 
             bool runnerProtectBuffered = _runnerProtectBufferTicks > 0;
@@ -1904,7 +1904,7 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
-    private BallIntent ReadQuarterbackAction(MatchSnapshot playSnap, MoveIntent move)
+    private BallIntent ReadQuarterbackAction(MoveIntent move)
     {
         if (_throwGesture is { } gesture && _livePlayTicks + 1 - gesture.StartTick > _feel.TouchMaxHoldTicks)
         {
@@ -1915,22 +1915,13 @@ public sealed partial class ExhibitionController : Node3D
         _pendingPass = default;
         if (pass.Kind == BallActionKind.Pass)
         {
-            _handoffBufferTicks = 0;
+            _handoffQueued = false;
             return pass;
         }
 
-        bool manualHandoff = false;
-        if (_handoffBufferTicks > 0)
-        {
-            _handoffBufferTicks--;
-            manualHandoff = true;
-        }
-
-        bool autoHandoff = _handoffPlay && _feel.AutoHandoffMesh && !move.Sprint &&
-            _livePlayTicks + 1 is >= 6 and <= 24 &&
-            FieldPosition.DistanceSquared(PlayerPose(playSnap, PlayDrill.QuarterbackId).PositionMeters,
-                PlayerPose(playSnap, RunningBack).PositionMeters) <= 2.6f * 2.6f;
-        return _handoffPlay && (manualHandoff || autoHandoff) ? BallIntent.Handoff(RunningBack) : default;
+        bool autoHandoff = _feel.AutoHandoffMesh && !move.Sprint;
+        return _handoffPlay && _livePlayTicks < PlayDrill.ExchangeEndTick(_activePlayOptions!.Offense) &&
+            (_handoffQueued || autoHandoff) ? BallIntent.Handoff(RunningBack) : default;
     }
 
     private void QueueThrow(ThrowButton? button, PlayerId? explicitTarget = null)
@@ -2008,7 +1999,7 @@ public sealed partial class ExhibitionController : Node3D
     {
         _pendingPass = default;
         _throwGesture = null;
-        _handoffBufferTicks = 0;
+        _handoffQueued = false;
         _defenseInput.Clear();
         _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;

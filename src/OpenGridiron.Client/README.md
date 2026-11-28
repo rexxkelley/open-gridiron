@@ -294,6 +294,7 @@ rotating default.
 | Snap the selected play | Enter | A |
 | Move the quarterback, runner or defender relative to the camera | WASD or arrows | Left stick |
 | Request sprint | Shift | RT |
+| Protect the ball while running | X or Space | RB |
 | Strafe or backpedal while holding facing | Ctrl | L3 |
 | Throw on offense or use the contextual defensive action | Space | A |
 | Wrap or play the receiver on live defense | G | LB |
@@ -316,8 +317,12 @@ include `[RELEASE]`, `[CATCH]`, `[INCOMPLETE]`, `[INTERCEPTION]`, `[SACK]`, `[RU
 no other outcome is reported as `REP ENDED`. The client never computes a catch, tackle, score or
 possession change.
 
-In manual practice the quarterback waits for input. Choose a receiver with Q/E and use the gold field marker
-to find the selected target. Control follows an offensive receiver when the simulation commits the catch.
+On manual pass plays, neutral input sets the quarterback's feet for the formation and concept.
+Directional input steers immediately. Choose a receiver with Q/E and use the gold field marker to
+find the selected target. Control follows an offensive receiver when the simulation commits possession.
+On designed handoffs, neutral input runs the exchange by default. Sprint through the mesh to keep
+the ball, or queue the handoff with Space or A. Protecting the ball trades sprint speed for security.
+A human-controlled carrier accelerates faster when sprinting in the direction they are facing.
 Tab or D-pad up selects a defender before the snap and during live defense in practice or exhibition.
 The switch favors the runner's path or the projected catch point. A defender who gains possession
 takes control for the return. In practice, press O to change sides. Use `--auto-qb` for film mode.
@@ -344,7 +349,9 @@ defend against the scripted QB. Tab before the snap to choose a defender and pre
 
 Run the seeded authority scenarios with
 `dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~BatchFiveDefenseScenarios --logger "console;verbosity=detailed"`.
-Exact 11v11 play recordings use backend `m4-play-v4`.
+Exact 11v11 play recordings use backend `m4-play-v5`. Record fresh tapes for this backend.
+The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
+exchange, catch and carrier checks.
 
 `--play --practice-check` runs three consecutive plays through the real authority with the default
 pools. It selects a pass concept on play zero, cycles the pre-snap offense to a run concept for play

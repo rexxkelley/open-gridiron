@@ -32,7 +32,6 @@ internal sealed class PlayRuntime
 {
     private const int OffenseCount = 11;
     private const int QuarterbackSlot = 0;
-    private const int CheckReleaseTicks = 42;
 
     private readonly PlayOptions _options;
     private readonly ScrimmageFrame? _frame;
@@ -46,6 +45,7 @@ internal sealed class PlayRuntime
     private readonly (float MinY, float MaxY)?[]? _deepZoneLanes;
     private readonly ContactRuntime _contact;
     private readonly float _dt;
+    private readonly bool _handoffPlay;
     private readonly PlayerAssignmentSnapshot[] _assignmentRows;
     private readonly int[] _routeCursorsScratch;
     private readonly PlayerDecisionDiagnostic[] _diagnosticsScratch;
@@ -54,6 +54,7 @@ internal sealed class PlayRuntime
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = PlayDrill.Freeze(options);
+        _handoffPlay = OffenseCoordination.IsRunningBackHandoffPlay(_options.Offense);
         _dt = 1f / rate;
         _roster = roster;
 
@@ -213,7 +214,7 @@ internal sealed class PlayRuntime
     /// policy produces one; all movement and contact intents are written into the shared arrays for locomotion.
     /// </summary>
     public PlayState Plan(PlayState state, MatchSnapshot previous, SimulationTick tick, MoveIntent[] moves,
-        ContactIntent[] contacts, ReadOnlySpan<bool> commanded, out BallIntent action)
+        ContactIntent[] contacts, ReadOnlySpan<bool> commanded, BallIntent requestedAction, out BallIntent action)
     {
         action = default;
         if (IsEnded(state))
@@ -248,13 +249,38 @@ internal sealed class PlayRuntime
         {
             if (commanded[slot])
             {
+                if (slot == QuarterbackSlot && ball is { Phase: BallPhase.Possessed, Owner.Value: 1 } &&
+                    moves[slot] is { Longitudinal: 0f, Lateral: 0f, Sprint: false })
+                {
+                    Vector3 position = previous.Players[slot].PositionMeters;
+                    Vector2 point = new(position.X, position.Y);
+                    MoveIntent assist = default;
+                    if (_handoffPlay && requestedAction.Kind == BallActionKind.Handoff &&
+                        tick.Value <= OffenseCoordination.ExchangeEnd(_options.Offense))
+                    {
+                        assist = OffenseCoordination.QuarterbackExchangeMove(_options.Offense, point);
+                        decision = DecisionTrace.Handoff;
+                    }
+                    else if (_options.Offense.Kind == PlayKind.Pass && moves[slot].KeepFacing &&
+                        requestedAction.Kind == BallActionKind.None && !state.QuarterbackCrossedLineOfScrimmage)
+                    {
+                        assist = OffenseCoordination.AssistedDropback(_options.Offense, point, (int)tick.Value);
+                        if (assist != default)
+                        {
+                            decision = DecisionTrace.Dropback;
+                        }
+                    }
+
+                    moves[slot] = _frame is { } assistFrame ? assistFrame.ToWorld(assist) : assist;
+                }
+
                 if (captureDiagnostics)
                 {
                     _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(
                         _roster[slot].Pose.PlayerId, DecisionReason.None);
                 }
 
-                // A human-commanded participant keeps the admitted intents; the policy fills the rest.
+                // Directional input overrides the coached set and exchange footwork.
                 continue;
             }
 
@@ -343,7 +369,7 @@ internal sealed class PlayRuntime
                 bool hasBlitzPickup = assignment.Kind == AssignmentKind.CheckRelease && blockTargets[slot] > 0;
                 bool runningRoute = assignment.Kind == AssignmentKind.PassRoute ||
                     (assignment.Kind == AssignmentKind.CheckRelease && !hasBlitzPickup &&
-                     (trackingPass || contact.RouteCursors[slot] > 0 || tick.Value >= CheckReleaseTicks ||
+                     (trackingPass || contact.RouteCursors[slot] > 0 || tick.Value >= OffensePolicy.CheckReleaseTicks ||
                       ball.Phase is BallPhase.InFlight or BallPhase.Loose));
 
                 if (runningRoute)
@@ -405,6 +431,14 @@ internal sealed class PlayRuntime
             contact = contact with { RouteCursors = routes.ToImmutable() };
         }
 
+        if (ball.Owner is { Value: > 0 and <= OffenseCount } carrier &&
+            contacts[carrier.Value - 1].Kind == ContactActionKind.ProtectBall)
+        {
+            int slot = carrier.Value - 1;
+            MoveIntent move = moves[slot];
+            moves[slot] = move with { Longitudinal = move.Longitudinal * 0.9f, Lateral = move.Lateral * 0.9f, Sprint = false };
+        }
+
         if (_frame is { } frame)
         {
             action = frame.ToWorld(action);
@@ -459,6 +493,12 @@ internal sealed class PlayRuntime
 
         if (action.Kind == BallActionKind.Pass && state.CommittedSnapshot is { } committedBefore &&
             !AllowsPass(state, committedBefore, action))
+        {
+            action = default;
+        }
+
+        if (action.Kind == BallActionKind.Handoff && _handoffPlay &&
+            (action.Receiver?.Value != 2 || !OffenseCoordination.IsExchangeOpen(_options.Offense, tick.Value)))
         {
             action = default;
         }
