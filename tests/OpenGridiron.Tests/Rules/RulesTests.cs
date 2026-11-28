@@ -208,6 +208,7 @@ internal static class RulesFixture
 {
     internal static PlayDefinition Offense { get; } = Load("shotgun-slants.offense.json");
     internal static PlayDefinition Defense { get; } = Load("cover3.defense.json");
+    internal static PlayDefinition Kneel { get; } = Load("qb-kneel.offense.json");
 
     internal static MatchSnapshot Alignment(int sign, bool offside = false, bool invalidFormation = false)
     {

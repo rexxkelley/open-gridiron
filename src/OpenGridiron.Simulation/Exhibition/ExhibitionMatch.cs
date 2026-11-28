@@ -20,6 +20,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     private const int AiReadyTicks = 2 * TickRateHz;
     private const int AiHurryUpReadyTicks = 1 * TickRateHz;
     private const int AiKneelSnapPlayClockTicks = 2 * TickRateHz;
+    /// <summary>Snap-to-knee interval after which a secured victory-formation kneel is dead by rule.</summary>
+    private const int KneelDownTicks = TickRateHz / 2;
     private static readonly JsonSerializerOptions HashOptions = new() { IncludeFields = true };
 
     private readonly object _gate = new();
@@ -1017,11 +1019,23 @@ public sealed partial class ExhibitionMatch : IDisposable
             return true;
         }
 
-        if (string.Equals(_offenseId, "qb-kneel", StringComparison.Ordinal) && current.Tick.Value >= 45)
+        if (_offenseId is { } calledOffenseId &&
+            _offense.TryGetValue(calledOffenseId, out PlayDefinition? calledOffense) &&
+            OffenseCoordination.IsKneelPlay(calledOffense) &&
+            current.Tick.Value >= KneelDownTicks &&
+            current.Passing?.Ball is { Phase: BallPhase.Possessed, Owner: { } holder } &&
+            holder == PlayDrill.QuarterbackId &&
+            current.Players.FirstOrDefault(static player => player.PlayerId == PlayDrill.QuarterbackId) is { } quarterback)
         {
-            float nextYards = Math.Clamp(_down.LineOfScrimmageYardsFromOwnGoal - 1.5f, 0.5f, 99.5f);
-            float spotX = ScrimmageSpots.WorldX(nextYards, _down.AttackSign);
-            float yardsGained = nextYards - _down.LineOfScrimmageYardsFromOwnGoal;
+            // The ball is dead where the quarterback's knee touches the ground, never ahead of the snap spot
+            // and never spotted into the offense's own end zone (victory kneels are called with goal-line guard).
+            float losYards = _down.LineOfScrimmageYardsFromOwnGoal;
+            float minimumYards = MathF.Min(0.5f, losYards);
+            float kneelYards = Math.Clamp(
+                ScrimmageSpots.OwnYards(quarterback.PositionMeters.X, _down.AttackSign),
+                minimumYards, losYards);
+            float spotX = ScrimmageSpots.WorldX(kneelYards, _down.AttackSign);
+            float yardsGained = kneelYards - losYards;
             bool turnoverOnDowns = _down.Down >= 4 && !_down.IsTryAttempt;
             TeamSide nextTeam = turnoverOnDowns ? ScrimmageSpots.Other(_possession) : _possession;
             var ruling = new PlayRuling(

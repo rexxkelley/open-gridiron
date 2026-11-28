@@ -40,6 +40,16 @@ internal static class OffenseCoordination
         return false;
     }
 
+    /// <summary>
+    /// True when the play is a quarterback kneel: a designed run that gives the ball to the quarterback behind
+    /// the line so he can immediately give himself up. The structural marker is shared with play classification
+    /// so authored victory-formation data, not a hardcoded play id, decides the behavior.
+    /// </summary>
+    internal static bool IsKneelPlay(PlayDefinition offense) =>
+        offense.Kind == PlayKind.Run &&
+        offense.Assignments.Any(static assignment =>
+            assignment.Slot == 0 && assignment.Kind == AssignmentKind.Carry && assignment.DepthMeters < 0f);
+
     internal static bool IsQuarterbackDraw(PlayDefinition offense, Vector2 lane) =>
         offense.Kind == PlayKind.Run && offense.Shotgun && MathF.Abs(lane.Y) <= 2.5f &&
         !IsRunningBackHandoffPlay(offense);
@@ -68,9 +78,18 @@ internal static class OffenseCoordination
         Vector2 qbPos = Planar(qb);
         Vector2 qbVel = PlanarVel(qb);
 
-        // 1. Designed Run Plays: RB Handoff vs QB Draw vs QB Sweep
+        // 1. Designed Run Plays: QB Kneel, RB Handoff, QB Draw or QB Sweep
         if (offense.Kind == PlayKind.Run)
         {
+            if (IsKneelPlay(offense))
+            {
+                // The snap is already secured; the quarterback takes no forward step and gives himself up
+                // where he received it. The authority ends the down once he is on the ground.
+                decision = DecisionTrace.Carry;
+                diagnostic = new PlayerDecisionDiagnostic(qb.PlayerId, DecisionReason.None, null, qbPos);
+                return new PlayIntent(default, default, default);
+            }
+
             if (IsRunningBackHandoffPlay(offense))
             {
                 return PlanHandoff(offense, previous, qb, tick, out decision, out diagnostic);
