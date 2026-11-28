@@ -1,6 +1,6 @@
 # ADR-022 · Live kickoff, punt and place-kick phases
 
-**Status:** Proposed for founder review under issue #56.
+**Status:** Proposed for founder review under issue #56; onside kick extension under issue #44.
 
 ## Decision
 
@@ -20,7 +20,15 @@ Keeping the pre-resolved `KickoffSequence` playback is rejected because no playe
 
 The live phase adds per-tick AI and snapshot allocation. The runtime must stay deterministic, sorted and allocation-bounded on the hot path. [The committed kick tape](../../tests/OpenGridiron.Tests/Kicking/Fixtures/live-kick-v1.json) replays three return directions and a punt fair catch from recorded inputs and checks the final snapshot and ruling. The tick-by-tick test also compares two runs at full float precision. This fixture is separate from the existing scrimmage replay format.
 
-The kickoff unit uses one deep returner. An untouched kick into the end zone is treated as a touchback; the alpha has no explicit kneel or end-zone return on a kick. Onside kicks and laterals remain outside this slice.
+The kickoff unit uses one deep returner. An untouched kick into the end zone is treated as a touchback; the alpha has no explicit kneel or end-zone return on a kick. Laterals remain outside this slice.
+
+### Onside kicks (issue #44)
+
+A declared onside kick is a live play from the strike. The kicking unit puts the kicker and ten hands players behind the ball: six hands on the aim side and four escorts on the other side, all lined up just behind the tee. The receiving hands unit aligns at 10.5 and 13 yards with a deep returner at 27 yards. The exhibition admits an onside declaration only for the kicking team and only while it is trailing; a surprise onside while tied or leading is deferred policy rather than a rulebook restriction.
+
+The ball must travel ten yards before the kicking team may touch it. The receiving team may field it anywhere, and any receiving touch makes a later kicking recovery legal. A 0.3–0.55 s receiving read delay, escort blocks and a seeded low bounce decide the contest. The bounce loses most of its forward speed, skips laterally and, after the restraining line, may kick back toward the kicking team. A fast line drive is harder to field cleanly; a receiving hands player who reaches it first can muff it, leaving the ball live for either team. The first clean recovery ends the kick and fixes possession once: the receiving team takes over on a receiving recovery, while the kicking team retains possession on a legal kicking recovery. The onside recovery is not returned in this slice.
+
+The first illegal early touch by the kicking team is not a recovery: the receiving team is awarded the ball at the touch spot. The alternate five-yard penalty and re-kick option is deferred; the spot award is the deterministic choice. An untouched ball that crosses the receiving goal plane is a touchback, an untouched ball out of bounds is an out-of-bounds kick, and an untouched ball that comes to rest short is receiving possession at that spot. The game clock does not run during the onside flight; the next series starts normally. `LiveKickPlay.Onside.cs` owns the alignment, bounce, muff and adjudication, and all draws come from the kick's committed seeded stream.
 
 ### Field goals and extra points (issues #42 and #43)
 

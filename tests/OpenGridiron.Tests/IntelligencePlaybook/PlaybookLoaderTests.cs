@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
@@ -335,5 +336,96 @@ public sealed class PlaybookLoaderTests
     public void LoadFile_BlankPath_IsRejected(string path)
     {
         Assert.Throws<ArgumentException>(() => PlaybookLoader.LoadFile(path));
+    }
+
+    [Fact]
+    public void LegacyDocument_DefaultsToStandardConceptAndNoReadTarget()
+    {
+        PlayDefinition play = PlaybookLoader.LoadOffense(PlaybookTestSupport.ReadBytes(SlantsFile));
+
+        Assert.Equal(PlayConcept.Standard, play.Concept);
+        Assert.Equal(-1, play.ReadTargetSlot);
+    }
+
+    [Theory]
+    [InlineData("singleback-play-action.offense.json", PlayKind.Pass, PlayConcept.PlayAction, -1)]
+    [InlineData("pistol-boot-flood.offense.json", PlayKind.Pass, PlayConcept.Bootleg, -1)]
+    [InlineData("shotgun-bubble-rpo.offense.json", PlayKind.Run, PlayConcept.RunPassOption, 5)]
+    public void ConceptFixture_ParsesKindConceptAndReadTarget(
+        string fileName, PlayKind kind, PlayConcept concept, int readTargetSlot)
+    {
+        PlayDefinition play = PlaybookLoader.LoadOffense(PlaybookTestSupport.ReadBytes(fileName));
+
+        Assert.Equal(kind, play.Kind);
+        Assert.Equal(concept, play.Concept);
+        Assert.Equal(readTargetSlot, play.ReadTargetSlot);
+    }
+
+    [Fact]
+    public void UnknownConcept_IsRejected()
+    {
+        string mutated = PlaybookTestSupport.Mutate(
+            SlantsFile, static document => document["concept"] = "TrickPlay");
+
+        InvalidDataException exception = PlaybookTestSupport.AssertRejected(mutated);
+
+        Assert.Contains("not a valid PlayConcept", exception.Message);
+    }
+
+    [Fact]
+    public void ConceptKindMismatch_IsRejected()
+    {
+        string mutated = PlaybookTestSupport.Mutate(
+            "shotgun-bubble-rpo.offense.json", static document => document["concept"] = "Bootleg");
+
+        InvalidDataException exception = PlaybookTestSupport.AssertRejected(mutated);
+
+        Assert.Contains("requires the Pass play kind", exception.Message);
+    }
+
+    [Fact]
+    public void RunPassOptionWithoutReadTarget_IsRejected()
+    {
+        string mutated = PlaybookTestSupport.Mutate(
+            "shotgun-bubble-rpo.offense.json", static document => document.Remove("readTargetSlot"));
+
+        InvalidDataException exception = PlaybookTestSupport.AssertRejected(mutated);
+
+        Assert.Contains("requires a receiver read target slot", exception.Message);
+    }
+
+    [Fact]
+    public void ReadTargetMustReferenceADefinedEligibleSlot()
+    {
+        string undefined = PlaybookTestSupport.Mutate(
+            "shotgun-bubble-rpo.offense.json", static document => document["readTargetSlot"] = 11);
+        InvalidDataException exception = PlaybookTestSupport.AssertRejected(undefined);
+        Assert.Contains("target slot 11 is not defined", exception.Message);
+
+        string ineligible = PlaybookTestSupport.Mutate(
+            "shotgun-bubble-rpo.offense.json", static document => document["readTargetSlot"] = 6);
+        InvalidDataException ineligibleException = PlaybookTestSupport.AssertRejected(ineligible);
+        Assert.Contains("eligible receiver with a PassRoute", ineligibleException.Message);
+    }
+
+    [Fact]
+    public void LegacyDefinitionSerializationOmitsAdditiveMembers()
+    {
+        PlayDefinition play = PlaybookLoader.LoadOffense(PlaybookTestSupport.ReadBytes(SlantsFile));
+        using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(play));
+
+        Assert.False(document.RootElement.TryGetProperty("Concept", out _));
+        Assert.False(document.RootElement.TryGetProperty("readTargetSlot", out _));
+    }
+
+    [Fact]
+    public void ConceptDefinitionSerializationIncludesAdditiveMembers()
+    {
+        PlayDefinition play = PlaybookLoader.LoadOffense(PlaybookTestSupport.ReadBytes("shotgun-bubble-rpo.offense.json"));
+        using JsonDocument document = JsonDocument.Parse(JsonSerializer.Serialize(play));
+
+        Assert.True(document.RootElement.TryGetProperty("Concept", out JsonElement concept));
+        Assert.Equal((int)PlayConcept.RunPassOption, concept.GetInt32());
+        Assert.Equal(5, document.RootElement.GetProperty("readTargetSlot").GetInt32());
     }
 }
