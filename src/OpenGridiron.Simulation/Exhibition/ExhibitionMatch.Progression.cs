@@ -37,6 +37,8 @@ public sealed partial class ExhibitionMatch
         _defenseId = null;
         _manualMotion = null;
         _motionUsedThisSnap = false;
+        _defenderReposition = null;
+        _repositionUsedThisSnap = false;
         _activeOffenseLineup = [];
         _activeDefenseLineup = [];
         _activeOffenseSubstitutions = [];

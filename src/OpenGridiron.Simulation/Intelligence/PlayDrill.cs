@@ -108,8 +108,12 @@ public static class PlayDrill
         string strength = options.DefensiveStrengthCall == DefensiveStrengthCall.Auto
             ? string.Empty
             : $"|strength-call-v1|{options.DefensiveStrengthCall}";
+        string reposition = options.DefenderAlignmentOverride is { } alignment
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"|defender-align-v1|{alignment.PlayerId}|{alignment.AlignmentMeters.X:R}|{alignment.AlignmentMeters.Y:R}")
+            : string.Empty;
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength)));
+            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength, reposition)));
         return Convert.ToHexStringLower(bytes);
     }
 
