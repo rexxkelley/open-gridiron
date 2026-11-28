@@ -358,7 +358,7 @@ internal static class PlayChecks
             "The quarterback visual radius matches the published contact profile.");
         Require(PlayVisuals.RoleLabel(PositionRole.TightEnd) == "TE" &&
             PlayVisuals.RoleLabel(PositionRole.Cornerback) == "CB", "Role labels stay compact.");
-        Require(PlayDrill.BackendId == "m4-play-v3", "The client targets the revised 11v11 practice backend.");
+        Require(PlayDrill.BackendId == "m4-play-v4", "The client targets the 11v11 defensive control backend.");
     }
 
     private static void CheckRoutePreviewGeometry(PlaySetup setup)

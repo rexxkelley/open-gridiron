@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using Godot;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
+using FieldDirection = System.Numerics.Vector2;
 
 namespace OpenGridiron.Client;
 
@@ -40,6 +43,14 @@ internal enum PlayCommand
 /// </summary>
 internal static class PlayControls
 {
+    internal static float? DefensiveTackleEffort(InputEvent input) =>
+        !input.IsPressed() || input.IsEcho() ? null : input switch
+        {
+            InputEventKey { PhysicalKeycode: Key.G } or InputEventJoypadButton { ButtonIndex: JoyButton.LeftShoulder } => -0.8f,
+            InputEventKey { PhysicalKeycode: Key.H } or InputEventJoypadButton { ButtonIndex: JoyButton.RightShoulder } => 0.8f,
+            _ => null
+        };
+
     public static PlayCommand? CommandFor(InputEvent @event)
     {
         if (!@event.IsPressed() || @event.IsEcho())
@@ -228,4 +239,116 @@ internal static class PlayControls
         PlayCommand.ToggleMute => "Toggle mute",
         _ => throw new ArgumentOutOfRangeException(nameof(command))
     };
+}
+
+internal sealed class DefensivePlayInput
+{
+    private int _ticks;
+    private float _tackleEffort;
+
+    public void Queue(int ticks, float tackleEffort = 0f)
+    {
+        _ticks = ticks;
+        _tackleEffort = tackleEffort;
+    }
+
+    public void Clear() => _ticks = 0;
+
+    public static string RushLeverage(MatchSnapshot snapshot, PlayerId defender)
+    {
+        if (snapshot.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                if (engagement.Defender == defender)
+                {
+                    return engagement.Leverage switch
+                    {
+                        EngagementLeverage.BlockerAdvantage => "Blocker has leverage",
+                        EngagementLeverage.DefenderAdvantage => "You have leverage",
+                        _ => "Even leverage"
+                    };
+                }
+            }
+        }
+
+        return string.Empty;
+    }
+
+    public (BallIntent Ball, ContactIntent Contact) Read(
+        MatchSnapshot snapshot, PlayerId defender, MoveIntent move, int? attackSign)
+    {
+        if (_ticks <= 0)
+        {
+            return default;
+        }
+
+        _ticks--;
+        if (DefensiveControl.CanAttemptInterception(snapshot.Passing, attackSign))
+        {
+            // The wrap/power buttons track the receiver until they are a legal carrier.
+            return _tackleEffort == 0f ? (BallIntent.Catch, default) : default;
+        }
+
+        if (snapshot.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                if (engagement.Defender == defender)
+                {
+                    Clear();
+                    return (default, ContactIntent.Shed(ShedEffort(snapshot, defender, engagement.Blocker, move)));
+                }
+            }
+        }
+
+        return snapshot.Passing?.Ball.Phase switch
+        {
+            BallPhase.Loose or BallPhase.Grounded => (default, ContactIntent.Recover()),
+            BallPhase.Possessed or BallPhase.Preparing =>
+                (default, ContactIntent.Tackle(_tackleEffort == 0f && move.Sprint ? 0.25f : _tackleEffort)),
+            _ => default
+        };
+    }
+
+    public MoveIntent WithCoverageFacing(MatchSnapshot snapshot, PlayerId defender, MoveIntent move)
+    {
+        if (_ticks > 0 && _tackleEffort != 0f && snapshot.Passing?.Ball.Phase == BallPhase.InFlight)
+        {
+            return move with { Sprint = false, KeepFacing = true };
+        }
+
+        if (!move.Sprint &&
+            (snapshot.Passing?.Ball is { Phase: BallPhase.InFlight } or { Owner.Value: 1 }) &&
+            snapshot.Intelligence is { } intelligence)
+        {
+            foreach (PlayerAssignmentSnapshot assignment in intelligence.Players)
+            {
+                if (assignment.Player == defender &&
+                    assignment.Kind is AssignmentKind.ManCover or AssignmentKind.ZoneCover)
+                {
+                    return move with { KeepFacing = true };
+                }
+            }
+        }
+
+        return move;
+    }
+
+    private static float ShedEffort(MatchSnapshot snapshot, PlayerId defender, PlayerId blocker, MoveIntent move)
+    {
+        var difference = snapshot.Players[blocker.Value - 1].PositionMeters -
+            snapshot.Players[defender.Value - 1].PositionMeters;
+        var line = new FieldDirection(difference.X, difference.Y);
+        if (line.LengthSquared() < 0.0001f)
+        {
+            return 0f;
+        }
+
+        FieldDirection forward = FieldDirection.Normalize(line);
+        var direction = new FieldDirection(move.Longitudinal, move.Lateral);
+        float toward = FieldDirection.Dot(direction, forward);
+        float lateral = MathF.Abs(FieldDirection.Dot(direction, new FieldDirection(-forward.Y, forward.X)));
+        return toward >= 0.35f && toward >= lateral ? -0.8f : lateral >= 0.65f ? 0.85f : 0f;
+    }
 }

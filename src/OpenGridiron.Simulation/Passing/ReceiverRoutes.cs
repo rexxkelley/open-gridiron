@@ -126,7 +126,7 @@ internal static class ReceiverRoutes
     internal readonly record struct BallIntercept(Vector3 Point, float Seconds);
 
     internal static BallIntercept? InterceptWithTime(BallSnapshot ball, PlayerSnapshot receiver,
-        PlayerPhysicalProperties physical, float dt)
+        PlayerPhysicalProperties physical, float dt, float fallbackReachMeters = 3.6f)
     {
         if (ball.Phase is not (BallPhase.InFlight or BallPhase.Loose))
         {
@@ -182,7 +182,7 @@ internal static class ReceiverRoutes
                     bestPoint = new BallIntercept(future, t);
                 }
             }
-            else if (directDist <= directAttainable + 3.6f)
+            else if (directDist <= directAttainable + fallbackReachMeters)
             {
                 float gap = (directDist - directAttainable) + heightPenalty + lowHeightPenalty;
                 if (gap < fallbackGap)

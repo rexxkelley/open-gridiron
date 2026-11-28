@@ -28,6 +28,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private readonly MoveIntent[] _intents;
     private readonly ContactIntent[] _contactIntents;
     private readonly bool[] _commanded;
+    private readonly bool[] _catchIntents;
     private readonly PlayerSnapshot[] _nextPlayers;
     private readonly RandomStreamState _randomState;
     private readonly bool _locomotion;
@@ -140,6 +141,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         _intents = new MoveIntent[_roster.Length];
         _contactIntents = new ContactIntent[_roster.Length];
         _commanded = new bool[_roster.Length];
+        _catchIntents = _play is not null ? new bool[_roster.Length] : [];
         _nextPlayers = new PlayerSnapshot[_roster.Length];
         int controlledPlayers = _roster.Count(static player => player.ControllerId.HasValue);
         _diagnostics = new KernelDiagnostics
@@ -465,13 +467,18 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         Array.Clear(_intents);
         Array.Clear(_contactIntents);
         Array.Clear(_commanded);
+        Array.Clear(_catchIntents);
         BallIntent action = default;
         foreach (CommandEnvelope command in applied)
         {
             int slot = _playerSlots[command.PlayerId];
             _intents[slot] = command.Intent;
             _commanded[slot] = true;
-            if (command.Ball.Kind != BallActionKind.None)
+            if (_play is not null && command.Ball.Kind == BallActionKind.Catch)
+            {
+                _catchIntents[slot] = true;
+            }
+            else if (command.Ball.Kind != BallActionKind.None)
             {
                 action = command.Ball;
             }
@@ -520,7 +527,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
                 }
 
                 _nextPlay = _play.Advance(stagedPlay!, _snapshot, _nextPlayers, tick, playAction,
-                    _contactIntents, facts);
+                    _contactIntents, facts, new PlayDefenseInputs(_intents, _commanded, _catchIntents));
                 var playSnapshot = new MatchSnapshot(Metadata.MatchId, tick, _nextPlayers,
                     ContactRuntime.BallProjection(_nextPlay.Contact), _nextPlay.Contact.Projection,
                     _play.Projection(_nextPlay));

@@ -69,6 +69,8 @@ internal static class Tackling
     private const float ConservativeStyleThreshold = -0.5f;
     private const float MaximumGripTension = 1f;
 
+    private enum TackleTechnique { Standard, Wrap, Power, Dive }
+
     /// <summary>
     /// Reads whether one defender has a tackle opportunity this tick. The check is purely observational:
     /// it applies no displacement, changes no status and consumes no random draw. A valid opportunity needs
@@ -170,7 +172,8 @@ internal static class Tackling
         in WrapState wrap,
         float dt,
         ref SplitMix64 random,
-        bool openFieldMode = false)
+        bool openFieldMode = false,
+        bool dive = false)
     {
         ValidateBody(in tackler, nameof(tackler));
         ValidateBody(in carrier, nameof(carrier));
@@ -208,10 +211,10 @@ internal static class Tackling
 
         bool assisted = establishedWrap && wrap.CarrierSlot == carrier.Slot && wrap.TacklerSlot != tackler.Slot;
         ContactFacts facts = ManifoldFacts(in tackler, in carrier, in manifold);
-        TackleStyle style = StyleFor(intent.Aggressiveness);
+        TackleTechnique style = dive ? TackleTechnique.Dive : StyleFor(intent.Aggressiveness);
         double roll = random.NextUnitInterval();
 
-        if (assisted)
+        if (assisted && !dive)
         {
             return ResolveAssist(in tackler, in carrier, in wrap, facts, style, dt);
         }
@@ -222,7 +225,9 @@ internal static class Tackling
             return ResolveFailedAttempt(in tackler, in carrier, facts, style, dt);
         }
 
-        return ResolveSuccessfulAttempt(in tackler, in carrier, facts, style, dt, openFieldMode);
+        return assisted
+            ? ResolveAssist(in tackler, in carrier, in wrap, facts, style, dt)
+            : ResolveSuccessfulAttempt(in tackler, in carrier, facts, style, dt, openFieldMode);
     }
 
     /// <summary>
@@ -405,7 +410,7 @@ internal static class Tackling
         in ContactBody carrier,
         in WrapState wrap,
         ContactFacts facts,
-        TackleStyle style,
+        TackleTechnique style,
         float dt)
     {
         // The first wrap's tension and the second tackler's leverage combine. A valid second wrap finishes
@@ -424,9 +429,16 @@ internal static class Tackling
         in ContactBody tackler,
         in ContactBody carrier,
         ContactFacts facts,
-        TackleStyle style,
+        TackleTechnique style,
         float dt)
     {
+        if (style == TackleTechnique.Dive)
+        {
+            TackleReason reason = facts.ReachFraction >= 0.9f ? TackleReason.OutsideReach : TackleReason.WeakGrip;
+            return BuildFailure(TackleOutcome.Missed, reason, in tackler, in carrier,
+                facts, style, dt, 0f, -0.04f);
+        }
+
         bool rearChase = facts.Frontality < -0.25f;
         bool atEdge = facts.ReachFraction > 0.90f;
         bool tooFast = facts.ClosingSpeed > MaximumControlledClosingSpeedMetersPerSecond;
@@ -465,7 +477,7 @@ internal static class Tackling
         in ContactBody tackler,
         in ContactBody carrier,
         ContactFacts facts,
-        TackleStyle style,
+        TackleTechnique style,
         float dt,
         float carrierRequestedDelta,
         float tacklerRequestedDelta)
@@ -476,8 +488,8 @@ internal static class Tackling
         ContactStatus carrierStatus = outcome == TackleOutcome.CarrierStumbled
             ? ContactStatus.Stumbled
             : carrier.Status;
-        ContactStatus tacklerStatus = outcome == TackleOutcome.Missed && style == TackleStyle.Aggressive &&
-            facts.Frontality < 0.25f
+        ContactStatus tacklerStatus = outcome == TackleOutcome.Missed &&
+            (style == TackleTechnique.Dive || (style == TackleTechnique.Power && facts.Frontality < 0.25f))
             ? ContactStatus.Stumbled
             : tackler.Status;
         float carrierScale = outcome switch
@@ -496,7 +508,7 @@ internal static class Tackling
         in ContactBody tackler,
         in ContactBody carrier,
         ContactFacts facts,
-        TackleStyle style,
+        TackleTechnique style,
         float dt,
         bool openFieldMode = false)
     {
@@ -559,7 +571,7 @@ internal static class Tackling
             MomentumDisplacement(in tackler, 0.35f, MaximumTacklerDisplacementMeters, dt), true);
     }
 
-    private static float ExecutionChance(in ContactBody tackler, ContactFacts facts, TackleStyle style,
+    private static float ExecutionChance(in ContactBody tackler, ContactFacts facts, TackleTechnique style,
         bool openFieldMode = false)
     {
         float angleFactor = (facts.Frontality + 1f) * 0.5f;
@@ -585,8 +597,9 @@ internal static class Tackling
         float chance = (openFieldMode ? 0.48f : 0.35f) + (openFieldMode ? 0.52f : 0.65f) * quality;
         chance = style switch
         {
-            TackleStyle.Aggressive => chance * 0.90f * (0.70f + 0.30f * angleControl),
-            TackleStyle.Wrap => chance + 0.03f,
+            TackleTechnique.Power => chance * 0.90f * (0.70f + 0.30f * angleControl),
+            TackleTechnique.Wrap => chance + 0.03f,
+            TackleTechnique.Dive => chance * (0.43f + 0.43f * orientationQuality),
             _ => chance
         };
         chance = Math.Clamp(chance, 0.05f, 0.97f);
@@ -596,14 +609,14 @@ internal static class Tackling
             facts.ClosingSpeed <= PointBlankClosingSpeedMetersPerSecond &&
             facts.Frontality >= 0f &&
             tackler.Balance >= PointBlankMinimumBalance;
-        return pointBlank ? 1f : chance;
+        return pointBlank && style != TackleTechnique.Dive ? 1f : chance;
     }
 
     private static float ContactDominance(
         in ContactBody tackler,
         in ContactBody carrier,
         ContactFacts facts,
-        TackleStyle style)
+        TackleTechnique style)
     {
         float closing = ClampContactSpeed(facts.ClosingSpeed);
         float reducedMass = tackler.MassKilograms * carrier.MassKilograms /
@@ -613,14 +626,15 @@ internal static class Tackling
         float massRatio = Math.Clamp(tackler.MassKilograms / carrier.MassKilograms, 0.5f, 2f);
         float styleForce = style switch
         {
-            TackleStyle.Aggressive => 1.25f,
-            TackleStyle.Wrap => 0.80f,
+            TackleTechnique.Power => 1.25f,
+            TackleTechnique.Wrap => 0.80f,
             _ => 1f
         };
         float styleGrip = style switch
         {
-            TackleStyle.Aggressive => 0.92f,
-            TackleStyle.Wrap => 1.15f,
+            TackleTechnique.Power => 0.92f,
+            TackleTechnique.Wrap => 1.15f,
+            TackleTechnique.Dive => 0.70f,
             _ => 1f
         };
         float angleFactor = (facts.Frontality + 1f) * 0.5f;
@@ -674,17 +688,18 @@ internal static class Tackling
         return Math.Clamp(tension, 0.05f, MaximumGripTension);
     }
 
-    private static TackleStyle StyleFor(float aggressiveness) => aggressiveness switch
+    private static TackleTechnique StyleFor(float aggressiveness) => aggressiveness switch
     {
-        >= AggressiveStyleThreshold => TackleStyle.Aggressive,
-        <= ConservativeStyleThreshold => TackleStyle.Wrap,
-        _ => TackleStyle.Standard
+        >= AggressiveStyleThreshold => TackleTechnique.Power,
+        <= ConservativeStyleThreshold => TackleTechnique.Wrap,
+        _ => TackleTechnique.Standard
     };
 
-    private static float SelfBalanceRisk(TackleStyle style, float baseline) => style switch
+    private static float SelfBalanceRisk(TackleTechnique style, float baseline) => style switch
     {
-        TackleStyle.Aggressive => baseline - 0.04f,
-        TackleStyle.Wrap => baseline + 0.005f,
+        TackleTechnique.Power => baseline - 0.04f,
+        TackleTechnique.Dive => baseline - 0.08f,
+        TackleTechnique.Wrap => baseline + 0.005f,
         _ => baseline
     };
 

@@ -1410,6 +1410,11 @@ internal sealed class PlayView
             : runningAfterCatch
                 ? $"Ball carrier P{current.Passing!.Ball.Owner!.Value.Value} ({qb})"
                 : qb;
+        if (playingDefense && phase == PlayPhase.Live &&
+            DefensivePlayInput.RushLeverage(current, _focus) is { Length: > 0 } leverage)
+        {
+            control += $"  ·  {leverage}";
+        }
         string yardsTag = phase is PlayPhase.Result or PlayPhase.Summary && _frame?.Result is { } finalResult
             ? $"  ·  {finalResult.FormattedYards}"
             : phase == PlayPhase.Live && current.Passing is { } passSnap
@@ -1437,7 +1442,7 @@ internal sealed class PlayView
             PlayPhase.PreSnap =>
                 "Enter/A Snap   Z/LT Play Art   [ ] Offense   Shift+[ ] Defense   1-5/Q/E Target   F Style   O Side   M Mute",
             PlayPhase.Live when playingDefense =>
-                "WASD/Stick Move   Shift/RT Sprint   Space/A Shed/Tackle   Tab Switch Def   O Side",
+                "Tab/D-pad Up Switch   Space/A Shed, Intercept, or Tackle   G/LB Wrap   H/RB Power",
             PlayPhase.Live when runningAfterCatch || qbRunner =>
                 "WASD/Stick Run   Shift/RT Sprint   Space/X/RB Protect Ball   O Side",
             PlayPhase.Live when current.Passing?.Ball.Phase == BallPhase.InFlight =>

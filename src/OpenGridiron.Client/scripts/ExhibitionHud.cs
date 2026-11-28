@@ -517,7 +517,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ActorRosterIdentity? controlled,
         ActorRosterIdentity? carrier,
         bool controllingDefense,
-        bool visible)
+        bool visible,
+        string leverage = "")
     {
         if (!visible || (controlled is null && carrier is null))
         {
@@ -557,7 +558,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _identityStaminaLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{pct}%");
         _identityStaminaLabel.AddThemeColorOverride("font_color",
             pct <= 28 ? new Color("#ff6b6b") : pct <= 60 ? new Color("#ffd36e") : new Color("#9be8a6"));
-        _identityConditionLabel.Text = primary.FormatConditionDetail();
+        string condition = primary.FormatConditionDetail();
+        _identityConditionLabel.Text = leverage.Length > 0 ? $"{condition}  ·  {leverage}" : condition;
         _identityConditionLabel.AddThemeColorOverride("font_color",
             primary.Substitution is not null || pct <= 28 ? new Color("#ffd36e") : new Color("#9cc2da"));
     }

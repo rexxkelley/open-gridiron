@@ -79,9 +79,10 @@ internal static class DefenseCoordination
                 Vector2 ballPlanar = Planar(ball.PositionMeters);
                 float distToBall = Vector2.Distance(selfPos, ballPlanar);
                 if (distToBall <= maxBreakRange &&
-                    ReceiverRoutes.Intercept(ball, self, physical, dt) is { } intercept)
+                    ReceiverRoutes.InterceptWithTime(ball, self, physical, dt,
+                        fallbackReachMeters: tippedPass ? 3.6f : 2.8f) is { } intercept)
                 {
-                    Vector2 intercept2 = Planar(intercept);
+                    Vector2 intercept2 = Planar(intercept.Point);
                     float interceptDist = Vector2.Distance(selfPos, intercept2);
                     if (interceptDist <= maxBreakRange)
                     {
@@ -220,27 +221,40 @@ internal static class DefenseCoordination
         Vector2 carrierVel = Planar(carrier.VelocityMetersPerSecond);
         float dist = Vector2.Distance(selfPos, carrierPos);
         bool engaged = IsEngaged(previous, self.PlayerId);
+        // A QB keeper/scramble keeps the existing pocket-escape pursuit. Once another
+        // player has the ball, the front fits the runner without treating them as a QB.
+        bool fitRunner = carrier.PlayerId.Value != QuarterbackSlot + 1;
         float tackleRadius = fullField ? FullFieldTackleCommitRadiusMeters : TackleCommitRadiusMeters;
 
-        // Immediate tackle window
-        if (dist <= tackleRadius)
+        // The fit remains the movement job until the defender has a real contact window.
+        // An engaged defender must first clear the blocker, even if the runner is nearby.
+        if ((!engaged || !fitRunner) && dist <= tackleRadius)
         {
+            Vector2 offset = carrierPos - selfPos;
+            float closing = Vector2.Dot(Planar(self.VelocityMetersPerSecond) - carrierVel,
+                offset / MathF.Max(0.01f, dist));
+            float effort = !fitRunner ? 0f : closing >= 5f && dist < 1.6f ? 0.75f : -0.75f;
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.TackleCommit, carrier.PlayerId, carrierPos, 1f, dist, 0f);
-            return new DefenseIntent(DriveToward(selfPos, carrierPos), ContactIntent.Tackle());
+            return new DefenseIntent(DriveToward(selfPos, carrierPos), ContactIntent.Tackle(effort));
         }
 
         // If engaged with a run blocker, sustain initial contact before firing rhythmic shed bursts so
         // run blocking creates real seams while defenders still disengage to make plays.
-        bool shedBurst = engaged && tick >= 22 && ((tick + slot.Slot * 5) % 24) < 12;
+        bool shedBurst = engaged && tick >= (fitRunner ? 18 : 22) && ((tick + slot.Slot * 5) % 24) < 12;
         ContactIntent shedContact = shedBurst
             ? ContactIntent.Shed(SelectShedTechnique(seed, slot.Slot, tick, isRunDefense: true))
             : default;
 
-        bool carrierMovingOutside = MathF.Abs(carrierVel.Y) > 1.8f || MathF.Abs(carrierPos.Y) > 3.5f;
-        float flowSign = MathF.Abs(carrierVel.Y) > 1.2f
-            ? MathF.Sign(carrierVel.Y)
-            : (MathF.Abs(carrierPos.Y) > 0.8f ? MathF.Sign(carrierPos.Y) : 0f);
+        float projectedY = carrierPos.Y + carrierVel.Y * 0.30f;
+        bool carrierMovingOutside = MathF.Abs(fitRunner ? projectedY : carrierPos.Y) >
+            (fitRunner ? 3.25f : 3.5f) || MathF.Abs(carrierVel.Y) > 1.8f;
+        // Use the runner's planted lane until a cut actually changes their projected lane.
+        float flowSign = fitRunner && MathF.Abs(projectedY) > 0.85f
+            ? MathF.Sign(projectedY)
+            : MathF.Abs(carrierVel.Y) > (fitRunner ? 1.8f : 1.2f)
+                ? MathF.Sign(carrierVel.Y)
+                : MathF.Abs(carrierPos.Y) > 0.8f ? MathF.Sign(carrierPos.Y) : 0f;
         float sideSign = slot.AlignmentMeters.Y >= 0f ? 1f : -1f;
         bool isPlaySide = flowSign == 0f || sideSign == flowSign;
 
@@ -248,7 +262,8 @@ internal static class DefenseCoordination
         float seedJitterY = (SeedUnit(seed, slot.Slot, 0x201) - 0.5f) * 0.45f;
 
         // A. Edge Force (Play-side DE, or play-side cloud CB/OLB on outside sweep when behind/near LOS)
-        bool isEdgeForceRole = (slot.Role == PositionRole.End && isPlaySide && carrierPos.X < 5f) ||
+        bool onEdge = slot.Role == PositionRole.End || (fitRunner && assignment.Kind == AssignmentKind.Contain);
+        bool isEdgeForceRole = (onEdge && isPlaySide && carrierPos.X < 5f) ||
             (carrierMovingOutside && isPlaySide && carrierPos.X < 4f &&
              slot.Role is PositionRole.Cornerback or PositionRole.Linebacker &&
              MathF.Abs(slot.AlignmentMeters.Y) >= 4.5f && assignment.ZoneCenter.X < 10f);
@@ -257,48 +272,67 @@ internal static class DefenseCoordination
         {
             // Attack outside shoulder of carrier to turn outside runs/sweeps back inside toward LBs/S!
             float forceSign = flowSign != 0f ? flowSign : sideSign;
+            float forceY = fitRunner
+                ? forceSign * MathF.Max(MathF.Abs(slot.AlignmentMeters.Y) - 0.35f, projectedY * forceSign + 1.45f)
+                : carrierPos.Y + carrierVel.Y * 0.28f + forceSign * 1.45f;
             Vector2 forceAim = ClampField(new Vector2(
                 MathF.Max(carrierPos.X + carrierVel.X * 0.28f + 0.5f, -0.5f),
-                carrierPos.Y + carrierVel.Y * 0.28f + forceSign * 1.45f + seedJitterY), fullField);
+                forceY + seedJitterY), fullField);
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.RunForceEdge, carrier.PlayerId, forceAim, 0.9f, dist, 0f);
             return new DefenseIntent(DriveToward(selfPos, forceAim), shedContact);
         }
 
         // B. Backside Contain / Cutback Spy (Backside DE or backside LB before carrier is well past LOS)
-        bool isBacksideContain = flowSign != 0f && !isPlaySide && carrierPos.X < 2.5f &&
-            (slot.Role == PositionRole.End ||
-             (slot.Role == PositionRole.Linebacker && MathF.Abs(slot.AlignmentMeters.Y) >= 2.0f));
+        bool isBacksideContain = !isPlaySide && (fitRunner
+            ? carrierPos.X < 3.5f && onEdge
+            : carrierPos.X < 2.5f &&
+              (onEdge || (slot.Role == PositionRole.Linebacker && MathF.Abs(slot.AlignmentMeters.Y) >= 2f)));
 
         if (isBacksideContain)
         {
             // Track slightly behind carrier's hip on backside so cutbacks get stonewalled
+            float spyY = fitRunner
+                ? sideSign * Math.Clamp(MathF.Abs(slot.AlignmentMeters.Y) - 0.6f, 2.1f, 8f) + seedJitterY
+                : Math.Clamp(carrierPos.Y - flowSign * 2.2f + seedJitterY, -14f, 14f);
             Vector2 spyAim = ClampField(new Vector2(
                 MathF.Max(carrierPos.X + 0.3f, 0.2f),
-                Math.Clamp(carrierPos.Y - flowSign * 2.2f + seedJitterY, -14f, 14f)), fullField);
+                spyY), fullField);
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.RunCutbackSpy, carrier.PlayerId, spyAim, 0.8f, dist, 0f);
             return new DefenseIntent(Seek(selfPos, spyAim, maximumMagnitude: 0.92f, allowSprint: dist > 4f), shedContact);
         }
 
-        // C. Interior Gap Fit (DT and inside LBs filling downhill before carrier breaks into secondary)
-        if ((slot.Role == PositionRole.DefensiveTackle || slot.Role == PositionRole.Linebacker) &&
+        // Interior linemen stay in their assigned gap even during a shed. The linebackers
+        // scrape over the front at a separate depth and trail by their original lane.
+        if ((slot.Role == PositionRole.DefensiveTackle || (!fitRunner && slot.Role == PositionRole.Linebacker)) &&
             carrierPos.X < 4.5f)
         {
+            float gapCenter = slot.AlignmentMeters.Y;
             float lead = Math.Clamp(dist / 8.0f, 0.08f, 0.34f);
-            // Fill downhill toward projected crossing point biased slightly toward own gap lane
             float gapBias = slot.Role == PositionRole.DefensiveTackle ? 0.22f : 0.14f;
-            float aimY = carrierPos.Y + carrierVel.Y * lead;
-            aimY = aimY * (1f - gapBias) + slot.AlignmentMeters.Y * gapBias + seedJitterY;
-            Vector2 gapAim = ClampField(new Vector2(
-                MathF.Max(carrierPos.X + carrierVel.X * lead, selfPos.X - 3.5f),
-                aimY), fullField);
+            float gapX = fitRunner ? Math.Clamp(carrierPos.X + carrierVel.X * 0.20f, -1.4f, 4.5f)
+                : MathF.Max(carrierPos.X + carrierVel.X * lead, selfPos.X - 3.5f);
+            float gapY = fitRunner ? Math.Clamp(projectedY, gapCenter - 0.65f, gapCenter + 0.65f)
+                : (carrierPos.Y + carrierVel.Y * lead) * (1f - gapBias) + gapCenter * gapBias;
+            Vector2 gapAim = ClampField(new Vector2(gapX, gapY + seedJitterY), fullField);
             diagnostic = new PlayerDecisionDiagnostic(
                 self.PlayerId, DecisionReason.RunGapFit, carrier.PlayerId, gapAim, 0.85f, dist, 0f);
             return new DefenseIntent(DriveToward(selfPos, gapAim), shedContact);
         }
 
-        // D. Leverage-Aware Pursuit Angle (Safeties, CBs, and open-field pursuit)
+        if (slot.Role == PositionRole.Linebacker && carrierPos.X < 4.5f)
+        {
+            float scrapeY = projectedY + Math.Clamp(slot.AlignmentMeters.Y * 0.46f, -2.3f, 2.3f);
+            Vector2 scrapeAim = ClampField(new Vector2(
+                MathF.Max(carrierPos.X + carrierVel.X * 0.3f + 0.65f, 1.65f),
+                scrapeY + seedJitterY), fullField);
+            diagnostic = new PlayerDecisionDiagnostic(
+                self.PlayerId, DecisionReason.PursuitIntercept, carrier.PlayerId, scrapeAim, 0.85f, dist, 0f);
+            return new DefenseIntent(DriveToward(selfPos, scrapeAim), shedContact);
+        }
+
+        // Leverage-aware pursuit (secondary and once the runner has cleared the front).
         // Use a realistic intercept lead proportional to closing time so safeties and play-side corners cut
         // off outside runs and interior creases instead of trailing behind the carrier.
         float pursuitLead = fullField

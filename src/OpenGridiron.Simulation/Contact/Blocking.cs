@@ -151,7 +151,9 @@ internal static class Blocking
         float dt,
         ref SplitMix64 random,
         bool doubleTeamed = false,
-        float rushFatigueBonus = 0f)
+        float rushFatigueBonus = 0f,
+        MoveIntent? manualRush = null,
+        float engagementSeconds = 0f)
     {
         ValidateTick(dt, nameof(dt));
         ValidateBody(blocker, nameof(blocker));
@@ -221,6 +223,19 @@ internal static class Blocking
             float margin = RushMargin(
                 blocker, defender, tangent, blockerIntent.Aggressiveness,
                 defenderIntent.Aggressiveness, engagement.Leverage, doubleTeamed) + rushFatigueBonus;
+            if (manualRush is { } move)
+            {
+                Vector2 direction = new(move.Longitudinal, move.Lateral);
+                float lateral = Vector2.Dot(direction, tangent);
+                if (MathF.Abs(lateral) >= 0.15f)
+                {
+                    side = MathF.Sign(lateral);
+                }
+
+                margin += ManualRushAdjustment(blocker, defender, technique, direction, normal, tangent,
+                    side, engagementSeconds);
+            }
+
             bool shed = margin > ShedThreshold;
             float rushScale = MaximumRushSpeedMetersPerSecond * dt;
             if (shed)
@@ -505,6 +520,32 @@ internal static class Blocking
         }
 
         return cue < -0.05f ? -1 : 1;
+    }
+
+    private static float ManualRushAdjustment(in ContactBody blocker, in ContactBody defender,
+        RushTechnique technique, Vector2 direction, Vector2 normal, Vector2 tangent,
+        float side, float engagementSeconds)
+    {
+        // The first instant of the block belongs to its impact. A settled engagement has a
+        // counter window, then the blocker can re-anchor unless the rusher has made an angle.
+        float timing = engagementSeconds switch
+        {
+            < 0.10f => -0.28f,
+            <= 0.42f => 0.045f,
+            _ => -0.025f
+        };
+        if (technique == RushTechnique.Bull)
+        {
+            float drive = Vector2.Dot(direction, -normal);
+            float closing = Vector2.Dot(Planar(defender.VelocityMetersPerSecond), -normal);
+            return timing + 0.18f * drive + Math.Clamp(closing * 0.035f, -0.09f, 0.09f) - 0.10f;
+        }
+
+        float angle = side * Vector2.Dot(direction, tangent);
+        float blockerMirror = side * Vector2.Dot(Planar(blocker.VelocityMetersPerSecond), tangent);
+        float redirect = side * Vector2.Dot(Planar(defender.VelocityMetersPerSecond), tangent);
+        float lane = Math.Clamp((redirect - blockerMirror) * 0.055f, -0.20f, 0.20f);
+        return timing + lane + 0.13f * angle - (technique == RushTechnique.Speed ? 0.10f : 0.055f);
     }
 
     private static void ApplyShedDisplacement(

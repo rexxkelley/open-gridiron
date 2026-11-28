@@ -444,7 +444,8 @@ internal sealed class PlayRuntime
 
     /// <summary>Advances the contact/ball pipeline; classifies sacks and keeps event ordinals contiguous.</summary>
     public PlayState Advance(PlayState state, MatchSnapshot previous, PlayerSnapshot[] players, SimulationTick tick,
-        BallIntent action, ReadOnlySpan<ContactIntent> contacts, List<SimulationEvent> events)
+        BallIntent action, ReadOnlySpan<ContactIntent> contacts, List<SimulationEvent> events,
+        PlayDefenseInputs defenseInputs = default)
     {
         if (IsEnded(state))
         {
@@ -462,7 +463,7 @@ internal sealed class PlayRuntime
             action = default;
         }
 
-        ContactState contact = _contact.Advance(state.Contact, previous, players, tick, action, contacts, events);
+        ContactState contact = _contact.Advance(state.Contact, previous, players, tick, action, contacts, events, defenseInputs);
         DecisionTrace decision = state.Decision;
 
         if (events.Exists(static fact => fact.Kind == SimulationEventKind.PassPreparing) &&

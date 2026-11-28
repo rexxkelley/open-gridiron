@@ -99,7 +99,7 @@ public sealed partial class ExhibitionController : Node3D
     private bool _protectBallHeld;
     private int _runnerProtectBufferTicks;
     private PlayerId _controlledDefender = new(12);
-    private int _defenseInputTicks;
+    private readonly DefensivePlayInput _defenseInput = new();
     private readonly CameraRelativeInputStabilizer _inputStabilizer = new();
 
     public ExhibitionController(ExhibitionConfig config, GameplayFeelConfig? feel = null)
@@ -1635,6 +1635,11 @@ public sealed partial class ExhibitionController : Node3D
 
                 GetViewport().SetInputAsHandled();
                 break;
+            case PlayCommand.FocusNext when ControlOf(snap.Possession) == ControlMode.Ai &&
+                    ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human:
+                SwitchDefender();
+                GetViewport().SetInputAsHandled();
+                break;
             case PlayCommand.Camera:
                 _playView?.CycleCamera();
                 GetViewport().SetInputAsHandled();
@@ -1714,6 +1719,13 @@ public sealed partial class ExhibitionController : Node3D
             }
         }
 
+        if (humanDefense && !humanOffense && PlayControls.DefensiveTackleEffort(@event) is { } tackleEffort)
+        {
+            _defenseInput.Queue(_feel.InputBufferTicks, tackleEffort);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (PlayControls.CommandFor(@event) is not { } command)
         {
             return;
@@ -1775,13 +1787,13 @@ public sealed partial class ExhibitionController : Node3D
                 }
                 else if (humanDefense)
                 {
-                    _defenseInputTicks = _feel.InputBufferTicks;
+                    _defenseInput.Queue(_feel.InputBufferTicks);
                 }
 
                 GetViewport().SetInputAsHandled();
                 break;
-            case PlayCommand.FocusNext when humanDefense && _currentPlaySnapshot is not null:
-                _controlledDefender = NearestDefender(_currentPlaySnapshot);
+            case PlayCommand.FocusNext when humanDefense && !humanOffense:
+                SwitchDefender();
                 GetViewport().SetInputAsHandled();
                 break;
         }
@@ -1846,32 +1858,23 @@ public sealed partial class ExhibitionController : Node3D
         if (humanDefense && !humanOffense)
         {
             MoveIntent move = PracticeInput.Read(_playView.CameraInputFrame, _inputStabilizer, locomotion: true, _feel);
-            ContactIntent contact = default;
+            BallIntent ball = default;
+            ContactIntent contact;
             if (DefensiveCarrier(playSnap) is { } defensiveReturner)
             {
                 _controlledDefender = defensiveReturner;
-                _defenseInputTicks = 0;
+                _defenseInput.Clear();
                 _protectBallHeld = PracticeInput.IsProtectBallHeld();
                 contact = _protectBallHeld ? ContactIntent.ProtectBall() : default;
             }
-            else if (_defenseInputTicks > 0)
+            else
             {
-                _defenseInputTicks--;
-                if (BlockerFor(playSnap, _controlledDefender) is { } blocker)
-                {
-                    contact = ContactIntent.Shed(ShedEffort(playSnap, move, _controlledDefender, blocker));
-                }
-                else if (playSnap.Passing?.Ball.Phase is BallPhase.Loose or BallPhase.Grounded)
-                {
-                    contact = ContactIntent.Recover();
-                }
-                else if (OffensiveCarrier(playSnap).HasValue)
-                {
-                    contact = ContactIntent.Tackle();
-                }
+                _protectBallHeld = false;
+                move = _defenseInput.WithCoverageFacing(playSnap, _controlledDefender, move);
+                (ball, contact) = _defenseInput.Read(playSnap, _controlledDefender, move, _activePlayOptions.AttackSign);
             }
 
-            SubmitPlayCommand(OtherTeam(snap.Possession), DefenseController, playSnap, _controlledDefender, move, default, contact);
+            SubmitPlayCommand(OtherTeam(snap.Possession), DefenseController, playSnap, _controlledDefender, move, ball, contact);
         }
     }
 
@@ -2006,7 +2009,7 @@ public sealed partial class ExhibitionController : Node3D
         _pendingPass = default;
         _throwGesture = null;
         _handoffBufferTicks = 0;
-        _defenseInputTicks = 0;
+        _defenseInput.Clear();
         _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;
         _inputStabilizer.Reset();
@@ -2053,38 +2056,6 @@ public sealed partial class ExhibitionController : Node3D
             ? owner
             : null;
 
-    private static PlayerId? BlockerFor(MatchSnapshot playSnap, PlayerId defender)
-    {
-        if (playSnap.Contact is { } contact)
-        {
-            foreach (EngagementSnapshot engagement in contact.Engagements)
-            {
-                if (engagement.Defender == defender)
-                {
-                    return engagement.Blocker;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private static float ShedEffort(MatchSnapshot playSnap, MoveIntent move, PlayerId defender, PlayerId blocker)
-    {
-        var dir = new FieldDirection(move.Longitudinal, move.Lateral);
-        FieldPosition diff = PlayerPose(playSnap, blocker).PositionMeters - PlayerPose(playSnap, defender).PositionMeters;
-        var toBlocker = new FieldDirection(diff.X, diff.Y);
-        if (toBlocker.LengthSquared() < 0.0001f)
-        {
-            return 0f;
-        }
-
-        FieldDirection fwd = FieldDirection.Normalize(toBlocker);
-        float toward = FieldDirection.Dot(dir, fwd);
-        float lateral = MathF.Abs(FieldDirection.Dot(dir, new FieldDirection(-fwd.Y, fwd.X)));
-        return toward >= 0.35f && toward >= lateral ? -0.8f : lateral >= 0.35f ? 0.85f : 0f;
-    }
-
     private static PlayerSnapshot PlayerPose(MatchSnapshot playSnap, PlayerId id)
     {
         for (int i = 0; i < playSnap.Players.Count; i++)
@@ -2098,28 +2069,17 @@ public sealed partial class ExhibitionController : Node3D
         return playSnap.Players[0];
     }
 
-    private PlayerId NearestDefender(MatchSnapshot playSnap)
+    private void SwitchDefender()
     {
-        int offCount = _activePlayOptions?.Offense.Slots.Count ?? 11;
-        FieldPosition ball = playSnap.Passing?.Ball.PositionMeters ?? default;
-        PlayerId best = new(offCount + 1);
-        float bestDist = float.PositiveInfinity;
-        foreach (PlayerSnapshot p in playSnap.Players)
+        if (_currentPlaySnapshot is { } play &&
+            DefensiveControl.Select(play, new TeamId(2), _controlledDefender) is { } next &&
+            next != _controlledDefender)
         {
-            if (p.PlayerId.Value <= offCount)
-            {
-                continue;
-            }
-
-            float d = FieldPosition.DistanceSquared(p.PositionMeters, ball);
-            if (d < bestDist)
-            {
-                bestDist = d;
-                best = p.PlayerId;
-            }
+            _defenseInput.Clear();
+            _controlledDefender = next;
+            _playView?.SetManualControl(next, controllingDefense: true);
+            _playView?.OnUiSound(PlayUiSound.Switch);
         }
-
-        return best;
     }
 
     private void ApplyPlayActorCues(ExhibitionSnapshot snap, MatchSnapshot playSnap)
@@ -2199,7 +2159,9 @@ public sealed partial class ExhibitionController : Node3D
             controlledId,
             carrierId,
             controllingDefense,
-            visible: snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall);
+            visible: snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall,
+            leverage: controllingDefense && snap.Phase == ExhibitionPhase.LivePlay
+                ? DefensivePlayInput.RushLeverage(playSnap, controlled) : string.Empty);
     }
 
     private void UpdateKickoffHudIdentity(ExhibitionKickPresentation view)

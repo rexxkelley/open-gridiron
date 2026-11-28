@@ -98,7 +98,8 @@ public partial class PlayPractice : Node3D
     private int _runnerProtectBufferTicks;
     private bool _controllingDefense;
     private PlayerId _controlledDefender;
-    private int _defenseInputTicks;
+    private readonly DefensivePlayInput _defenseInput = new();
+    private readonly CameraRelativeInputStabilizer _defenseMovement = new();
     private PlayRepResult? _displayedResult;
     private PlayFrameState? _cachedFrame;
     private PlayerId _lastFocusPlayer;
@@ -300,6 +301,13 @@ public partial class PlayPractice : Node3D
             }
         }
 
+        if (_phase == PlayPhase.Live && _controllingDefense &&
+            PlayControls.DefensiveTackleEffort(@event) is { } tackleEffort)
+        {
+            _defenseInput.Queue(_feel.InputBufferTicks, tackleEffort);
+            return true;
+        }
+
         if (PlayControls.CommandFor(@event) is not { } command ||
             (_phase != PlayPhase.PreSnap && command is PlayCommand.SelectDefensePrev or PlayCommand.SelectDefenseNext))
         {
@@ -384,6 +392,7 @@ public partial class PlayPractice : Node3D
         _visuals = PlayVisuals.Build(effective);
         _playEvents.Clear();
         _ticks = 0;
+        _defenseMovement.Reset();
         ClearLiveInput();
         _humanThrowTarget = null;
         _targetOverride = null;
@@ -503,6 +512,12 @@ public partial class PlayPractice : Node3D
             _view?.SetManualControl(ControlledPlayer, controllingDefense: false, smoothCamera: true);
         }
 
+        if (_controllingDefense && _current.Passing?.Ball.Owner is { } returner &&
+            returner.Value > _options.Offense.Slots.Count && returner != _controlledDefender)
+        {
+            TransferDefender(returner);
+        }
+
         _view?.Commit(result, _previous, _motions);
         foreach (SimulationEvent fact in result.Events)
         {
@@ -522,7 +537,7 @@ public partial class PlayPractice : Node3D
                     break;
                 case SimulationEventKind.TackleAttempted or SimulationEventKind.BlockShed or
                      SimulationEventKind.BallRecovered when _controllingDefense && fact.PlayerId == _controlledDefender:
-                    _defenseInputTicks = 0;
+                    _defenseInput.Clear();
                     break;
                 case SimulationEventKind.HandoffCompleted:
                     _handoffBufferTicks = 0;
@@ -739,64 +754,36 @@ public partial class PlayPractice : Node3D
 
     private void SubmitDefense()
     {
-        MoveIntent move = ReadMovement();
-        ContactIntent contact = default;
-        if (_defenseInputTicks > 0)
+        MoveIntent move = PracticeInput.Read(_view.CameraInputFrame, _defenseMovement, locomotion: true, _feel);
+        BallIntent ball = default;
+        ContactIntent contact;
+        if (_current.Passing?.Ball.Owner is { } returner && returner.Value > _options.Offense.Slots.Count)
         {
-            _defenseInputTicks--;
-            if (BlockerFor(_controlledDefender) is { } blocker)
+            if (returner != _controlledDefender)
             {
-                contact = ContactIntent.Shed(ShedEffort(move, _controlledDefender, blocker));
+                TransferDefender(returner);
             }
-            else if (_current.Passing?.Ball.Phase is BallPhase.Loose or BallPhase.Grounded)
-            {
-                contact = ContactIntent.Recover();
-            }
-            else if (OffensiveCarrier.HasValue)
-            {
-                contact = ContactIntent.Tackle();
-            }
+
+            _defenseInput.Clear();
+            _protectBallHeld = PracticeInput.IsProtectBallHeld();
+            contact = _protectBallHeld ? ContactIntent.ProtectBall() : default;
+        }
+        else
+        {
+            _protectBallHeld = false;
+            move = _defenseInput.WithCoverageFacing(_current, _controlledDefender, move);
+            (ball, contact) = _defenseInput.Read(_current, _controlledDefender, move,
+                _options.UsesFullField ? _options.AttackSign : null);
         }
 
-        _submitter.Submit(DefenseController, _controlledDefender, move, contact: contact);
-    }
-
-    private PlayerId? BlockerFor(PlayerId defender)
-    {
-        if (_current.Contact is { } contact)
-        {
-            foreach (EngagementSnapshot engagement in contact.Engagements)
-            {
-                if (engagement.Defender == defender)
-                {
-                    return engagement.Blocker;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private float ShedEffort(MoveIntent move, PlayerId defender, PlayerId blocker)
-    {
-        var direction = new FieldDirection(move.Longitudinal, move.Lateral);
-        FieldDirection toBlocker = Planar(Player(blocker).PositionMeters - Player(defender).PositionMeters);
-        if (toBlocker.LengthSquared() < 0.0001f)
-        {
-            return 0;
-        }
-
-        FieldDirection forward = FieldDirection.Normalize(toBlocker);
-        float toward = FieldDirection.Dot(direction, forward);
-        float lateral = MathF.Abs(FieldDirection.Dot(direction, new FieldDirection(-forward.Y, forward.X)));
-        return toward >= 0.35f && toward >= lateral ? -0.8f : lateral >= 0.35f ? 0.85f : 0f;
+        _submitter.Submit(DefenseController, _controlledDefender, move, ball, contact);
     }
 
     private void QueuePrimaryAction(ThrowButton? button)
     {
         if (_phase == PlayPhase.Live && _controllingDefense)
         {
-            _defenseInputTicks = _feel.InputBufferTicks;
+            _defenseInput.Queue(_feel.InputBufferTicks);
             _message = "Defensive action queued";
         }
         else if (CanThrow() && _handoffPlay)
@@ -957,14 +944,12 @@ public partial class PlayPractice : Node3D
         _pendingPass = default;
         _throwGesture = null;
         _handoffBufferTicks = 0;
-        _defenseInputTicks = 0;
+        _defenseInput.Clear();
         _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;
     }
 
     private PlayerSnapshot Player(PlayerId id) => _current.Players[id.Value - 1];
-
-    private static FieldDirection Planar(FieldPosition position) => new(position.X, position.Y);
 
     private void ToggleSide()
     {
@@ -1006,65 +991,20 @@ public partial class PlayPractice : Node3D
 
     private void SelectDefender(bool switching)
     {
-        BallSnapshot? ball = _current.Passing?.Ball;
-        FieldDirection target = Planar(ball?.PositionMeters ?? default);
-        FieldDirection velocity = Planar(ball?.VelocityMetersPerSecond ?? default);
-        FieldDirection projected = target;
-        if (switching)
+        if (DefensiveControl.Select(_current, new TeamId(2), switching ? _controlledDefender : null) is { } next)
         {
-            if (ball?.Owner is { } owner)
-            {
-                PlayerSnapshot carrier = Player(owner);
-                target = Planar(carrier.PositionMeters);
-                velocity = Planar(carrier.VelocityMetersPerSecond);
-            }
-
-            projected = target + 0.25f * velocity;
+            _controllingDefense = true;
+            TransferDefender(next);
+            _view?.OnUiSound(PlayUiSound.Switch);
+            _message = FormattableString.Invariant($"Defense control P{next.Value}");
         }
+    }
 
-        PlayerId best = default;
-        float bestScore = float.PositiveInfinity;
-        foreach (PlayerSnapshot player in _current.Players)
-        {
-            PlayerId candidate = player.PlayerId;
-            if (candidate.Value <= _options.Offense.Slots.Count || (switching && candidate == _controlledDefender))
-            {
-                continue;
-            }
-
-            FieldDirection position = Planar(player.PositionMeters);
-            float score = FieldDirection.Distance(position, projected);
-            if (switching)
-            {
-                if (FieldDirection.Dot(position - target, velocity) < 0)
-                {
-                    score += 1.75f;
-                }
-
-                if (BlockerFor(candidate).HasValue)
-                {
-                    score += 2.5f;
-                }
-            }
-
-            if (score < bestScore || (score == bestScore && candidate.Value < best.Value))
-            {
-                bestScore = score;
-                best = candidate;
-            }
-        }
-
-        if (best == default)
-        {
-            return;
-        }
-
-        ClearLiveInput();
-        _controllingDefense = true;
-        _controlledDefender = best;
-        _view?.SetManualControl(best, controllingDefense: true, smoothCamera: _phase == PlayPhase.Live);
-        _view?.OnUiSound(PlayUiSound.Switch);
-        _message = FormattableString.Invariant($"Defense control P{best.Value}");
+    private void TransferDefender(PlayerId player)
+    {
+        _defenseInput.Clear();
+        _controlledDefender = player;
+        _view?.SetManualControl(player, controllingDefense: true, smoothCamera: _phase == PlayPhase.Live);
     }
 
     private void Apply(PlayCommand command, ThrowButton? button = null)
@@ -1332,6 +1272,12 @@ public partial class PlayPractice : Node3D
         CommandEnvelope defend = Advance();
         Require(defend.ControllerId == DefenseController && defend.PlayerId == second &&
             defend.Contact.Kind == ContactActionKind.Tackle, "Primary action must send a tackle from the switched defender.");
+        Apply(PlayCommand.PassBlockHint);
+        Apply(PlayCommand.FocusNext);
+        CommandEnvelope switched = Advance();
+        Require(switched.ControllerId == DefenseController && switched.PlayerId != second &&
+            switched.Ball.Kind == BallActionKind.None && switched.Contact.Kind == ContactActionKind.None,
+            "Live switching must clear the former defender's buffered action.");
         Apply(PlayCommand.ToggleSide);
         Require(!ControllingDefense && Advance().PlayerId == PlayDrill.QuarterbackId,
             "Switching to offense must return control to the quarterback.");

@@ -293,11 +293,14 @@ rotating default.
 | Change the defense selection | { / } | LB/RB |
 | Snap the selected play | Enter | A |
 | Move the quarterback, runner or defender relative to the camera | WASD or arrows | Left stick |
-| Request sprint | Shift | LB |
+| Request sprint | Shift | RT |
 | Strafe or backpedal while holding facing | Ctrl | L3 |
-| Throw on offense or tackle on defense | Space | A |
+| Throw on offense or use the contextual defensive action | Space | A |
+| Wrap or play the receiver on live defense | G | LB |
+| Power tackle on live defense | H | RB |
 | Cycle the human throw target | Q / E | D-pad down |
-| Switch between the offense and a nearby defender | Tab | D-pad up |
+| Select a defender | Tab | D-pad up |
+| Change sides in practice | O | |
 | Next selected play / restart a completed session | R | Back |
 | Cycle follow, overhead and ball cameras | C | X |
 | Cycle Off, Film, Contact, Log and All pages | V | Y |
@@ -315,9 +318,33 @@ possession change.
 
 In manual practice the quarterback waits for input. Choose a receiver with Q/E and use the gold field marker
 to find the selected target. Control follows an offensive receiver when the simulation commits the catch.
-Tab selects the defender nearest the ball. Press Space during pursuit to attempt a tackle at contact. Switch back
-with Tab to control the offense again. Use `--auto-qb` for a scripted quarterback and camera-only switching.
+Tab or D-pad up selects a defender before the snap and during live defense in practice or exhibition.
+The switch favors the runner's path or the projected catch point. A defender who gains possession
+takes control for the return. In practice, press O to change sides. Use `--auto-qb` for film mode.
 The client submits typed commands through `MatchRunner.Submit` and animates the committed results.
+
+#### Defensive reps
+
+Start with `--play --offense shotgun-slants --defense cover1 --seed 42`. Press O in practice to
+defend against the scripted QB. Tab before the snap to choose a defender and press Enter to snap.
+
+- As an edge defender, steer into the blocker and press Space or A for a bull rush. Use a short
+  lateral input for a rip or a stronger lateral input for a speed shed. The leverage readout follows
+  the committed block. Try the same counter immediately after engagement and after working to the
+  open shoulder.
+- As a corner or linebacker, move without sprint to maintain facing in coverage. Press Tab or D-pad
+  up after release to transfer toward the catch point. Press Space or A as the ball arrives to attempt
+  an interception. Press G or LB to stay in coverage and buffer a wrap once the receiver has the ball.
+  Physical ball contests can produce deflections. A separate manual swat input requires a new typed
+  ball action.
+- Run `shotgun-inside-zone`, `shotgun-outside-zone` or `weak-i-counter` against `cover3`. Watch the
+  tackle fill the interior gap, the linebacker scrape behind the front and the backside end hold contain.
+  Near the carrier, use G or LB to wrap, H or RB for power, or Space or A while closing at sprint
+  speed for a longer, riskier dive in full-field play.
+
+Run the seeded authority scenarios with
+`dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~BatchFiveDefenseScenarios --logger "console;verbosity=detailed"`.
+Exact 11v11 play recordings use backend `m4-play-v4`.
 
 `--play --practice-check` runs three consecutive plays through the real authority with the default
 pools. It selects a pass concept on play zero, cycles the pre-snap offense to a run concept for play

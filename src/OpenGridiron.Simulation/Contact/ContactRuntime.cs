@@ -193,6 +193,12 @@ internal sealed class ContactRuntime(
                 ValidHandoff(command.Ball);
         }
 
+        if (command.Ball.Kind == BallActionKind.Catch)
+        {
+            return playOffense is not null && _defenderFlags[SlotOf(command.PlayerId)] &&
+                state.Ball.Phase == BallPhase.InFlight && !IsBackwardPass(state.PassDiag);
+        }
+
         return command.Ball.Kind == BallActionKind.Pass &&
             command.PlayerId.Value - 1 == QuarterbackSlot &&
             state.Ball.Owner == command.PlayerId &&
@@ -419,7 +425,8 @@ internal sealed class ContactRuntime(
     /// </summary>
     public ContactState Advance(
         ContactState state, MatchSnapshot previous, PlayerSnapshot[] players, SimulationTick tick,
-        BallIntent ballAction, ReadOnlySpan<ContactIntent> contactIntents, List<SimulationEvent> events)
+        BallIntent ballAction, ReadOnlySpan<ContactIntent> contactIntents, List<SimulationEvent> events,
+        PlayDefenseInputs defenseInputs = default)
     {
         if (state.RepEndTick >= 0)
         {
@@ -484,8 +491,8 @@ internal sealed class ContactRuntime(
                 }
             }
 
-            if (ResolveEngagement(manifold, engagements, cooldowns, contactIntents, players, statuses, balances,
-                    events, tick, ref rng))
+            if (ResolveEngagement(manifold.FirstSlot, manifold.SecondSlot, engagements, cooldowns, contactIntents, players, statuses, balances,
+                    events, tick, ref rng, defenseInputs))
             {
                 continue;
             }
@@ -497,12 +504,29 @@ internal sealed class ContactRuntime(
             }
 
             if (ResolveWrapOrAttempt(manifold, state, contactIntents, wraps, players, statuses, balances,
-                    events, tick, ref rng, ref diagnostics))
+                    events, tick, ref rng, ref diagnostics, defenseInputs))
             {
                 continue;
             }
 
             _passive[passiveCount++] = manifold;
+        }
+
+        // Hands can still contest an established block inside engagement reach when the torso
+        // discs have drifted apart. Keep the passive solver and new engagement rules unchanged.
+        if (playOffense?.Kind == PlayKind.Pass)
+        {
+            foreach (EngagementState engagement in state.Engagements)
+            {
+                int defender = engagement.DefenderSlot;
+                if (contactIntents[defender].Kind == ContactActionKind.Shed &&
+                    defenseInputs.ManualMove(defender).HasValue &&
+                    !HasManifold(engagement.BlockerSlot, defender, manifoldCount))
+                {
+                    ResolveEngagement(engagement.BlockerSlot, defender, engagements, cooldowns,
+                        contactIntents, players, statuses, balances, events, tick, ref rng, defenseInputs);
+                }
+            }
         }
 
         if (passiveCount > 0)
@@ -513,7 +537,7 @@ internal sealed class ContactRuntime(
         if (scrimmage.HasValue && !repEnded)
         {
             ResolveFullFieldReachTackles(state, contactIntents, wraps, players, statuses, balances,
-                events, tick, ref rng, ref diagnostics, manifoldCount);
+                events, tick, ref rng, ref diagnostics, manifoldCount, defenseInputs);
         }
 
         ExpireSeparated(engagements, cooldowns, wraps, players, statuses, events, tick);
@@ -544,7 +568,8 @@ internal sealed class ContactRuntime(
                 diagnostics = diagnostics with
                 {
                     RepState = ContactRepState.Ended,
-                    LastTackleOutcome = TackleOutcome.Completed,
+                    LastTackleOutcome = diagnostics.LastTackleOutcome == TackleOutcome.Assisted
+                        ? TackleOutcome.Assisted : TackleOutcome.Completed,
                     LastTackleReason = TackleReason.CarrierDowned
                 };
                 Add(events, tick, SimulationEventKind.CarrierDowned, state.Ball.Owner ?? ContactDrill.CarrierId);
@@ -584,7 +609,7 @@ internal sealed class ContactRuntime(
 
         BallAdvance advance = AdvanceBall(state, previous, players, statuses, balances, ballAction, contactIntents, events, tick,
             carrierIntensity, carrierContactExists ? carrierContact : null, ref rng, ref diagnostics,
-            endedBeforeBall);
+            endedBeforeBall, defenseInputs);
 
         if (advance.ResetAttemptAnchor)
         {
@@ -752,11 +777,12 @@ internal sealed class ContactRuntime(
         wraps.RemoveRange(wrapWrite, wraps.Count - wrapWrite);
     }
 
-    private bool ResolveEngagement(ContactManifold manifold, List<EngagementState> engagements,
+    private bool ResolveEngagement(int firstSlot, int secondSlot, List<EngagementState> engagements,
         List<ReengageCooldown> cooldowns, ReadOnlySpan<ContactIntent> intents, PlayerSnapshot[] players,
-        ContactStatus[] statuses, float[] balances, List<SimulationEvent> events, SimulationTick tick, ref SplitMix64 rng)
+        ContactStatus[] statuses, float[] balances, List<SimulationEvent> events, SimulationTick tick, ref SplitMix64 rng,
+        PlayDefenseInputs defenseInputs)
     {
-        int index = IndexOfEngagement(engagements, manifold.FirstSlot, manifold.SecondSlot);
+        int index = IndexOfEngagement(engagements, firstSlot, secondSlot);
         if (index < 0)
         {
             return false;
@@ -794,8 +820,24 @@ internal sealed class ContactRuntime(
             ? MathF.Min(doubleTeamed ? 0.08f : 0.21f,
                 MathF.Max(0f, tick.Value - engagement.StartedTick.Value - 14) * (doubleTeamed ? 0.0008f : 0.0021f))
             : 0f;
+        MoveIntent? manualRush = playOffense?.Kind == PlayKind.Pass && defenderIntent.Kind == ContactActionKind.Shed
+            ? defenseInputs.ManualMove(engagement.DefenderSlot) : null;
+        if (manualRush.HasValue)
+        {
+            int recoveryTicks = rate / 4;
+            if (engagement.LastManualShedTick > 0 && tick.Value - engagement.LastManualShedTick < recoveryTicks)
+            {
+                defenderIntent = default;
+            }
+            else
+            {
+                engagement = engagement with { LastManualShedTick = tick.Value };
+            }
+        }
+
         BlockResult result = Blocking.Sustain(blocker, defender, engagement, blockerIntent, defenderIntent,
-            _dt, ref rng, doubleTeamed, rushFatigueBonus);
+            _dt, ref rng, doubleTeamed, rushFatigueBonus, manualRush,
+            (tick.Value - engagement.StartedTick.Value) * _dt);
         ApplyPair(result.BlockerDisplacementMeters, result.DefenderDisplacementMeters, players,
             result.BlockerStatus, result.DefenderStatus, statuses, balances,
             result.BlockerBalanceDelta, result.DefenderBalanceDelta, engagement.BlockerSlot, engagement.DefenderSlot);
@@ -952,7 +994,7 @@ internal sealed class ContactRuntime(
     private bool ResolveWrapOrAttempt(ContactManifold manifold, ContactState state,
         ReadOnlySpan<ContactIntent> intents, List<WrapState> wraps, PlayerSnapshot[] finalized,
         ContactStatus[] statuses, float[] balances, List<SimulationEvent> events, SimulationTick tick,
-        ref SplitMix64 rng, ref ContactDiagnostics diagnostics)
+        ref SplitMix64 rng, ref ContactDiagnostics diagnostics, PlayDefenseInputs defenseInputs)
     {
         if (state.Ball.Owner is not { } owner)
         {
@@ -1028,7 +1070,9 @@ internal sealed class ContactRuntime(
         }
 
         attemptTackler = LiveBody(attemptTackler.Value.Slot, finalized, statuses, balances);
-        TackleEligibility eligibility = Tackling.Check(attemptTackler.Value, carrier, intents[attemptTackler.Value.Slot],
+        ContactIntent tackle = intents[attemptTackler.Value.Slot];
+        bool dive = IsDive(tackle, attemptTackler.Value.Slot, attemptTackler.Value.VelocityMetersPerSecond, defenseInputs);
+        TackleEligibility eligibility = Tackling.Check(attemptTackler.Value, carrier, tackle,
             manifoldThisTick: true, _dt, allowChaseTackle: openFieldTackle);
         diagnostics = diagnostics with
         {
@@ -1042,8 +1086,9 @@ internal sealed class ContactRuntime(
         }
 
         Add(events, tick, SimulationEventKind.TackleAttempted, attemptTackler.Value.Player);
-        TackleResult attempt = Tackling.Attempt(attemptTackler.Value, carrier, intents[attemptTackler.Value.Slot],
-            manifold, existing >= 0 ? wraps[existing] : default, _dt, ref rng, openFieldMode: openFieldTackle);
+        TackleResult attempt = Tackling.Attempt(attemptTackler.Value, carrier, tackle,
+            manifold, existing >= 0 ? wraps[existing] : default, _dt, ref rng,
+            openFieldMode: openFieldTackle, dive: dive);
         ApplyPair(attempt.TacklerDisplacementMeters, attempt.CarrierDisplacementMeters, finalized,
             attempt.TacklerStatus, attempt.CarrierStatus, statuses, balances,
             attempt.TacklerBalanceDelta, attempt.CarrierBalanceDelta, attemptTackler.Value.Slot, carrierSlot);
@@ -1057,6 +1102,10 @@ internal sealed class ContactRuntime(
         if (attempt.WrapEstablished)
         {
             WrapState established = Tackling.EstablishWrap(attemptTackler.Value, carrier, manifold, tick);
+            if (dive)
+            {
+                established = established with { GripTension = established.GripTension * 0.75f };
+            }
             if (existing >= 0)
             {
                 // A second simultaneous valid wrap finishes the gang tackle.
@@ -1083,7 +1132,7 @@ internal sealed class ContactRuntime(
                 break;
         }
 
-        if (existing >= 0)
+        if (existing >= 0 && attempt.CarrierStatus == ContactStatus.Downed)
         {
             wraps.RemoveAt(existing);
         }
@@ -1100,7 +1149,7 @@ internal sealed class ContactRuntime(
     private void ResolveFullFieldReachTackles(ContactState state, ReadOnlySpan<ContactIntent> intents,
         List<WrapState> wraps, PlayerSnapshot[] finalized, ContactStatus[] statuses, float[] balances,
         List<SimulationEvent> events, SimulationTick tick, ref SplitMix64 rng, ref ContactDiagnostics diagnostics,
-        int manifoldCount)
+        int manifoldCount, PlayDefenseInputs defenseInputs)
     {
         if (state.Ball.Owner is not { } owner)
         {
@@ -1135,18 +1184,7 @@ internal sealed class ContactRuntime(
                 continue;
             }
 
-            bool alreadyHadManifold = false;
-            for (int m = 0; m < manifoldCount; m++)
-            {
-                if ((_manifolds[m].FirstSlot == slot && _manifolds[m].SecondSlot == carrierSlot) ||
-                    (_manifolds[m].FirstSlot == carrierSlot && _manifolds[m].SecondSlot == slot))
-                {
-                    alreadyHadManifold = true;
-                    break;
-                }
-            }
-
-            if (alreadyHadManifold)
+            if (HasManifold(slot, carrierSlot, manifoldCount))
             {
                 continue;
             }
@@ -1156,6 +1194,11 @@ internal sealed class ContactRuntime(
                 finalized[carrierSlot].PositionMeters.Y - finalized[slot].PositionMeters.Y);
             float separation = toCarrier.Length();
             float reachFactor = state.BallCaughtFromPass ? 0.72f : 0.62f;
+            if (IsDive(intents[slot], slot, finalized[slot].VelocityMetersPerSecond, defenseInputs))
+            {
+                reachFactor += 0.28f;
+            }
+
             float armReach = _attributes[slot].CollisionRadiusMeters +
                 _attributes[carrierSlot].CollisionRadiusMeters +
                 _attributes[slot].TackleReachMeters * reachFactor;
@@ -1175,9 +1218,29 @@ internal sealed class ContactRuntime(
             float closing = MathF.Max(0f, Vector2.Dot(vFirst - vSecond, canonicalNormal));
             var reachManifold = new ContactManifold(firstSlot, secondSlot, 1f, canonicalNormal, 0f, closing);
             ResolveWrapOrAttempt(reachManifold, state, intents, wraps, finalized, statuses, balances,
-                events, tick, ref rng, ref diagnostics);
+                events, tick, ref rng, ref diagnostics, defenseInputs);
         }
     }
+
+    private bool HasManifold(int firstSlot, int secondSlot, int count)
+    {
+        int low = Math.Min(firstSlot, secondSlot);
+        int high = Math.Max(firstSlot, secondSlot);
+        for (int i = 0; i < count; i++)
+        {
+            if (_manifolds[i].FirstSlot == low && _manifolds[i].SecondSlot == high)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsDive(ContactIntent intent, int slot, Vector3 velocity, PlayDefenseInputs defenseInputs) =>
+        intent.Aggressiveness is >= 0.20f and < 0.5f &&
+        defenseInputs.ManualMove(slot) is { Sprint: true } &&
+        velocity.LengthSquared() >= 16f;
 
     private bool IsOpenFieldTackle(ContactState state, int carrierSlot, Vector3 carrierPosition)
     {
@@ -1219,7 +1282,7 @@ internal sealed class ContactRuntime(
     private BallAdvance AdvanceBall(ContactState state, MatchSnapshot previous, PlayerSnapshot[] players,
         ContactStatus[] statuses, float[] balances, BallIntent action, ReadOnlySpan<ContactIntent> intents,
         List<SimulationEvent> events, SimulationTick tick, float carrierIntensity, ContactBody? carrierContact,
-        ref SplitMix64 rng, ref ContactDiagnostics diagnostics, bool repEnded)
+        ref SplitMix64 rng, ref ContactDiagnostics diagnostics, bool repEnded, PlayDefenseInputs defenseInputs)
     {
         BallSnapshot ball = state.Ball;
         PassDiagnostics passDiag = state.PassDiag;
@@ -1325,7 +1388,7 @@ internal sealed class ContactRuntime(
                         ball.Phase), state.Pending, state.Deadline, passDiag, caughtFromPass, tipSlot, tipUntil, false);
             case BallPhase.InFlight:
                 return AdvanceFlight(state, previous, players, statuses, balances, events, tick, ref rng,
-                    ref diagnostics, passDiag, repEnded);
+                    ref diagnostics, passDiag, repEnded, defenseInputs);
             case BallPhase.Loose or BallPhase.Grounded:
                 return AdvanceLoose(state, previous, players, statuses, balances, events, tick, ref rng,
                     ref diagnostics, passDiag, tipSlot, tipUntil, repEnded);
@@ -1430,7 +1493,8 @@ internal sealed class ContactRuntime(
 
     private BallAdvance AdvanceFlight(ContactState state, MatchSnapshot previous, PlayerSnapshot[] players,
         ContactStatus[] statuses, float[] balances, List<SimulationEvent> events, SimulationTick tick,
-        ref SplitMix64 rng, ref ContactDiagnostics diagnostics, PassDiagnostics passDiag, bool repEnded)
+        ref SplitMix64 rng, ref ContactDiagnostics diagnostics, PassDiagnostics passDiag, bool repEnded,
+        PlayDefenseInputs defenseInputs)
     {
         BallSnapshot original = state.Ball;
         BallStep step = FootballPhysics.Step(original, _ball, fieldBounds ?? bounds, _dt);
@@ -1452,7 +1516,8 @@ internal sealed class ContactRuntime(
         }
 
         int exclude = tick.Value < state.TipCooldownUntilTick ? state.TipCooldownPlayerSlot : -1;
-        int eligibleCount = PopulateCatchSweepParticipants(previous, players, statuses, balances, step, exclude);
+        int eligibleCount = PopulateCatchSweepParticipants(previous, players, statuses, balances, step, exclude,
+            IsBackwardPass(passDiag) ? default : defenseInputs);
         ReadOnlySpan<ContactBody> prevParticipants = _previousCatchBodies.AsSpan(0, eligibleCount);
         ReadOnlySpan<ContactBody> participants = _catchBodies.AsSpan(0, eligibleCount);
         ReadOnlySpan<CatchAttributes> skills = _eligibleSkills.AsSpan(0, eligibleCount);
@@ -1669,13 +1734,14 @@ internal sealed class ContactRuntime(
 
     private int PopulateCatchSweepParticipants(
         MatchSnapshot previous, PlayerSnapshot[] players, ContactStatus[] statuses, float[] balances,
-        BallStep step, int excludeSlot)
+        BallStep step, int excludeSlot, PlayDefenseInputs defenseInputs)
     {
         float sweepFraction = Math.Clamp(step.SweepSeconds / _dt, 0f, 1f);
         int eligibleCount = 0;
         for (int slot = 0; slot < roster.Length; slot++)
         {
-            if (slot == QuarterbackSlot || slot == excludeSlot || !EligibleReceiver(slot))
+            if (slot == QuarterbackSlot || slot == excludeSlot || !EligibleReceiver(slot) ||
+                (_defenderFlags[slot] && defenseInputs.RequiresCatchIntent(slot)))
             {
                 continue;
             }
@@ -2012,8 +2078,7 @@ internal sealed class ContactRuntime(
     }
 
     private bool IsBackwardPass(PassDiagnostics pass) =>
-        scrimmage is { } frame && pass.ReleaseVelocityMetersPerSecond != default &&
-        pass.ReleaseVelocityMetersPerSecond.X * frame.AttackSign <= 0;
+        DefensiveControl.IsBackwardPass(pass, scrimmage?.AttackSign);
 
     private int InboundsCatchCount(int count, ReadOnlySpan<ContactBody> prior, ReadOnlySpan<ContactBody> current,
         bool deadAtSweepEnd)

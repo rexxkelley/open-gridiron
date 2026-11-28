@@ -103,8 +103,26 @@ internal readonly record struct EngagementState(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Restrained { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long LastManualShedTick { get; init; }
+
     public readonly bool Matches(int blockerSlot, int defenderSlot) =>
         BlockerSlot == blockerSlot && DefenderSlot == defenderSlot;
+}
+
+internal readonly ref struct PlayDefenseInputs(
+    ReadOnlySpan<MoveIntent> moves, ReadOnlySpan<bool> commanded, ReadOnlySpan<bool> catches)
+{
+    private readonly ReadOnlySpan<MoveIntent> _moves = moves;
+    private readonly ReadOnlySpan<bool> _commanded = commanded;
+    private readonly ReadOnlySpan<bool> _catches = catches;
+
+    public MoveIntent? ManualMove(int slot) =>
+        !_commanded.IsEmpty && _commanded[slot] ? _moves[slot] : null;
+
+    // Keeping coverage facing is the manual receiver-play stance. Legacy neutral and sprint
+    // inputs retain their passive catch behavior. Catch explicitly overrides that stance.
+    public bool RequiresCatchIntent(int slot) => ManualMove(slot) is { KeepFacing: true } && !_catches[slot];
 }
 
 /// <summary>One blocking engagement transition resolved this tick.</summary>
