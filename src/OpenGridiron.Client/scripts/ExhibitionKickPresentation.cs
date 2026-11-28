@@ -66,6 +66,8 @@ internal sealed class ExhibitionKickPresentation
     private bool _catchPlayed;
     private bool _live;
     private KickLiveSnapshot? _liveCurrent;
+    private TeamId _liveReceivingTeam;
+    private int _liveLaunchTick;
 
     public ExhibitionKickPresentation(Node3D scene, TeamSide team, Color kicking, Color receiving)
     {
@@ -357,6 +359,8 @@ internal sealed class ExhibitionKickPresentation
         Preview(before, kind);
         _live = true;
         _liveCurrent = live;
+        _liveReceivingTeam = new TeamId((before.KickingTeam ?? before.Possession) == TeamSide.Home ? 2 : 1);
+        _liveLaunchTick = -1;
         LastLiveSnapshotForCheck = live;
         _kind = kind;
         _kick = null;
@@ -407,24 +411,31 @@ internal sealed class ExhibitionKickPresentation
             }
         }
 
-        float hangTime = current.Ball.InFlight
-            ? liveSeconds + TimeToLiveLanding(current.Ball)
-            : liveSeconds + 0.001f;
+        if (_liveLaunchTick < 0 && current.Phase != KickLivePhase.Setup)
+        {
+            _liveLaunchTick = current.ElapsedTicks;
+        }
+
+        float flightSeconds = _liveLaunchTick < 0 ? 0 :
+            (current.ElapsedTicks - _liveLaunchTick + 1) / (float)ExhibitionMatch.TickRateHz;
+        float hangTime = current.Ball.InFlight ? flightSeconds + TimeToLiveLanding(current.Ball) : flightSeconds;
+        FieldPoint? landing = PredictLiveLanding(current.Ball);
         KickCameraPose targetPose = SolveCameraPose(
             _kind,
             _direction,
             Origin(_kind, _line, _direction),
             ball,
             null,
-            LiveReturner(current),
-            PredictLiveLanding(current.Ball),
+            LiveReturner(current, landing),
+            landing,
             current.Outcome?.ResultKind ?? KickResultKind.None,
-            StrikeSeconds + liveSeconds,
+            flightSeconds,
             hangTime,
             1f,
             _crossbarHeight,
             _goalpostHalfWidth,
-            aspect);
+            aspect,
+            liveReturn: current.Ball.Carrier is not null);
         ApplyCameraPose(targetPose, (float)Math.Max(0, delta), snap: false);
     }
 
@@ -733,7 +744,7 @@ internal sealed class ExhibitionKickPresentation
         return Math.Clamp((vertical + MathF.Sqrt(discriminant)) / gravity, 0.1f, 8f);
     }
 
-    private static FieldPoint? LiveReturner(KickLiveSnapshot live)
+    private FieldPoint? LiveReturner(KickLiveSnapshot live, FieldPoint? landing)
     {
         if (live.Ball.Carrier is { } carrier)
         {
@@ -747,31 +758,17 @@ internal sealed class ExhibitionKickPresentation
             }
         }
 
-        int count = live.Players.Players.Count;
-        PlayerSnapshot? controlled = null;
-        if (live.ControlledPlayer is { } controlledEntity)
-        {
-            for (int index = 0; index < count; index++)
-            {
-                if (live.Players.Players[index].EntityId == controlledEntity)
-                {
-                    controlled = live.Players.Players[index];
-                    break;
-                }
-            }
-        }
-
-        if (controlled is not null)
-        {
-            return controlled.PositionMeters;
-        }
-
-        FieldPoint ball = live.Ball.PositionMeters;
+        FieldPoint ball = landing ?? live.Ball.PositionMeters;
         FieldPoint? best = null;
         float bestDistance = float.PositiveInfinity;
-        for (int index = 0; index < count; index++)
+        foreach (PlayerSnapshot player in live.Players.Players)
         {
-            FieldPoint point = live.Players.Players[index].PositionMeters;
+            if (player.TeamId != _liveReceivingTeam)
+            {
+                continue;
+            }
+
+            FieldPoint point = player.PositionMeters;
             float dx = point.X - ball.X;
             float dy = point.Y - ball.Y;
             float distance = dx * dx + dy * dy;
@@ -935,7 +932,8 @@ internal sealed class ExhibitionKickPresentation
         float crossingFraction,
         float crossbarHeightMeters = 3.048f,
         float goalpostHalfWidthMeters = 2.8194f,
-        float aspect = 16f / 9f)
+        float aspect = 16f / 9f,
+        bool liveReturn = false)
     {
         int dir = direction < 0 ? -1 : 1;
         float clampedAspect = float.IsFinite(aspect) && aspect > 0.25f ? aspect : 16f / 9f;
@@ -955,7 +953,7 @@ internal sealed class ExhibitionKickPresentation
         }
 
         return SolveReturnKickCamera(kind, dir, originG, ballG, returner, landing, resultKind,
-            flightSeconds, hangTimeSeconds, clampedAspect);
+            flightSeconds, hangTimeSeconds, clampedAspect, liveReturn);
     }
 
     internal static bool TryProjectToNdc(
@@ -1070,7 +1068,8 @@ internal sealed class ExhibitionKickPresentation
         KickResultKind resultKind,
         float flightSeconds,
         float hangTimeSeconds,
-        float aspect)
+        float aspect,
+        bool liveReturn)
     {
         const float setupFov = 54f;
         const float returnFov = 56f;
@@ -1104,8 +1103,9 @@ internal sealed class ExhibitionKickPresentation
         Vector3 anchor = inFlight ? returnerG.Lerp(landingG, 0.35f) : returnerG;
         anchor.Y = 0.9f;
 
-        Vector3 returnFocus = new(anchor.X - dir * 13.0f, 1.0f, anchor.Z * 0.90f);
-        Vector3 baseReturnPos = new(anchor.X + dir * 17.0f, 7.6f, anchor.Z);
+        Vector3 returnFocus = new(anchor.X - dir * (liveReturn ? 10f : 13f), 1.0f, anchor.Z * 0.90f);
+        // Keep the receiving goalpost behind the settled return camera, including catches near the goal line.
+        Vector3 baseReturnPos = new(anchor.X + dir * (liveReturn ? 15f : 17f), liveReturn ? 6.7f : 7.6f, anchor.Z);
         Vector3 returnDir = (returnFocus - baseReturnPos).Normalized();
         float returnDist = returnFocus.DistanceTo(baseReturnPos);
 
@@ -1126,6 +1126,10 @@ internal sealed class ExhibitionKickPresentation
         }
 
         Vector3 returnPos = returnFocus - returnDir * returnDist;
+        if (liveReturn)
+        {
+            returnPos.X = MathF.Min(returnPos.X * dir, fieldEnd - 2f) * dir;
+        }
         float arcSign = landingG.Z >= 0f ? -1f : 1f;
         float arcWeight = MathF.Sin(u * MathF.PI);
         Vector3 camPos = setupPos.Lerp(returnPos, u) + new Vector3(0f, 6.0f * arcWeight, arcSign * 22.0f * arcWeight);
@@ -1206,6 +1210,12 @@ internal sealed class ExhibitionKickPresentation
 
     private FieldPoint Formation(int i, FieldPoint origin, bool tee, bool punt, bool placement, float approach)
     {
+        if (_kind == KickKind.Kickoff && i != 0)
+        {
+            System.Numerics.Vector2 spot = LiveKickPlay.DynamicKickoffAlignment(i, _line, _direction);
+            return new FieldPoint(spot.X, spot.Y, 0);
+        }
+
         (float depth, float lateral) = i switch
         {
             0 when tee => (-4.6f * (1 - approach), -1.25f * (1 - approach)),

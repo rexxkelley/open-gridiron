@@ -472,13 +472,29 @@ internal sealed class ContactView
     }
 
     /// <summary>
-    /// Adopts an authoritative live snapshot without running contact, passing or event presentation.
-    /// Used by the special-teams kick view, which owns the ball and camera separately.
+    /// Presents committed kick movement and contact. The kick view owns the ball and camera separately.
     /// </summary>
-    public void CommitLive(MatchSnapshot previous, MatchSnapshot current)
+    public void CommitLive(MatchSnapshot previous, MatchSnapshot current, PlayerId? carrier,
+        IReadOnlyDictionary<PlayerId, PracticeMotion> motions)
     {
         _previous = previous;
         _current = current;
+        IndexContactStates();
+        ApplyContactStates(motions, carrier);
+        if (carrier is { } runner && current.Contact?.Diagnostics is { LastTackler: { } tackler } contact)
+        {
+            if (contact.LastTackleOutcome == TackleOutcome.Completed)
+            {
+                StartPhysicsTackleFinish(runner, current);
+            }
+            else if (contact.LastTackleOutcome == TackleOutcome.BrokenByCarrier)
+            {
+                ActorFor(runner)?.PlayBrokenTackle();
+                ActorFor(tackler)?.PlayTackleRecoil();
+                ApplyTackleImpulse(tackler, runner, broken: true);
+            }
+        }
+
         _cameraStepAdvance = true;
         _hudDirty = true;
     }
@@ -1363,15 +1379,16 @@ internal sealed class ContactView
         return Mathf.Clamp(Mathf.Atan2(local.X, local.Z), -maxRadians, maxRadians);
     }
 
-    private void ApplyContactStates(IReadOnlyDictionary<PlayerId, PracticeMotion>? motions)
+    private void ApplyContactStates(IReadOnlyDictionary<PlayerId, PracticeMotion>? motions, PlayerId? carrier = null)
     {
         foreach (ContactActor actor in _actors.Values)
         {
-            ApplyContactState(actor.PlayerId, motions);
+            ApplyContactState(actor.PlayerId, motions, carrier);
         }
     }
 
-    private void ApplyContactState(PlayerId? player, IReadOnlyDictionary<PlayerId, PracticeMotion>? motions)
+    private void ApplyContactState(PlayerId? player, IReadOnlyDictionary<PlayerId, PracticeMotion>? motions,
+        PlayerId? carrier = null)
     {
         if (player is not { } id || ActorFor(id) is not { } actor)
         {
@@ -1383,7 +1400,7 @@ internal sealed class ContactView
             ? _contacts[index]
             : new PlayerContactSnapshot(id, ContactStatus.Open, 1);
         EngagementSnapshot? engagement = index >= 0 ? _engagements[index] : null;
-        bool isCarrier = _current.Passing?.Ball.Owner == id;
+        bool isCarrier = (carrier ?? _current.Passing?.Ball.Owner) == id;
         bool protect = _protectPlayer == id && isCarrier;
         float speed = motions is not null && motions.TryGetValue(id, out PracticeMotion motion)
             ? motion.Speed

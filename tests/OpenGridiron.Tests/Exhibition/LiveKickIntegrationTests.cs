@@ -32,7 +32,8 @@ public sealed class LiveKickIntegrationTests
 
         Vector3[] start = [.. first.Players.Players.Select(static player => player.PositionMeters)];
         KickLiveSnapshot? latest = first;
-        for (int tick = 0; tick < 150; tick++)
+        int moved = 0;
+        for (int tick = 0; tick < 600; tick++)
         {
             ExhibitionCommit commit = match.AdvanceOneTick();
             latest = commit.After.KickLive;
@@ -40,15 +41,17 @@ public sealed class LiveKickIntegrationTests
             {
                 break;
             }
-        }
 
-        Assert.NotNull(latest);
-        int moved = 0;
-        for (int index = 0; index < latest.Players.Players.Count; index++)
-        {
-            if (Vector3.Distance(start[index], latest.Players.Players[index].PositionMeters) > 0.5f)
+            moved = latest.Players.Players.Where((player, index) =>
+                Vector3.Distance(start[index], player.PositionMeters) > 0.5f).Count();
+            if (latest.Ball.InFlight)
             {
-                moved++;
+                Assert.InRange(moved, 0, 2);
+            }
+
+            if (moved >= 15)
+            {
+                break;
             }
         }
 
@@ -167,6 +170,12 @@ public sealed class LiveKickIntegrationTests
 
         ControllerId controller = new(match.Snapshot.Possession == TeamSide.Home ? 1 : 2);
         long sequence = 1;
+        var malformed = new CommandEnvelope(1, match.Snapshot.MatchId, controller, sequence,
+            new SimulationTick(match.Snapshot.GameTick.Value + 1), controlled.PlayerId,
+            new MoveIntent(float.NaN, 0f, Sprint: true));
+        Assert.Equal(CommandRejection.NonfiniteIntent, match.SubmitPlayer(TeamSide.Home, malformed).Rejection);
+        Assert.Equal(CommandRejection.UnsupportedVersion,
+            match.SubmitPlayer(TeamSide.Home, malformed with { SchemaVersion = 99 }).Rejection);
         CommandReceipt receipt = match.SubmitPlayer(TeamSide.Home, new CommandEnvelope(
             1, match.Snapshot.MatchId, controller, sequence,
             new SimulationTick(match.Snapshot.GameTick.Value + 1), controlled.PlayerId,

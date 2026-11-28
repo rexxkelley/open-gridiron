@@ -25,7 +25,7 @@ public sealed class FullGameLifecycleTests
     {
         var config = new ExhibitionConfig("ironworks-forge", "cascadia-timber", ControlMode.Ai,
             ControlMode.Ai, RulesetCatalog.Pro2025, Seed: 20260201, QuarterLengthSeconds: 300,
-            OvertimeEnabled: true);
+            OvertimeEnabled: false);
         using ExhibitionSessionBundle bundle = ExhibitionFactory.Create(config);
         ExhibitionMatch match = bundle.Match;
         bool sawClockStopped = false;

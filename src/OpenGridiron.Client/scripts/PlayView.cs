@@ -611,7 +611,7 @@ internal sealed class PlayView
 
     /// <summary>
     /// Commits one authoritative live kick tick into the existing 22 presentation actors. This adapts
-    /// poses and locomotion only; it creates no runner and decides no catch, tackle or possession fact.
+    /// poses, locomotion and committed contact; it creates no runner and decides no catch, tackle or possession fact.
     /// The passing ball is hidden because the special-teams view owns the committed kick ball.
     /// </summary>
     public void CommitLiveKick(KickLiveSnapshot current, KickLiveSnapshot previous)
@@ -623,9 +623,14 @@ internal sealed class PlayView
         _liveMotions.Clear();
         IReadOnlyList<PlayerSnapshot> currentPlayers = current.Players.Players;
         IReadOnlyList<PlayerSnapshot> previousPlayers = previous.Players.Players;
+        PlayerId? carrier = null;
         for (int index = 0; index < currentPlayers.Count; index++)
         {
             PlayerSnapshot pose = currentPlayers[index];
+            if (pose.EntityId == current.Ball.Carrier)
+            {
+                carrier = pose.PlayerId;
+            }
             PlayerSnapshot from = index < previousPlayers.Count && previousPlayers[index].PlayerId == pose.PlayerId
                 ? previousPlayers[index]
                 : pose;
@@ -636,7 +641,12 @@ internal sealed class PlayView
         }
 
         _world.ApplyPoses(previous.Players, current.Players, 1f);
-        _world.CommitLive(previous.Players, current.Players);
+        _world.CommitLive(previous.Players, current.Players, carrier, _liveMotions);
+        if (carrier is { } receiver && current.Phase == KickLivePhase.Return && previous.Ball.Carrier is null)
+        {
+            _world.Actors.GetValueOrDefault(receiver)?.PlayCatch(previous.Ball.PositionMeters.Z);
+        }
+
         UpdateMotion(_liveMotions, paused: false, snap: false);
         _assignmentLabelsDirty = true;
         _filmMeshDirty = true;

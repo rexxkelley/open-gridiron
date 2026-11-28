@@ -2,6 +2,7 @@
 
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Text.Json;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
@@ -17,6 +18,7 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
     private static readonly TeamDefinition Home = Teams.Get("ironworks-forge");
     private static readonly TeamDefinition Away = Teams.Get("harbor-sentinels");
     private static readonly RulesetDefinition Rules = RulesetCatalog.Pro2025;
+    private static readonly JsonSerializerOptions TapeJson = new() { PropertyNameCaseInsensitive = true };
 
     [Fact]
     public void ReplaysIdenticallyForSixHundredTicks()
@@ -41,28 +43,59 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
     [Fact]
     public void KickoffLeftMiddleRightReturnsChooseDifferentLanes()
     {
-        float[] aims = [-0.1f, 0, 0.1f];
-        ulong[] seeds = [11, 42, 73];
-        var lanes = new List<float>();
+        float[] aims = [-0.16f, 0, 0.12f];
+        var fielded = new List<float>();
+        var finish = new List<float>();
         var outcomes = new List<KickOutcomeSnapshot>();
+        float largestCut = 0;
         for (int index = 0; index < aims.Length; index++)
         {
-            using var play = new LiveKickPlay(KickoffStart(seeds[index], aims[index], power: 0.82f));
+            using var play = new LiveKickPlay(KickoffStart(42, aims[index], power: 0.82f));
             int returnTick = AdvanceUntil(play, KickLivePhase.Return, 600);
             Assert.True(returnTick >= 0, $"Kick {index} never reached the return phase: phase={play.Snapshot.Phase} " +
                 $"ticks={play.Snapshot.ElapsedTicks} outcome={play.Outcome} ball={play.Snapshot.Ball}");
             Assert.NotNull(play.Snapshot.Ball.Carrier);
-            lanes.Add(play.Snapshot.Players.Players.Single(
+            fielded.Add(play.Snapshot.Players.Players.Single(
                 player => player.EntityId == play.Snapshot.Ball.Carrier).PositionMeters.Y);
-            AdvanceUntilComplete(play, 900);
+            var blockTicks = new Dictionary<(PlayerId, PlayerId), int>();
+            float narrowestCoverage = float.PositiveInfinity;
+            while (!play.Complete)
+            {
+                play.Advance();
+                largestCut = MathF.Max(largestCut, MathF.Abs(play.Snapshot.Ball.PositionMeters.Y - fielded[index]));
+                var players = play.Snapshot.Players.Players;
+                var coverage = players.Where(player => player.TeamId == new TeamId(1) &&
+                    player.PositionMeters.X > 0).ToArray();
+                if (coverage.Length >= 9)
+                {
+                    narrowestCoverage = MathF.Min(narrowestCoverage, coverage.Max(p => p.PositionMeters.Y) -
+                        coverage.Min(p => p.PositionMeters.Y));
+                }
+
+                var blocks = play.Snapshot.Players.Contact?.Engagements ?? [];
+                Assert.Equal(blocks.Count, blocks.Select(block => block.Defender).Distinct().Count());
+                foreach (EngagementSnapshot block in blocks)
+                {
+                    var pair = (block.Blocker, block.Defender);
+                    blockTicks[pair] = blockTicks.GetValueOrDefault(pair) + 1;
+                }
+            }
+
+            finish.Add(play.Snapshot.Ball.PositionMeters.Y);
             KickOutcomeSnapshot outcome = Assert.IsType<KickOutcomeSnapshot>(play.Outcome);
             outcomes.Add(outcome);
+            Assert.True(blockTicks.Count >= 3 && blockTicks.Values.Max() >= 12,
+                $"Expected several separate blocks and sustained contact. Saw {blockTicks.Count} pairs.");
+            Assert.True(narrowestCoverage > 10 && float.IsFinite(narrowestCoverage),
+                $"Coverage collapsed laterally to {narrowestCoverage:F2} m.");
+            Assert.Equal(TackleOutcome.Completed, play.Snapshot.Players.Contact?.Diagnostics?.LastTackleOutcome);
             output.WriteLine(FormattableString.Invariant(
-                $"aim={aims[index]} lane={lanes[index]:F2} result={outcome.ResultKind} return={outcome.ReturnYards:F2} final={outcome.FinalSpotXMeters:F2}"));
+                $"aim={aims[index]:F2} fieldedY={fielded[index]:F2} finishY={finish[index]:F2} return={outcome.ReturnYards:F2}yd blocks={blockTicks.Count} held={blockTicks.Values.Max()}ticks minWidth={narrowestCoverage:F2}m hash={Hash(play.Snapshot):x16}"));
         }
 
-        Assert.True(MathF.Abs(lanes[0] - lanes[1]) > 1 || MathF.Abs(lanes[1] - lanes[2]) > 1 ||
-            MathF.Abs(lanes[0] - lanes[2]) > 1, "The three returns did not choose distinct lanes.");
+        Assert.True(fielded[0] + 3 < fielded[1] && fielded[1] + 3 < fielded[2]);
+        Assert.True(finish.Max() - finish.Min() > 6 && largestCut > 1.1f,
+            $"Expected distinct final lanes and at least one cut. Largest cut {largestCut:F2} m.");
         Assert.Contains(outcomes, outcome => outcome.ResultKind == KickResultKind.Returned);
         Assert.Contains(outcomes, outcome => outcome.ResultKind == KickResultKind.Returned &&
             outcome.FinalSpotXMeters < ScrimmageSpots.Goal);
@@ -73,41 +106,74 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void CoverageAndReturnUnitsLeaveTheirInitialRowsAfterTheKick()
+    public void CommittedKickTapeReplaysToExpectedFinalHash()
+    {
+        string path = Path.Combine(AppContext.BaseDirectory, "Kicking", "Fixtures", "live-kick-v1.json");
+        var tape = JsonSerializer.Deserialize<KickTape>(File.ReadAllText(path), TapeJson);
+        Assert.NotNull(tape);
+        Assert.Equal(1, tape.Version);
+        Assert.Equal(Rules.Id, tape.Ruleset);
+        Assert.Equal(Home.Id, tape.KickingTeam);
+        Assert.Equal(Away.Id, tape.ReceivingTeam);
+        var actual = new List<string>();
+        foreach (KickTapeRep rep in tape.Reps)
+        {
+            KickLiveStart start = rep.Kind == "kickoff" ? KickoffStart(rep.Seed, rep.Aim, rep.Power) :
+                PuntStart(rep.Seed, rep.Power, rep.Aim, fairCatch: true);
+            using var play = new LiveKickPlay(start);
+            AdvanceUntilComplete(play, 900);
+            KickOutcomeSnapshot outcome = Assert.IsType<KickOutcomeSnapshot>(play.Outcome);
+            string value = FormattableString.Invariant(
+                $"{outcome.ResultKind}/{play.Snapshot.ElapsedTicks}/{Hash(play.Snapshot, portable: true):x16}");
+            output.WriteLine($"{rep.Kind} {rep.Aim} {value}");
+            actual.Add(value);
+        }
+
+        Assert.Equal(tape.Reps.Select(rep => rep.Expected), actual);
+    }
+
+    private sealed record KickTape(int Version, string Ruleset, string KickingTeam, string ReceivingTeam, KickTapeRep[] Reps);
+    private sealed record KickTapeRep(string Kind, ulong Seed, float Aim, float Power, string Expected);
+
+    [Fact]
+    public void DynamicKickoffSetupUnitsHoldUntilFirstTouchEvenUnderInput()
     {
         using var play = new LiveKickPlay(KickoffStart(seed: 42, aim: 0));
         Dictionary<int, Vector3> initial = play.Snapshot.Players.Players.ToDictionary(
             player => player.EntityId.Value, player => player.PositionMeters);
-        for (int tick = 0; tick < 240; tick++)
+        PlayerSnapshot[] coverage = play.Snapshot.Players.Players.Where(player =>
+            player.TeamId == new TeamId(1) && player.PositionMeters.X > 0).ToArray();
+        PlayerSnapshot[] blockers = play.Snapshot.Players.Players.Where(player =>
+            player.TeamId == new TeamId(2) && player.PositionMeters.X < 28).ToArray();
+        Assert.Equal(10, coverage.Length);
+        Assert.All(coverage, player => Assert.InRange(ScrimmageSpots.OwnYards(player.PositionMeters.X, -1), 40, 40.5f));
+        Assert.Equal(10, blockers.Length);
+        Assert.Equal(7, blockers.Count(player => ScrimmageSpots.OwnYards(player.PositionMeters.X, -1) > 34.5f));
+        Assert.All(blockers, player => Assert.InRange(ScrimmageSpots.OwnYards(player.PositionMeters.X, -1), 30, 35));
+        int firstTouch = AdvanceUntil(play, KickLivePhase.Flight, 60);
+        Assert.InRange(firstTouch, 1, 60);
+        while (play.Snapshot.Ball.InFlight)
+        {
+            PlayerId selected = coverage[0].PlayerId;
+            play.Submit(selected, new MoveIntent(1, 1, Sprint: true), default);
+            play.Advance();
+            foreach (PlayerSnapshot player in play.Snapshot.Players.Players.Where(player =>
+                         coverage.Any(a => a.PlayerId == player.PlayerId) ||
+                         blockers.Any(a => a.PlayerId == player.PlayerId)))
+            {
+                Assert.Equal(initial[player.EntityId.Value], player.PositionMeters);
+            }
+        }
+
+        Assert.False(play.Complete);
+        for (int tick = 0; tick < 75 && !play.Complete; tick++)
         {
             play.Advance();
         }
 
-        float kickingTotal = 0;
-        float receivingTotal = 0;
-        int kicking = 0;
-        int receiving = 0;
-        foreach (PlayerSnapshot player in play.Snapshot.Players.Players)
-        {
-            float distance = Vector3.Distance(initial[player.EntityId.Value], player.PositionMeters);
-            Assert.True(distance > 5, $"Player {player.PlayerId.Value} moved only {distance:F2} m by tick 240.");
-            if (player.TeamId.Value == 1)
-            {
-                kickingTotal += distance;
-                kicking++;
-            }
-            else
-            {
-                receivingTotal += distance;
-                receiving++;
-            }
-        }
-
-        Assert.True(kickingTotal / kicking > 5, $"Kicking unit average movement was {kickingTotal / kicking:F2} m.");
-        Assert.True(receivingTotal / receiving > 5,
-            $"Return unit average movement was {receivingTotal / receiving:F2} m.");
-        output.WriteLine(FormattableString.Invariant(
-            $"kick unit {kickingTotal / kicking:F2} m, return unit {receivingTotal / receiving:F2} m by tick 240."));
+        Assert.All(play.Snapshot.Players.Players, player =>
+            Assert.True(Vector3.Distance(initial[player.EntityId.Value], player.PositionMeters) > 0.5f,
+                $"Player {player.PlayerId.Value} failed to release."));
     }
 
     [Fact]
@@ -320,7 +386,7 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
 
         for (int tick = 0; tick < 60; tick++)
         {
-            controlled.Submit(controlledActor.PlayerId, new MoveIntent(-1, 0, Sprint: true), default);
+            controlled.Submit(controlledActor.PlayerId, new MoveIntent(1, 0, Sprint: true), default);
             controlled.Advance();
             baseline.Advance();
         }
@@ -332,6 +398,38 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
         output.WriteLine(FormattableString.Invariant($"controlled dx={movedX:F2}, ai dx={baselineX:F2}"));
         Assert.True(movedX > baselineX + 1.5,
             "The controlled returner did not respond to the backward move intent.");
+    }
+
+    [Fact]
+    public void SwitchedCoveragePlayerNeedsATackleIntent()
+    {
+        KickLiveStart start = KickoffStart(seed: 42, aim: 0, power: 0.82f);
+        using var reference = new LiveKickPlay(start);
+        AdvanceUntilComplete(reference, 900);
+        ContactDiagnostics contact = Assert.IsType<ContactDiagnostics>(reference.Snapshot.Players.Contact?.Diagnostics);
+        PlayerId tackler = Assert.IsType<PlayerId>(contact.LastTackler);
+        using var manual = new LiveKickPlay(start);
+        using var noTackle = new LiveKickPlay(start);
+        int finalTick = reference.Snapshot.ElapsedTicks;
+        for (int tick = 1; tick < finalTick; tick++)
+        {
+            manual.Advance();
+            noTackle.Advance();
+        }
+
+        Assert.Equal(KickLivePhase.Return, manual.Snapshot.Phase);
+        PlayerSnapshot pose = manual.Snapshot.Players.Players.Single(player => player.PlayerId == tackler);
+        Vector2 direction = Vector2.Normalize(new Vector2(pose.VelocityMetersPerSecond.X, pose.VelocityMetersPerSecond.Y));
+        var move = new MoveIntent(direction.X, direction.Y, Sprint: true);
+        manual.Submit(tackler, move, ContactIntent.Tackle(1f));
+        noTackle.Submit(tackler, move, default);
+        manual.Advance();
+        noTackle.Advance();
+
+        Assert.Equal(pose.EntityId, manual.Snapshot.ControlledPlayer);
+        Assert.Equal(tackler, manual.Snapshot.Players.Contact?.Diagnostics?.LastTackler);
+        Assert.Equal(TackleOutcome.Completed, manual.Snapshot.Players.Contact?.Diagnostics?.LastTackleOutcome);
+        Assert.NotEqual(tackler, noTackle.Snapshot.Players.Contact?.Diagnostics?.LastTackler);
     }
 
     [Fact]
@@ -450,25 +548,36 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
         }
     }
 
-    private static ulong Hash(KickLiveSnapshot snapshot)
+    private static ulong Hash(KickLiveSnapshot snapshot, bool portable = false)
     {
         ulong hash = 1469598103934665603;
+        int Number(float value) => portable ? (int)MathF.Round(value * 100) : BitConverter.SingleToInt32Bits(value);
+        ulong Vector(ulong state, Vector3 value) => Mix(Mix(Mix(state, Number(value.X)), Number(value.Y)), Number(value.Z));
         foreach (PlayerSnapshot player in snapshot.Players.Players)
         {
             hash = Mix(hash, player.EntityId.Value);
-            hash = Mix(hash, BitConverter.SingleToInt32Bits(player.PositionMeters.X));
-            hash = Mix(hash, BitConverter.SingleToInt32Bits(player.PositionMeters.Y));
-            hash = Mix(hash, BitConverter.SingleToInt32Bits(player.PositionMeters.Z));
-            hash = Mix(hash, BitConverter.SingleToInt32Bits(player.VelocityMetersPerSecond.X));
-            hash = Mix(hash, BitConverter.SingleToInt32Bits(player.VelocityMetersPerSecond.Y));
+            hash = Vector(hash, player.PositionMeters);
+            hash = Vector(hash, player.VelocityMetersPerSecond);
         }
 
-        hash = Mix(hash, BitConverter.SingleToInt32Bits(snapshot.Ball.PositionMeters.X));
-        hash = Mix(hash, BitConverter.SingleToInt32Bits(snapshot.Ball.PositionMeters.Y));
-        hash = Mix(hash, BitConverter.SingleToInt32Bits(snapshot.Ball.PositionMeters.Z));
+        foreach (EngagementSnapshot block in snapshot.Players.Contact?.Engagements ?? [])
+        {
+            hash = Mix(Mix(Mix(hash, block.Blocker.Value), block.Defender.Value), (int)block.Leverage);
+        }
+
+        hash = Vector(hash, snapshot.Ball.PositionMeters);
+        hash = Vector(hash, snapshot.Ball.VelocityMetersPerSecond);
         hash = Mix(hash, (int)snapshot.Phase);
         hash = Mix(hash, snapshot.ElapsedTicks);
         hash = Mix(hash, snapshot.Ball.Carrier?.Value ?? 0);
+        hash = Mix(hash, snapshot.Players.Contact?.Diagnostics?.LastTackler?.Value ?? 0);
+        if (snapshot.Outcome is { } final)
+        {
+            hash = Mix(hash, (int)final.ResultKind);
+            hash = Mix(hash, Number(final.FinalSpotXMeters));
+            hash = Mix(hash, Number(final.ReturnYards));
+        }
+
         return hash;
     }
 

@@ -167,9 +167,11 @@ public sealed partial class ExhibitionMatch
 
         KickOutcomeSnapshot outcome = live.Outcome ??
             throw new InvalidOperationException("A completed live kick must publish an outcome.");
+        ValidateKick(outcome, _liveKickKind);
         TeamSide kicking = _kickingTeam ?? _possession;
         _pendingKick = outcome;
-        SetPendingRuling(RuleKick(outcome, kicking, Direction(kicking), outcome.LandingSpotMeters.X));
+        SetPendingRuling(RuleKick(outcome, kicking, Direction(kicking), outcome.LandingSpotMeters.X,
+            live.KickingTeamRecovered));
     }
 
     private CommandReceipt SubmitLiveKick(TeamSide authenticatedTeam, in CommandEnvelope command)
@@ -177,12 +179,6 @@ public sealed partial class ExhibitionMatch
         if (_liveKickPlay is not { } live)
         {
             return new CommandReceipt(CommandRejection.DisallowedPhase);
-        }
-
-        if (command.MatchId != _matchId || command.IntendedTick.Value != _tick + 1 ||
-            command.Sequence <= _liveKickSequences[(int)authenticatedTeam])
-        {
-            return new CommandReceipt(CommandRejection.Malformed);
         }
 
         var teamId = new TeamId(authenticatedTeam == TeamSide.Home ? 1 : 2);
@@ -196,13 +192,26 @@ public sealed partial class ExhibitionMatch
             }
         }
 
-        if (!belongs || !live.SetControlled(command.PlayerId))
+        PlayerControl? binding = belongs ? new PlayerControl(command.PlayerId, command.ControllerId) : null;
+        CommandReceipt receipt = CommandValidation.ValidateAdmission(command, _matchId, new SimulationTick(_tick),
+            command.ControllerId, _liveKickSequences[(int)authenticatedTeam], binding, out CommandEnvelope admitted);
+        if (!receipt.IsScheduled)
         {
-            return new CommandReceipt(CommandRejection.UnknownPlayer);
+            return receipt;
+        }
+
+        if (command.IntendedTick.Value != _tick + 1)
+        {
+            return new CommandReceipt(CommandRejection.WrongExecutionTick);
+        }
+
+        if (admitted.Ball != default)
+        {
+            return new CommandReceipt(CommandRejection.DisallowedPhase);
         }
 
         _liveKickSequences[(int)authenticatedTeam] = command.Sequence;
-        live.Submit(command.PlayerId, command.Intent, command.Contact);
+        live.Submit(admitted.PlayerId, admitted.Intent, admitted.Contact);
         return new CommandReceipt(CommandRejection.None);
     }
 
@@ -223,7 +232,8 @@ public sealed partial class ExhibitionMatch
         }
     }
 
-    private PlayRuling RuleKick(KickOutcomeSnapshot kick, TeamSide kicking, int direction, float? foulX = null)
+    private PlayRuling RuleKick(KickOutcomeSnapshot kick, TeamSide kicking, int direction, float? foulX = null,
+        bool kickingTeamRecovered = false)
     {
         RulesetDefinition rules = _config.Ruleset;
         float x = kick.FinalSpotXMeters;
@@ -241,9 +251,6 @@ public sealed partial class ExhibitionMatch
             _ => 0
         };
         TeamSide receiver = ScrimmageSpots.Other(kicking);
-        TeamSide next = scoring == ScoringKind.Touchdown ? kicking :
-            good || kick.Kind == KickKind.ExtraPoint || kick.ResultKind == KickResultKind.OnsideRecoveredKicking
-                ? kicking : receiver;
         bool touchback = kick.ResultKind is KickResultKind.Touchback20 or KickResultKind.Touchback35;
         if (touchback)
         {
@@ -257,6 +264,9 @@ public sealed partial class ExhibitionMatch
             scoring = ScoringKind.Touchdown;
             points = rules.TouchdownPoints;
         }
+
+        TeamSide next = kickingTeamRecovered || scoring == ScoringKind.Touchdown || good || kick.Kind == KickKind.ExtraPoint ||
+            kick.ResultKind == KickResultKind.OnsideRecoveredKicking ? kicking : receiver;
 
         ImmutableArray<PenaltyFlag> flags = [];
         if (_down.IsKickoff && kick.ResultKind is KickResultKind.OutOfBounds or KickResultKind.ShortOfLandingZone)

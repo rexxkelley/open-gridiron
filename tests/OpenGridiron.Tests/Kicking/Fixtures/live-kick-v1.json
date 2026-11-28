@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "ruleset": "pro-2025-v1",
+  "kickingTeam": "ironworks-forge",
+  "receivingTeam": "harbor-sentinels",
+  "reps": [
+    { "kind": "kickoff", "seed": 42, "aim": -0.16, "power": 0.82, "expected": "Returned/393/62fd03795093a4d3" },
+    { "kind": "kickoff", "seed": 42, "aim": 0, "power": 0.82, "expected": "Returned/390/db5657737a26a8a7" },
+    { "kind": "kickoff", "seed": 42, "aim": 0.12, "power": 0.82, "expected": "Returned/391/d950da768df6b8cf" },
+    { "kind": "punt-fair-catch", "seed": 42, "aim": 0, "power": 0.75, "expected": "FairCatch/275/6436dc1a1277af47" }
+  ]
+}

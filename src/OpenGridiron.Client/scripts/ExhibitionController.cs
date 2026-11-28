@@ -55,6 +55,9 @@ public sealed partial class ExhibitionController : Node3D
     private ExhibitionKickPresentation? _kickPresentation;
     private ExhibitionCommit? _presentedKick;
     private KickLiveSnapshot? _previousLiveKick;
+    private ExhibitionKickLeg? _liveStrikeLeg;
+    private int _liveStrikeTick;
+    private double _liveKickHoldSeconds;
     private PlayerId? _liveKickControlledOverride;
     private EntityId? _lastLiveControlledEntity;
     private int _liveKickTackleBuffer;
@@ -1168,9 +1171,16 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        if (_liveKickHoldSeconds > 0)
+        {
+            _liveKickHoldSeconds = Math.Max(0, _liveKickHoldSeconds - delta);
+            _playView?.TrackCamera(delta, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
+            return;
+        }
+
         _tickAccumulator = Math.Min(_tickAccumulator + delta * ExhibitionMatch.TickRateHz, MaxTicksPerFrame);
         bool advanced = false;
-        while (_tickAccumulator >= 1 && _previousLiveKick is not null)
+        while (_tickAccumulator >= 1 && _previousLiveKick is not null && _liveKickHoldSeconds <= 0)
         {
             _tickAccumulator -= 1;
             advanced = true;
@@ -1210,6 +1220,15 @@ public sealed partial class ExhibitionController : Node3D
                 (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
             view.BeginLive(commit.Before, live, kind);
             EnsureLiveKickPlayView(commit.Before, view, live);
+            _liveStrikeTick = LiveKickPlay.ScheduledStrikeTick(kind);
+            PlayerSnapshot? kicker = live.Players.Players
+                .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId))
+                .MinBy(player => kind == KickKind.Punt
+                    ? player.PositionMeters.X * (commit.Before.DownDistance.AttackSign < 0 ? -1 : 1)
+                    : System.Numerics.Vector3.DistanceSquared(player.PositionMeters, live.Ball.PositionMeters));
+            _liveStrikeLeg = kicker is not null && _activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? actor)
+                ? ExhibitionKickLeg.Attach(actor.Root)
+                : null;
             _playWorldRoot?.Show();
             _playView?.SetPaused(false);
             _playView?.CommitLiveKick(live, live);
@@ -1229,6 +1248,12 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         _previousLiveKick = live;
+        if (_liveStrikeLeg is { } leg)
+        {
+            leg.Phase = Math.Clamp((live.ElapsedTicks - _liveStrikeTick + 15f) / 34f, 0f, 1f);
+            leg.Swing = live.Outcome?.ResultKind == KickResultKind.Blocked ? 0f : MathF.Sin(leg.Phase * MathF.PI);
+        }
+
         _playView?.TrackCamera(1.0 / ExhibitionMatch.TickRateHz, _feel.FollowDistanceMeters,
             _feel.FollowPitchDegrees, _paused);
         ApplyLiveKickActorCues(live);
@@ -1236,6 +1261,12 @@ public sealed partial class ExhibitionController : Node3D
         _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
         if (live.Outcome is { } outcome)
         {
+            if (live.Players.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Completed)
+            {
+                _liveKickHoldSeconds = 0.72;
+                _tickAccumulator = 0;
+            }
+
             if (commit.Events.FirstOrDefault(static ev => ev.Kind == ExhibitionEventKind.PenaltyFlagged)?.Penalty is { } flag)
             {
                 _hud.ShowPenaltyPrompt(flag, TeamFor(flag.OffendingTeam), TeamFor(OtherTeam(flag.OffendingTeam)),
@@ -1343,7 +1374,7 @@ public sealed partial class ExhibitionController : Node3D
         ActorRosterIdentity? carrierIdentity = carrier is { } carrierId
             ? _activeRosterIdentities.GetValueOrDefault(carrierId)
             : null;
-        bool controllingDefense = controlled is { } selectedPlayer && !IsKickingLivePlayer(live, selectedPlayer);
+        bool controllingDefense = controlled is { } selectedPlayer && IsKickingLivePlayer(live, selectedPlayer);
         _hud.UpdatePlayerIdentity(controlledIdentity, carrierIdentity,
             controllingDefense: controllingDefense, visible: true);
         if (controlled is { } selected)
@@ -1372,6 +1403,8 @@ public sealed partial class ExhibitionController : Node3D
         _liveKickControlledOverride = null;
         _lastLiveControlledEntity = null;
         _liveKickTackleBuffer = 0;
+        _liveKickHoldSeconds = 0;
+        _liveStrikeLeg = null;
         _kickPresentation?.Hide();
         if (last is not null)
         {
@@ -1432,14 +1465,12 @@ public sealed partial class ExhibitionController : Node3D
         HashSet<PlayerId> teamIds = humanSide == _liveKickKickingSide
             ? _liveKickKickingPlayers
             : _liveKickReceivingPlayers;
-        var candidates = new List<PlayerId>(teamIds.Count);
-        foreach (PlayerSnapshot pose in live.Players.Players)
-        {
-            if (teamIds.Contains(pose.PlayerId))
-            {
-                candidates.Add(pose.PlayerId);
-            }
-        }
+        System.Numerics.Vector3 intercept = live.Ball.PositionMeters + live.Ball.VelocityMetersPerSecond *
+            (live.Ball.InFlight ? 1f : 0.30f);
+        List<PlayerId> candidates = live.Players.Players
+            .Where(pose => teamIds.Contains(pose.PlayerId))
+            .OrderBy(pose => System.Numerics.Vector3.DistanceSquared(pose.PositionMeters, intercept))
+            .Select(pose => pose.PlayerId).ToList();
 
         if (candidates.Count < 2)
         {
@@ -1451,6 +1482,8 @@ public sealed partial class ExhibitionController : Node3D
         int currentIndex = candidates.IndexOf(current);
         PlayerId next = candidates[(currentIndex + 1) % candidates.Count];
         _liveKickControlledOverride = next;
+        _liveKickTackleBuffer = 0;
+        _inputStabilizer.Reset();
         _playView?.SetManualControl(next, controllingDefense: humanSide == _liveKickKickingSide);
         _playView?.OnUiSound(PlayUiSound.Switch);
         ApplyLiveKickActorCues(live);

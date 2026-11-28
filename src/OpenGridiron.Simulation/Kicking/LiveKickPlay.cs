@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
@@ -31,7 +32,7 @@ public sealed record KickLiveStart(
 /// controlled actor), the ball flies as a ballistic arc and the phase ends in one football outcome.
 /// Pre-snap alignment is supplied by the exhibition and is not owned here.
 /// </summary>
-public sealed class LiveKickPlay : IDisposable
+public sealed partial class LiveKickPlay : IDisposable
 {
     private const int TickRateHz = 60;
     private const float TickSeconds = 1f / TickRateHz;
@@ -47,7 +48,6 @@ public sealed class LiveKickPlay : IDisposable
     private const float BallRadiusMeters = 0.086f;
     private const float EngagementRadiusMeters = 1.45f;
     private const float EngagementBreakMeters = 2.8f;
-    private const float TackleRadiusMeters = 1.15f;
     private const float FieldingRadiusMeters = 1.45f;
     private const float PuntBlockRadiusMeters = 1.25f;
     private const float MaximumLaunchSpeedMetersPerSecond = 50f;
@@ -97,6 +97,9 @@ public sealed class LiveKickPlay : IDisposable
     private int _protectBallUntilTick;
     private KickOutcomeSnapshot? _outcome;
     private bool _disposed;
+    private int _lastTackler = -1;
+    private TackleOutcome _lastTackleOutcome;
+    private float _lastTackleClosingSpeed;
 
     /// <summary>Builds the live phase, its 22 actors and the deterministic launch from the supplied inputs.</summary>
     public LiveKickPlay(KickLiveStart start)
@@ -121,7 +124,7 @@ public sealed class LiveKickPlay : IDisposable
         _start = start;
         _rules = start.Ruleset;
         _random = new SplitMix64(start.Seed);
-        _launchTick = start.Kind == KickKind.Punt ? PuntLaunchTick : KickoffLaunchTick;
+        _launchTick = ScheduledStrikeTick(start.Kind);
         _launchHeight = start.Kind == KickKind.Punt ? 1.05f : 0.24f;
 
         var actors = new List<LiveActor>(22);
@@ -166,6 +169,12 @@ public sealed class LiveKickPlay : IDisposable
     /// <summary>The final football outcome, or null while the play is live.</summary>
     public KickOutcomeSnapshot? Outcome => _outcome;
 
+    /// <summary>Animation timing for an uninterrupted kick windup, measured from live setup.</summary>
+    public static int ScheduledStrikeTick(KickKind kind) => kind == KickKind.Punt ? PuntLaunchTick : KickoffLaunchTick;
+
+    internal bool KickingTeamRecovered => _start.Kind == KickKind.Kickoff && _carrierIndex >= 0 &&
+        _actors[_carrierIndex].KickingTeam;
+
     /// <summary>
     /// Rebinds the human actor for the rest of the live kick. The exhibition validates that the
     /// player belongs to the human team before calling; the runtime only requires a live actor.
@@ -185,6 +194,7 @@ public sealed class LiveKickPlay : IDisposable
         }
 
         _controlledIndex = index;
+        _hasCommand = false;
         _snapshot = BuildSnapshot();
         return true;
     }
@@ -229,6 +239,7 @@ public sealed class LiveKickPlay : IDisposable
         }
 
         _elapsedTicks = checked(_elapsedTicks + 1);
+        _lastTackler = -1;
         if (_phase == KickLivePhase.Setup)
         {
             UpdateSetupBall();
@@ -286,12 +297,15 @@ public sealed class LiveKickPlay : IDisposable
 
         for (int lane = 0; lane < 10; lane++)
         {
-            bool safety = lane == 0;
-            float y = safety ? 0 : (lane - 4.5f) * 4.4f;
+            bool safety = _start.Kind == KickKind.Kickoff ? lane == 5 : lane == 0;
+            Vector2 position = _start.Kind == KickKind.Kickoff
+                ? KickoffSetupPosition(lane + 1, tee)
+                : new Vector2(tee - _start.KickingAttackSign * (safety ? 3.4f : 0.25f),
+                    safety ? 0 : (lane - 4.5f) * 4.4f);
             int player = Best(kicking, kickingUsed, CoverageScore);
             AddActor(actors, kicking, kickingTeam: true,
                 safety ? LiveRole.KickoffSafety : LiveRole.KickoffCoverage, player,
-                new Vector2(tee - _start.KickingAttackSign * (safety ? 3.4f : 0.25f), y), y);
+                position, position.Y);
         }
 
         int returner = Best(receiving, receivingUsed, ReturnerScore);
@@ -302,12 +316,20 @@ public sealed class LiveKickPlay : IDisposable
         {
             bool front = lane < 5;
             int row = front ? lane : lane - 5;
-            float y = front ? (row - 2) * 9.5f : (row - 2) * 10.5f;
-            float depth = front ? 29f : 21f;
+            Vector2 position = _start.Kind == KickKind.Kickoff
+                ? KickoffSetupPosition(lane + 11, tee)
+                : new Vector2(receivingGoal - _start.KickingAttackSign * (front ? 29f : 21f) * Yard,
+                    front ? (row - 2) * 9.5f : (row - 2) * 10.5f);
             int player = Best(receiving, receivingUsed, BlockerScore);
             AddActor(actors, receiving, kickingTeam: false, LiveRole.KickoffBlocker, player,
-                new Vector2(receivingGoal - _start.KickingAttackSign * depth * Yard, y), y);
+                position, position.Y);
         }
+    }
+
+    private Vector2 KickoffSetupPosition(int slot, float tee)
+    {
+        Vector2 position = DynamicKickoffAlignment(slot, tee, _start.KickingAttackSign);
+        return new Vector2(position.X, position.Y * _start.KickingAttackSign);
     }
 
     private void BuildPuntUnits(List<LiveActor> actors)
@@ -485,8 +507,7 @@ public sealed class LiveKickPlay : IDisposable
                 KickoffLaunchTick + 18 + selectionOrder % 5 * 4 + (int)(releaseJitter * 11),
             LiveRole.PuntGunner => PuntLaunchTick + 5 + (int)(releaseJitter * 9),
             LiveRole.PuntCoverage or LiveRole.PuntSafety => PuntLaunchTick + 18 + (int)(releaseJitter * 15),
-            LiveRole.PuntProtection or LiveRole.PuntProtector => PuntSnapTicks,
-            LiveRole.PuntRusher => PuntSnapTicks,
+            LiveRole.PuntProtection or LiveRole.PuntProtector or LiveRole.PuntRusher => 1,
             _ => 0
         };
         bool kicker = role is LiveRole.KickoffKicker or LiveRole.PuntPunter;
@@ -506,6 +527,10 @@ public sealed class LiveKickPlay : IDisposable
             SprintSpeed = player.Physical.MaxSprintSpeedMetersPerSecond * speedScale * roleScale,
             Acceleration = player.Physical.AccelerationMetersPerSecondSquared,
             TackleTechnique = player.Contact.TackleTechnique,
+            TackleReach = player.Contact.TackleReachMeters,
+            Mass = player.Physical.MassKilograms,
+            BlockTechnique = player.Contact.BlockTechnique,
+            CollisionRadius = player.Contact.CollisionRadiusMeters,
             ShedTechnique = player.Contact.ShedTechnique,
             Balance = player.Contact.Balance,
             CatchReach = player.Catch.ReachMeters,
@@ -699,7 +724,12 @@ public sealed class LiveKickPlay : IDisposable
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor actor = _actors[index];
-            if (_hasCommand && index == _controlledIndex)
+            if (_start.Kind == KickKind.Kickoff && actor.Role != LiveRole.KickoffKicker)
+            {
+                continue;
+            }
+
+            if (_hasCommand && index == _controlledIndex && actor.Role is not (LiveRole.KickoffKicker or LiveRole.PuntPunter))
             {
                 MoveControlled(actor);
                 ApplyControlledContact(actor);
@@ -711,8 +741,7 @@ public sealed class LiveKickPlay : IDisposable
             {
                 target = new Vector2(_start.KickSpotX, 0);
             }
-            else if ((actor.Role is LiveRole.PuntProtection or LiveRole.PuntProtector) &&
-                _elapsedTicks >= PuntSnapTicks)
+            else if (actor.Role is LiveRole.PuntProtection or LiveRole.PuntProtector)
             {
                 target = NearestOpponentPosition(actor, LiveRole.PuntRusher, 18f, out bool found);
                 if (!found)
@@ -720,7 +749,7 @@ public sealed class LiveKickPlay : IDisposable
                     target = actor.Anchor;
                 }
             }
-            else if (actor.Role == LiveRole.PuntRusher && _elapsedTicks >= PuntSnapTicks)
+            else if (actor.Role == LiveRole.PuntRusher)
             {
                 target = new Vector2(_start.KickSpotX, 0);
             }
@@ -729,7 +758,7 @@ public sealed class LiveKickPlay : IDisposable
                 target = actor.Anchor;
             }
 
-            float speed = actor.Role == LiveRole.PuntRusher && _elapsedTicks >= PuntSnapTicks
+            float speed = actor.Role == LiveRole.PuntRusher
                 ? actor.SprintSpeed
                 : actor.MaxSpeed;
             Steer(actor, target, speed, braking: false);
@@ -738,10 +767,16 @@ public sealed class LiveKickPlay : IDisposable
 
     private void MoveActorsInFlight()
     {
+        if (_start.Kind == KickKind.Kickoff)
+        {
+            MoveDynamicKickoff();
+            return;
+        }
+
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor actor = _actors[index];
-            if (_hasCommand && index == _controlledIndex)
+            if (HasMovementControl(index))
             {
                 MoveControlled(actor);
                 ApplyControlledContact(actor);
@@ -787,6 +822,12 @@ public sealed class LiveKickPlay : IDisposable
 
     private void MoveActorsInReturn()
     {
+        if (_start.Kind == KickKind.Kickoff)
+        {
+            MoveDynamicKickoff();
+            return;
+        }
+
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor actor = _actors[index];
@@ -834,15 +875,23 @@ public sealed class LiveKickPlay : IDisposable
 
     private void MoveControlled(LiveActor actor)
     {
-        int forwardSign = actor.KickingTeam ? _start.KickingAttackSign : -_start.KickingAttackSign;
-        var direction = new Vector2(_pendingMove.Longitudinal * forwardSign, _pendingMove.Lateral);
+        double heading = actor.Heading;
+        var direction = new Vector2(_pendingMove.Longitudinal, _pendingMove.Lateral);
         if (direction.LengthSquared() > 1)
         {
             direction = Vector2.Normalize(direction);
         }
 
         SteerDirection(actor, direction, _pendingMove.Sprint ? actor.SprintSpeed : actor.MaxSpeed);
+        if (_pendingMove.KeepFacing)
+        {
+            actor.Heading = heading;
+        }
     }
+
+    private bool HasMovementControl(int index) => _hasCommand && index == _controlledIndex &&
+        !(_phase == KickLivePhase.Flight && IsReturner(_actors[index]) && _pendingMove == default &&
+            _pendingContact == default);
 
     private void MoveAiCarrier(LiveActor actor)
     {
@@ -937,7 +986,11 @@ public sealed class LiveKickPlay : IDisposable
     private Vector2 CatchTarget(LiveActor actor)
     {
         Vector2 landing = _predictedLanding;
-        if (_ballInFlight && _ballPosition.Z < 1.5f)
+        if (_phase == KickLivePhase.Flight && !_ballInFlight)
+        {
+            landing = XY(_ballPosition + _ballVelocity * 0.20f);
+        }
+        else if (_ballInFlight && _ballPosition.Z < 1.5f && _ballVelocity.Z < 0)
         {
             landing = new Vector2(_ballPosition.X, _ballPosition.Y);
         }
@@ -1035,7 +1088,7 @@ public sealed class LiveKickPlay : IDisposable
     {
         if (actor.EngagedWith >= 0)
         {
-            speed *= 0.22f;
+            speed *= 0.48f;
         }
 
         if (_elapsedTicks < actor.StumbleUntilTick)
@@ -1075,63 +1128,148 @@ public sealed class LiveKickPlay : IDisposable
 
     private void UpdateEngagements()
     {
+        if (_start.Kind == KickKind.Kickoff && _kickoffReleasedTick < 0)
+        {
+            return;
+        }
+
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor actor = _actors[index];
             if (actor.EngagedWith >= 0)
             {
-                LiveActor partner = _actors[actor.EngagedWith];
-                if (_elapsedTicks >= actor.EngageUntilTick ||
-                    Vector2.Distance(
-                        new Vector2(actor.Position.X, actor.Position.Y),
-                        new Vector2(partner.Position.X, partner.Position.Y)) > EngagementBreakMeters)
+                if (actor.InitiatedBlock)
                 {
-                    ReleaseAt(index);
-                }
-                else if (actor.Role == LiveRole.PuntRusher && _elapsedTicks % 5 == 0)
-                {
-                    TryShed(index, actor.EngagedWith);
+                    SustainBlock(index);
                 }
 
                 continue;
             }
 
-            if (!IsBlockerRole(actor.Role) || _elapsedTicks < actor.ReleaseTick ||
+            if (!IsBlockerRole(actor.Role) ||
+                (_start.Kind != KickKind.Kickoff && _elapsedTicks < actor.ReleaseTick) ||
+                _elapsedTicks == _kickoffReleasedTick ||
                 _elapsedTicks < actor.EngageImmuneUntilTick)
             {
                 continue;
             }
 
-            int target = NearestOpponent(actor, EngagementRadiusMeters);
-            if (target < 0)
+            int target = _start.Kind == KickKind.Kickoff
+                ? actor.KickoffAssignment
+                : NearestOpponent(actor, EngagementRadiusMeters);
+            if (target >= 0)
             {
-                continue;
+                TryStartBlock(index, target);
             }
+        }
 
-            LiveActor opponent = _actors[target];
-            actor.EngagedWith = target;
-            opponent.EngagedWith = index;
-            int duration = 14 + (index * 5 + target * 3) % 16;
-            actor.EngageUntilTick = _elapsedTicks + duration;
-            opponent.EngageUntilTick = actor.EngageUntilTick;
+        if (_start.Kind == KickKind.Kickoff)
+        {
+            SeparateKickoffActors();
         }
     }
 
-    private void TryShed(int rusherIndex, int blockerIndex)
+    private void TryStartBlock(int blockerIndex, int opponentIndex)
     {
-        LiveActor rusher = _actors[rusherIndex];
         LiveActor blocker = _actors[blockerIndex];
-        float chance = Math.Clamp(
-            0.04f + 0.35f * rusher.ShedTechnique + 0.08f * (rusher.MaxSpeed - blocker.MaxSpeed),
-            0.02f, 0.65f);
-        if (Unit(ref _random) >= chance)
+        LiveActor opponent = _actors[opponentIndex];
+        if (blocker.EngagedWith >= 0 || opponent.EngagedWith >= 0 || blocker.KickingTeam == opponent.KickingTeam ||
+            _elapsedTicks < opponent.EngageImmuneUntilTick || _elapsedTicks < blocker.EngageImmuneUntilTick ||
+            blocker.ReleasedOpponent == opponentIndex || opponentIndex == _carrierIndex)
         {
             return;
         }
 
-        ReleaseAt(rusherIndex);
-        rusher.EngageImmuneUntilTick = _elapsedTicks + 24;
-        rusher.StumbleUntilTick = _elapsedTicks + 4;
+        Vector2 offset = Ground(opponent) - Ground(blocker);
+        float reach = blocker.CollisionRadius + opponent.CollisionRadius + 0.50f;
+        if (offset.LengthSquared() > reach * reach ||
+            _start.Kind == KickKind.Kickoff && offset.X * _start.KickingAttackSign > 0.42f)
+        {
+            return;
+        }
+
+        // Contact from clearly behind the opponent's shoulders is not a block opportunity.
+        var opponentFacing = new Vector2((float)Math.Cos(opponent.Heading), (float)Math.Sin(opponent.Heading));
+        if (offset.LengthSquared() > 0.01f && Vector2.Dot(Vector2.Normalize(offset), opponentFacing) > 0.64f)
+        {
+            return;
+        }
+
+        blocker.EngagedWith = opponentIndex;
+        blocker.InitiatedBlock = true;
+        blocker.EngagementStartTick = _elapsedTicks;
+        blocker.BlockLeverage = EngagementLeverage.Neutral;
+        opponent.EngagedWith = blockerIndex;
+        SustainBlock(blockerIndex);
+    }
+
+    private void SustainBlock(int blockerIndex)
+    {
+        LiveActor blocker = _actors[blockerIndex];
+        int opponentIndex = blocker.EngagedWith;
+        LiveActor opponent = _actors[opponentIndex];
+        Vector2 offset = Ground(opponent) - Ground(blocker);
+        float distance = offset.Length();
+        int age = _elapsedTicks - blocker.EngagementStartTick;
+        float technique = blocker.BlockTechnique - opponent.ShedTechnique;
+        float power = technique + (blocker.Mass - opponent.Mass) * 0.007f;
+        if (_start.Kind == KickKind.Kickoff)
+        {
+            power += -offset.X * _start.KickingAttackSign * 0.28f -
+                MathF.Abs(offset.Y) * 0.16f;
+        }
+
+        blocker.BlockLeverage = power > 0.15f ? EngagementLeverage.BlockerAdvantage :
+            power < -0.14f ? EngagementLeverage.DefenderAdvantage : EngagementLeverage.Neutral;
+        bool shed = age >= 14 && age % 7 == 0 && Unit(ref _random) < Math.Clamp(0.24f - power * 0.58f, 0.05f, 0.68f);
+        if (shed || distance > EngagementBreakMeters || age >= 69 ||
+            _start.Kind == KickKind.Kickoff && offset.X * _start.KickingAttackSign > 0.86f)
+        {
+            ReleaseAt(blockerIndex);
+            opponent.EngageImmuneUntilTick = _elapsedTicks + 16;
+            blocker.EngageImmuneUntilTick = _elapsedTicks + 9;
+            return;
+        }
+
+        if (distance > 0.05f)
+        {
+            Vector2 axis = offset / distance;
+            float closing = Vector2.Dot(XY(blocker.Velocity - opponent.Velocity), axis);
+            if (closing > 0)
+            {
+                // Share only the normal component of the collision. Both players can drive or slide laterally.
+                float share = opponent.Mass / (blocker.Mass + opponent.Mass);
+                Vector2 impulse = axis * (closing * 0.72f);
+                blocker.Velocity -= new Vector3(impulse * share, 0);
+                opponent.Velocity += new Vector3(impulse * (1 - share), 0);
+            }
+        }
+    }
+
+    private void SeparateKickoffActors()
+    {
+        for (int i = 0; i < _actors.Length; i++)
+        {
+            LiveActor player = _actors[i];
+            for (int j = i + 1; j < _actors.Length; j++)
+            {
+                LiveActor other = _actors[j];
+                float bodySpace = player.CollisionRadius + other.CollisionRadius;
+                Vector2 offset = Ground(other) - Ground(player);
+                float squared = offset.LengthSquared();
+                if (squared >= bodySpace * bodySpace)
+                {
+                    continue;
+                }
+
+                float distance = MathF.Sqrt(squared);
+                Vector2 normal = distance > 0.001f ? offset / distance : Vector2.UnitY * _start.KickingAttackSign;
+                Vector3 correction = new(normal * MathF.Min(bodySpace - distance, 0.21f), 0);
+                float share = other.Mass / (player.Mass + other.Mass);
+                player.Position -= correction * share;
+                other.Position += correction * (1 - share);
+            }
+        }
     }
 
     private void ReleaseAt(int index)
@@ -1144,10 +1282,18 @@ public sealed class LiveKickPlay : IDisposable
         }
 
         LiveActor partner = _actors[partnerIndex];
+        if (_start.Kind == KickKind.Kickoff)
+        {
+            LiveActor blocker = actor.InitiatedBlock ? actor : partner;
+            blocker.ReleasedOpponent = actor.InitiatedBlock ? partnerIndex : index;
+        }
+
         actor.EngagedWith = -1;
+        actor.InitiatedBlock = false;
         if (partner.EngagedWith == index)
         {
             partner.EngagedWith = -1;
+            partner.InitiatedBlock = false;
         }
     }
 
@@ -1288,7 +1434,10 @@ public sealed class LiveKickPlay : IDisposable
                 Finish(KickResultKind.ShortOfLandingZone,
                     ScrimmageSpots.WorldX(_rules.ShortKickoffSpotYards, -_start.KickingAttackSign),
                     carrier: false);
+                return;
             }
+
+            ReleaseKickoffUnits();
         }
     }
 
@@ -1410,35 +1559,55 @@ public sealed class LiveKickPlay : IDisposable
 
     private void CatchBall(int index)
     {
-        LiveActor actor = _actors[index];
         _ballInFlight = false;
         _ballVelocity = Vector3.Zero;
         _hangTimeSeconds = MathF.Max(0, (_elapsedTicks - _launchTick) / (float)TickRateHz);
         _landingSpot = _ballPosition;
         Vector3 catchSpot = _ballPosition;
+        if (_start.Kind == KickKind.Kickoff &&
+            ScrimmageSpots.OwnYards(catchSpot.X, -_start.KickingAttackSign) > _rules.KickoffLandingZoneEndYards)
+        {
+            Finish(KickResultKind.ShortOfLandingZone,
+                ScrimmageSpots.WorldX(_rules.ShortKickoffSpotYards, -_start.KickingAttackSign), carrier: false);
+            return;
+        }
+
+        ReleaseKickoffUnits();
         if (_start.Kind == KickKind.Punt && _start.Intent.FairCatchSignaled)
         {
             Finish(KickResultKind.FairCatch, catchSpot.X, carrier: false);
             return;
         }
 
+        BeginKickReturn(index);
+    }
+
+    private void BeginKickReturn(int index)
+    {
+        LiveActor actor = _actors[index];
+        if (_controlledIndex >= 0 && !_actors[_controlledIndex].KickingTeam)
+        {
+            _controlledIndex = index;
+        }
+
         _carrierIndex = index;
-        _fieldedSpot = new Vector3(catchSpot.X, catchSpot.Y, 0);
+        _fieldedSpot = _ballPosition with { Z = 0 };
         _hasFieldedSpot = true;
         _returnTargetY = actor.Position.Y;
-        _nextLaneDecisionTick = _elapsedTicks + 8;
+        _nextLaneDecisionTick = _elapsedTicks + 1;
         _phase = KickLivePhase.Return;
-        _ballPosition = new Vector3(actor.Position.X, actor.Position.Y, 0.95f);
+        MoveHeldBall(actor);
     }
 
     private bool TryFieldLooseBall()
     {
+        bool kickoff = _start.Kind == KickKind.Kickoff;
         int best = -1;
         float bestDistance = FieldingRadiusMeters * FieldingRadiusMeters;
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor actor = _actors[index];
-            if (actor.KickingTeam)
+            if (actor.KickingTeam && (!kickoff || actor.EngagedWith >= 0))
             {
                 continue;
             }
@@ -1446,7 +1615,8 @@ public sealed class LiveKickPlay : IDisposable
             float distance = Vector2.DistanceSquared(
                 new Vector2(actor.Position.X, actor.Position.Y),
                 new Vector2(_ballPosition.X, _ballPosition.Y));
-            if (distance < bestDistance)
+            if (distance < bestDistance || distance == bestDistance && best >= 0 &&
+                _actors[best].KickingTeam && !actor.KickingTeam)
             {
                 bestDistance = distance;
                 best = index;
@@ -1467,19 +1637,27 @@ public sealed class LiveKickPlay : IDisposable
                 return true;
             }
 
-            _carrierIndex = best;
-            LiveActor actor = _actors[best];
-            _fieldedSpot = new Vector3(_ballPosition.X, _ballPosition.Y, 0);
-            _hasFieldedSpot = true;
-            _returnTargetY = actor.Position.Y;
-            _nextLaneDecisionTick = _elapsedTicks + 8;
-            _phase = KickLivePhase.Return;
-            _ballPosition = new Vector3(actor.Position.X, actor.Position.Y, 0.95f);
+            if (_actors[best].KickingTeam)
+            {
+                _carrierIndex = best;
+                Finish(KickResultKind.Downed, _ballPosition.X, carrier: true);
+            }
+            else
+            {
+                BeginKickReturn(best);
+            }
+
             return true;
         }
 
-        foreach (LiveActor actor in _actors)
+        if (kickoff)
         {
+            return false;
+        }
+
+        for (int index = 0; index < _actors.Length; index++)
+        {
+            LiveActor actor = _actors[index];
             if (!actor.KickingTeam)
             {
                 continue;
@@ -1546,46 +1724,77 @@ public sealed class LiveKickPlay : IDisposable
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor defender = _actors[index];
-            if (!defender.KickingTeam || defender.EngagedWith >= 0 ||
+            if (!defender.KickingTeam ||
                 _elapsedTicks < defender.MissedTackleUntilTick)
             {
                 continue;
             }
 
-            float reach = MathF.Max(TackleRadiusMeters, 0.72f + 0.35f * defender.TackleTechnique);
-            if (Vector2.Distance(
-                    new Vector2(defender.Position.X, defender.Position.Y),
-                    new Vector2(carrier.Position.X, carrier.Position.Y)) > reach)
+            bool controlled = _hasCommand && index == _controlledIndex;
+            if (controlled && _pendingContact.Kind != ContactActionKind.Tackle)
             {
                 continue;
             }
 
-            TryTackle(defender, carrier, 0);
+            TryTackle(index, carrier, controlled ? _pendingContact.Aggressiveness : 0);
             if (_phase == KickLivePhase.Dead)
             {
                 return;
             }
         }
 
-        _ballPosition = new Vector3(carrier.Position.X, carrier.Position.Y, 0.95f);
+        MoveHeldBall(carrier);
     }
 
-    private void TryTackle(LiveActor defender, LiveActor carrier, float aggression)
+    private void MoveHeldBall(LiveActor carrier)
     {
+        _ballPosition = carrier.Position with { Z = 0.95f };
+        _ballVelocity = carrier.Velocity;
+    }
+
+    private void TryTackle(int defenderIndex, LiveActor carrier, float aggression)
+    {
+        LiveActor defender = _actors[defenderIndex];
+        if (defender.EngagedWith >= 0)
+        {
+            return;
+        }
+
+        Vector2 offset = Ground(carrier) - Ground(defender);
+        float distance = offset.Length();
+        float reach = defender.TackleReach + 0.16f * MathF.Max(0, aggression);
+        if (distance > reach || distance < 0.001f)
+        {
+            return;
+        }
+
+        Vector2 bearing = offset / distance;
+        var facing = new Vector2((float)Math.Cos(defender.Heading), (float)Math.Sin(defender.Heading));
+        float angle = Vector2.Dot(facing, bearing);
+        float closing = Vector2.Dot(XY(defender.Velocity - carrier.Velocity), bearing);
+        if (angle < -0.10f || closing < -1.4f)
+        {
+            return;
+        }
+
         float chance = Math.Clamp(
-            0.55f + 0.35f * defender.TackleTechnique - 0.15f * carrier.Balance +
-            0.1f * aggression, 0.15f, 0.95f);
+            0.37f + 0.33f * defender.TackleTechnique - 0.17f * carrier.Balance +
+            angle * 0.20f + Math.Clamp(closing, 0, 8) * 0.028f + 0.06f * aggression, 0.12f, 0.96f);
         if (_protectBallUntilTick > _elapsedTicks)
         {
             chance -= 0.15f;
         }
 
+        _lastTackler = defenderIndex;
+        _lastTackleClosingSpeed = MathF.Max(0, closing);
         if (Unit(ref _random) < chance)
         {
+            _lastTackleOutcome = TackleOutcome.Completed;
             Finish(KickResultKind.Returned, carrier.Position.X, carrier: true);
             return;
         }
 
+        _lastTackleOutcome = TackleOutcome.BrokenByCarrier;
         defender.MissedTackleUntilTick = _elapsedTicks + 28;
         defender.StumbleUntilTick = _elapsedTicks + 10;
     }
@@ -1599,7 +1808,11 @@ public sealed class LiveKickPlay : IDisposable
 
         if (_pendingContact.Kind == ContactActionKind.ProtectBall)
         {
-            _protectBallUntilTick = _elapsedTicks + 30;
+            if (_controlledIndex == _carrierIndex)
+            {
+                _protectBallUntilTick = _elapsedTicks + 2;
+            }
+
             return;
         }
 
@@ -1632,16 +1845,10 @@ public sealed class LiveKickPlay : IDisposable
             for (int index = 0; index < _actors.Length; index++)
             {
                 LiveActor target = _actors[index];
-                if (target.PlayerId == targetId.Value && target.KickingTeam != actor.KickingTeam &&
-                    target.EngagedWith < 0 &&
-                    Vector2.Distance(
-                        new Vector2(actor.Position.X, actor.Position.Y),
-                        new Vector2(target.Position.X, target.Position.Y)) <= 2.2f)
+                if (target.PlayerId == targetId.Value &&
+                    (_start.Kind != KickKind.Punt || _elapsedTicks >= PuntSnapTicks))
                 {
-                    actor.EngagedWith = index;
-                    target.EngagedWith = actorIndex;
-                    actor.EngageUntilTick = _elapsedTicks + 20;
-                    target.EngageUntilTick = actor.EngageUntilTick;
+                    TryStartBlock(actorIndex, index);
                     return;
                 }
             }
@@ -1649,18 +1856,6 @@ public sealed class LiveKickPlay : IDisposable
             return;
         }
 
-        if (_pendingContact.Kind == ContactActionKind.Tackle && _phase == KickLivePhase.Return &&
-            _carrierIndex >= 0 && actor.KickingTeam)
-        {
-            LiveActor carrier = _actors[_carrierIndex];
-            if (Vector2.Distance(
-                    new Vector2(actor.Position.X, actor.Position.Y),
-                    new Vector2(carrier.Position.X, carrier.Position.Y)) <=
-                MathF.Max(TackleRadiusMeters, 0.72f + 0.35f * actor.TackleTechnique))
-            {
-                TryTackle(actor, carrier, _pendingContact.Aggressiveness);
-            }
-        }
     }
 
     private void FinishTouchback()
@@ -1800,8 +1995,50 @@ public sealed class LiveKickPlay : IDisposable
         EntityId? carrier = _carrierIndex >= 0 ? new EntityId(_actors[_carrierIndex].EntityId) : null;
         EntityId? controlled = _controlledIndex >= 0 ? new EntityId(_actors[_controlledIndex].EntityId) : null;
         var ball = new KickBallSnapshot(_ballPosition, _ballVelocity, _ballInFlight, carrier);
-        var match = new MatchSnapshot(_start.MatchId, new SimulationTick(_start.StartTick + _elapsedTicks), players);
+        var tick = new SimulationTick(_start.StartTick + _elapsedTicks);
+        var match = new MatchSnapshot(_start.MatchId, tick, players, contact: BuildContactSnapshot());
         return new KickLiveSnapshot(match, ball, _phase, _elapsedTicks, controlled, _outcome);
+    }
+
+    private ContactSnapshot? BuildContactSnapshot()
+    {
+        ImmutableArray<PlayerContactSnapshot>.Builder? contacts = null;
+        ImmutableArray<EngagementSnapshot>.Builder? engagements = null;
+        bool tackled = _lastTackler >= 0 && _lastTackleOutcome == TackleOutcome.Completed;
+        for (int index = 0; index < _actors.Length; index++)
+        {
+            LiveActor actor = _actors[index];
+            if (actor.InitiatedBlock)
+            {
+                (engagements ??= ImmutableArray.CreateBuilder<EngagementSnapshot>()).Add(new EngagementSnapshot(new PlayerId(actor.PlayerId),
+                    new PlayerId(_actors[actor.EngagedWith].PlayerId), actor.BlockLeverage,
+                    new SimulationTick(_start.StartTick + actor.EngagementStartTick)));
+            }
+
+            ContactStatus status = tackled && index == _carrierIndex ? ContactStatus.Downed :
+                actor.EngagedWith >= 0 ? ContactStatus.Engaged :
+                _elapsedTicks < actor.StumbleUntilTick ? ContactStatus.Stumbled : ContactStatus.Open;
+            if (status != ContactStatus.Open)
+            {
+                (contacts ??= ImmutableArray.CreateBuilder<PlayerContactSnapshot>())
+                    .Add(new PlayerContactSnapshot(new PlayerId(actor.PlayerId), status, actor.Balance));
+            }
+        }
+
+        if (contacts is null && _lastTackler < 0)
+        {
+            return null;
+        }
+
+        return new ContactSnapshot(contacts?.ToImmutable() ?? [], engagements?.ToImmutable() ?? [])
+        {
+            Diagnostics = _lastTackler >= 0
+                ? new ContactDiagnostics(tackled ? ContactRepState.Ended : ContactRepState.Live,
+                    new PlayerId(_actors[_lastTackler].PlayerId), _lastTackleOutcome,
+                    tackled ? TackleReason.CarrierDowned : TackleReason.WeakGrip, _lastTackleClosingSpeed,
+                    null, FumbleReason.None, null, null, ContestOutcome.None)
+                : null
+        };
     }
 
     private static double HeadingForDirection(int xSign) => xSign > 0 ? 0 : -Math.PI;
@@ -1878,6 +2115,10 @@ public sealed class LiveKickPlay : IDisposable
         public float SprintSpeed { get; init; }
         public float Acceleration { get; init; }
         public float TackleTechnique { get; init; }
+        public float TackleReach { get; init; }
+        public float Mass { get; init; }
+        public float BlockTechnique { get; init; }
+        public float CollisionRadius { get; init; }
         public float ShedTechnique { get; init; }
         public float Balance { get; init; }
         public float CatchReach { get; init; }
@@ -1887,8 +2128,12 @@ public sealed class LiveKickPlay : IDisposable
         public int ReleaseTick { get; init; }
         public bool IsSafety { get; init; }
         public int EngagedWith { get; set; } = -1;
-        public int EngageUntilTick { get; set; }
         public int EngageImmuneUntilTick { get; set; }
+        public int KickoffAssignment { get; set; } = -1;
+        public int ReleasedOpponent { get; set; } = -1;
+        public int EngagementStartTick { get; set; }
+        public bool InitiatedBlock { get; set; }
+        public EngagementLeverage BlockLeverage { get; set; }
         public int MissedTackleUntilTick { get; set; }
         public int StumbleUntilTick { get; set; }
         public int SelectionOrder { get; init; }
