@@ -1207,20 +1207,17 @@ public sealed partial class ExhibitionController : Node3D
             _lastLiveControlledEntity = live.ControlledPlayer;
             _liveKickKickingPlayers.Clear();
             _liveKickReceivingPlayers.Clear();
-            foreach (RosterPlayerDefinition player in TeamFor(_liveKickKickingSide).Roster)
+            int kickingTeamId = _liveKickKickingSide == TeamSide.Home ? 1 : 2;
+            foreach (PlayerSnapshot player in live.Players.Players)
             {
-                _liveKickKickingPlayers.Add(player.PlayerId);
-            }
-
-            foreach (RosterPlayerDefinition player in TeamFor(OtherTeam(_liveKickKickingSide)).Roster)
-            {
-                _liveKickReceivingPlayers.Add(player.PlayerId);
+                (player.TeamId.Value == kickingTeamId ? _liveKickKickingPlayers : _liveKickReceivingPlayers)
+                    .Add(player.PlayerId);
             }
             ExhibitionKickPresentation view = KickView(commit.Before);
             KickKind kind = commit.Play?.Kick?.Kind ??
                 (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
             view.BeginLive(commit.Before, live, kind);
-            EnsureLiveKickPlayView(commit.Before, view, live);
+            EnsureLiveKickPlayView(commit.Before, live, kind);
             _liveStrikeTick = LiveKickPlay.ScheduledStrikeTick(kind);
             PlayerSnapshot? kicker = live.Players.Players
                 .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId))
@@ -1280,13 +1277,10 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
-    private void EnsureLiveKickPlayView(ExhibitionSnapshot snap, ExhibitionKickPresentation kickView,
-        KickLiveSnapshot live)
+    private void EnsureLiveKickPlayView(ExhibitionSnapshot snap, KickLiveSnapshot live, KickKind kind)
     {
         PlayOptions options = LiveKickPresentationSupport.CreateOptions(
             ExhibitionHuddleTransition.LineX(snap.DownDistance), snap.DownDistance.AttackSign);
-        PlayDefinition offense = options.Offense;
-        PlayDefinition defense = options.Defense;
         if (_playWorldRoot is not null)
         {
             RemoveChild(_playWorldRoot);
@@ -1295,11 +1289,9 @@ public sealed partial class ExhibitionController : Node3D
 
         _playWorldRoot = new Node3D { Name = "ExhibitionPlayWorld" };
         AddChild(_playWorldRoot);
-        TeamDefinition kickingTeam = TeamFor(_liveKickKickingSide);
-        TeamDefinition receivingTeam = TeamFor(OtherTeam(_liveKickKickingSide));
         PlaySetup setup = LiveKickPresentationSupport.CreateSetup(options) with { FeelConfig = _feel };
         _playView = new PlayView(_playWorldRoot, live.Players, _simConfig, setup, options,
-            new Color(kickingTeam.PrimaryColorHex), new Color(receivingTeam.PrimaryColorHex));
+            new Color(_bundle.HomeTeam.PrimaryColorHex), new Color(_bundle.AwayTeam.PrimaryColorHex));
         _playView.ApplyFeelConfig(_feel);
         if (_playWorldRoot.GetNodeOrNull<CanvasLayer>("PlayHud") is { } practiceHud)
         {
@@ -1316,24 +1308,20 @@ public sealed partial class ExhibitionController : Node3D
         Array.Clear(_playCommandSeq);
         ClearLiveInput();
         _activeRosterIdentities = [];
-        for (int index = 0; index < live.Players.Players.Count; index++)
+        int kickDirection = kind == KickKind.Kickoff ? -snap.DownDistance.AttackSign : snap.DownDistance.AttackSign;
+        PlayerId? returner = live.Players.Players.Where(player => _liveKickReceivingPlayers.Contains(player.PlayerId))
+            .MaxBy(player => player.PositionMeters.X * kickDirection)?.PlayerId;
+        foreach (PlayerSnapshot pose in live.Players.Players)
         {
-            PlayerSnapshot pose = live.Players.Players[index];
-            ActorRosterIdentity? identity = null;
-            for (int slot = 0; slot < 22; slot++)
+            TeamSide side = pose.TeamId.Value == 1 ? TeamSide.Home : TeamSide.Away;
+            RosterPlayerDefinition? player = TeamFor(side).Roster.FirstOrDefault(player => player.PlayerId == pose.PlayerId);
+            if (player is not null)
             {
-                ActorRosterIdentity? candidate = kickView.GetActorIdentity(slot);
-                if (candidate is not null && candidate.RosterPlayer.PlayerId == pose.PlayerId)
-                {
-                    identity = candidate;
-                    break;
-                }
-            }
-
-            identity ??= kickView.GetActorIdentity(index);
-            if (identity is not null)
-            {
-                _activeRosterIdentities[pose.PlayerId] = identity;
+                PlayerConditionSnapshot condition = _bundle.Match.GetPlayerCondition(side, player.PlayerId);
+                string role = pose.PlayerId == returner ? kind == KickKind.Punt ? "PR" : "KR" :
+                    PlayVisuals.RoleLabel(player.PrimaryRole);
+                _activeRosterIdentities[pose.PlayerId] = new ActorRosterIdentity(pose.PlayerId, player, role,
+                    condition.Stamina, Wear: condition.Wear, ConditionBand: condition.Band);
             }
         }
 

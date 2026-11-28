@@ -341,6 +341,16 @@ internal static class FieldIdentityChecks
                     ExhibitionKickPresentation kv = offController.KickPresentationForCheck!;
                     if ((offController.Match.Snapshot.KickLive ?? kv.LastLiveSnapshotForCheck) is { } live)
                     {
+                        if (!sawLiveKickoffFrame)
+                        {
+                            foreach (PlayerSnapshot pose in live.Players.Players)
+                            {
+                                Require(offController.ActiveRosterIdentitiesForCheck.TryGetValue(pose.PlayerId,
+                                    out ActorRosterIdentity? identity) && identity.RosterPlayer.PlayerId == pose.PlayerId,
+                                    "Live kick jerseys must belong to the committed roster, including noncontiguous IDs.");
+                            }
+                        }
+
                         sawLiveKickoffFrame = true;
                         if (live.Ball.Carrier is { } carrier)
                         {

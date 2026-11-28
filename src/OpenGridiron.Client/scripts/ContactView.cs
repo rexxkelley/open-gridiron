@@ -19,6 +19,7 @@ internal sealed class ContactView
     private readonly Dictionary<PlayerId, ContactActor> _actors = [];
     private readonly PlayerContactSnapshot[] _contacts;
     private readonly EngagementSnapshot?[] _engagements;
+    private readonly Dictionary<PlayerId, int>? _rosterIndices;
     private readonly ContactActor?[] _rosterActors;
     private readonly Vector3[] _debugPositions;
     private readonly Camera3D _camera;
@@ -93,6 +94,12 @@ internal sealed class ContactView
         bool manageHud = true)
     {
         int rosterSize = initial.Players.Count;
+        if (initial.Players.Where((player, index) => player.PlayerId.Value != index + 1).Any())
+        {
+            _rosterIndices = initial.Players.Select((player, index) => (player.PlayerId, index))
+                .ToDictionary(static entry => entry.PlayerId, static entry => entry.index);
+        }
+
         _contacts = new PlayerContactSnapshot[rosterSize];
         _engagements = new EngagementSnapshot?[rosterSize];
         _rosterActors = new ContactActor?[rosterSize];
@@ -495,6 +502,7 @@ internal sealed class ContactView
             }
         }
 
+        PresentContactHands();
         _cameraStepAdvance = true;
         _hudDirty = true;
     }
@@ -895,7 +903,8 @@ internal sealed class ContactView
         snapshot.Passing?.Ball.Owner == player ? player : null;
 
     private int RosterIndex(PlayerId player) =>
-        player.Value > 0 && player.Value <= _rosterActors.Length ? player.Value - 1 : -1;
+        _rosterIndices?.GetValueOrDefault(player, -1) ??
+        (player.Value > 0 && player.Value <= _rosterActors.Length ? player.Value - 1 : -1);
 
     private ContactActor? ActorFor(PlayerId player)
     {
