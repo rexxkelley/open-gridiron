@@ -886,8 +886,10 @@ internal static class ContactChecks
                         $"Downed carrier P{simulationEvent.PlayerId.Value} must enter active physics tackle.");
                     expected.Remove(simulationEvent.PlayerId);
                     if (step.Snapshot.Contact?.Diagnostics is
-                        { LastTackleOutcome: TackleOutcome.Completed or TackleOutcome.Assisted,
-                          LastTackler: { } finisher } && finisher != simulationEvent.PlayerId)
+                        {
+                            LastTackleOutcome: TackleOutcome.Completed or TackleOutcome.Assisted,
+                            LastTackler: { } finisher
+                        } && finisher != simulationEvent.PlayerId)
                     {
                         Require(view.Actors.TryGetValue(finisher, out ContactActor? finishActor) &&
                             finishActor.InPhysicsTackle,
@@ -1023,9 +1025,13 @@ internal static class ContactChecks
     {
         if (preserveCounts)
         {
-            return options with { Drill = drill, Blockers = drill == ContactDrillKind.LineBattle
+            return options with
+            {
+                Drill = drill,
+                Blockers = drill == ContactDrillKind.LineBattle
                 ? Math.Max(1, options.Blockers)
-                : options.Blockers };
+                : options.Blockers
+            };
         }
 
         // The non-selected scenarios are a fixed regression sweep. Bound their rosters below the

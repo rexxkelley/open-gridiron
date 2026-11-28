@@ -78,7 +78,7 @@ internal sealed record PlayRepResult(
             (failed || defended || grounded || outOfBounds);
         bool turnoverRecovery = recovered && RecoveryByDefense(final, events, options);
         bool offensivePossession = final.Passing?.Ball is
-            { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } offensiveOwner } &&
+        { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } offensiveOwner } &&
             offensiveOwner.Value <= options.Offense.Slots.Count;
         float committedBallX = final.Passing?.Ball.PositionMeters.X ?? 0f;
         float yardsGained = passIncomplete

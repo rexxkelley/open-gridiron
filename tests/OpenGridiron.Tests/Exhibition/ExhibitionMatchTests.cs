@@ -102,7 +102,9 @@ public sealed class ExhibitionMatchTests(ITestOutputHelper output)
             AwayControl = ControlMode.Human,
             Ruleset = RulesetCatalog.Pro2025 with
             {
-                Id = "test-delays", StandardPlayClockSeconds = 3, AdministrativePlayClockSeconds = 2
+                Id = "test-delays",
+                StandardPlayClockSeconds = 3,
+                AdministrativePlayClockSeconds = 2
             }
         };
         using var match = new ExhibitionMatch(config, [RulesFixture.Offense], [RulesFixture.Defense]);

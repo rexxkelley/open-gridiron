@@ -172,7 +172,8 @@ public sealed class KickingPhysicsTests(ITestOutputHelper output)
         Assert.Equal(20, ScrimmageSpots.OwnYards(deep.FinalSpotXMeters, -direction), 3);
 
         var angled = Resolver.Resolve(KickFixture.Context(punt with { AimOffsetRadians = 0.52f }, 50, seed: 42)
-            with { KickingAttackSign = direction });
+            with
+        { KickingAttackSign = direction });
         Assert.Equal(KickResultKind.OutOfBounds, angled.ResultKind);
         Assert.Equal(ScrimmageSpots.Sideline, MathF.Abs(angled.LandingSpotMeters.Y), 3);
         Assert.Equal(angled.LandingSpotMeters.X, angled.FinalSpotXMeters);

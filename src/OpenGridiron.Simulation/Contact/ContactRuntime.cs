@@ -711,7 +711,8 @@ internal sealed class ContactRuntime(
                 .OrderBy(static e => e.BlockerSlot).ThenBy(static e => e.DefenderSlot)
                 .Select(e => new EngagementSnapshot(
                     roster[e.BlockerSlot].Pose.PlayerId, roster[e.DefenderSlot].Pose.PlayerId,
-                    e.Leverage, e.StartedTick) { Restrained = e.Restrained })
+                    e.Leverage, e.StartedTick)
+                { Restrained = e.Restrained })
                 .ToList(),
             diagnostics);
         projection = projection with

@@ -385,13 +385,19 @@ public sealed partial class ExhibitionMatch
         int quarterIndex = _gameClock.Quarter - 1;
         if (team == TeamSide.Home)
         {
-            _score = _score with { HomeScore = _score.HomeScore + points,
-                HomeQuarterScores = _score.HomeQuarterScores.SetItem(quarterIndex, _score.HomeQuarterScores[quarterIndex] + points) };
+            _score = _score with
+            {
+                HomeScore = _score.HomeScore + points,
+                HomeQuarterScores = _score.HomeQuarterScores.SetItem(quarterIndex, _score.HomeQuarterScores[quarterIndex] + points)
+            };
         }
         else
         {
-            _score = _score with { AwayScore = _score.AwayScore + points,
-                AwayQuarterScores = _score.AwayQuarterScores.SetItem(quarterIndex, _score.AwayQuarterScores[quarterIndex] + points) };
+            _score = _score with
+            {
+                AwayScore = _score.AwayScore + points,
+                AwayQuarterScores = _score.AwayQuarterScores.SetItem(quarterIndex, _score.AwayQuarterScores[quarterIndex] + points)
+            };
         }
     }
 
@@ -822,8 +828,13 @@ public sealed partial class ExhibitionMatch
     {
         bool halftime = _phase == ExhibitionPhase.Halftime;
         int next = _gameClock.Quarter + 1;
-        _gameClock = _gameClock with { Quarter = next, RemainingTicks = _gameClock.QuarterLengthTicks,
-            TwoMinuteWarningTriggered = false, Running = !halftime && _resumeAfterBreak };
+        _gameClock = _gameClock with
+        {
+            Quarter = next,
+            RemainingTicks = _gameClock.QuarterLengthTicks,
+            TwoMinuteWarningTriggered = false,
+            Running = !halftime && _resumeAfterBreak
+        };
         _resumeAfterBreak = false;
         if (halftime)
         {
