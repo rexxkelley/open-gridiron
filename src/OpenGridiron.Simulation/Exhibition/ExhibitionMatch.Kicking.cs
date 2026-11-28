@@ -125,13 +125,22 @@ public sealed partial class ExhibitionMatch
             _ => ScrimmageSpots.WorldX(_config.Ruleset.KickoffSpotYards, direction)
         };
         string? selectedDefense = _defenseId ?? _tryDefenseSelection;
-        PlayDefinition? defenseCall = selectedDefense is not null && _defense.TryGetValue(selectedDefense, out PlayDefinition? call)
-            ? call
-            : null;
+        bool kickLookSelected = selectedDefense is not null && _kickDefense.ContainsKey(selectedDefense);
+        PlayDefinition? defenseCall = null;
+        if (selectedDefense is not null)
+        {
+            _defense.TryGetValue(selectedDefense, out defenseCall);
+            if (defenseCall is null)
+            {
+                _kickDefense.TryGetValue(selectedDefense, out defenseCall);
+            }
+        }
+
         _tryDefenseSelection = null;
+        PlayDefinition? liveLook = kickLookSelected ? defenseCall : resolver.PlaceKickDefense(defenseCall);
         var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
             direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick,
-            resolver.PlaceKickDefense(defenseCall));
+            liveLook);
         ClearPlay();
         _playNumber++;
         _liveKickPlay = new LiveKickPlay(start);

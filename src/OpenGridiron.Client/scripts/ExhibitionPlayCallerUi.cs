@@ -82,6 +82,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private bool _showingOffense;
     private bool _showingTryChoice;
     private bool _showingKickoff;
+    private bool _showingTryDefense;
+    private bool _showingFourthDown;
+    private bool _fieldGoalAvailable;
     private bool _canOnside;
     private ExhibitionSnapshot? _snapshot;
     private IReadOnlyDictionary<string, PlayDefinition>? _offenseBook;
@@ -513,6 +516,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action<string>? AudibleRequested;
     public event Action<KickKind>? SpecialTeamsKickRequested;
     public event Action<TryOption>? TryOptionSelected;
+    public event Action? GoForItRequested;
+    public event Action<DefensiveStrengthCall>? DefensiveStrengthRequested;
+    public event Action? DefenderSwitchRequested;
     public event Action? TimeoutRequested;
     public event Action? SnapRequested;
 
@@ -604,6 +610,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingOffense = isOffense;
         _showingTryChoice = showTryChoice;
         _showingKickoff = false;
+        _showingTryDefense = false;
+        _showingFourthDown = false;
         _offenseBook = offenseBook;
         _defenseBook = defenseBook;
 
@@ -645,6 +653,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingOffense = true;
         _showingTryChoice = false;
         _showingKickoff = true;
+        _showingTryDefense = false;
+        _showingFourthDown = false;
         _canOnside = canOnside;
 
         _preSnapPanel.Visible = false;
@@ -657,6 +667,85 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ApplyCallerInfoStrip();
         ApplyMatchupAndOpponentInfo();
 
+        RebuildTabsAndGrid();
+    }
+
+    /// <summary>
+    /// Phase-specific PAT block/return caller. It offers only the authored place-kick looks the authority
+    /// accepts for a kicked try, so the displayed call and the aligned unit cannot diverge.
+    /// </summary>
+    public void ShowTryDefenseSelection(
+        ExhibitionSnapshot snapshot,
+        TeamSide defenseTeam,
+        TeamDefinition team,
+        TeamConditionSummary? condition = null,
+        string? statsSummary = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(team);
+
+        _snapshot = snapshot;
+        _callingTeam = defenseTeam;
+        _callingTeamDef = team;
+        _teamCondition = condition;
+        _lineupPreview = null;
+        _statsSummary = statsSummary ?? string.Empty;
+        _showingOffense = false;
+        _showingTryChoice = false;
+        _showingKickoff = false;
+        _showingTryDefense = true;
+        _showingFourthDown = false;
+
+        _preSnapPanel.Visible = false;
+        _callerPanel.Visible = true;
+        Visible = !_isSuspendedForPause;
+        _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
+        _callerHeader.Text = $"{team.Abbreviation} · PAT DEFENSE CALL";
+        _situationLabel.Text = FormatSituation(snapshot);
+        _timeoutButton.Visible = false;
+        ApplyCallerInfoStrip();
+        ApplyMatchupAndOpponentInfo();
+        RebuildTabsAndGrid();
+    }
+
+    /// <summary>
+    /// Fourth-down decision menu. Punt and field goal feed the existing kick command; Go For It returns to the
+    /// normal scrimmage caller. Fakes and return variants are absent because the authority has no executed
+    /// behavior for them yet.
+    /// </summary>
+    public void ShowFourthDownDecision(
+        ExhibitionSnapshot snapshot,
+        TeamSide offenseTeam,
+        TeamDefinition team,
+        bool fieldGoalAvailable,
+        TeamConditionSummary? condition = null,
+        string? statsSummary = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(team);
+
+        _snapshot = snapshot;
+        _callingTeam = offenseTeam;
+        _callingTeamDef = team;
+        _teamCondition = condition;
+        _lineupPreview = null;
+        _statsSummary = statsSummary ?? string.Empty;
+        _showingOffense = true;
+        _showingTryChoice = false;
+        _showingKickoff = false;
+        _showingTryDefense = false;
+        _showingFourthDown = true;
+        _fieldGoalAvailable = fieldGoalAvailable;
+
+        _preSnapPanel.Visible = false;
+        _callerPanel.Visible = true;
+        Visible = !_isSuspendedForPause;
+        _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
+        _callerHeader.Text = $"{team.Abbreviation} · 4TH DOWN DECISION";
+        _situationLabel.Text = FormatSituation(snapshot);
+        _timeoutButton.Visible = false;
+        ApplyCallerInfoStrip();
+        ApplyMatchupAndOpponentInfo();
         RebuildTabsAndGrid();
     }
 
@@ -673,6 +762,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         _snapshot = snapshot;
         _teamCondition = condition;
+        _showingTryDefense = false;
+        _showingFourthDown = false;
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = true;
         Visible = !_isSuspendedForPause;
@@ -706,42 +797,42 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 };
                 _audibleRow.AddChild(btn);
             }
-
-            if (!snapshot.DownDistance.IsTryAttempt)
-            {
-                int fgYards = EstimateFieldGoalYards(snapshot.DownDistance);
-                if (fgYards <= 64)
-                {
-                    Button fgBtn = ExhibitionMenuUi.CreateMenuButton(
-                        string.Create(CultureInfo.InvariantCulture, $"FG ({fgYards}yd)"));
-                    fgBtn.CustomMinimumSize = new Vector2(0, 32);
-                    fgBtn.AddThemeFontSizeOverride("font_size", 12);
-                    fgBtn.Pressed += () =>
-                    {
-                        if (!_isSuspendedForPause)
-                        {
-                            SpecialTeamsKickRequested?.Invoke(KickKind.FieldGoal);
-                        }
-                    };
-                    _audibleRow.AddChild(fgBtn);
-                }
-
-                Button puntBtn = ExhibitionMenuUi.CreateMenuButton("Punt");
-                puntBtn.CustomMinimumSize = new Vector2(0, 32);
-                puntBtn.AddThemeFontSizeOverride("font_size", 12);
-                puntBtn.Pressed += () =>
-                {
-                    if (!_isSuspendedForPause)
-                    {
-                        SpecialTeamsKickRequested?.Invoke(KickKind.Punt);
-                    }
-                };
-                _audibleRow.AddChild(puntBtn);
-            }
         }
         else
         {
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE READY · WAIT FOR SNAP · Hold Z / LT: Play Art";
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE READY · ADJUST OR WAIT FOR SNAP · Hold Z / LT: Play Art";
+
+            if (!snapshot.DownDistance.IsKickoff && !snapshot.DownDistance.IsTryAttempt)
+            {
+                if (snapshot.DefensiveStrength is { Eligible: true } strength)
+                {
+                    DefensiveStrengthCall next = DefensiveStrengthCue.NextCall(strength);
+                    Button strengthBtn = ExhibitionMenuUi.CreateMenuButton(
+                        next == DefensiveStrengthCall.Flip ? "Strength: Flip" : "Strength: Auto");
+                    strengthBtn.CustomMinimumSize = new Vector2(0, 32);
+                    strengthBtn.AddThemeFontSizeOverride("font_size", 12);
+                    strengthBtn.Pressed += () =>
+                    {
+                        if (!_isSuspendedForPause)
+                        {
+                            DefensiveStrengthRequested?.Invoke(next);
+                        }
+                    };
+                    _audibleRow.AddChild(strengthBtn);
+                }
+
+                Button switchBtn = ExhibitionMenuUi.CreateMenuButton("Defender: Next");
+                switchBtn.CustomMinimumSize = new Vector2(0, 32);
+                switchBtn.AddThemeFontSizeOverride("font_size", 12);
+                switchBtn.Pressed += () =>
+                {
+                    if (!_isSuspendedForPause)
+                    {
+                        DefenderSwitchRequested?.Invoke();
+                    }
+                };
+                _audibleRow.AddChild(switchBtn);
+            }
         }
 
         int timeouts = _callingTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
@@ -1002,6 +1093,109 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _cardButtonsByKey[onsideItem.Key] = onsideBtn;
             focusTarget = stdBtn;
             UpdateInspector(stdItem);
+        }
+        else if (_showingTryDefense)
+        {
+            _tabsRow.Visible = false;
+            _subFiltersRow.Visible = false;
+            _playGrid.Columns = 2;
+            _hintLabel.Text = "Left / Right or D-Pad: Choose Block or Safe   |   Enter / A: Confirm";
+
+            var blockItem = new PlayCallerCardItem(
+                Key: "try-defense-block",
+                ActionKind: PlayCardActionKind.SpecialTeamsDefense,
+                Title: "Field Goal Block",
+                FormationLabel: "Block Unit · 8 Rushers",
+                ConceptBadge: "SPECIAL TEAMS",
+                DetailSummary: "Load the gap and pressure the kick",
+                CoachReason: "PRESSURE",
+                Play: null,
+                Metadata: null,
+                SpecialTeamsPlayId: "field-goal-block");
+            var safeItem = new PlayCallerCardItem(
+                Key: "try-defense-safe",
+                ActionKind: PlayCardActionKind.SpecialTeamsDefense,
+                Title: "Safe Return",
+                FormationLabel: "Return Unit · 4 Rushers",
+                ConceptBadge: "SPECIAL TEAMS",
+                DetailSummary: "Hold the return and protect against the fake",
+                CoachReason: null,
+                Play: null,
+                Metadata: null,
+                SpecialTeamsPlayId: "field-goal-safe");
+
+            _currentCards.Add(blockItem);
+            _currentCards.Add(safeItem);
+
+            Button blockBtn = CreatePlayCardButton(blockItem, accent, disabled: false, tallCard: true);
+            Button safeBtn = CreatePlayCardButton(safeItem, accent, disabled: false, tallCard: true);
+            _playGrid.AddChild(blockBtn);
+            _playGrid.AddChild(safeBtn);
+            _cardButtonsByKey[blockItem.Key] = blockBtn;
+            _cardButtonsByKey[safeItem.Key] = safeBtn;
+            focusTarget = blockBtn;
+            UpdateInspector(blockItem);
+        }
+        else if (_showingFourthDown)
+        {
+            _tabsRow.Visible = false;
+            _subFiltersRow.Visible = false;
+            _playGrid.Columns = 3;
+            _hintLabel.Text = "Left / Right or D-Pad: Choose 4th-Down Call   |   Enter / A: Confirm";
+
+            var puntItem = new PlayCallerCardItem(
+                Key: "fourth-punt",
+                ActionKind: PlayCardActionKind.SpecialTeamsKick,
+                Title: "Punt",
+                FormationLabel: "Punt Unit",
+                ConceptBadge: "SPECIAL TEAMS",
+                DetailSummary: "Flip the field with the punt team",
+                CoachReason: null,
+                Play: null,
+                Metadata: null,
+                KickKind: KickKind.Punt);
+            var goItem = new PlayCallerCardItem(
+                Key: "fourth-go",
+                ActionKind: PlayCardActionKind.GoForIt,
+                Title: "Go For It",
+                FormationLabel: "Scrimmage",
+                ConceptBadge: "OFFENSE",
+                DetailSummary: "Call a scrimmage play and try to convert",
+                CoachReason: null,
+                Play: null,
+                Metadata: null);
+
+            _currentCards.Add(puntItem);
+            Button puntBtn = CreatePlayCardButton(puntItem, accent, disabled: false, tallCard: true);
+            _playGrid.AddChild(puntBtn);
+            _cardButtonsByKey[puntItem.Key] = puntBtn;
+            focusTarget = puntBtn;
+
+            if (_fieldGoalAvailable)
+            {
+                int fgYards = EstimateFieldGoalYards(_snapshot!.DownDistance);
+                var fgItem = new PlayCallerCardItem(
+                    Key: "fourth-field-goal",
+                    ActionKind: PlayCardActionKind.SpecialTeamsKick,
+                    Title: string.Create(CultureInfo.InvariantCulture, $"Field Goal ({fgYards} yd)"),
+                    FormationLabel: "Place Kick",
+                    ConceptBadge: "SPECIAL TEAMS",
+                    DetailSummary: "Kick for three from the current spot",
+                    CoachReason: null,
+                    Play: null,
+                    Metadata: null,
+                    KickKind: KickKind.FieldGoal);
+                _currentCards.Add(fgItem);
+                Button fgBtn = CreatePlayCardButton(fgItem, accent, disabled: false, tallCard: true);
+                _playGrid.AddChild(fgBtn);
+                _cardButtonsByKey[fgItem.Key] = fgBtn;
+            }
+
+            _currentCards.Add(goItem);
+            Button goBtn = CreatePlayCardButton(goItem, accent, disabled: false, tallCard: true);
+            _playGrid.AddChild(goBtn);
+            _cardButtonsByKey[goItem.Key] = goBtn;
+            UpdateInspector(puntItem);
         }
         else if (_showingTryChoice)
         {
@@ -1371,8 +1565,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             case PlayCardActionKind.SpecialTeamsKick when item.KickKind is { } kickKind:
                 SpecialTeamsKickRequested?.Invoke(kickKind);
                 break;
+            case PlayCardActionKind.SpecialTeamsDefense when item.SpecialTeamsPlayId is { } specialTeamsPlayId:
+                DefensePlaySelected?.Invoke(specialTeamsPlayId);
+                break;
             case PlayCardActionKind.TryOption when item.TryOption is { } tryOption:
                 TryOptionSelected?.Invoke(tryOption);
+                break;
+            case PlayCardActionKind.GoForIt:
+                GoForItRequested?.Invoke();
                 break;
         }
     }
@@ -1443,7 +1643,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     private static (Color Bg, Color Border) BadgeColorsFor(PlayCallerCardItem item)
     {
-        if (item.ActionKind is PlayCardActionKind.SpecialTeamsKick or PlayCardActionKind.TryOption)
+        if (item.ActionKind is PlayCardActionKind.SpecialTeamsKick or PlayCardActionKind.SpecialTeamsDefense or
+            PlayCardActionKind.TryOption or PlayCardActionKind.GoForIt)
         {
             return (new Color("#1e4a35"), new Color("#4ee476"));
         }

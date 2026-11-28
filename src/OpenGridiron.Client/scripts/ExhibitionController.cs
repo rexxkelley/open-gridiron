@@ -94,6 +94,8 @@ public sealed partial class ExhibitionController : Node3D
     private int _lastResultCuePlayNumber = -1;
     private readonly List<ExhibitionResultCue> _resultCueHistoryForCheck = [];
     private bool _tryChoicePromptedForPlay;
+    private bool _patDefensePromptedForPlay;
+    private int _fourthDownResolvedPlay = -1;
     private KickKind? _pendingHumanKick;
     private string? _lastUiStateKey;
 
@@ -520,6 +522,11 @@ public sealed partial class ExhibitionController : Node3D
         _playCaller.DefensePlaySelected += playId =>
         {
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (snap.DownDistance.IsTryAttempt)
+            {
+                _patDefensePromptedForPlay = true;
+            }
+
             TrySubmitGameCommand(OtherTeam(snap.Possession), ExhibitionCommandKind.SelectDefensePlay, playId: playId);
         };
 
@@ -570,6 +577,22 @@ public sealed partial class ExhibitionController : Node3D
                 TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.SelectOffensePlay, playId: fallbackPlay);
             }
         };
+
+        _playCaller.GoForItRequested += () =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            _fourthDownResolvedPlay = snap.PlayNumber;
+            SyncUiAndWorld(snap, force: true);
+        };
+
+        _playCaller.DefensiveStrengthRequested += call =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            TrySubmitGameCommand(OtherTeam(snap.Possession), ExhibitionCommandKind.SetDefensiveStrength,
+                strengthCall: call);
+        };
+
+        _playCaller.DefenderSwitchRequested += SwitchDefender;
 
         _playCaller.TimeoutRequested += () =>
         {
@@ -836,6 +859,8 @@ public sealed partial class ExhibitionController : Node3D
         {
             _lastPresentedPlayNumber = snap.PlayNumber;
             _tryChoicePromptedForPlay = false;
+            _patDefensePromptedForPlay = false;
+            _fourthDownResolvedPlay = -1;
         }
 
         if (snap.ActivePlaySnapshot is { } activeSnap)
@@ -852,6 +877,7 @@ public sealed partial class ExhibitionController : Node3D
         string uiKey = string.Create(CultureInfo.InvariantCulture,
             $"{snap.Phase}|{snap.Possession}|{snap.SelectedOffensePlayId}|{snap.SelectedDefensePlayId}|" +
             $"{snap.DownDistance.IsKickoff}|{snap.DownDistance.IsTryAttempt}|{_tryChoicePromptedForPlay}|" +
+            $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|" +
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
@@ -934,6 +960,15 @@ public sealed partial class ExhibitionController : Node3D
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
                             snap, offTeam, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
+                else if (snap.DownDistance.IsTryAttempt && !_patDefensePromptedForPlay &&
+                         ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
+                {
+                    TeamSide defense = OtherTeam(snap.Possession);
+                    _playCaller.ShowTryDefenseSelection(snap, defense, TeamFor(defense),
+                        _bundle.Match.GetTeamCondition(defense),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, defense, isOffense: false, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
+                }
                 else if (_pendingHumanKick == KickKind.ExtraPoint && ControlOf(snap.Possession) == ControlMode.Human)
                 {
                     _playCaller.HideAll();
@@ -941,6 +976,17 @@ public sealed partial class ExhibitionController : Node3D
                     {
                         OpenKickMeterFor(snap, KickKind.ExtraPoint);
                     }
+                }
+                else if (snap.SelectedOffensePlayId is null && ControlOf(snap.Possession) == ControlMode.Human &&
+                         snap.DownDistance is { Down: 4, IsKickoff: false, IsTryAttempt: false } &&
+                         _fourthDownResolvedPlay != snap.PlayNumber)
+                {
+                    TeamSide offTeam = snap.Possession;
+                    _playCaller.ShowFourthDownDecision(snap, offTeam, TeamFor(offTeam),
+                        fieldGoalAvailable: ExhibitionPlayCallerUi.EstimateFieldGoalYards(snap.DownDistance) <= 64,
+                        _bundle.Match.GetTeamCondition(offTeam),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, offTeam, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
                 else if (snap.SelectedOffensePlayId is null && ControlOf(snap.Possession) == ControlMode.Human)
                 {
@@ -2507,14 +2553,18 @@ public sealed partial class ExhibitionController : Node3D
 
     private void SwitchDefender()
     {
-        if (_currentPlaySnapshot is { } play &&
-            DefensiveControl.Select(play, new TeamId(2), _controlledDefender) is { } next &&
-            next != _controlledDefender)
+        if (_currentPlaySnapshot is { } play)
         {
-            _defenseInput.Clear();
-            _controlledDefender = next;
-            _playView?.SetManualControl(next, controllingDefense: true);
-            _playView?.OnUiSound(PlayUiSound.Switch);
+            TeamSide defense = OtherTeam(_bundle.Match.Snapshot.Possession);
+            var defenseTeamId = new TeamId(defense == TeamSide.Home ? 1 : 2);
+            if (DefensiveControl.Select(play, defenseTeamId, _controlledDefender) is { } next &&
+                next != _controlledDefender)
+            {
+                _defenseInput.Clear();
+                _controlledDefender = next;
+                _playView?.SetManualControl(next, controllingDefense: true);
+                _playView?.OnUiSound(PlayUiSound.Switch);
+            }
         }
     }
 
