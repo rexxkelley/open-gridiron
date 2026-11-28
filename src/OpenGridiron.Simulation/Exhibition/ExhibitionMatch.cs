@@ -9,6 +9,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Strategy;
 using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Simulation.Exhibition;
@@ -904,7 +905,32 @@ public sealed partial class ExhibitionMatch : IDisposable
         _defensiveStrength = DefensiveStrength.Resolve(options);
         _playHash = _runner.ComputeStateHash();
         _preSnapTick = _tick;
+        ApplyHomeFieldPressureCadence();
         _phase = ExhibitionPhase.PreSnap;
+    }
+
+    /// <summary>
+    /// Charges the visiting offense's fixed silent-count cost once when a scrimmage play enters PreSnap.
+    /// Audibles and strength flips rebuild the same pre-snap state and must not charge it again.
+    /// </summary>
+    private void ApplyHomeFieldPressureCadence()
+    {
+        if (_phase == ExhibitionPhase.PreSnap)
+        {
+            return;
+        }
+
+        HomeFieldPressureAssessment pressure = HomeFieldPressureEvaluator.Evaluate(
+            _possession, _score, _gameClock, _down, ExhibitionPhase.PreSnap, _config.NeutralSite);
+        if (pressure.CadenceTicks <= 0)
+        {
+            return;
+        }
+
+        _playClock = _playClock with
+        {
+            RemainingTicks = Math.Max(0, _playClock.RemainingTicks - pressure.CadenceTicks)
+        };
     }
 
     private void AdvancePreSnap()
