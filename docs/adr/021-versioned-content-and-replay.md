@@ -8,6 +8,16 @@ Keep gameplay contract revision, resolved simulation configuration schema, pack 
 
 Record canonical applied intents and committed outcomes. Exact replay verifies a compatible initialized state, build and environment using versioned checkpoints and a canonical state hash. Snapshot interpolation and future visual-only replay can use projections, with their own compatibility rules. See [seed and replay requirements](../simulation-spec.md#seeds-replay-and-checkpoint-ownership).
 
+### Authored motion (#18)
+
+Authored pre-snap motion is additive schema-v1 data (`PlayDefinition.Motion`). It participates in the playbook
+digest but is committed to the execution alignment before the play runner is built: the frozen `PlayOptions`
+carries the destination alignment and no pending motion. Replay identity therefore covers the alignment the
+play actually executes from, while the authored digest still distinguishes a shift from a legal motion at the
+snap. Documents without motion serialize and hash exactly as before. The manual motion command's accepted
+destination is part of the re-prepared play identity and the exhibition state hash, so twin runs with the same
+command stream compare equal.
+
 ## Alternatives and consequences
 
 The offline M2 tape reconstructs the passing drill from a versioned scenario and resolved attributes. Each tick records applied external input and compares its committed state hash and ordered events. Internal receiver movement is recomputed deterministically. The M0 and M1 checkpoint formats remain supported. [M2 replay commands](../cli.md#m2-headless-passing).

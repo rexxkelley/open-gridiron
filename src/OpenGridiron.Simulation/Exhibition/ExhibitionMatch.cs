@@ -73,6 +73,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     private DownDistanceState _down;
     private string? _offenseId;
     private string? _defenseId;
+    private PlayMotion? _manualMotion;
+    private bool _motionUsedThisSnap;
     private DefensiveStrengthCall _strengthCall;
     private DefensiveStrengthState? _defensiveStrength;
     private ProtectionSlide _protectionSlide;
@@ -587,6 +589,12 @@ public sealed partial class ExhibitionMatch : IDisposable
             ExhibitionCommandKind.RequestHurryUp => offense && CanAdmitHurryUpRequest(command.PlayId),
             ExhibitionCommandKind.SetDefensiveStrength => !offense && _phase == ExhibitionPhase.PreSnap &&
                 _runner is not null && command.StrengthCall is { } call && Enum.IsDefined(call) && call != _strengthCall,
+            ExhibitionCommandKind.ManualMotion => offense && _phase == ExhibitionPhase.PreSnap &&
+                Control(_possession) == ControlMode.Human && _runner is not null && !_motionUsedThisSnap &&
+                command.MotionSlot is { } motionSlot && command.MotionAlignmentMeters is { } motionAlignment &&
+                _offenseId is not null && _offense.TryGetValue(_offenseId, out PlayDefinition? calledPlay) &&
+                PreSnapMotion.TryValidate(calledPlay,
+                    new PlayMotion(motionSlot, motionAlignment, MotionTiming.AtSnap), out _),
             ExhibitionCommandKind.HotRoute => offense && CanAdjustHotRoute(command),
             ExhibitionCommandKind.ProtectionSlide => offense && CanAdjustProtectionSlide(command),
             _ => false
@@ -679,6 +687,17 @@ public sealed partial class ExhibitionMatch : IDisposable
             case ExhibitionCommandKind.SetDefensiveStrength:
                 // A pre-snap strength override re-aligns the defense like an audible rebuilds the offense.
                 _strengthCall = command.StrengthCall!.Value;
+                PreparePlay();
+                break;
+            case ExhibitionCommandKind.ManualMotion:
+                // Admission already validated the request; the rebuild commits the destination alignment
+                // before any later snap and resets the deterministic set window.
+                _manualMotion = new PlayMotion(command.MotionSlot!.Value, command.MotionAlignmentMeters!.Value,
+                    MotionTiming.AtSnap);
+                _motionUsedThisSnap = true;
+                Emit(ExhibitionEventKind.ManualMotion, _possession,
+                    string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                        $"slot={command.MotionSlot.Value};x={command.MotionAlignmentMeters.Value.X:R};y={command.MotionAlignmentMeters.Value.Y:R}"));
                 PreparePlay();
                 break;
             case ExhibitionCommandKind.Snap:
@@ -919,6 +938,8 @@ public sealed partial class ExhibitionMatch : IDisposable
             }
 
             _offenseId = id;
+            // A new call drops the previous alignment; the one-motion-per-snap allowance is not reopened.
+            _manualMotion = null;
         }
         else
         {
@@ -986,7 +1007,17 @@ public sealed partial class ExhibitionMatch : IDisposable
 
         ClearPlay();
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        PlayDefinition offensePlay = ApplyHotRoute(_offense[_offenseId!]);
+        PlayDefinition offensePlay = _offense[_offenseId!];
+        if (_manualMotion is { } manualMotion)
+        {
+            // A pre-snap rebuild (motion, audible or defensive strength flip) always commits the same motion
+            // destination, so the prepared alignment is deterministic for the accepted command stream.
+            offensePlay = PreSnapMotion.Apply(offensePlay, manualMotion);
+        }
+
+        // Hot routes compose on the committed motion alignment; admission already validated the route against
+        // the prepared formation, so the accepted adjustment is never silently dropped on a rebuild.
+        offensePlay = ApplyHotRoute(offensePlay);
         _preparedOffensePlay = offensePlay;
         PlayDefinition defensePlay = _defense[_defenseId!];
         IReadOnlyList<SlotAbilityOverride>? overrides = null;
@@ -1048,12 +1079,13 @@ public sealed partial class ExhibitionMatch : IDisposable
         _phase = ExhibitionPhase.PreSnap;
     }
 
-    /// <summary>Applies the committed hot-route replacement when it is still legal for the called play.</summary>
+    /// <summary>Applies the already-admitted hot-route replacement to the prepared offense definition.</summary>
     private PlayDefinition ApplyHotRoute(PlayDefinition offense)
     {
         return _hotRoute is { } hotRoute &&
-            HotRouteRules.TryCreate(offense, hotRoute.Slot, hotRoute.Route, out HotRouteState adjusted, out _)
-            ? offense.WithRoute(adjusted.Slot, adjusted.Route, adjusted.DepthMeters)
+            offense.Assignments.Any(assignment =>
+                assignment.Slot == hotRoute.Slot && assignment.Kind == AssignmentKind.PassRoute)
+            ? offense.WithRoute(hotRoute.Slot, hotRoute.Route, hotRoute.DepthMeters)
             : offense;
     }
 
@@ -1127,8 +1159,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         MatchSnapshot alignment = _runner!.Snapshot;
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        _pendingFlags = AlignmentValidator.Inspect(alignment, _preparedOffensePlay ?? _offense[_offenseId!], los,
-            _down.AttackSign, _possession, new SimulationTick(_tick));
+        _pendingFlags = AlignmentValidator.Inspect(alignment, _offense[_offenseId!], los, _down.AttackSign,
+            _possession, new SimulationTick(_tick));
         foreach (PenaltyFlag flag in _pendingFlags)
         {
             Emit(ExhibitionEventKind.PenaltyFlagged, flag.OffendingTeam, penalty: flag);
@@ -1139,6 +1171,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         _playTickOffset = _tick;
         _playNumber++;
         _phase = ExhibitionPhase.LivePlay;
+        _manualMotion = null;
+        _motionUsedThisSnap = false;
         _gameClock = _gameClock with { Running = !_down.IsTryAttempt && _gameClock.RemainingTicks > 0 };
         _playClock = _playClock with { Running = false };
         Emit(ExhibitionEventKind.Snap, _possession);
@@ -1168,7 +1202,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
 
         ImmutableArray<PenaltyFlag> live = PenaltyDetector.InspectLivePlay(_history, _simulationEvents,
-            _preparedOffensePlay ?? _offense[_offenseId!], _down, _possession, _playTickOffset);
+            _offense[_offenseId!], _down, _possession, _playTickOffset);
         SetPendingRuling(PlayOfficiating.Rule(_history, _simulationEvents, _config.Ruleset,
             _down, _possession, _gameClock, _pendingFlags.AddRange(live)), _pendingFlags.Length);
     }
@@ -1461,6 +1495,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 !definition.Id.All(static c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') ||
                 definition.Slots.Count != 11 || !definition.Slots.Select(static slot => slot.Slot).Order().SequenceEqual(Enumerable.Range(0, 11)) ||
                 offenseBook && definition.Slots.Single(static slot => slot.Slot == 0).Role != PositionRole.Quarterback ||
+                !offenseBook && definition.Motion is not null ||
                 definition.Assignments.Any(static assignment => assignment.TargetSlot >= 11))
             {
                 throw new ArgumentException("Exhibition requires valid named 11-slot plays with local targets.", nameof(definitions));

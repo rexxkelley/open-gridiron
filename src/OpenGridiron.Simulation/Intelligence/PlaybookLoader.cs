@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -109,6 +110,17 @@ public static class PlaybookLoader
             Append(canonical, FormattableString.Invariant($"readTarget={definition.ReadTargetSlot}"));
         }
 
+        if (definition.Motion is { Count: > 0 } motion)
+        {
+            foreach (PlayMotion entry in motion.OrderBy(static item => item.Slot))
+            {
+                Append(
+                    canonical,
+                    FormattableString.Invariant(
+                        $"motion={entry.Slot};x={FormatFloat(entry.AlignmentMeters.X)};y={FormatFloat(entry.AlignmentMeters.Y)};timing={entry.Timing}"));
+            }
+        }
+
         if (definition.Shell.HasValue)
         {
             Append(canonical, "shell=" + definition.Shell.Value);
@@ -174,7 +186,7 @@ public static class PlaybookLoader
         EnsureMembers(
             root,
             DocumentLocation,
-            ["id", "schemaVersion", "name", "shotgun", "kind", "shell", "concept", "readTargetSlot", "slots", "assignments"]);
+            ["id", "schemaVersion", "name", "shotgun", "kind", "shell", "concept", "readTargetSlot", "motion", "slots", "assignments"]);
 
         string id = ReadString(RequiredMember(root, "id", DocumentLocation), DocumentLocation + ".id");
         ValidateId(id);
@@ -239,6 +251,9 @@ public static class PlaybookLoader
             RequiredMember(root, "slots", DocumentLocation), out HashSet<int> slotIndices);
         List<PlayAssignment> assignments = ParseAssignments(
             RequiredMember(root, "assignments", DocumentLocation), slotIndices);
+        IReadOnlyList<PlayMotion>? motion = root.TryGetProperty("motion", out JsonElement motionElement)
+            ? ParseMotion(motionElement)
+            : null;
 
         if (readTargetSlot >= 0 && !slotIndices.Contains(readTargetSlot))
         {
@@ -272,8 +287,37 @@ public static class PlaybookLoader
             Array.AsReadOnly(assignments.ToArray()),
             kind,
             shell,
-            concept);
+            concept,
+            motion);
         return definition.WithReadTargetSlot(readTargetSlot);
+    }
+
+    private static ReadOnlyCollection<PlayMotion> ParseMotion(JsonElement element)
+    {
+        RequireArray(element, "motion");
+        int count = element.GetArrayLength();
+        if (count is < 1 or > 1)
+        {
+            throw Error($"Playbook: 'motion' must contain exactly one pre-snap motion; found {count}.");
+        }
+
+        JsonElement item = element[0];
+        const string location = "motion[0]";
+        RequireObject(item, location);
+        EnsureMembers(item, location, ["slot", "alignmentMeters", "timing"]);
+
+        int slot = ReadInt32(RequiredMember(item, "slot", location), location + ".slot");
+        if (slot is < 0 or > 21)
+        {
+            throw Error($"Playbook: '{location}.slot' must be between 0 and 21; found {slot}.");
+        }
+
+        Vector2 alignment = ParsePoint(
+            RequiredMember(item, "alignmentMeters", location), location + ".alignmentMeters");
+        MotionTiming timing = item.TryGetProperty("timing", out JsonElement timingElement)
+            ? ReadEnum<MotionTiming>(timingElement, location + ".timing")
+            : MotionTiming.Shift;
+        return Array.AsReadOnly([new PlayMotion(slot, alignment, timing)]);
     }
 
     private static PlayKind PlayConceptKind(PlayConcept concept) =>

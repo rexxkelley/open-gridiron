@@ -39,6 +39,8 @@ public sealed partial class ExhibitionMatch
         _protectionSlideUsed = false;
         _hotRoute = null;
         _hotRouteUsed = false;
+        _manualMotion = null;
+        _motionUsedThisSnap = false;
         _activeOffenseLineup = [];
         _activeDefenseLineup = [];
         _activeOffenseSubstitutions = [];
@@ -136,6 +138,8 @@ public sealed partial class ExhibitionMatch
         ClearPlay();
         _offenseId = null;
         _defenseId = null;
+        _manualMotion = null;
+        _motionUsedThisSnap = false;
         _hurryUpActive = false;
         _hurryUpOffenseLineup = [];
         _hurryUpDefenseLineup = [];
@@ -642,6 +646,8 @@ public sealed partial class ExhibitionMatch
         _hurryUpDefenseSubstitutions = _lastScrimmageDefenseSubstitutions;
         _offenseId = offenseId;
         _defenseId = defenseId;
+        _manualMotion = null;
+        _motionUsedThisSnap = false;
         _lastAcceleratedClockRunoffTicks = 0;
 
         Emit(ExhibitionEventKind.HurryUpStarted, _possession, offenseId);
@@ -793,6 +799,8 @@ public sealed partial class ExhibitionMatch
         _lastAcceleratedClockRunoffTicks = 0;
         _offenseId = null;
         _defenseId = null;
+        _manualMotion = null;
+        _motionUsedThisSnap = false;
         _playClock = default;
         _gameClock = _gameClock with { Running = false };
         Emit(ExhibitionEventKind.QuarterEnded);

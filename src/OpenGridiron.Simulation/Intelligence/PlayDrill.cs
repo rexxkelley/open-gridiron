@@ -71,14 +71,21 @@ public static class PlayDrill
         Assignments = [.. definition.Assignments.OrderBy(static assignment => assignment.Slot)]
     };
 
-    private static PlayDefinition OffenseForField(PlayOptions options) => !options.UsesFullField ? options.Offense :
-        options.Offense with
+    /// <summary>
+    /// The play executes from its committed pre-snap alignment: authored motion is applied before the full-field
+    /// eligibility pass, so a motioned receiver is aligned, covered and targeted from its motion spot.
+    /// </summary>
+    private static PlayDefinition OffenseForField(PlayOptions options)
+    {
+        PlayDefinition offense = PreSnapMotion.CommitAuthoredMotion(options.Offense);
+        return !options.UsesFullField ? offense : offense with
         {
-            Slots = [.. options.Offense.Slots.Select(slot => slot with
+            Slots = [.. offense.Slots.Select(slot => slot with
             {
-                Eligible = AlignmentValidator.IsEligibleReceiver(options.Offense, slot)
+                Eligible = AlignmentValidator.IsEligibleReceiver(offense, slot)
             })]
         };
+    }
 
     /// <summary>
     /// Deterministic content identity for the joined play pair, effective coverage shell, and optional ability

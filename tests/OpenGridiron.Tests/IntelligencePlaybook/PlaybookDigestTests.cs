@@ -25,6 +25,7 @@ public sealed class PlaybookDigestTests
     private const string PlayActionFile = "singleback-play-action.offense.json";
     private const string BootFile = "pistol-boot-flood.offense.json";
     private const string RpoFile = "shotgun-bubble-rpo.offense.json";
+    private const string JetMotionFile = "shotgun-jet-motion.offense.json";
 
     public static TheoryData<string> AllFixtures =>
     [
@@ -39,6 +40,7 @@ public sealed class PlaybookDigestTests
         PlayActionFile,
         BootFile,
         RpoFile,
+        JetMotionFile,
         Cover1File,
         Cover2File,
         Cover3File,
@@ -58,6 +60,7 @@ public sealed class PlaybookDigestTests
     [InlineData(PlayActionFile, "a9e790e110fa9d839e6cb6f5d5fba89357bfec48be6daf24f2b46257a6b8b2ef")]
     [InlineData(BootFile, "d58e2d857e56c2586aec8ead258d718f323afde3bca507b2133023bb7795544c")]
     [InlineData(RpoFile, "f4bc96583083589364c5d1c41629273fb258194c12e5247109fa438241315fcd")]
+    [InlineData(JetMotionFile, "d0b6c8e51fb0fbedac49a2d177d772f2caca47bfd9435bb3f0f9dba1f279f020")]
     [InlineData(Cover1File, "ed70554528bb00c1519e6d04c94f4118cb4c557b2697e1f8fdbf38f2d4cb9778")]
     [InlineData(Cover2File, "474a27b067f7bc1e5bf6ccce5923ad63990ea6428f77a191e25709ca987cb8d3")]
     [InlineData(Cover3File, "10594e69a2c36982537eae8d382da644cbbbecc3a4be81a573c5b66cde79243d")]
@@ -201,6 +204,26 @@ public sealed class PlaybookDigestTests
         string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(PlayActionFile));
         string mutated = PlaybookTestSupport.Mutate(
             PlayActionFile, static document => document.Remove("concept"));
+
+        Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
+    }
+
+    [Fact]
+    public void MotionDestinationChange_ChangesDigest()
+    {
+        string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(JetMotionFile));
+        string mutated = PlaybookTestSupport.Mutate(
+            JetMotionFile, static document => document["motion"]![0]!["alignmentMeters"]!["y"] = 2.5);
+
+        Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
+    }
+
+    [Fact]
+    public void MotionTimingChange_ChangesDigest()
+    {
+        string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(JetMotionFile));
+        string mutated = PlaybookTestSupport.Mutate(
+            JetMotionFile, static document => document["motion"]![0]!["timing"] = "AtSnap");
 
         Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
     }
