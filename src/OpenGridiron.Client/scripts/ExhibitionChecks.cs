@@ -218,6 +218,9 @@ internal static class ExhibitionChecks
         {
             const int maxTicks = 50000;
             int ticks = 0;
+            bool sawTackleFinish = false;
+            bool sawLiveBreak = false;
+            int brokenTackles = 0;
             while (aiController.Match.Snapshot.Phase != ExhibitionPhase.Final && ticks < maxTicks)
             {
                 if (aiController.Match.Snapshot.Phase == ExhibitionPhase.Halftime)
@@ -225,7 +228,42 @@ internal static class ExhibitionChecks
                     aiController.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
                 }
 
-                aiController.AdvanceOneAuthoritativeTick();
+                ExhibitionCommit commit = aiController.AdvanceOneAuthoritativeTick();
+                brokenTackles += commit.Play?.SimulationEvents.Count(
+                    static fact => fact.Kind == SimulationEventKind.TackleBroken) ?? 0;
+                MatchSnapshot? play = commit.After.ActivePlaySnapshot;
+                if (!sawLiveBreak && commit.After.Phase == ExhibitionPhase.LivePlay &&
+                    play is { Passing.Ball.Owner: { } runner, Contact.Diagnostics: { LastTackler: { } beaten,
+                        LastTackleOutcome: TackleOutcome.BrokenByCarrier } } &&
+                    play.Contact.Players.Any(player => player.Player == beaten && player.Status == ContactStatus.Stumbled))
+                {
+                    var world = aiController.GetNode<Node3D>("ExhibitionPlayWorld");
+                    Dictionary<PlayerId, ContactActor> actors = ContactActor.FindInScene(world);
+                    Require(actors[runner].PlayingClip == ContactAnimationPlan.BrokenTackle &&
+                        actors[beaten].PlayingClip == ContactAnimationPlan.Stumble,
+                        "A live break moves both players on the contact tick and the runner still owns the ball.");
+                    sawLiveBreak = true;
+                }
+
+                if (!sawTackleFinish && commit.Before.Phase == ExhibitionPhase.LivePlay &&
+                    commit.After.Phase == ExhibitionPhase.DeadBall &&
+                    play?.Contact is { Diagnostics: { LastTackler: { } tackler,
+                        LastTackleOutcome: TackleOutcome.Completed or TackleOutcome.Assisted } } contact &&
+                    contact.Players.FirstOrDefault(static player => player.Status == ContactStatus.Downed) is
+                        { Player.Value: > 0 } downed)
+                {
+                    var world = aiController.GetNode<Node3D>("ExhibitionPlayWorld");
+                    Dictionary<PlayerId, ContactActor> actors = ContactActor.FindInScene(world);
+                    Require(actors[downed.Player].PlayingClip == ContactAnimationPlan.FallForward &&
+                        actors[tackler].PlayingClip is ContactAnimationPlan.FallForward or ContactAnimationPlan.TackleDive,
+                        "Both tackle participants start their finish on the whistle tick.");
+                    aiController.PresentActivePlay(0.10);
+                    Require(actors[tackler].ContactVisualTransform != Transform3D.Identity &&
+                        actors[downed.Player].ContactVisualTransform != Transform3D.Identity,
+                        "The committed finish gives both players a directional visual impulse.");
+                    sawTackleFinish = true;
+                }
+
                 ticks++;
             }
 
@@ -233,6 +271,8 @@ internal static class ExhibitionChecks
             Require(finalSnap.Phase == ExhibitionPhase.Final,
                 $"AI-vs-AI match did not reach Final within {maxTicks} ticks (stopped at {finalSnap.Phase} Q{finalSnap.GameClock.Quarter}).");
             Require(aiController.Hud.IsPostgameVisible, "Postgame Box Score modal must be visible at Final.");
+            Require(sawTackleFinish && sawLiveBreak, "A seeded exhibition must show a paired tackle finish and a live break.");
+            GD.Print($"OPENGRIDIRON_EXHIBITION_TACKLE_PRESENTATION_OK paired_finish={sawTackleFinish} live_break={sawLiveBreak} broken={brokenTackles}");
 
             MatchId previousMatchId = finalSnap.MatchId;
             Require(aiController.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.Rematch),

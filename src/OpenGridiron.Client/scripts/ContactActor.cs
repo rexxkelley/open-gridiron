@@ -21,6 +21,7 @@ internal sealed class ContactActor
     private static readonly Color ControlledCyan = new("#4ebaff");
 
     private readonly Node3D _root;
+    private readonly Node3D _contactPivot;
     private readonly Node3D _capsule;
     private readonly Node3D _capsuleBody;
     private readonly Label3D _label;
@@ -51,6 +52,11 @@ internal sealed class ContactActor
     private bool _showControlledGroundRing;
     private bool _debugVisible;
     private bool _downed;
+    private bool _finishingTackle;
+    private Vector3 _impactDirection;
+    private float _impactSpeed;
+    private float _impactAge = 1f;
+    private float _capsuleFall;
     private bool _stumbleLatch;
     private bool _wasWrapped;
     private ContactStatus _status = ContactStatus.Open;
@@ -70,8 +76,10 @@ internal sealed class ContactActor
         _root = new Node3D { Name = $"Player{initial.PlayerId.Value}" };
         RootRegistry.AddOrUpdate(_root, this);
         scene.AddChild(_root);
+        _contactPivot = new Node3D { Name = "ContactMotion" };
+        _root.AddChild(_contactPivot);
         _capsule = new Node3D { Name = "Capsule" };
-        _root.AddChild(_capsule);
+        _contactPivot.AddChild(_capsule);
         _capsuleBody = new Node3D { Name = "Body", Scale = new Vector3(1, _height / 1.85f, 1) };
         _capsule.AddChild(_capsuleBody);
         _capsuleBody.AddChild(new MeshInstance3D
@@ -94,7 +102,7 @@ internal sealed class ContactActor
             Position = new Vector3(0, 1.35f, 0.36f)
         });
         AttachCapsuleJerseyNumbers(collisionRadius);
-        _rig = allowRig ? ContactRig.Attach(_root, uniform, initial.PlayerId.Value) : null;
+        _rig = allowRig ? ContactRig.Attach(_contactPivot, uniform, initial.PlayerId.Value) : null;
         _rig?.SetDimensions(_height, collisionRadius);
         AttachRigJerseyNumbers();
 
@@ -254,6 +262,7 @@ internal sealed class ContactActor
     public string RigSource => _rig?.Source ?? "capsule";
     public string? PlayingClip => _rig?.Playing;
     public string? LastStartedClip => _rig?.LastStartedClip;
+    internal Transform3D ContactVisualTransform => _contactPivot.Transform;
     public IReadOnlyCollection<string> Clips => _rig?.Clips ?? Array.Empty<string>();
     public IReadOnlyCollection<string> UnboundClips => _rig?.UnboundClips ?? Array.Empty<string>();
     public bool Selected => _selected;
@@ -467,6 +476,11 @@ internal sealed class ContactActor
     public void Reset()
     {
         _downed = false;
+        _finishingTackle = false;
+        _impactAge = 1f;
+        _capsuleFall = 0f;
+        _contactPivot.Transform = Transform3D.Identity;
+        _capsule.Transform = Transform3D.Identity;
         _stumbleLatch = false;
         _wasWrapped = false;
         _status = ContactStatus.Open;
@@ -485,7 +499,7 @@ internal sealed class ContactActor
         bool downed = contact.Status == ContactStatus.Downed;
         bool wrapping = contact.Status == ContactStatus.Wrapping;
         bool wrapped = contact.Status == ContactStatus.Wrapped;
-        _rig?.SetWrappingSustain(wrapping);
+        _rig?.SetWrappingSustain(wrapping && !_finishingTackle);
         if (engagement is null && _rig?.ActiveOneShot == ContactAnimationPlan.BlockEngage)
         {
             _rig.CancelOneShot(ContactAnimationPlan.BlockEngage);
@@ -501,7 +515,7 @@ internal sealed class ContactActor
 
             _rig?.SetState(ContactAnimationPlan.Grounded);
         }
-        else
+        else if (!_finishingTackle)
         {
             if (_downed)
             {
@@ -588,21 +602,61 @@ internal sealed class ContactActor
             ContactAnimationPlan.TackleStartSeconds(dive), 0.08f,
             allowEarlyExit: !protectFullClip);
 
-    public void MarkTackleDiveSettle(bool settleToGrounded) => _rig?.MarkTackleDiveSettle(settleToGrounded);
+    public void PlayTackleFinish()
+    {
+        if (_finishingTackle)
+        {
+            return;
+        }
+
+        _finishingTackle = true;
+        _rig?.SetWrappingSustain(false);
+        if (PlayingClip == ContactAnimationPlan.TackleDive)
+        {
+            _rig?.MarkTackleDiveSettle(true);
+        }
+        else
+        {
+            // Blend the reaching pose directly into the driving/fall segment.
+            _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0.18f, 0.07f, playbackScale: 1.22f,
+                allowEarlyExit: false);
+        }
+
+        _rig?.SetState(ContactAnimationPlan.Grounded);
+    }
+
+    public void ApplyContactImpulse(Vector3 direction, float speed)
+    {
+        if (direction.LengthSquared() < 0.001f)
+        {
+            return;
+        }
+
+        _impactDirection = direction.Normalized();
+        _impactSpeed = Mathf.Clamp(speed, 0f, 10f);
+        _impactAge = 0f;
+    }
 
     public void PlayTakedownFall()
     {
         if (!_downed)
         {
             _downed = true;
-            _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0f, 0.08f);
+            _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0.10f, 0.07f, playbackScale: 1.16f);
         }
 
         _rig?.SetState(ContactAnimationPlan.Grounded);
     }
 
     public void PlayBrokenTackle() => _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
-        ContactAnimationPlan.BrokenTackleBreakSeconds, 0.1f);
+        ContactAnimationPlan.BrokenTackleBreakSeconds, 0.06f, restart: true);
+
+    public void PlayTackleRecoil()
+    {
+        _rig?.SetWrappingSustain(false);
+        _rig?.PlayOneShot(ContactAnimationPlan.Stumble, ContactAnimationPlan.StumbleImpactSeconds, 0.06f,
+            restart: true);
+    }
 
     public void PlayBlockEngage() => _rig?.PlayOneShot(ContactAnimationPlan.BlockEngage,
         ContactAnimationPlan.BlockEngageImpactSeconds, 0.1f);
@@ -642,13 +696,42 @@ internal sealed class ContactActor
 
     public void PlayHandoffGive() => _rig?.CancelOneShot("Throw");
 
-    public void AdvanceAnimation(double delta) => _rig?.AdvanceAnimation(delta);
-
-    public void PlaySackFall()
+    public void AdvanceAnimation(double delta)
     {
-        _downed = true;
-        _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0f, 0.08f);
-        _rig?.SetState(ContactAnimationPlan.Grounded);
+        _rig?.AdvanceAnimation(delta);
+        if (_externalPaused || delta <= 0)
+        {
+            return;
+        }
+
+        bool falling = _downed || _finishingTackle;
+        float dt = (float)delta;
+        if (_impactAge < 0.78f)
+        {
+            _impactAge += dt;
+            // Initial velocity of a critically damped spring. Carry momentum into the pose and
+            // dissipate it without sliding the authoritative actor root or changing the ball spot.
+            float response = _impactAge < 0.78f ? _impactAge * Mathf.Exp(-8f * _impactAge) : 0f;
+            Vector3 local = _root.Basis.Inverse() * _impactDirection;
+            float tilt = response * (3.2f + 0.70f * _impactSpeed);
+            var basis = Basis.FromEuler(new Vector3(local.Z * tilt, 0f, -local.X * tilt));
+            Vector3 hips = Vector3.Up * (_height * 0.48f);
+            Vector3 offset = local * (response * (1.7f + 0.50f * _impactSpeed));
+            _contactPivot.Transform = new Transform3D(basis, hips - basis * hips + offset);
+        }
+
+        float target = falling ? 1f : 0f;
+        if (_capsuleFall != target)
+        {
+            _capsuleFall = Mathf.MoveToward(_capsuleFall, target, dt * 2.7f);
+            float angle = Mathf.DegToRad(82f) * Mathf.SmoothStep(0f, 1f, _capsuleFall);
+            Vector3 local = _root.Basis.Inverse() * _impactDirection;
+            Vector3 axis = local.IsZeroApprox() ? Vector3.Right : Vector3.Up.Cross(local).Normalized();
+            var basis = new Basis(axis, angle);
+            Vector3 center = Vector3.Up * (_height * 0.5f);
+            float groundedHeight = CollisionRadius + (_height * 0.5f - CollisionRadius) * Mathf.Cos(angle);
+            _capsule.Transform = new Transform3D(basis, Vector3.Up * groundedHeight - basis * center);
+        }
     }
 
     public void PrepareThrow(float seconds) => _rig?.PlayOneShot("Throw", blend: 0.06,

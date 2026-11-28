@@ -96,6 +96,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private KickOutcomeSnapshot? _lastKick;
     private ExhibitionCommand? _queued;
     private ExhibitionPlayCommit? _playCommit;
+    private StepResult? _playStep;
     private ExhibitionSnapshot _snapshot;
     private ImmutableList<ExhibitionEvent> _events = [];
     private SplitMix64 _administrationRandom;
@@ -367,7 +368,10 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
     }
 
-    public ExhibitionCommit AdvanceOneTick()
+    public ExhibitionCommit AdvanceOneTick() => AdvanceOneTick(out _);
+
+    /// <summary>Also returns the committed scrimmage step, when this game tick advanced the play.</summary>
+    public ExhibitionCommit AdvanceOneTick(out StepResult? playStep)
     {
         lock (_gate)
         {
@@ -383,6 +387,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 ExhibitionSnapshot before = Snapshot;
                 _tickEvents.Clear();
                 _playCommit = null;
+                _playStep = null;
                 _skipClockTickThisStep = false;
                 if (_phase != ExhibitionPhase.Final || _queued is not null)
                 {
@@ -416,6 +421,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                     _coach?.ObserveCommit(commit);
                 }
 
+                playStep = _playStep;
                 return commit;
             }
             finally
@@ -876,6 +882,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         MatchSnapshot previousSnap = _runner!.Snapshot;
         StepResult result = _runner.AdvanceOneTick();
+        _playStep = result;
         _history.Add(result.Snapshot);
         _simulationEvents.AddRange(result.Events);
         _playHash = _runner.ComputeStateHash();

@@ -282,6 +282,7 @@ internal sealed class ContactView
         IndexContactStates();
         ObserveTackle(result.Events);
         _lastReleasedOwner = previous.Passing?.Ball.Owner;
+        SimulationEvent? preceding = null;
         foreach (SimulationEvent simulationEvent in result.Events)
         {
             if (simulationEvent.Kind == SimulationEventKind.PossessionReleased)
@@ -289,7 +290,8 @@ internal sealed class ContactView
                 _lastReleasedOwner = simulationEvent.PlayerId;
             }
 
-            ProcessEvent(simulationEvent, result.Snapshot);
+            ProcessEvent(simulationEvent, result.Snapshot, preceding);
+            preceding = simulationEvent;
         }
 
         _repEnded = _current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
@@ -702,7 +704,7 @@ internal sealed class ContactView
         }
     }
 
-    private void ProcessEvent(SimulationEvent simulationEvent, MatchSnapshot snapshot)
+    private void ProcessEvent(SimulationEvent simulationEvent, MatchSnapshot snapshot, SimulationEvent? preceding)
     {
         if (ContactAnimationPlan.IsContactEvent(simulationEvent.Kind) ||
             simulationEvent.Kind is SimulationEventKind.QuarterbackSacked or SimulationEventKind.HandoffCompleted)
@@ -735,11 +737,16 @@ internal sealed class ContactView
             case SimulationEventKind.TackleAttempted:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? tackler))
                 {
+                    PlayerId? tackleCarrier = snapshot.Passing?.Ball.Owner ?? _lastReleasedOwner;
                     bool dive = ContactAnimationPlan.UseDiveTackle(snapshot, simulationEvent.PlayerId,
-                        snapshot.Passing?.Ball.Owner);
+                        tackleCarrier);
                     bool missed = snapshot.Contact?.Diagnostics is { LastTackler: { } lastTackler,
                         LastTackleOutcome: TackleOutcome.Missed } && lastTackler == simulationEvent.PlayerId;
                     tackler.PlayTackle(dive, protectFullClip: !missed);
+                    if (tackleCarrier is { } target && !missed && _confirmedTackle == (tackler.PlayerId, target))
+                    {
+                        ApplyTackleImpulse(tackler.PlayerId, target, broken: false);
+                    }
                 }
 
                 break;
@@ -747,28 +754,50 @@ internal sealed class ContactView
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? carrier))
                 {
                     carrier.PlayBrokenTackle();
+                    PlayerId? brokenTackler = preceding is { Kind: SimulationEventKind.TackleAttempted } attempt
+                        ? attempt.PlayerId
+                        : snapshot.Contact?.Diagnostics is { LastTackleOutcome: TackleOutcome.BrokenByCarrier } broken
+                            ? broken.LastTackler
+                            : _previous.Contact?.Diagnostics?.LastTackler;
+                    if (brokenTackler is { } beat && beat != carrier.PlayerId &&
+                        ActorFor(beat) is { } beaten)
+                    {
+                        beaten.PlayTackleRecoil();
+                        ApplyTackleImpulse(beat, carrier.PlayerId, broken: true);
+                    }
+
                     AddCameraShake(0.25f);
                 }
 
                 break;
             case SimulationEventKind.CarrierDowned:
+            case SimulationEventKind.QuarterbackSacked:
                 ActorFor(simulationEvent.PlayerId)?.PlayTakedownFall();
                 if (_confirmedTackle is { } downedPair && downedPair.Carrier == simulationEvent.PlayerId &&
-                    ActorFor(downedPair.Tackler) is { PlayingClip: ContactAnimationPlan.TackleDive } diveTackler)
+                    ActorFor(downedPair.Tackler) is { } finishingTackler)
                 {
-                    diveTackler.MarkTackleDiveSettle(true);
+                    finishingTackler.PlayTackleFinish();
+                    if (snapshot.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Assisted &&
+                        _previous.Contact?.Diagnostics?.LastTackler is { } lead && lead != downedPair.Tackler &&
+                        ContactStatusFor(lead) == ContactStatus.Wrapping)
+                    {
+                        ActorFor(lead)?.PlayTackleFinish();
+                        ApplyTackleImpulse(lead, downedPair.Carrier, broken: false);
+                    }
+
+                    ApplyTackleImpulse(downedPair.Tackler, downedPair.Carrier, broken: false);
                 }
 
                 float closingSpeed = snapshot.Contact?.Diagnostics?.LastClosingSpeedMetersPerSecond ?? 0;
-                if (closingSpeed >= 4)
+                if (simulationEvent.Kind == SimulationEventKind.QuarterbackSacked)
+                {
+                    AddCameraShake(0.75f);
+                }
+                else if (closingSpeed >= 4)
                 {
                     AddCameraShake(Mathf.Clamp(closingSpeed * 0.07f, 0.3f, 0.65f));
                 }
 
-                break;
-            case SimulationEventKind.QuarterbackSacked:
-                ActorFor(simulationEvent.PlayerId)?.PlaySackFall();
-                AddCameraShake(0.75f);
                 break;
             case SimulationEventKind.HandoffCompleted:
                 {
@@ -942,6 +971,30 @@ internal sealed class ContactView
     {
         int index = RosterIndex(player);
         return index >= 0 ? _contacts[index].Status : ContactStatus.Open;
+    }
+
+    private void ApplyTackleImpulse(PlayerId tackler, PlayerId carrier, bool broken)
+    {
+        if (PoseFor(_current, tackler) is not { } defender || PoseFor(_current, carrier) is not { } runner)
+        {
+            return;
+        }
+
+        Vector3 across = PracticeField.Point(runner.PositionMeters - defender.PositionMeters);
+        across.Y = 0f;
+        across = across.Normalized();
+        Vector3 runnerVelocity = PracticeField.Point(
+            (PoseFor(_previous, carrier) ?? runner).VelocityMetersPerSecond);
+        Vector3 defenderVelocity = PracticeField.Point(
+            (PoseFor(_previous, tackler) ?? defender).VelocityMetersPerSecond);
+        runnerVelocity.Y = defenderVelocity.Y = 0f;
+        float closing = Mathf.Max(0f, (defenderVelocity - runnerVelocity).Dot(across));
+        float reported = _current.Contact?.Diagnostics?.LastClosingSpeedMetersPerSecond ?? 0f;
+        float speed = Mathf.Max(closing, reported);
+        Vector3 momentum = runnerVelocity + defenderVelocity * 0.65f;
+        Vector3 drive = momentum + across * 2.5f;
+        ActorFor(carrier)?.ApplyContactImpulse(broken ? runnerVelocity + across * 1.7f : drive, speed);
+        ActorFor(tackler)?.ApplyContactImpulse(broken ? runnerVelocity * 0.3f - across * 4f : drive, speed);
     }
 
     private (PlayerId Giver, PlayerId Receiver, float Intensity)? PresentHandoffHands()

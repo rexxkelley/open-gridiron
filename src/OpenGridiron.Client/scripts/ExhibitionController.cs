@@ -391,8 +391,8 @@ public sealed partial class ExhibitionController : Node3D
             SubmitLiveHumanInputs(before);
         }
 
-        ExhibitionCommit commit = _bundle.Match.AdvanceOneTick();
-        HandleCommit(commit, presentTransitions);
+        ExhibitionCommit commit = _bundle.Match.AdvanceOneTick(out StepResult? playStep);
+        HandleCommit(commit, playStep, presentTransitions);
         return commit;
     }
 
@@ -654,7 +654,7 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
-    private void HandleCommit(ExhibitionCommit commit, bool presentTransitions)
+    private void HandleCommit(ExhibitionCommit commit, StepResult? playStep, bool presentTransitions)
     {
         ExhibitionSnapshot after = commit.After;
         if (presentTransitions && _bundle.Match.CurrentKickoff is { ElapsedTicks: 0 } kickoff)
@@ -690,23 +690,19 @@ public sealed partial class ExhibitionController : Node3D
             _skipFinishBannerHold = false;
         }
 
-        // Bridge live play ticks to PlayView!
         if (after.ActivePlaySnapshot is { } activeSnap)
         {
             EnsurePlayViewBound(after, activeSnap);
-            if (commit.Before.Phase == ExhibitionPhase.LivePlay && _previousPlaySnapshot is not null)
-            {
-                _livePlayTicks++;
-                _previousPlaySnapshot = _currentPlaySnapshot ?? activeSnap;
-                _currentPlaySnapshot = activeSnap;
-                RefreshPlayMotions(snap: false);
-                IReadOnlyList<SimulationEvent> simEvents = commit.Play is not null
-                    ? commit.Play.SimulationEvents
-                    : Array.Empty<SimulationEvent>();
-                var step = new StepResult(activeSnap, simEvents, Array.Empty<CommandEnvelope>());
-                _playView?.Commit(step, _previousPlaySnapshot, _motions);
-                ApplyPlayActorCues(after, activeSnap);
-            }
+        }
+
+        if (playStep is { } step && _currentPlaySnapshot is { } previous)
+        {
+            _livePlayTicks++;
+            _previousPlaySnapshot = previous;
+            _currentPlaySnapshot = step.Snapshot;
+            RefreshPlayMotions(snap: false);
+            _playView?.Commit(step, previous, _motions);
+            ApplyPlayActorCues(after, step.Snapshot);
         }
 
         if (presentTransitions && commit.Before.Phase == ExhibitionPhase.LivePlay && after.Phase == ExhibitionPhase.DeadBall)

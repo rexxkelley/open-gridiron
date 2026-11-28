@@ -279,6 +279,22 @@ internal static class Tackling
             0f, wrap.GripTension - GripDecayPerSecond(in carrier, carrierSpeed) * dt);
         float carrierBreak = CarrierLeverage(in carrier, carrierSpeed);
         float hold = TacklerHold(in tackler, in carrier, effectiveGrip);
+        if (openFieldMode && carrierSpeed > 3f)
+        {
+            // A moving back can pull through a side or trailing grip. A square defender still
+            // gets the full hold, and losing balance takes away the runner's leverage.
+            Vector2 toTackler = Planar(tackler.PositionMeters - carrier.PositionMeters);
+            float separation = toTackler.Length();
+            if (separation > MinimumPlanarLength)
+            {
+                Vector2 travel = Planar(carrier.VelocityMetersPerSecond) / carrierSpeed;
+                float angle = Vector2.Dot(travel, toTackler / separation);
+                float flank = Math.Clamp((0.65f - angle) / 1.25f, 0f, 1f);
+                float drive = Math.Clamp((carrierSpeed - 3f) / 4f, 0f, 1f) * carrier.Balance;
+                hold *= 1f - 0.38f * flank * drive;
+            }
+        }
+
         float breakPressure = carrierBreak / MathF.Max(hold, 0.03f);
         float breakChance = openFieldMode
             ? Math.Clamp((breakPressure - 1.24f) * 0.28f, 0f, 0.45f)
@@ -287,6 +303,10 @@ internal static class Tackling
         {
             float tacklerDelta = BoundedBalanceDelta(tackler.Balance,
                 -(0.10f + 0.12f * Math.Clamp(breakPressure - 1f, 0f, 1f)));
+            if (openFieldMode)
+            {
+                tacklerDelta = MathF.Min(tacklerDelta, 0.48f - tackler.Balance);
+            }
             Vector3 carrierDisplacement = MomentumDisplacement(
                 in carrier, 1f, MaximumCarrierDisplacementMeters, dt);
             Vector3 tacklerDisplacement = MomentumDisplacement(
@@ -528,6 +548,10 @@ internal static class Tackling
         {
             float tacklerDelta = BoundedBalanceDelta(tackler.Balance,
                 -Math.Clamp(0.10f + 0.10f * ClampContactSpeed(facts.ClosingSpeed) / 9f, 0f, 0.30f));
+            if (openFieldMode)
+            {
+                tacklerDelta = MathF.Min(tacklerDelta, 0.48f - tackler.Balance);
+            }
             float carrierDelta = BoundedBalanceDelta(carrier.Balance, -0.01f);
             return new TackleResult(TackleOutcome.BrokenByCarrier, TackleReason.CarrierStrength,
                 ContactStatus.Stumbled, carrier.Status, tacklerDelta, carrierDelta,

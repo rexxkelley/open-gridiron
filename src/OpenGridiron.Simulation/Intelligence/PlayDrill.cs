@@ -15,7 +15,7 @@ namespace OpenGridiron.Simulation.Intelligence;
 /// <summary>Constructs one 11v11 assignment-driven play repetition for the client and headless drivers.</summary>
 public static class PlayDrill
 {
-    public const string BackendId = "m4-play-v5";
+    public const string BackendId = "m4-play-v6";
     public static PlayerId QuarterbackId { get; } = new(1);
     public static ControllerId Controller { get; } = new(1);
 

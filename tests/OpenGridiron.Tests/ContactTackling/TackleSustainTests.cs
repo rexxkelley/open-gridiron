@@ -125,6 +125,42 @@ public sealed class TackleSustainTests
     }
 
     [Fact]
+    public void OpenFieldRunnerPullsThroughFlankWrapsMoreOftenThanSquareWraps()
+    {
+        var (square, carrier, _) = TackleFixture.Pair(0f, 4f, tacklerStatus: ContactStatus.Wrapping,
+            carrierStatus: ContactStatus.Wrapped, carrierAttributes: TackleFixture.StrongCarrier,
+            carrierSpeedOverride: 7.8f, carrierMass: 112f);
+        ContactBody flank = square with { PositionMeters = new Vector3(-0.56f, 0.70f, 0f) };
+        WrapState wrap = TackleFixture.Wrap(grip: 0.60f);
+        int squareBreaks = 0;
+        int flankBreaks = 0;
+        for (ulong seed = 1; seed <= 128; seed++)
+        {
+            var squareRandom = new SplitMix64(seed);
+            var flankRandom = new SplitMix64(seed);
+            TackleResult squareResult = Tackling.Sustain(square, carrier, wrap, TackleFixture.Dt,
+                ref squareRandom, openFieldMode: true);
+            TackleResult flankResult = Tackling.Sustain(flank, carrier, wrap, TackleFixture.Dt,
+                ref flankRandom, openFieldMode: true);
+            Assert.Equal(squareRandom.State, flankRandom.State);
+            squareBreaks += squareResult.Outcome == TackleOutcome.BrokenByCarrier ? 1 : 0;
+            if (flankResult.Outcome == TackleOutcome.BrokenByCarrier)
+            {
+                flankBreaks++;
+                Assert.Equal(ContactStatus.Open, flankResult.CarrierStatus);
+                Assert.Equal(ContactStatus.Stumbled, flankResult.TacklerStatus);
+                Assert.False(flankResult.WrapEstablished);
+                Assert.True(flankResult.CarrierDisplacementMeters.X > 0f);
+                Assert.InRange(flank.Balance + flankResult.TacklerBalanceDelta, 0f, 0.481f);
+            }
+        }
+
+        Assert.True(flankBreaks > squareBreaks,
+            $"Matched seeds should favor breaking the flank wrap, flank={flankBreaks}, square={squareBreaks}.");
+        Assert.InRange(flankBreaks, 1, 127);
+    }
+
+    [Fact]
     public void EstablishWrap_SeedsGripAndAdvanceWrap_DecaysIt()
     {
         (ContactBody tackler, ContactBody carrier, ContactManifold manifold) = TackleFixture.Pair(0f, 4f);

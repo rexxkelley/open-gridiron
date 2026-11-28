@@ -35,6 +35,7 @@ internal static class ContactChecks
         CheckFootPlant(riggedActor);
         CheckBallGrip(view.Ball, riggedActor);
         CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
+        CheckImpactMotion(riggedActor);
 
         Transcript? presentation = null;
         int terminal = 0;
@@ -66,12 +67,40 @@ internal static class ContactChecks
             $"ball_asset={view.HasBallAsset}");
     }
 
+    private static void CheckImpactMotion(ContactActor actor)
+    {
+        actor.Reset();
+        Transform3D actorRoot = actor.Root.Transform;
+        Vector3 left = actor.Root.Basis.X;
+        actor.ApplyContactImpulse(left, speed: 7f);
+        actor.AdvanceAnimation(0.10);
+        Transform3D hit = actor.ContactVisualTransform;
+        Vector3 hips = Vector3.Up * (actor.Height * 0.48f);
+        Require((hit * hips - hips).X > 0.10f && hit.Basis.Y.X > 0.15f,
+            "A lateral tackle impulse must push and tip the visual body in the hit direction.");
+        Require(actor.Root.Transform == actorRoot, "The physical reaction cannot move the committed actor root.");
+
+        actor.SetPaused(true);
+        actor.AdvanceAnimation(0.10);
+        Require(actor.ContactVisualTransform == hit, "The impact pose freezes with the client paused.");
+        actor.SetPaused(false);
+        for (int frame = 0; frame < 48; frame++)
+        {
+            actor.AdvanceAnimation(1.0 / 60.0);
+        }
+
+        Require(actor.ContactVisualTransform.IsEqualApprox(Transform3D.Identity),
+            "The body springs back to its authored pose without holding a visual displacement.");
+        actor.Reset();
+    }
+
     private static void CheckContinuousLocomotion(ContactActor actor)
     {
         const int sampleRate = 120;
         const double stepSeconds = 1.0 / 60;
         var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
-        var model = actor.Root.GetChildren().OfType<Node3D>().Single(node => node.IsAncestorOf(player));
+        var model = actor.Root.GetNode<Node3D>("ContactMotion").GetChildren().OfType<Node3D>()
+            .Single(node => node.IsAncestorOf(player));
         Vector3 restRotation = model.Rotation;
 
         foreach (int fps in new[] { 30, 60, 120 })
@@ -749,6 +778,22 @@ internal static class ContactChecks
                     break;
                 case SimulationEventKind.TackleBroken:
                     expected[simulationEvent.PlayerId] = ContactAnimationPlan.BrokenTackle;
+                    if (step.Snapshot.Contact?.Diagnostics is
+                        { LastTackleOutcome: TackleOutcome.BrokenByCarrier, LastTackler: { } beaten })
+                    {
+                        expected[beaten] = ContactAnimationPlan.Stumble;
+                    }
+
+                    break;
+                case SimulationEventKind.CarrierDowned:
+                case SimulationEventKind.QuarterbackSacked:
+                    if (step.Snapshot.Contact?.Diagnostics is { LastTackler: { } finisher } &&
+                        view.Actors.TryGetValue(finisher, out ContactActor? finishingActor) &&
+                        finishingActor.PlayingClip == ContactAnimationPlan.FallForward)
+                    {
+                        expected[finisher] = ContactAnimationPlan.FallForward;
+                    }
+
                     break;
                 case SimulationEventKind.ContactEngaged:
                     {
