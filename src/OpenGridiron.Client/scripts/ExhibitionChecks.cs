@@ -413,6 +413,7 @@ internal static class ExhibitionChecks
         FieldIdentityChecks.Run(host, snapshot);
         PlayCallerChecks.Run(host);
         ConditionAndStatsChecks.Run(host, snapshot);
+        LiveKickChecks.Run(host);
     }
 
     private static void Require(bool condition, string message)

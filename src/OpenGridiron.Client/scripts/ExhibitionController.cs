@@ -54,6 +54,13 @@ public sealed partial class ExhibitionController : Node3D
     private TeamSide? _huddlePoseOffense;
     private ExhibitionKickPresentation? _kickPresentation;
     private ExhibitionCommit? _presentedKick;
+    private KickLiveSnapshot? _previousLiveKick;
+    private PlayerId? _liveKickControlledOverride;
+    private EntityId? _lastLiveControlledEntity;
+    private int _liveKickTackleBuffer;
+    private float _liveKickTackleEffort;
+    private TeamSide _liveKickKickingSide;
+    private bool _liveKickOutcomeShown;
     private bool _kickBannerShown;
     private bool _pendingGather;
     private bool _gatherWithKickActors;
@@ -185,7 +192,8 @@ public sealed partial class ExhibitionController : Node3D
     internal IReadOnlyDictionary<PlayerId, ActorRosterIdentity> ActiveRosterIdentitiesForCheck => _activeRosterIdentities;
     internal IReadOnlyList<ExhibitionResultCue> ResultCueHistoryForCheck => _resultCueHistoryForCheck;
     internal bool IsPresentingKickForCheck => IsPresentingKick;
-    private bool IsPresentingKick => _presentedKick is not null || _kickPresentation is { PlayingKickoff: true };
+    private bool IsPresentingKick => _presentedKick is not null || _previousLiveKick is not null ||
+        _kickPresentation is { PlayingKickoff: true };
 
     /// <summary>Feeds one input event through the production live-play handler for the headless exhibition check.</summary>
     internal void HandleLivePlayInputForCheck(InputEvent @event) =>
@@ -334,6 +342,12 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        if (snap.KickLive is { } liveKick)
+        {
+            HandleLiveKickInput(@event, snap, liveKick);
+            return;
+        }
+
         if (snap.Phase is ExhibitionPhase.BetweenPlays or ExhibitionPhase.QuarterBreak)
         {
             if (@event.IsPressed() && !@event.IsEcho() &&
@@ -386,7 +400,11 @@ public sealed partial class ExhibitionController : Node3D
     private ExhibitionCommit AdvanceOneAuthoritativeTick(bool presentTransitions)
     {
         ExhibitionSnapshot before = _bundle.Match.Snapshot;
-        if (before.Phase == ExhibitionPhase.LivePlay)
+        if (before.KickLive is { } liveKick)
+        {
+            SubmitLiveKickInputs(before, liveKick);
+        }
+        else if (before.Phase == ExhibitionPhase.LivePlay)
         {
             SubmitLiveHumanInputs(before);
         }
@@ -657,6 +675,17 @@ public sealed partial class ExhibitionController : Node3D
     private void HandleCommit(ExhibitionCommit commit, StepResult? playStep, bool presentTransitions)
     {
         ExhibitionSnapshot after = commit.After;
+        if (presentTransitions && after.KickLive is { } live)
+        {
+            PresentLiveKick(commit, live);
+            return;
+        }
+
+        if (presentTransitions && _previousLiveKick is not null)
+        {
+            FinishLiveKickPresentation(commit);
+        }
+
         if (presentTransitions && _bundle.Match.CurrentKickoff is { ElapsedTicks: 0 } kickoff)
         {
             PrepareKickPresentation();
@@ -1065,7 +1094,18 @@ public sealed partial class ExhibitionController : Node3D
 
     private void AdvanceKickPresentation(double delta)
     {
-        ExhibitionKickPresentation view = _kickPresentation!;
+        if (_previousLiveKick is not null)
+        {
+            AdvanceLiveKickPresentation(delta);
+            return;
+        }
+
+        if (_kickPresentation is null)
+        {
+            return;
+        }
+
+        ExhibitionKickPresentation view = _kickPresentation;
         if (view.PlayingKickoff && !view.OutcomeVisible)
         {
             AdvanceLiveKickoff(view, delta);
@@ -1117,6 +1157,339 @@ public sealed partial class ExhibitionController : Node3D
                 break;
             }
         }
+    }
+
+    private void AdvanceLiveKickPresentation(double delta)
+    {
+        if (_kickPresentation is not { Live: true } view)
+        {
+            return;
+        }
+
+        _tickAccumulator = Math.Min(_tickAccumulator + delta * ExhibitionMatch.TickRateHz, MaxTicksPerFrame);
+        bool advanced = false;
+        while (_tickAccumulator >= 1 && _previousLiveKick is not null)
+        {
+            _tickAccumulator -= 1;
+            advanced = true;
+            AdvanceOneAuthoritativeTick(presentTransitions: true);
+        }
+
+        if (!advanced && _previousLiveKick is { } current)
+        {
+            view.PresentLive(current, current, delta);
+            _playView?.TrackCamera(delta, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
+        }
+    }
+
+    private void PresentLiveKick(ExhibitionCommit commit, KickLiveSnapshot live)
+    {
+        if (_previousLiveKick is null)
+        {
+            PrepareKickPresentation();
+            _liveKickKickingSide = commit.Before.KickingTeam ?? commit.Before.Possession;
+            _liveKickControlledOverride = null;
+            _liveKickTackleBuffer = 0;
+            _liveKickOutcomeShown = false;
+            _lastLiveControlledEntity = live.ControlledPlayer;
+            ExhibitionKickPresentation view = KickView(commit.Before);
+            KickKind kind = commit.Play?.Kick?.Kind ??
+                (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
+            view.BeginLive(commit.Before, live, kind);
+            EnsureLiveKickPlayView(commit.Before, view, live);
+            _playWorldRoot?.Show();
+            _playView?.SetPaused(false);
+            _playView?.CommitLiveKick(live, live);
+            view.PresentLive(live, live, 1.0 / ExhibitionMatch.TickRateHz);
+        }
+        else
+        {
+            KickLiveSnapshot previous = _previousLiveKick;
+            if (live.ControlledPlayer != _lastLiveControlledEntity)
+            {
+                _lastLiveControlledEntity = live.ControlledPlayer;
+                _liveKickControlledOverride = null;
+            }
+
+            _playView?.CommitLiveKick(live, previous);
+            _kickPresentation?.PresentLive(live, previous, 1.0 / ExhibitionMatch.TickRateHz);
+        }
+
+        _previousLiveKick = live;
+        _playView?.TrackCamera(1.0 / ExhibitionMatch.TickRateHz, _feel.FollowDistanceMeters,
+            _feel.FollowPitchDegrees, _paused);
+        ApplyLiveKickActorCues(live);
+        _scrimmageMarkers.Update(commit.After);
+        _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
+        if (live.Outcome is { } outcome)
+        {
+            if (commit.Events.FirstOrDefault(static ev => ev.Kind == ExhibitionEventKind.PenaltyFlagged)?.Penalty is { } flag)
+            {
+                _hud.ShowPenaltyPrompt(flag, TeamFor(flag.OffendingTeam), TeamFor(OtherTeam(flag.OffendingTeam)),
+                    humanDecides: false);
+            }
+
+            _hud.UpdateMatchStats(commit.After, _bundle.Stats.BuildBoxScore(), _bundle.Stats.GetActiveDrive(),
+                _bundle.HomeTeam, _bundle.AwayTeam);
+            ShowLiveKickOutcomeCue(commit, outcome);
+        }
+    }
+
+    private void EnsureLiveKickPlayView(ExhibitionSnapshot snap, ExhibitionKickPresentation kickView,
+        KickLiveSnapshot live)
+    {
+        PlayOptions options = LiveKickPresentationSupport.CreateOptions(
+            ExhibitionHuddleTransition.LineX(snap.DownDistance), snap.DownDistance.AttackSign);
+        PlayDefinition offense = options.Offense;
+        PlayDefinition defense = options.Defense;
+        if (_playWorldRoot is not null)
+        {
+            RemoveChild(_playWorldRoot);
+            _playWorldRoot.QueueFree();
+        }
+
+        _playWorldRoot = new Node3D { Name = "ExhibitionPlayWorld" };
+        AddChild(_playWorldRoot);
+        TeamDefinition kickingTeam = TeamFor(_liveKickKickingSide);
+        TeamDefinition receivingTeam = TeamFor(OtherTeam(_liveKickKickingSide));
+        PlaySetup setup = LiveKickPresentationSupport.CreateSetup(options) with { FeelConfig = _feel };
+        _playView = new PlayView(_playWorldRoot, live.Players, _simConfig, setup, options,
+            new Color(kickingTeam.PrimaryColorHex), new Color(receivingTeam.PrimaryColorHex));
+        _playView.ApplyFeelConfig(_feel);
+        if (_playWorldRoot.GetNodeOrNull<CanvasLayer>("PlayHud") is { } practiceHud)
+        {
+            practiceHud.Visible = false;
+        }
+
+        _activePlayOptions = options;
+        _visuals = PlayVisuals.Build(options);
+        _viewOffenseSide = null;
+        _boundPlayIdentity = -1;
+        _previousPlaySnapshot = live.Players;
+        _currentPlaySnapshot = live.Players;
+        _livePlayTicks = 0;
+        Array.Clear(_playCommandSeq);
+        ClearLiveInput();
+        _activeRosterIdentities = [];
+        for (int index = 0; index < live.Players.Players.Count; index++)
+        {
+            if (kickView.GetActorIdentity(index) is { } identity)
+            {
+                _activeRosterIdentities[live.Players.Players[index].PlayerId] = identity;
+            }
+        }
+
+        _activePlayActors = ContactActor.FindInScene(_playWorldRoot);
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            if (_activeRosterIdentities.TryGetValue(id, out ActorRosterIdentity? identity))
+            {
+                actor.SetRosterIdentity(identity);
+            }
+        }
+
+        PlayerId controlled = _liveKickControlledOverride ??
+            LivePlayerIdForEntity(live, live.ControlledPlayer) ?? new PlayerId(12);
+        _playView.SetManualControl(controlled, controllingDefense: false, smoothCamera: false);
+    }
+
+    private void ApplyLiveKickActorCues(KickLiveSnapshot live)
+    {
+        if (_activePlayActors.Count == 0)
+        {
+            return;
+        }
+
+        PlayerId? controlled = _liveKickControlledOverride ??
+            LivePlayerIdForEntity(live, live.ControlledPlayer);
+        PlayerId? carrier = LivePlayerIdForEntity(live, live.Ball.Carrier);
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            ActorRosterIdentity? identity = _activeRosterIdentities.GetValueOrDefault(id);
+            actor.SetCueState(id == controlled, showControlledGroundRing: id == controlled,
+                isBallCarrier: id == carrier, stamina: identity?.Stamina, wear: identity?.Wear,
+                conditionBand: identity?.ConditionBand);
+        }
+
+        ActorRosterIdentity? controlledIdentity = controlled is { } controlledId
+            ? _activeRosterIdentities.GetValueOrDefault(controlledId)
+            : null;
+        ActorRosterIdentity? carrierIdentity = carrier is { } carrierId
+            ? _activeRosterIdentities.GetValueOrDefault(carrierId)
+            : null;
+        bool controllingDefense = controlled is { } selectedPlayer && !IsKickingLivePlayer(live, selectedPlayer);
+        _hud.UpdatePlayerIdentity(controlledIdentity, carrierIdentity,
+            controllingDefense: controllingDefense, visible: true);
+        if (controlled is { } selected)
+        {
+            _playView?.SetManualControl(selected, controllingDefense);
+        }
+    }
+
+    private void ShowLiveKickOutcomeCue(ExhibitionCommit commit, KickOutcomeSnapshot outcome)
+    {
+        if (_liveKickOutcomeShown)
+        {
+            return;
+        }
+
+        _liveKickOutcomeShown = true;
+        ExhibitionResultCue cue = ExhibitionResultCueProjector.ProjectKickoffOutcomeCue(
+            commit.Before, commit.After, outcome, commit.Events, _bundle.HomeTeam, _bundle.AwayTeam);
+        RecordAndShowResultCue(cue, presentTransitions: false);
+    }
+
+    private void FinishLiveKickPresentation(ExhibitionCommit commit)
+    {
+        KickLiveSnapshot? last = _previousLiveKick;
+        _previousLiveKick = null;
+        _liveKickControlledOverride = null;
+        _lastLiveControlledEntity = null;
+        _liveKickTackleBuffer = 0;
+        _kickPresentation?.Hide();
+        if (last is not null)
+        {
+            _huddlePose = last.Players;
+            _huddlePoseOffense = _liveKickKickingSide;
+            if (last.Outcome is { } outcome)
+            {
+                ShowLiveKickOutcomeCue(commit, outcome);
+            }
+        }
+
+        _gatherWithKickActors = false;
+        _viewOffenseSide = null;
+        _boundPlayIdentity = -1;
+        _playWorldRoot?.Show();
+        _playView?.SetPaused(_paused);
+        _tickAccumulator = 0;
+    }
+
+    private void HandleLiveKickInput(InputEvent @event, ExhibitionSnapshot snap, KickLiveSnapshot live)
+    {
+        if (!@event.IsPressed() || @event.IsEcho())
+        {
+            return;
+        }
+
+        if (PlayControls.DefensiveTackleEffort(@event) is { } tackleEffort)
+        {
+            _liveKickTackleBuffer = _feel.InputBufferTicks;
+            _liveKickTackleEffort = tackleEffort;
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
+        if (PlayControls.CommandFor(@event) is not { } command)
+        {
+            return;
+        }
+
+        switch (command)
+        {
+            case PlayCommand.FocusNext:
+                SwitchLiveKickActor(live);
+                GetViewport().SetInputAsHandled();
+                break;
+            case PlayCommand.Model:
+                _playView?.ToggleModel();
+                GetViewport().SetInputAsHandled();
+                break;
+        }
+    }
+
+    private void SwitchLiveKickActor(KickLiveSnapshot live)
+    {
+        IReadOnlyList<PlayerSnapshot> players = live.Players.Players;
+        if (players.Count <= 11)
+        {
+            return;
+        }
+
+        PlayerId current = _liveKickControlledOverride ??
+            LivePlayerIdForEntity(live, live.ControlledPlayer) ?? players[11].PlayerId;
+        int currentIndex = -1;
+        for (int index = 11; index < players.Count; index++)
+        {
+            if (players[index].PlayerId == current)
+            {
+                currentIndex = index;
+                break;
+            }
+        }
+
+        int nextIndex = currentIndex < 11 ? 11 : (currentIndex - 11 + 1) % (players.Count - 11) + 11;
+        _liveKickControlledOverride = players[nextIndex].PlayerId;
+        _playView?.SetManualControl(_liveKickControlledOverride.Value, controllingDefense: false);
+        _playView?.OnUiSound(PlayUiSound.Switch);
+        ApplyLiveKickActorCues(live);
+    }
+
+    private void SubmitLiveKickInputs(ExhibitionSnapshot snap, KickLiveSnapshot live)
+    {
+        PlayerId? controlled = _liveKickControlledOverride ??
+            LivePlayerIdForEntity(live, live.ControlledPlayer);
+        if (controlled is not { } player)
+        {
+            return;
+        }
+
+        bool kicking = IsKickingLivePlayer(live, player);
+        TeamSide team = kicking ? _liveKickKickingSide : OtherTeam(_liveKickKickingSide);
+        if (ControlOf(team) != ControlMode.Human)
+        {
+            return;
+        }
+
+        Basis camera = _kickPresentation?.Camera.GlobalBasis ?? Basis.Identity;
+        var frame = new CameraInputFrame(camera, camera, camera, SwingActive: false, SwingProgress: 0f);
+        MoveIntent move = PracticeInput.Read(frame, _inputStabilizer, locomotion: true, _feel);
+        ContactIntent contact = default;
+        if (LivePlayerIdForEntity(live, live.Ball.Carrier) == player)
+        {
+            contact = PracticeInput.IsProtectBallHeld() ? ContactIntent.ProtectBall() : default;
+        }
+        else if (_liveKickTackleBuffer > 0)
+        {
+            _liveKickTackleBuffer--;
+            contact = ContactIntent.Tackle(_liveKickTackleEffort);
+        }
+
+        ControllerId controller = team == snap.Possession ? OffenseController : DefenseController;
+        SubmitPlayCommand(team, controller, live.Players, player, move, default, contact);
+    }
+
+    private static bool IsKickingLivePlayer(KickLiveSnapshot live, PlayerId player)
+    {
+        IReadOnlyList<PlayerSnapshot> players = live.Players.Players;
+        for (int index = 0; index < players.Count; index++)
+        {
+            if (players[index].PlayerId == player)
+            {
+                return index < 11;
+            }
+        }
+
+        return false;
+    }
+
+    private static PlayerId? LivePlayerIdForEntity(KickLiveSnapshot live, EntityId? entity)
+    {
+        if (entity is not { } entityId)
+        {
+            return null;
+        }
+
+        IReadOnlyList<PlayerSnapshot> players = live.Players.Players;
+        for (int index = 0; index < players.Count; index++)
+        {
+            if (players[index].EntityId == entityId)
+            {
+                return players[index].PlayerId;
+            }
+        }
+
+        return null;
     }
 
     private void ShowCommittedKickOutcome()

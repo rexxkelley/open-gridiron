@@ -471,6 +471,18 @@ internal sealed class ContactView
         }
     }
 
+    /// <summary>
+    /// Adopts an authoritative live snapshot without running contact, passing or event presentation.
+    /// Used by the special-teams kick view, which owns the ball and camera separately.
+    /// </summary>
+    public void CommitLive(MatchSnapshot previous, MatchSnapshot current)
+    {
+        _previous = previous;
+        _current = current;
+        _cameraStepAdvance = true;
+        _hudDirty = true;
+    }
+
     public void SetBallLandingReticleVisible(bool visible) => _showBallLandingReticle = visible;
 
     public void SetPlayCameraContext(PlayCameraContext context)

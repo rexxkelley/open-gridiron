@@ -326,7 +326,9 @@ A human-controlled carrier accelerates faster when sprinting in the direction th
 Tab or D-pad up selects a defender before the snap and during live defense in practice or exhibition.
 The switch favors the runner's path or the projected catch point. A defender who gains possession
 takes control for the return. In practice, press O to change sides. Use `--auto-qb` for film mode.
-The client submits typed commands through `MatchRunner.Submit` and animates the committed results.
+During a live kickoff or punt, the kick camera follows the committed ball and Tab or D-pad up cycles
+control across the receiving coverage actors; move and contact inputs are submitted for the controlled
+live actor. The client submits typed commands through `MatchRunner.Submit` and animates the committed results.
 
 #### Defensive reps
 

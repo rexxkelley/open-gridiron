@@ -64,6 +64,8 @@ internal sealed class ExhibitionKickPresentation
     private KickCameraPose _currentCameraPose;
     private float _elapsed;
     private bool _catchPlayed;
+    private bool _live;
+    private KickLiveSnapshot? _liveCurrent;
 
     public ExhibitionKickPresentation(Node3D scene, TeamSide team, Color kicking, Color receiving)
     {
@@ -173,9 +175,11 @@ internal sealed class ExhibitionKickPresentation
     public TeamSide Team { get; }
     public Camera3D Camera => _camera;
     public KickCameraPose CurrentCameraPose => _currentCameraPose;
-    public bool Playing => _kick is not null || _kickoff is not null;
+    public bool Playing => _live || _kick is not null || _kickoff is not null;
     public bool PlayingKickoff => _kickoff is not null;
     public bool Showing => _root.Visible;
+    public bool Live => _live;
+    internal KickLiveSnapshot? LiveSnapshotForCheck => _liveCurrent;
     internal Vector3 BallPositionForCheck => _ball.Root.Position;
     internal bool LandingZoneVisibleForCheck => _landingZoneRoot.Visible;
     internal KickoffLandingZoneBounds LandingZoneBoundsForCheck => _landingZoneBounds;
@@ -184,9 +188,13 @@ internal sealed class ExhibitionKickPresentation
     internal KickoffZoneStatus CatchCueStatusForCheck => _catchCueStatus;
     internal long? LastGroundContactTickForCheck => _groundContactDedup.LastGroundContactTick;
     internal ContactActor GetActorForCheck(int index) => _actors[index];
-    public bool OutcomeVisible => _kickoff is { } kickoff ? kickoff.Outcome is not null : Playing && _elapsed >= ResolutionSeconds;
-    public bool Complete => OutcomeVisible && _elapsed >= (_kickoff is { } kickoff
-        ? StrikeSeconds + kickoff.ElapsedTicks / (float)ExhibitionMatch.TickRateHz : ResolutionSeconds) + OutcomeSeconds;
+    public bool OutcomeVisible => _live
+        ? _liveCurrent?.Outcome is not null
+        : _kickoff is { } kickoff ? kickoff.Outcome is not null : Playing && _elapsed >= ResolutionSeconds;
+    public bool Complete => _live
+        ? _liveCurrent?.Phase == KickLivePhase.Dead
+        : OutcomeVisible && _elapsed >= (_kickoff is { } kickoff
+            ? StrikeSeconds + kickoff.ElapsedTicks / (float)ExhibitionMatch.TickRateHz : ResolutionSeconds) + OutcomeSeconds;
     private float ResolutionSeconds => StrikeSeconds + _trajectory.HangTime + ReturnSeconds + RecoverySeconds;
     private float ReturnSeconds => _kick is { ResultKind: KickResultKind.Returned } kick
         ? Math.Clamp(MathF.Abs(kick.FinalSpotXMeters - kick.LandingSpotMeters.X) / 7, 0.45f, 4f)
@@ -261,6 +269,8 @@ internal sealed class ExhibitionKickPresentation
         _elapsed = 0;
         _kick = null;
         _kickoff = null;
+        _live = false;
+        _liveCurrent = null;
         _catchPlayed = false;
         _groundContactDedup.Reset();
         _committedGroundPoint = null;
@@ -270,6 +280,7 @@ internal sealed class ExhibitionKickPresentation
         {
             actor.Reset();
             actor.SetPaused(false);
+            actor.Root.Show();
         }
 
         Render(0, snap: true);
@@ -324,8 +335,91 @@ internal sealed class ExhibitionKickPresentation
     {
         _kickoff = null;
         _committedGroundPoint = null;
+        _live = false;
+        _liveCurrent = null;
         _landingZoneRoot.Visible = false;
         _catchCueRoot.Visible = false;
+    }
+
+    /// <summary>
+    /// Switches the special-teams view to the authoritative live kick. The scripted 22 actors stop
+    /// positioning themselves; only the committed ball, camera and landing cues remain.
+    /// </summary>
+    public void BeginLive(ExhibitionSnapshot before, KickLiveSnapshot live, KickKind kind)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(live);
+        live.Validate();
+        Preview(before, kind);
+        _live = true;
+        _liveCurrent = live;
+        _kind = kind;
+        _kick = null;
+        _kickoff = null;
+        _committedGroundPoint = null;
+        _catchPlayed = false;
+        _elapsed = StrikeSeconds + live.ElapsedTicks / (float)ExhibitionMatch.TickRateHz;
+        foreach (ContactActor actor in _actors)
+        {
+            actor.Root.Hide();
+        }
+
+        if (_leg is not null)
+        {
+            _leg.Swing = 0;
+            _leg.Phase = 0;
+        }
+
+        PresentLive(live, live, 1.0 / ExhibitionMatch.TickRateHz);
+    }
+
+    /// <summary>
+    /// Presents one committed live kick tick. PlayView owns the 22 player poses; this view only moves
+    /// the ball, landing cues and kick camera from <see cref="KickLiveSnapshot.Ball"/>.
+    /// </summary>
+    public void PresentLive(KickLiveSnapshot current, KickLiveSnapshot previous,
+        double delta = 1.0 / ExhibitionMatch.TickRateHz)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(previous);
+        _liveCurrent = current;
+        float liveSeconds = Math.Max(0, current.ElapsedTicks) / (float)ExhibitionMatch.TickRateHz;
+        _elapsed = StrikeSeconds + liveSeconds;
+        FieldPoint ball = current.Ball.PositionMeters;
+        _ball.Root.Visible = true;
+        _ball.Root.Position = PracticeField.Point(ball);
+        _ball.Root.Rotation = LiveBallRotation(current.Ball);
+        UpdateLiveVisualCues(current);
+
+        float aspect = 16f / 9f;
+        if (_camera.GetViewport() is { } viewport)
+        {
+            Vector2 rectSize = viewport.GetVisibleRect().Size;
+            if (rectSize.X > 1f && rectSize.Y > 1f)
+            {
+                aspect = rectSize.X / rectSize.Y;
+            }
+        }
+
+        float hangTime = current.Ball.InFlight
+            ? liveSeconds + TimeToLiveLanding(current.Ball)
+            : liveSeconds + 0.001f;
+        KickCameraPose targetPose = SolveCameraPose(
+            _kind,
+            _direction,
+            Origin(_kind, _line, _direction),
+            ball,
+            null,
+            LiveReturner(current),
+            PredictLiveLanding(current.Ball),
+            current.Outcome?.ResultKind ?? KickResultKind.None,
+            StrikeSeconds + liveSeconds,
+            hangTime,
+            1f,
+            _crossbarHeight,
+            _goalpostHalfWidth,
+            aspect);
+        ApplyCameraPose(targetPose, (float)Math.Max(0, delta), snap: false);
     }
 
     public void Advance(double seconds)
@@ -342,7 +436,8 @@ internal sealed class ExhibitionKickPresentation
         }
     }
 
-    public MatchSnapshot CapturePoses() => new(new MatchId(1), new SimulationTick(1), _poses);
+    public MatchSnapshot CapturePoses() => _liveCurrent?.Players ??
+        new(new MatchId(1), new SimulationTick(1), _poses);
 
     public void PresentHuddle(MatchSnapshot poses, double seconds)
     {
@@ -369,6 +464,8 @@ internal sealed class ExhibitionKickPresentation
         _root.Hide();
         _kick = null;
         _kickoff = null;
+        _live = false;
+        _liveCurrent = null;
         _committedGroundPoint = null;
         _groundContactDedup.Reset();
         _landingZoneRoot.Visible = false;
@@ -384,6 +481,16 @@ internal sealed class ExhibitionKickPresentation
 
     private void Render(float delta, bool snap)
     {
+        if (_live)
+        {
+            if (_liveCurrent is { } live)
+            {
+                PresentLive(live, live, delta);
+            }
+
+            return;
+        }
+
         bool tee = IsTee(_kind);
         bool punt = _kind == KickKind.Punt;
         bool placement = !tee && !punt;
@@ -562,6 +669,118 @@ internal sealed class ExhibitionKickPresentation
         UpdateKickoffActorCues();
     }
 
+    private void ApplyCameraPose(KickCameraPose targetPose, float delta, bool snap)
+    {
+        if (snap || delta > 0.25f)
+        {
+            _currentCameraPose = targetPose;
+        }
+        else
+        {
+            float alpha = 1f - Mathf.Exp(-14f * Math.Max(delta, 0f));
+            Vector3 cameraPoint = _currentCameraPose.Position.Lerp(targetPose.Position, alpha);
+            Vector3 lookTarget = _currentCameraPose.LookTarget.Lerp(targetPose.LookTarget, alpha);
+            float fov = Mathf.Lerp(_currentCameraPose.FovDegrees, targetPose.FovDegrees, alpha);
+            _currentCameraPose = BuildCameraPose(cameraPoint, lookTarget, fov);
+        }
+
+        _camera.Fov = _currentCameraPose.FovDegrees;
+        _camera.LookAtFromPosition(_currentCameraPose.Position, _currentCameraPose.LookTarget, Vector3.Up);
+    }
+
+    private static Vector3 LiveBallRotation(KickBallSnapshot ball)
+    {
+        FieldPoint velocity = ball.VelocityMetersPerSecond;
+        if (velocity.LengthSquared() < 0.0001f)
+        {
+            return Vector3.Zero;
+        }
+
+        // Keep the long axis along the committed horizontal travel; the vertical arc is presentation-only.
+        return new Vector3(0, 0, MathF.Atan2(velocity.Y, velocity.X));
+    }
+
+    private static FieldPoint? PredictLiveLanding(KickBallSnapshot ball)
+    {
+        if (!ball.InFlight)
+        {
+            return ball.PositionMeters with { Z = 0f };
+        }
+
+        float seconds = TimeToLiveLanding(ball);
+        FieldPoint position = ball.PositionMeters;
+        FieldPoint velocity = ball.VelocityMetersPerSecond;
+        return new FieldPoint(position.X + velocity.X * seconds, position.Y + velocity.Y * seconds, 0f);
+    }
+
+    private static float TimeToLiveLanding(KickBallSnapshot ball)
+    {
+        const float gravity = 9.80665f;
+        float height = MathF.Max(0.05f, ball.PositionMeters.Z);
+        float vertical = ball.VelocityMetersPerSecond.Z;
+        float discriminant = vertical * vertical + 2 * gravity * height;
+        if (!float.IsFinite(discriminant) || discriminant <= 0f)
+        {
+            return 0.35f;
+        }
+
+        return Math.Clamp((vertical + MathF.Sqrt(discriminant)) / gravity, 0.1f, 8f);
+    }
+
+    private static FieldPoint? LiveReturner(KickLiveSnapshot live)
+    {
+        if (live.Ball.Carrier is { } carrier)
+        {
+            for (int index = 0; index < live.Players.Players.Count; index++)
+            {
+                PlayerSnapshot player = live.Players.Players[index];
+                if (player.EntityId == carrier)
+                {
+                    return player.PositionMeters;
+                }
+            }
+        }
+
+        int count = live.Players.Players.Count;
+        FieldPoint ball = live.Ball.PositionMeters;
+        FieldPoint? best = null;
+        float bestDistance = float.PositiveInfinity;
+        for (int index = Math.Min(11, count); index < count; index++)
+        {
+            FieldPoint point = live.Players.Players[index].PositionMeters;
+            float dx = point.X - ball.X;
+            float dy = point.Y - ball.Y;
+            float distance = dx * dx + dy * dy;
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = point;
+            }
+        }
+
+        return best;
+    }
+
+    private void UpdateLiveVisualCues(KickLiveSnapshot live)
+    {
+        if (_kind != KickKind.Kickoff || !Showing || live.Phase != KickLivePhase.Flight || !live.Ball.InFlight)
+        {
+            _landingZoneRoot.Visible = false;
+            _catchCueRoot.Visible = false;
+            return;
+        }
+
+        if (PredictLiveLanding(live.Ball) is not { } landing ||
+            !float.IsFinite(landing.X) || !float.IsFinite(landing.Y))
+        {
+            _landingZoneRoot.Visible = false;
+            _catchCueRoot.Visible = false;
+            return;
+        }
+
+        ShowLandingCue(landing with { Z = 0f });
+    }
+
     private void ApplyRosterIdentities()
     {
         if (_kickingTeam is null || _receivingTeam is null)
@@ -579,10 +798,14 @@ internal sealed class ExhibitionKickPresentation
 
     private void UpdateKickoffVisualCues()
     {
-        if (_kind != KickKind.Kickoff || !Showing)
+        if (_live || _kind != KickKind.Kickoff || !Showing)
         {
-            _landingZoneRoot.Visible = false;
-            _catchCueRoot.Visible = false;
+            if (!_live)
+            {
+                _landingZoneRoot.Visible = false;
+                _catchCueRoot.Visible = false;
+            }
+
             return;
         }
 
@@ -596,6 +819,27 @@ internal sealed class ExhibitionKickPresentation
             return;
         }
 
+        // Advisory projected catch/landing point (strictly read-only from committed kick state).
+        FieldPoint? projectedPoint = _kickoff is { } frame
+            ? (frame.ElapsedTicks > 0 || Playing
+                ? _committedGroundPoint ?? frame.FirstGroundContact?.PositionMeters ?? frame.FlightTargetMeters
+                : null)
+            : _kick is { } legacyKick && _elapsed > StrikeSeconds
+                ? legacyKick.LandingSpotMeters
+                : null;
+
+        if (projectedPoint is not { } point || !float.IsFinite(point.X) || !float.IsFinite(point.Y))
+        {
+            ShowLandingZone();
+            _catchCueRoot.Visible = false;
+            return;
+        }
+
+        ShowLandingCue(point);
+    }
+
+    private void ShowLandingZone()
+    {
         // Position and size the legal dynamic-kickoff landing zone overlay.
         _landingZoneRoot.Visible = true;
         if (_landingZoneFill.Mesh is PlaneMesh fillPlane)
@@ -614,22 +858,11 @@ internal sealed class ExhibitionKickPresentation
                 new Vector3(_landingZoneBounds.ZoneEdgeXMeters + _landingZoneBounds.KickingDirection * 0.35f,
                     0.0215f, tickStartZ + i * tickStep)));
         }
+    }
 
-        // Advisory projected catch/landing point (strictly read-only from committed kick state).
-        FieldPoint? projectedPoint = _kickoff is { } frame
-            ? (frame.ElapsedTicks > 0 || Playing
-                ? _committedGroundPoint ?? frame.FirstGroundContact?.PositionMeters ?? frame.FlightTargetMeters
-                : null)
-            : _kick is { } legacyKick && _elapsed > StrikeSeconds
-                ? legacyKick.LandingSpotMeters
-                : null;
-
-        if (projectedPoint is not { } point || !float.IsFinite(point.X) || !float.IsFinite(point.Y))
-        {
-            _catchCueRoot.Visible = false;
-            return;
-        }
-
+    private void ShowLandingCue(FieldPoint point)
+    {
+        ShowLandingZone();
         _catchCueStatus = KickoffCueMath.ClassifyPoint(point, _landingZoneBounds);
         _catchCueRoot.Position = PracticeField.Point(point with { Z = 0f });
         _catchCueRoot.Visible = true;
@@ -649,6 +882,11 @@ internal sealed class ExhibitionKickPresentation
 
     private void UpdateKickoffActorCues()
     {
+        if (_live)
+        {
+            return;
+        }
+
         (int controlledIndex, int? carrierIndex) = ActiveParticipantIndices();
         for (int i = 0; i < _actors.Length; i++)
         {
