@@ -147,6 +147,10 @@ public sealed partial class LiveKickPlay : IDisposable
         {
             BuildPlaceKickUnits(actors);
         }
+        else if (start.Kind == KickKind.OnsideKick)
+        {
+            BuildOnsideUnits(actors);
+        }
         else
         {
             BuildKickoffUnits(actors);
@@ -204,8 +208,8 @@ public sealed partial class LiveKickPlay : IDisposable
         _ => KickoffLaunchTick
     };
 
-    internal bool KickingTeamRecovered => _start.Kind == KickKind.Kickoff && _carrierIndex >= 0 &&
-        _actors[_carrierIndex].KickingTeam;
+    internal bool KickingTeamRecovered => _start.Kind is KickKind.Kickoff or KickKind.OnsideKick &&
+        _carrierIndex >= 0 && _actors[_carrierIndex].KickingTeam;
 
     /// <summary>
     /// Rebinds the human actor for the rest of the live kick. The exhibition validates that the
@@ -544,6 +548,8 @@ public sealed partial class LiveKickPlay : IDisposable
                 KickoffLaunchTick + 18 + selectionOrder % 5 * 4 + (int)(releaseJitter * 11),
             LiveRole.PuntGunner => PuntLaunchTick + 5 + (int)(releaseJitter * 9),
             LiveRole.PuntCoverage or LiveRole.PuntSafety => PuntLaunchTick + 18 + (int)(releaseJitter * 15),
+            LiveRole.OnsideReceiver =>
+                KickoffLaunchTick + OnsideReceiverReadTicks + (int)(releaseJitter * OnsideReceiverReadJitterTicks),
             LiveRole.PuntProtection or LiveRole.PuntProtector or LiveRole.PuntRusher => 1,
             LiveRole.PlaceProtection or LiveRole.PlaceRusher or LiveRole.PlaceContain => 1,
             LiveRole.PlaceSnapper => 6,
@@ -659,7 +665,9 @@ public sealed partial class LiveKickPlay : IDisposable
         (float maxSpeed, float aimScale) = _start.Kind switch
         {
             KickKind.Kickoff => (22f + 14f * attributes.LegStrength, 0.65f),
-            KickKind.OnsideKick => (9f + 10f * attributes.LegStrength, 0.75f),
+            // The live onside must clear the receiving hands unit at ten yards; the aggregate
+            // resolver keeps its own calibrated, shorter onside profile.
+            KickKind.OnsideKick => (13f + 12f * attributes.LegStrength, 0.75f),
             _ => (20f + 14f * attributes.LegStrength, 0.85f)
         };
         float inconsistency = 1 - attributes.Consistency;
@@ -760,6 +768,12 @@ public sealed partial class LiveKickPlay : IDisposable
 
     private void MoveActorsInSetup()
     {
+        if (_start.Kind == KickKind.OnsideKick)
+        {
+            MoveOnsideSetup();
+            return;
+        }
+
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor actor = _actors[index];
@@ -809,6 +823,12 @@ public sealed partial class LiveKickPlay : IDisposable
         if (_start.Kind == KickKind.Kickoff)
         {
             MoveDynamicKickoff();
+            return;
+        }
+
+        if (_start.Kind == KickKind.OnsideKick)
+        {
+            MoveOnsideUnits();
             return;
         }
 
@@ -1173,7 +1193,8 @@ public sealed partial class LiveKickPlay : IDisposable
 
     private void UpdateEngagements()
     {
-        if (_start.Kind == KickKind.Kickoff && _kickoffReleasedTick < 0)
+        if (_start.Kind == KickKind.Kickoff && _kickoffReleasedTick < 0 ||
+            _start.Kind == KickKind.OnsideKick && _elapsedTicks <= _launchTick)
         {
             return;
         }
@@ -1208,7 +1229,7 @@ public sealed partial class LiveKickPlay : IDisposable
             }
         }
 
-        if (_start.Kind == KickKind.Kickoff)
+        if (_start.Kind is KickKind.Kickoff or KickKind.OnsideKick)
         {
             SeparateKickoffActors();
         }
@@ -1395,10 +1416,21 @@ public sealed partial class LiveKickPlay : IDisposable
 
         for (int substep = 0; substep < FlightSubsteps && _phase == KickLivePhase.Flight && _ballInFlight; substep++)
         {
+            if (_start.Kind == KickKind.OnsideKick && _ballPosition.Z <= OnsideFieldingHeightMeters &&
+                TryFieldOnsideLooseBall())
+            {
+                return;
+            }
+
             Vector3 previous = _ballPosition;
             Vector3 velocity = _ballVelocity + BallAcceleration(_ballVelocity) * FlightSubstepSeconds;
             Vector3 next = previous + velocity * FlightSubstepSeconds;
             _observedMaxHeight = MathF.Max(_observedMaxHeight, next.Z);
+            if (_start.Kind == KickKind.OnsideKick &&
+                OnsideTravelMeters(next.X) >= OnsideRestrainingLineMeters - 0.0001f)
+            {
+                _onsideCrossedRestrainingLine = true;
+            }
 
             if (!_crossedGoalInFlight &&
                 (previous.X - _start.KickingAttackSign * Goal) * _start.KickingAttackSign < 0 &&
@@ -1455,6 +1487,12 @@ public sealed partial class LiveKickPlay : IDisposable
 
     private void OnGroundContact(Vector3 contact, Vector3 velocity)
     {
+        if (_start.Kind == KickKind.OnsideKick)
+        {
+            OnsideGroundContact(contact, velocity);
+            return;
+        }
+
         _ballPosition = contact;
         _ballInFlight = false;
         _ballVelocity = new Vector3(velocity.X * 0.62f, velocity.Y * 0.62f, 0);
@@ -1530,6 +1568,12 @@ public sealed partial class LiveKickPlay : IDisposable
             }
 
             _ballPosition = next;
+        }
+
+        if (_start.Kind == KickKind.OnsideKick &&
+            OnsideTravelMeters(_ballPosition.X) >= OnsideRestrainingLineMeters - 0.0001f)
+        {
+            _onsideCrossedRestrainingLine = true;
         }
 
         if (_ballPosition.X * _start.KickingAttackSign >= Goal)
@@ -1648,6 +1692,11 @@ public sealed partial class LiveKickPlay : IDisposable
 
     private bool TryFieldLooseBall()
     {
+        if (_start.Kind == KickKind.OnsideKick)
+        {
+            return TryFieldOnsideLooseBall();
+        }
+
         bool kickoff = _start.Kind == KickKind.Kickoff;
         int best = -1;
         float bestDistance = FieldingRadiusMeters * FieldingRadiusMeters;
@@ -2128,7 +2177,7 @@ public sealed partial class LiveKickPlay : IDisposable
         actor.Role is LiveRole.KickoffBlocker or LiveRole.PuntVice or LiveRole.PuntBlocker or LiveRole.PuntRusher;
 
     private static bool IsBlockerRole(LiveRole role) =>
-        role is LiveRole.KickoffBlocker or LiveRole.PuntVice or LiveRole.PuntBlocker or
+        role is LiveRole.KickoffBlocker or LiveRole.OnsideEscort or LiveRole.PuntVice or LiveRole.PuntBlocker or
             LiveRole.PuntProtection or LiveRole.PuntProtector or LiveRole.PlaceSnapper or LiveRole.PlaceProtection;
 
     private static float ClampX(float x) => Math.Clamp(x, -EndLine + 0.5f, EndLine - 0.5f);
@@ -2158,6 +2207,9 @@ public sealed partial class LiveKickPlay : IDisposable
         PuntVice,
         PuntRusher,
         PuntBlocker,
+        OnsideHands,
+        OnsideEscort,
+        OnsideReceiver,
         PlaceKicker,
         PlaceHolder,
         PlaceSnapper,
@@ -2202,6 +2254,7 @@ public sealed partial class LiveKickPlay : IDisposable
         public EngagementLeverage BlockLeverage { get; set; }
         public int MissedTackleUntilTick { get; set; }
         public int StumbleUntilTick { get; set; }
+        public int OnsideFieldImmuneUntilTick { get; set; }
         public int SelectionOrder { get; init; }
         public int JumpStartTick { get; set; } = -10_000;
     }
