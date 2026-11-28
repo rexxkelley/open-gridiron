@@ -37,6 +37,8 @@ internal sealed class PlayRoutePreview
         scene.AddChild(_node);
     }
 
+    public bool Visible => _node.Visible;
+
     public void SetVisible(bool visible)
     {
         if (_node.Visible != visible)

@@ -1805,6 +1805,7 @@ public sealed partial class ExhibitionController : Node3D
 
         _playView.SetManualControl(controllingDefense ? _controlledDefender : PlayDrill.QuarterbackId,
             controllingDefense, smoothCamera: false);
+        _playView.SetDefensiveStrength(snap.DefensiveStrength);
         ApplyPlayActorCues(snap, activeSnap);
         RefreshPlayMotions(snap: true);
         if (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap && fromHuddle is { Players.Count: 22 } &&
@@ -1941,6 +1942,7 @@ public sealed partial class ExhibitionController : Node3D
             : null;
 
         _playView.SetManualControl(controlled, controllingDefense, smoothCamera: true);
+        _playView.SetDefensiveStrength(snap.DefensiveStrength);
         _playView.SetAimingPassLead(!controllingDefense && phase == PlayPhase.Live && passState.CanThrowForwardPass
             ? PracticeInput.ReadPassLead(_playView.CameraBasis, _feel)
             : default);
