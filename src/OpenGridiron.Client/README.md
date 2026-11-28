@@ -489,6 +489,64 @@ authority yet, so the menus intentionally omit them; issue #37 is therefore only
 The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
 exchange, catch and carrier checks.
 
+### Kick aiming and timing (#38)
+
+The human kick flow is three cues in one panel: an aim ruler, a power sweep and a timing sweep.
+The header names the active profile (`KICKOFF · DEEP`, `PUNT · PLACEMENT`, `FIELD GOAL ·
+PLACEMENT`, `EXTRA POINT · PLACEMENT`, `ONSIDE KICK · SQUIB`). The ruler maps the current aim
+to the goalpost opening (or the landing lane for punts and kickoffs) and publishes the crossing
+or landing consequence. The power row shows a noise-free expected carry from the committed
+launch profile and compares it with the required distance. The timing row's green center is the
+true strike; edge and off-center windows are wider-risk bands. Only the resulting `KickIntent`
+is submitted, and the authoritative resolver still decides make, miss, block, return and spot.
+
+| Action | Keyboard | Controller |
+|---|---|---|
+| Open the human kick meter | Select the kick in the special-teams/play caller | Same |
+| Aim left or right | `A` / `D` or Left / Right arrows | Left stick |
+| Lock power, then strike | `Space` or `Enter` (twice) | `A` (twice) |
+| Cancel a field goal or punt | `Esc` | `B` |
+
+Distance, weather and the goalpost geometry come from the committed snapshot and ruleset. The
+expected carry is a read-only forecast: it uses the same launch profile, drag and gravity as the
+resolver but omits seeded strike noise, rush, return and officiating. The current base publishes
+`ExhibitionConfig.WeatherProfile` (default `clear`) but no wind vector and no wind force in
+`KickingPhysics`. The meter therefore reports `WIND: CALM · THIS RULESET HAS NO WIND TERM`
+instead of inventing a direction. A future wind contract can replace that cue; until then there
+is no directional wind to verify.
+
+Repeatable manual scenario:
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --exhibition
+```
+
+1. Win or defer the coin toss until your team kicks off. The play caller offers `Kickoff` and,
+   when trailing, `Onside Kick`.
+2. Choose `Kickoff`. The meter must show `KICKOFF · DEEP`, the tee/landing-zone line and a
+   calm-wind cue. Push the stick right and confirm the `AIM … RIGHT` label and the landing
+   lane move right; push left and confirm both mirror. Confirm with `Space`/`A` to lock power,
+   then confirm again on the green timing center. The committed ball must land where the
+   authority says; the result banner reports the actual outcome.
+3. For a placement kick, drive to a fourth down and choose `Field Goal`, or throw a touchdown
+   and choose `Extra Point`. With the 4th-down card open, `Goal` shows the attempt distance.
+   The meter must show `FIELD GOAL · PLACEMENT`, `… YD ATTEMPT`, the upright opening, the
+   expected carry versus the required distance, and an off-target label when the aim or strike
+   misses the center. A 32-yard attempt at high power should read as reaching; a 55-yard
+   attempt at 70% power should read short. The authority's seeded make/miss remains final.
+4. Press `Esc`/`B` on a field goal or punt and confirm the call returns to the play caller. The
+   meter must never be visible while the coin-toss card or its banner is on screen.
+
+`--exhibition-check` runs the same production meter headless. It verifies all five profiles,
+keyboard versus gamepad timing equality, short versus long attempts, centered and off-center aim,
+the calm-wind/no-wind-model cue, a seeded 45-yard make and miss through
+`SpecialTeamsResolver`, the read-only 3D aim guide, expired-banner clearing, and that the meter
+refuses to open over the coin toss. It prints
+`OPENGRIDIRON_KICK_AIM_OK profiles=5 wind=calm timing=keyboard+pad distance=short-long aim=off-center seeded=make+miss coinToss=clear`.
+
 #### Situational suggestions manual scenario (Issue #9)
 
 Launch a short game with a fixed seed and the human controlling the away team:
