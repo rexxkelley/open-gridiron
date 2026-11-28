@@ -67,6 +67,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly HBoxContainer _audibleRow;
     private readonly HBoxContainer _adjustmentRow;
     private readonly Button _preSnapTimeoutButton;
+    private PlayDefinition? _tryBlock;
+    private PlayDefinition? _trySafe;
     private readonly Button _preSnapSnapButton;
     private Button? _preSnapStrengthButton;
     private Button? _preSnapDefenderButton;
@@ -459,6 +461,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             OffsetRight = 460,
             OffsetTop = -128,
             OffsetBottom = -14,
+            GrowVertical = Control.GrowDirection.Begin,
             Visible = false
         };
         _preSnapPanel.AddThemeStyleboxOverride("panel", _preSnapStyle);
@@ -712,6 +715,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ExhibitionSnapshot snapshot,
         TeamSide defenseTeam,
         TeamDefinition team,
+        PlayDefinition block,
+        PlayDefinition safe,
         TeamConditionSummary? condition = null,
         string? statsSummary = null)
     {
@@ -719,6 +724,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ArgumentNullException.ThrowIfNull(team);
 
         _snapshot = snapshot;
+        _tryBlock = block;
+        _trySafe = safe;
         _callingTeam = defenseTeam;
         _callingTeamDef = team;
         _teamCondition = condition;
@@ -797,6 +804,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ArgumentNullException.ThrowIfNull(offenseBook);
 
         _snapshot = snapshot;
+        _callingTeam = humanOffense || snapshot.DownDistance.IsKickoff
+            ? snapshot.Possession
+            : snapshot.Possession == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
         _teamCondition = condition;
         _showingTryDefense = false;
         _showingFourthDown = false;
@@ -816,6 +826,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ClearChildren(_audibleRow);
         ClearChildren(_adjustmentRow);
         _adjustmentRow.Visible = false;
+        _preSnapPanel.AnchorLeft = humanOffense ? 0.5f : 1f;
+        _preSnapPanel.AnchorRight = _preSnapPanel.AnchorLeft;
+        _preSnapPanel.OffsetLeft = humanOffense ? -460 : -912;
+        _preSnapPanel.OffsetRight = humanOffense ? 460 : -16;
+        _preSnapPanel.OffsetTop = humanOffense ? -128 : -100;
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
         {
             string adjustment = snapshot.ProtectionSlide switch
@@ -992,7 +1007,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     DefenderStepRequested?.Invoke(captured);
                 }
             };
-            _adjustmentRow.AddChild(stepBtn);
+            _audibleRow.AddChild(stepBtn);
             _repositionButtons.Add(stepBtn);
         }
 
@@ -1008,9 +1023,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 DefenderStepConfirmRequested?.Invoke();
             }
         };
-        _adjustmentRow.AddChild(confirmBtn);
+        _audibleRow.AddChild(confirmBtn);
         _repositionButtons.Add(confirmBtn);
-        _adjustmentRow.Visible = true;
     }
 
     /// <summary>Filled by the controller from the committed snapshot and the pending step; never authoritative.</summary>
@@ -1033,6 +1047,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal void HandleInputForCheck(InputEvent @event) => _UnhandledInput(@event);
 
     internal bool HasStrengthControlForCheck => _preSnapStrengthButton is { } button && button.IsVisibleInTree();
+    internal bool HasPreSnapTimeoutForCheck => _preSnapTimeoutButton.IsVisibleInTree();
     internal bool HasDefenderSwitchControlForCheck => _preSnapDefenderButton is { } button && button.IsVisibleInTree();
     internal bool HasDefenderStepControlForCheck => _repositionButtons.Any(static button => button.IsVisibleInTree());
     internal bool HasDefenderRepositionHintForCheck =>
@@ -1227,7 +1242,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
             bool toggleFavorite = @event is InputEventKey { PhysicalKeycode: Key.F } ||
                 @event is InputEventJoypadButton { ButtonIndex: JoyButton.Y };
-            if (toggleFavorite && _focusedCard?.Play is not null)
+            if (toggleFavorite && !_showingTryDefense && _focusedCard?.Play is not null)
             {
                 ToggleFocusedFavorite();
                 GetViewport()?.SetInputAsHandled();
@@ -1235,9 +1250,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
-        if ((_callerPanel.Visible || _preSnapPanel.Visible) &&
-            @event is InputEventKey { PhysicalKeycode: Key.T } &&
-            (_timeoutButton.Visible || _preSnapTimeoutButton.Visible))
+        if (@event is InputEventKey { PhysicalKeycode: Key.T } &&
+            (_timeoutButton.IsVisibleInTree() || _preSnapTimeoutButton.IsVisibleInTree()))
         {
             TimeoutRequested?.Invoke();
             GetViewport()?.SetInputAsHandled();
@@ -1342,28 +1356,30 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _playGrid.Columns = 2;
             _hintLabel.Text = "Left / Right or D-Pad: Choose Block or Safe   |   Enter / A: Confirm";
 
+            PlayDefinition block = _tryBlock!;
+            PlayDefinition safe = _trySafe!;
             var blockItem = new PlayCallerCardItem(
                 Key: "try-defense-block",
                 ActionKind: PlayCardActionKind.SpecialTeamsDefense,
                 Title: "Field Goal Block",
-                FormationLabel: "Block Unit · 8 Rushers",
+                FormationLabel: PlaceKickDefenseSummary(block, "Block Unit"),
                 ConceptBadge: "SPECIAL TEAMS",
                 DetailSummary: "Load the gap and pressure the kick",
                 CoachReason: "PRESSURE",
-                Play: null,
+                Play: block,
                 Metadata: null,
-                SpecialTeamsPlayId: "field-goal-block");
+                SpecialTeamsPlayId: block.Id);
             var safeItem = new PlayCallerCardItem(
                 Key: "try-defense-safe",
                 ActionKind: PlayCardActionKind.SpecialTeamsDefense,
-                Title: "Safe Return",
-                FormationLabel: "Return Unit · 4 Rushers",
+                Title: "Place Kick Safe",
+                FormationLabel: PlaceKickDefenseSummary(safe, "Safe Unit"),
                 ConceptBadge: "SPECIAL TEAMS",
-                DetailSummary: "Hold the return and protect against the fake",
+                DetailSummary: "Contain the edges and protect against the fake",
                 CoachReason: null,
-                Play: null,
+                Play: safe,
                 Metadata: null,
-                SpecialTeamsPlayId: "field-goal-safe");
+                SpecialTeamsPlayId: safe.Id);
 
             _currentCards.Add(blockItem);
             _currentCards.Add(safeItem);
@@ -1694,7 +1710,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         titleLabel.AddThemeColorOverride("font_color", disabled ? new Color("#6e8291") : new Color("#f3f8fc"));
         titleRow.AddChild(titleLabel);
 
-        bool isFav = item.Play is not null && _catalog.IsFavorite(_showingOffense, item.Play.Id);
+        bool isFav = !_showingTryDefense && item.Play is not null && _catalog.IsFavorite(_showingOffense, item.Play.Id);
         if (isFav)
         {
             var starLabel = new Label
@@ -1873,7 +1889,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         UpdateInspectorUsage(item);
         _inspectorSummary.Text = item.DetailSummary;
 
-        bool canFavorite = item.Play is not null;
+        bool canFavorite = !_showingTryDefense && item.Play is not null;
         _inspectorFavoriteButton.Visible = canFavorite;
         if (canFavorite && item.Play is not null)
         {
@@ -1881,6 +1897,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _inspectorFavoriteButton.Text = fav ? "★ Favorited (F / Y)" : "☆ Add Favorite (F / Y)";
         }
     }
+
+    private static string PlaceKickDefenseSummary(PlayDefinition play, string unit) =>
+        FormattableString.Invariant($"{unit} · {play.Assignments.Count(static a => a.Kind == AssignmentKind.Rush)} Rushers");
 
     private static PlayDiagramModel BuildDiagramForCard(PlayCallerCardItem item)
     {

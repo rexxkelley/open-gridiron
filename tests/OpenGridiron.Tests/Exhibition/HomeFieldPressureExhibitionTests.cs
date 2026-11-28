@@ -64,8 +64,23 @@ public sealed class HomeFieldPressureExhibitionTests
         Assert.Equal(firstAfter.StateHash, secondAfter.StateHash);
     }
 
+    [Fact]
+    public void RebuildingTheSamePreSnapDoesNotChargeCadenceAgain()
+    {
+        RunToPreSnap(homeReceives: false, verify: (match, sequences) =>
+        {
+            ExhibitionSnapshot before = match.Snapshot;
+            Assert.True(HomeFieldPressureEvaluator.Evaluate(before).Applies);
+            ExhibitionCommit rebuilt = Submit(match, sequences, TeamSide.Away, ExhibitionCommandKind.Audible,
+                playId: before.SelectedOffensePlayId);
+            Assert.Equal(ExhibitionPhase.PreSnap, rebuilt.After.Phase);
+            Assert.NotEqual(before.ActivePlaySnapshot!.MatchId, rebuilt.After.ActivePlaySnapshot!.MatchId);
+            Assert.Equal(1, before.PlayClock.RemainingTicks - rebuilt.After.PlayClock.RemainingTicks);
+        });
+    }
+
     private static (ExhibitionSnapshot Before, ExhibitionSnapshot After) RunToPreSnap(
-        bool homeReceives, bool neutralSite = false)
+        bool homeReceives, bool neutralSite = false, Action<ExhibitionMatch, long[]>? verify = null)
     {
         (ImmutableArray<PlayDefinition> offense, ImmutableArray<PlayDefinition> defense) =
             ExhibitionFactory.LoadScrimmagePlaybooks(
@@ -112,6 +127,7 @@ public sealed class HomeFieldPressureExhibitionTests
 
         Assert.Equal(ExhibitionPhase.PreSnap, prepared.After.Phase);
         Assert.Equal(4, prepared.After.GameClock.Quarter);
+        verify?.Invoke(match, sequences);
         return (prepared.Before, prepared.After);
     }
 

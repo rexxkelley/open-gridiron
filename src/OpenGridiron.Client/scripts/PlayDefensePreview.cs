@@ -20,11 +20,11 @@ internal sealed class PlayDefensePreview
     private const float ZoneLabelHeight = 2.2f;
     private const float ManLabelHeight = 1.45f;
     private const float PressureLabelHeight = 1.05f;
-    private const float BannerHeight = 5.5f;
     private const int MaximumLabels = 24;
     private readonly ImmediateMesh _mesh = new();
     private readonly MeshInstance3D _meshNode;
     private readonly Node3D _root;
+    private readonly Label _banner;
     private readonly List<Label3D> _labels = [];
     private readonly Material _deepFill = ZoneMaterial("#7c8cff", 0.16f);
     private readonly Material _deepLine = ZoneMaterial("#9aa7ff", 0.72f);
@@ -61,6 +61,26 @@ internal sealed class PlayDefensePreview
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
         _root.AddChild(_meshNode);
+
+        var hud = new CanvasLayer { Name = "DefenseArtHud", Layer = 1 };
+        _root.AddChild(hud);
+        _banner = new Label
+        {
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
+            AnchorTop = 1f,
+            AnchorBottom = 1f,
+            OffsetLeft = -450,
+            OffsetRight = -20,
+            OffsetTop = -205,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false
+        };
+        _banner.AddThemeFontSizeOverride("font_size", 16);
+        _banner.AddThemeConstantOverride("outline_size", 7);
+        _banner.AddThemeColorOverride("font_outline_color", new Color("#0a131e"));
+        hud.AddChild(_banner);
     }
 
     public bool Visible => _root.Visible;
@@ -76,10 +96,8 @@ internal sealed class PlayDefensePreview
 
     public void SetVisible(bool visible)
     {
-        if (_root.Visible != visible)
-        {
-            _root.Visible = visible;
-        }
+        _root.Visible = visible;
+        _banner.Visible = visible && _diagram.Banner.Length > 0;
     }
 
     public void Rebuild(PlayOptions options, DefensiveStrengthState? strength, MatchSnapshot? snapshot)
@@ -101,7 +119,8 @@ internal sealed class PlayDefensePreview
         PlayRouteGeometry.Frame frame = PlayRouteGeometry.For(options);
         DrawZones(frame);
         DrawManAndPressure();
-        DrawBanner(frame);
+        _banner.Text = _diagram.Banner;
+        _banner.Visible = _root.Visible && _diagram.Banner.Length > 0;
         DrawLabels(frame);
     }
 
@@ -156,24 +175,9 @@ internal sealed class PlayDefensePreview
         }
     }
 
-    private void DrawBanner(PlayRouteGeometry.Frame frame)
-    {
-        float depth = _diagram.Zones.Count == 0
-            ? 10f
-            : MathF.Max(8f, _diagram.Zones.Max(static zone => zone.AssignmentDepthMeters) + 2.5f);
-        Vector3 position = World(frame, depth, 0f, BannerHeight);
-        Label3D label = LabelAt(0);
-        label.Text = _diagram.Banner;
-        label.Position = position;
-        label.FontSize = 40;
-        label.PixelSize = 0.018f;
-        label.Modulate = new Color("#f2f7ff");
-        label.Visible = true;
-    }
-
     private void DrawLabels(PlayRouteGeometry.Frame frame)
     {
-        int index = 1;
+        int index = 0;
         foreach (DefenseZoneArt zone in _diagram.Zones)
         {
             System.Numerics.Vector2 center = zone.CenterMeters;
@@ -184,7 +188,7 @@ internal sealed class PlayDefensePreview
                 (zone.Name.EndsWith(" LC", StringComparison.Ordinal) ? 0.8f : 0f);
             label.Position = World(frame, zone.AssignmentDepthMeters, center.Y, labelHeight);
             label.FontSize = longName ? 34 : 40;
-            label.PixelSize = longName ? 0.0135f : 0.0155f;
+            label.PixelSize = zone.Family == DefenseZoneFamily.Deep ? 0.019f : longName ? 0.0135f : 0.0155f;
             label.Modulate = _zoneColors[zone.Family];
             label.Visible = true;
         }
