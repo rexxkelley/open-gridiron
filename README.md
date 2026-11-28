@@ -93,7 +93,8 @@ dotnet build OpenGridiron.sln
 & $godot --headless --path src/OpenGridiron.Client --import
 & $godot --path src/OpenGridiron.Client
 
-# Headless parity and smoke checks
+# Headless parity and smoke checks (run --import first in any fresh checkout/worktree: .godot/ is gitignored
+# and without imported GLBs the rigs fall back to capsules, which the exhibition tackle check rejects)
 & $godot --headless --path src/OpenGridiron.Client -- --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 ```
