@@ -107,7 +107,8 @@ public sealed partial class ExhibitionMatch
     private bool TryStartLiveKick(KickIntent intent, TeamSide kicking, int direction)
     {
         if (_homeTeam is null || _awayTeam is null || _specialTeams is not SpecialTeamsResolver resolver ||
-            intent.Kind is not (KickKind.Kickoff or KickKind.Punt or KickKind.FieldGoal or KickKind.ExtraPoint))
+            intent.Kind is not (KickKind.Kickoff or KickKind.OnsideKick or KickKind.Punt or
+                KickKind.FieldGoal or KickKind.ExtraPoint))
         {
             return false;
         }
