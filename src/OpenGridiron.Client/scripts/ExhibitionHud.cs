@@ -425,12 +425,32 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
     public override void _Process(double delta)
     {
+        AdvanceNotifications(delta);
+    }
+
+    /// <summary>Clears a notification whose timer already expired. Safe to call from phase transitions.</summary>
+    public void ClearExpiredNotifications()
+    {
+        if (_bannerTimer <= 0 && _bannerPanel.Visible)
+        {
+            HideBanner();
+        }
+    }
+
+    internal void AdvanceNotificationsForCheck(double delta) => AdvanceNotifications(delta);
+
+    internal Rect2 ScorebugRectForCheck => _scorebugPanel.GetGlobalRect();
+
+    private void AdvanceNotifications(double delta)
+    {
         if (_bannerTimer > 0 && double.IsFinite(delta) && delta > 0)
         {
             _bannerTimer -= delta;
             if (_bannerTimer <= 0)
             {
                 _bannerPanel.Visible = false;
+                _bannerTitle.Text = string.Empty;
+                _bannerDetail.Text = string.Empty;
             }
         }
     }
@@ -614,6 +634,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
     public void ShowCoinToss(TeamDefinition awayTeam, bool isOvertime)
     {
         ArgumentNullException.ThrowIfNull(awayTeam);
+        HideBanner();
+        HidePenaltyPrompt();
         _coinTossTitle.Text = isOvertime
             ? $"{awayTeam.City} {awayTeam.Name} · OVERTIME COIN TOSS"
             : $"{awayTeam.City} {awayTeam.Name} · OPENING COIN TOSS";

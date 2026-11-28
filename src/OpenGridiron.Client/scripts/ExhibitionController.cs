@@ -48,6 +48,7 @@ public sealed partial class ExhibitionController : Node3D
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
     private readonly ExhibitionKickMeter _kickMeter;
+    private readonly SpecialTeamsResolver? _kickPreviewResolver;
     private readonly bool _presentationEnabled = DisplayServer.GetName() != "headless";
     private ExhibitionHuddleTransition? _huddle;
     private MatchSnapshot? _huddlePose;
@@ -166,7 +167,18 @@ public sealed partial class ExhibitionController : Node3D
         _hud = new ExhibitionHud();
         _playCaller = new ExhibitionPlayCallerUi();
         _playCaller.SetInsightSource(new StatsRecorderInsightSource(_bundle.Stats), _bundle.HomeTeam, _bundle.AwayTeam);
-        _kickMeter = new ExhibitionKickMeter();
+        KickerAttributes homeKicker = DepthChartResolver.SelectKickerPlayer(_bundle.HomeTeam).Kicker!;
+        KickerAttributes awayKicker = DepthChartResolver.SelectKickerPlayer(_bundle.AwayTeam).Kicker!;
+        KickerAttributes homePunter = DepthChartResolver.SelectPunterPlayer(_bundle.HomeTeam).Kicker!;
+        KickerAttributes awayPunter = DepthChartResolver.SelectPunterPlayer(_bundle.AwayTeam).Kicker!;
+        _kickPreviewResolver = new SpecialTeamsResolver(config.Ruleset,
+            team => team == TeamSide.Home ? homeKicker : awayKicker,
+            team => team == TeamSide.Home ? homePunter : awayPunter);
+        _kickMeter = new ExhibitionKickMeter
+        {
+            PreviewSource = (snap, team, direction, intent) => _kickPreviewResolver.Preview(
+                new KickResolutionContext(snap, team, direction, intent, 0))
+        };
         _scrimmageMarkers = new FieldScrimmageMarkers(this, FieldDimensions.Reference);
         _strengthCue = new DefensiveStrengthCue(this);
         AddChild(_hud);
@@ -561,7 +573,8 @@ public sealed partial class ExhibitionController : Node3D
             {
                 TeamSide kicking = snap.KickingTeam ?? snap.Possession;
                 _playCaller.HideAll();
-                _kickMeter.Open(kind, kind == KickKind.OnsideKick ? "ONSIDE KICK" : "KICKOFF",
+                _hud.ClearExpiredNotifications();
+                _kickMeter.Open(snap, kind, kind == KickKind.OnsideKick ? "ONSIDE KICK" : "KICKOFF",
                     new Color(TeamFor(kicking).PrimaryColorHex));
                 return;
             }
@@ -901,6 +914,9 @@ public sealed partial class ExhibitionController : Node3D
         _lastUiStateKey = uiKey;
         _lastPresentedPhase = snap.Phase;
 
+        // Expired phase banners must not linger under the next modal or kick meter.
+        _hud.ClearExpiredNotifications();
+
         // Hide transient overlays before showing the phase-appropriate one.
         if (snap.Phase is not (ExhibitionPhase.CoinToss or ExhibitionPhase.OvertimeCoinToss))
         {
@@ -1107,6 +1123,12 @@ public sealed partial class ExhibitionController : Node3D
 
     private void OpenKickMeterFor(ExhibitionSnapshot snap, KickKind kind)
     {
+        if (_hud.IsCoinTossVisible)
+        {
+            _kickMeter.Close();
+            return;
+        }
+
         TeamSide kicking = snap.KickingTeam ?? snap.Possession;
         string title = kind switch
         {
@@ -1117,7 +1139,8 @@ public sealed partial class ExhibitionController : Node3D
             KickKind.OnsideKick => "ONSIDE KICK",
             _ => "KICKOFF"
         };
-        _kickMeter.Open(kind, title, new Color(TeamFor(kicking).PrimaryColorHex));
+        _hud.ClearExpiredNotifications();
+        _kickMeter.Open(snap, kind, title, new Color(TeamFor(kicking).PrimaryColorHex));
     }
 
     private ExhibitionKickPresentation KickView(ExhibitionSnapshot snap)
@@ -1929,7 +1952,17 @@ public sealed partial class ExhibitionController : Node3D
 
             if (PreviewKickKind(snap) is { } kickKind)
             {
-                KickView(snap).Preview(snap, kickKind);
+                ExhibitionKickPresentation view = KickView(snap);
+                view.Preview(snap, kickKind);
+                if (_kickMeter.IsActive && _kickMeter.PreviewForCheck is { } preview)
+                {
+                    view.ShowAimGuide(preview, _kickMeter.AimOnTargetForCheck);
+                }
+                else
+                {
+                    view.HideAimGuide();
+                }
+
                 return;
             }
 

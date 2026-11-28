@@ -56,6 +56,17 @@ public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
 
     public KickOutcomeSnapshot Resolve(KickResolutionContext context) => Resolve(context, null);
 
+    /// <summary>
+    /// Read-only forecast used by the kick meter. It shares the committed launch profile and ball
+    /// physics but omits seeded strike noise, rush, return and officiating, so it can show expected
+    /// carry and aim without deciding the result. It never mutates the match or its random streams.
+    /// </summary>
+    public KickPreviewSnapshot Preview(KickResolutionContext context)
+    {
+        KickerAttributes attributes = SelectAttributes(context);
+        return KickingPhysics.Preview(context, _ruleset, attributes);
+    }
+
     internal KickoffSequence PlanKickoff(KickResolutionContext context, long tick)
     {
         var capture = new KickoffCapture();
@@ -64,6 +75,12 @@ public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
     }
 
     private KickOutcomeSnapshot Resolve(KickResolutionContext context, KickoffCapture? capture)
+    {
+        KickerAttributes attributes = SelectAttributes(context);
+        return KickingPhysics.Resolve(context, _ruleset, attributes, capture);
+    }
+
+    private KickerAttributes SelectAttributes(KickResolutionContext context)
     {
         ArgumentNullException.ThrowIfNull(context.Snapshot, nameof(context));
         if (!context.Intent.IsValid() || !Enum.IsDefined(context.KickingTeam) ||
@@ -78,6 +95,6 @@ public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
             ? _punterLookup?.Invoke(context.KickingTeam) ?? KickerAttributes.PunterReference
             : _kickerLookup?.Invoke(context.KickingTeam) ?? KickerAttributes.Reference;
         attributes.Validate();
-        return KickingPhysics.Resolve(context, _ruleset, attributes, capture);
+        return attributes;
     }
 }
