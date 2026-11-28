@@ -62,7 +62,7 @@ public sealed class LiveKickPlay : IDisposable
     private SplitMix64 _random;
     private readonly LiveActor[] _actors;
     private readonly int _returnerIndex;
-    private readonly int _controlledIndex;
+    private int _controlledIndex;
     private readonly int _kickerIndex;
     private readonly int _punterIndex;
     private readonly int _launchTick;
@@ -167,24 +167,50 @@ public sealed class LiveKickPlay : IDisposable
     public KickOutcomeSnapshot? Outcome => _outcome;
 
     /// <summary>
-    /// Queues movement and contact for the controlled actor on the next advance. Intents for any
-    /// other actor, non-finite axes or a finished play are ignored.
+    /// Rebinds the human actor for the rest of the live kick. The exhibition validates that the
+    /// player belongs to the human team before calling; the runtime only requires a live actor.
+    /// </summary>
+    public bool SetControlled(PlayerId playerId)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_phase == KickLivePhase.Dead)
+        {
+            return false;
+        }
+
+        int index = FindActor(playerId);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        _controlledIndex = index;
+        _snapshot = BuildSnapshot();
+        return true;
+    }
+
+    /// <summary>
+    /// Queues movement and contact for the controlled actor on the next advance. A valid intent for
+    /// another live actor rebinds control first, so a coverage switch takes effect immediately.
+    /// Non-finite axes and finished plays are ignored.
     /// </summary>
     public void Submit(PlayerId playerId, MoveIntent move, ContactIntent contact)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (_phase == KickLivePhase.Dead || _controlledIndex < 0)
-        {
-            return;
-        }
-
-        LiveActor controlled = _actors[_controlledIndex];
-        if (controlled.PlayerId != playerId.Value ||
+        if (_phase == KickLivePhase.Dead ||
             !float.IsFinite(move.Longitudinal) || !float.IsFinite(move.Lateral) ||
             !Enum.IsDefined(contact.Kind) || !float.IsFinite(contact.Aggressiveness))
         {
             return;
         }
+
+        int index = FindActor(playerId);
+        if (index < 0)
+        {
+            return;
+        }
+
+        _controlledIndex = index;
 
         _pendingMove = new MoveIntent(
             Math.Clamp(move.Longitudinal, -1, 1), Math.Clamp(move.Lateral, -1, 1),
@@ -534,6 +560,19 @@ public sealed class LiveKickPlay : IDisposable
                 {
                     return index;
                 }
+            }
+        }
+
+        return -1;
+    }
+
+    private int FindActor(PlayerId playerId)
+    {
+        for (int index = 0; index < _actors.Length; index++)
+        {
+            if (_actors[index].PlayerId == playerId.Value)
+            {
+                return index;
             }
         }
 

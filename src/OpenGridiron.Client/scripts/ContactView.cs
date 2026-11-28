@@ -759,8 +759,11 @@ internal sealed class ContactView
                     PlayerId? tackleCarrier = snapshot.Passing?.Ball.Owner ?? _lastReleasedOwner;
                     bool dive = ContactAnimationPlan.UseDiveTackle(snapshot, simulationEvent.PlayerId,
                         tackleCarrier);
-                    bool missed = snapshot.Contact?.Diagnostics is { LastTackler: { } lastTackler,
-                        LastTackleOutcome: TackleOutcome.Missed } && lastTackler == simulationEvent.PlayerId;
+                    bool missed = snapshot.Contact?.Diagnostics is
+                    {
+                        LastTackler: { } lastTackler,
+                        LastTackleOutcome: TackleOutcome.Missed
+                    } && lastTackler == simulationEvent.PlayerId;
                     tackler.PlayTackle(dive, protectFullClip: !missed);
                     if (tackleCarrier is { } target && !missed && _confirmedTackle == (tackler.PlayerId, target))
                     {

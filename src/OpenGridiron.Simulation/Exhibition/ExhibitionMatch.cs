@@ -362,7 +362,17 @@ public sealed partial class ExhibitionMatch : IDisposable
                 return new CommandReceipt(CommandRejection.UnauthorizedController);
             }
 
-            return _advancing || _phase != ExhibitionPhase.LivePlay || _runner is null
+            if (_advancing)
+            {
+                return new CommandReceipt(CommandRejection.DisallowedPhase);
+            }
+
+            if (_liveKickPlay is not null && _phase == ExhibitionPhase.LivePlay)
+            {
+                return SubmitLiveKick(authenticatedTeam, command);
+            }
+
+            return _phase != ExhibitionPhase.LivePlay || _runner is null
                 ? new CommandReceipt(CommandRejection.DisallowedPhase)
                 : _runner.Submit(command.ControllerId, command);
         }
@@ -412,6 +422,12 @@ public sealed partial class ExhibitionMatch : IDisposable
                 }
 
                 var commit = new ExhibitionCommit(before, Publish(), [.. _tickEvents], _playCommit);
+                if (_liveKickPlay is { Complete: true })
+                {
+                    _liveKickPlay.Dispose();
+                    _liveKickPlay = null;
+                }
+
                 Volatile.Write(ref _events, _events.AddRange(commit.Events));
                 Volatile.Write(ref _kickoffFrame, _activeKickoff?.Frame(_tick, _pendingRuling));
                 Volatile.Write(ref _snapshot, commit.After);
@@ -561,7 +577,11 @@ public sealed partial class ExhibitionMatch : IDisposable
                 AdvancePreSnap();
                 break;
             case ExhibitionPhase.LivePlay:
-                if (_activeKickoff is { } kickoff)
+                if (_liveKickPlay is not null)
+                {
+                    AdvanceLiveKick();
+                }
+                else if (_activeKickoff is { } kickoff)
                 {
                     AdvanceKickoff(kickoff);
                 }
@@ -1062,6 +1082,10 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         _runner?.Dispose();
         _runner = null;
+        _liveKickPlay?.Dispose();
+        _liveKickPlay = null;
+        _liveKickSequences[0] = 0;
+        _liveKickSequences[1] = 0;
         _activeKickoff = null;
         _history.Clear();
         _simulationEvents.Clear();
@@ -1084,7 +1108,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         {
             LastKick = _lastKick,
             HurryUpActive = _hurryUpActive,
-            AcceleratedClockRunoffTicks = _lastAcceleratedClockRunoffTicks
+            AcceleratedClockRunoffTicks = _lastAcceleratedClockRunoffTicks,
+            KickLive = _liveKickPlay?.Snapshot
         };
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -1132,7 +1157,11 @@ public sealed partial class ExhibitionMatch : IDisposable
             Coach = _coachRandom.State,
             Kicks = _kickRandom.State
         }, HashOptions);
-        return snapshot with { StateHash = Convert.ToHexStringLower(SHA256.HashData(bytes)), ActivePlaySnapshot = _runner?.Snapshot };
+        return snapshot with
+        {
+            StateHash = Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            ActivePlaySnapshot = _liveKickPlay?.Snapshot.Players ?? _runner?.Snapshot
+        };
     }
 
     private static Array FatigueHashEntries(TeamDefinition? team, FatigueTracker? tracker)

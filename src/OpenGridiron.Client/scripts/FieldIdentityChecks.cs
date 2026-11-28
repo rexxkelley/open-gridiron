@@ -337,17 +337,22 @@ internal static class FieldIdentityChecks
                 if (offController.IsPresentingKickForCheck)
                 {
                     offController.StepKickPresentationForCheck(StepDt);
-                    if (offController.Match.CurrentKickoff is { } kf)
+                    ExhibitionKickPresentation kv = offController.KickPresentationForCheck!;
+                    if ((offController.Match.Snapshot.KickLive ?? kv.LastLiveSnapshotForCheck) is { } live)
                     {
                         sawLiveKickoffFrame = true;
-                        if (kf.Fielded)
+                        if (live.Ball.Carrier is { } carrier)
                         {
                             sawFieldedKickoffCue = true;
-                            ExhibitionKickPresentation kv = offController.KickPresentationForCheck!;
-                            Require(!kv.CatchCueVisibleForCheck && !kv.LandingZoneVisibleForCheck,
-                                "Live kickoff fielding must clear catch cue and landing zone.");
-                            Require(kv.GetActorForCheck(21).CarrierRingVisible,
-                                "Live kickoff returner must show ball-carrier ring on possession.");
+                            if (kv.Live)
+                            {
+                                Require(!kv.CatchCueVisibleForCheck && !kv.LandingZoneVisibleForCheck,
+                                    "Live kickoff fielding must clear catch cue and landing zone.");
+                                PlayerSnapshot carrierPose = live.Players.Players.First(player => player.EntityId == carrier);
+                                Require(offController.ActivePlayActorsForCheck.TryGetValue(carrierPose.PlayerId, out ContactActor? carrierActor) &&
+                                    carrierActor.CarrierRingVisible,
+                                    "Live kickoff returner must show ball-carrier ring on possession.");
+                            }
                         }
                     }
 

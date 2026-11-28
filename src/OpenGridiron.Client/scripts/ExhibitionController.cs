@@ -1733,7 +1733,8 @@ public sealed partial class ExhibitionController : Node3D
                 [offensePlay.Id], [defensePlay.Id],
                 new Dictionary<string, PlayDefinition>(StringComparer.Ordinal) { [offensePlay.Id] = offensePlay },
                 new Dictionary<string, PlayDefinition>(StringComparer.Ordinal) { [defensePlay.Id] = defensePlay },
-                options.Seed, 0) { FeelConfig = _feel };
+                options.Seed, 0)
+            { FeelConfig = _feel };
             _playView = new PlayView(_playWorldRoot, activeSnap, _simConfig, setup, options,
                 new Color(offenseTeam.PrimaryColorHex), new Color(defenseTeam.PrimaryColorHex));
             _playView.ApplyFeelConfig(_feel);
@@ -1979,7 +1980,7 @@ public sealed partial class ExhibitionController : Node3D
 
             _playView.SetPlayArtInspect(false);
             _playView.SetFrame(new PlayFrameState(PlayPhase.Result, _activePlayOptions, null, string.Empty, null, null)
-                { Muted = _feel.Muted });
+            { Muted = _feel.Muted });
             _playView.UpdateMotion(_motions, _paused, snap: false);
             _playView.Present(previous, current, 1, _motions, _paused, CommandRejection.None, string.Empty);
             if (transition.Breaking && _currentPlaySnapshot is { } formation)
@@ -2483,7 +2484,7 @@ public sealed partial class ExhibitionController : Node3D
             ? _controlledDefender
             : OffensiveCarrier(playSnap) ?? PlayDrill.QuarterbackId;
         PlayerId? ballCarrier = playSnap.Passing?.Ball is
-            { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner }
+        { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner }
             ? owner
             : null;
 

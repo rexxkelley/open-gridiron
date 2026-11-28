@@ -180,6 +180,7 @@ internal sealed class ExhibitionKickPresentation
     public bool Showing => _root.Visible;
     public bool Live => _live;
     internal KickLiveSnapshot? LiveSnapshotForCheck => _liveCurrent;
+    internal KickLiveSnapshot? LastLiveSnapshotForCheck { get; private set; }
     internal Vector3 BallPositionForCheck => _ball.Root.Position;
     internal bool LandingZoneVisibleForCheck => _landingZoneRoot.Visible;
     internal KickoffLandingZoneBounds LandingZoneBoundsForCheck => _landingZoneBounds;
@@ -199,8 +200,11 @@ internal sealed class ExhibitionKickPresentation
     private float ReturnSeconds => _kick is { ResultKind: KickResultKind.Returned } kick
         ? Math.Clamp(MathF.Abs(kick.FinalSpotXMeters - kick.LandingSpotMeters.X) / 7, 0.45f, 4f)
         : 0;
-    private float RecoverySeconds => _kick is { ResultKind: KickResultKind.OnsideRecoveredKicking or
-        KickResultKind.OnsideRecoveredReceiving } kick
+    private float RecoverySeconds => _kick is
+    {
+        ResultKind: KickResultKind.OnsideRecoveredKicking or
+        KickResultKind.OnsideRecoveredReceiving
+    } kick
         ? Math.Clamp(MathF.Abs(kick.FinalSpotXMeters - kick.LandingSpotMeters.X) / 8, 0.30f, 1.6f) : 0;
 
     public void SetRosterTeams(TeamDefinition kickingTeam, TeamDefinition receivingTeam,
@@ -353,6 +357,7 @@ internal sealed class ExhibitionKickPresentation
         Preview(before, kind);
         _live = true;
         _liveCurrent = live;
+        LastLiveSnapshotForCheck = live;
         _kind = kind;
         _kick = null;
         _kickoff = null;
@@ -383,6 +388,7 @@ internal sealed class ExhibitionKickPresentation
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(previous);
         _liveCurrent = current;
+        LastLiveSnapshotForCheck = current;
         float liveSeconds = Math.Max(0, current.ElapsedTicks) / (float)ExhibitionMatch.TickRateHz;
         _elapsed = StrikeSeconds + liveSeconds;
         FieldPoint ball = current.Ball.PositionMeters;

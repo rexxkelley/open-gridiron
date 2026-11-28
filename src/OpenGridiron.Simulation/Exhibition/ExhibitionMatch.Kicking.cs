@@ -12,6 +12,9 @@ public sealed partial class ExhibitionMatch
 {
     private KickoffSequence? _activeKickoff;
     private KickoffFrame? _kickoffFrame;
+    private LiveKickPlay? _liveKickPlay;
+    private KickKind _liveKickKind;
+    private readonly long[] _liveKickSequences = new long[2];
 
     /// <summary>The committed visual state during a kickoff, including its whistle tick.</summary>
     public KickoffFrame? CurrentKickoff => Volatile.Read(ref _kickoffFrame);
@@ -42,6 +45,11 @@ public sealed partial class ExhibitionMatch
     {
         TeamSide kicking = _kickingTeam ?? _possession;
         int kickingDirection = Direction(kicking);
+        if (TryStartLiveKick(intent, kicking, kickingDirection))
+        {
+            return;
+        }
+
         ulong seed = _kickRandom.Next();
         var context = new KickResolutionContext(Snapshot, kicking, kickingDirection, intent, seed);
         KickoffSequence? kickoff = intent.Kind == KickKind.Kickoff && _specialTeams is SpecialTeamsResolver resolver
@@ -89,6 +97,115 @@ public sealed partial class ExhibitionMatch
         SetPendingRuling(RuleKick(kick, kicking, kickingDirection));
     }
 
+    private bool TryStartLiveKick(KickIntent intent, TeamSide kicking, int direction)
+    {
+        if (_homeTeam is null || _awayTeam is null || _specialTeams is not SpecialTeamsResolver ||
+            intent.Kind is not (KickKind.Kickoff or KickKind.Punt))
+        {
+            return false;
+        }
+
+        TeamSide receiving = ScrimmageSpots.Other(kicking);
+        TeamDefinition kickingTeam = kicking == TeamSide.Home ? _homeTeam : _awayTeam;
+        TeamDefinition receivingTeam = receiving == TeamSide.Home ? _homeTeam : _awayTeam;
+        float lineOfScrimmageX = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, direction);
+        float endLine = (float)FieldDimensions.Reference.EndLineXMeters;
+        float kickSpotX = intent.Kind == KickKind.Punt
+            ? Math.Clamp(lineOfScrimmageX - direction * 14 * ScrimmageSpots.Yard, -endLine + 0.5f, endLine - 0.5f)
+            : ScrimmageSpots.WorldX(_config.Ruleset.KickoffSpotYards, direction);
+        var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
+            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick);
+        ClearPlay();
+        _playNumber++;
+        _liveKickPlay = new LiveKickPlay(start);
+        _liveKickKind = intent.Kind;
+        _phase = ExhibitionPhase.LivePlay;
+        _gameClock = _gameClock with { Running = false };
+        _playClock = _playClock with { RemainingTicks = 0, Running = false };
+        _liveKickSequences[0] = 0;
+        _liveKickSequences[1] = 0;
+        SelectLiveKickControl(kicking, receiving);
+        return true;
+    }
+
+    private void SelectLiveKickControl(TeamSide kicking, TeamSide receiving)
+    {
+        if (_liveKickPlay is null || Control(receiving) == ControlMode.Human ||
+            Control(kicking) != ControlMode.Human)
+        {
+            return;
+        }
+
+        var kickingTeamId = new TeamId(kicking == TeamSide.Home ? 1 : 2);
+        foreach (PlayerSnapshot player in _liveKickPlay.Snapshot.Players.Players)
+        {
+            if (player.TeamId == kickingTeamId && _liveKickPlay.SetControlled(player.PlayerId))
+            {
+                return;
+            }
+        }
+    }
+
+    private void AdvanceLiveKick()
+    {
+        if (_liveKickPlay is not { } live)
+        {
+            return;
+        }
+
+        live.Advance();
+        if (!_gameClock.Running && _gameClock.RemainingTicks > 0 &&
+            (_liveKickKind == KickKind.Punt || live.Snapshot.Phase == KickLivePhase.Return))
+        {
+            _gameClock = _gameClock with { Running = true };
+        }
+
+        if (!live.Complete)
+        {
+            return;
+        }
+
+        KickOutcomeSnapshot outcome = live.Outcome ??
+            throw new InvalidOperationException("A completed live kick must publish an outcome.");
+        TeamSide kicking = _kickingTeam ?? _possession;
+        _pendingKick = outcome;
+        SetPendingRuling(RuleKick(outcome, kicking, Direction(kicking), outcome.LandingSpotMeters.X));
+    }
+
+    private CommandReceipt SubmitLiveKick(TeamSide authenticatedTeam, in CommandEnvelope command)
+    {
+        if (_liveKickPlay is not { } live)
+        {
+            return new CommandReceipt(CommandRejection.DisallowedPhase);
+        }
+
+        if (command.MatchId != _matchId || command.IntendedTick.Value != _tick + 1 ||
+            command.Sequence <= _liveKickSequences[(int)authenticatedTeam])
+        {
+            return new CommandReceipt(CommandRejection.Malformed);
+        }
+
+        var teamId = new TeamId(authenticatedTeam == TeamSide.Home ? 1 : 2);
+        bool belongs = false;
+        foreach (PlayerSnapshot player in live.Snapshot.Players.Players)
+        {
+            if (player.PlayerId == command.PlayerId && player.TeamId == teamId)
+            {
+                belongs = true;
+                break;
+            }
+        }
+
+        if (!belongs || !live.SetControlled(command.PlayerId))
+        {
+            return new CommandReceipt(CommandRejection.UnknownPlayer);
+        }
+
+        _liveKickSequences[(int)authenticatedTeam] = command.Sequence;
+        live.Submit(command.PlayerId, command.Intent, command.Contact);
+        return new CommandReceipt(CommandRejection.None);
+    }
+
     private void AdvanceKickoff(KickoffSequence kickoff)
     {
         long elapsed = _tick - kickoff.StartTick;
@@ -124,8 +241,9 @@ public sealed partial class ExhibitionMatch
             _ => 0
         };
         TeamSide receiver = ScrimmageSpots.Other(kicking);
-        TeamSide next = good || kick.Kind == KickKind.ExtraPoint || kick.ResultKind == KickResultKind.OnsideRecoveredKicking
-            ? kicking : receiver;
+        TeamSide next = scoring == ScoringKind.Touchdown ? kicking :
+            good || kick.Kind == KickKind.ExtraPoint || kick.ResultKind == KickResultKind.OnsideRecoveredKicking
+                ? kicking : receiver;
         bool touchback = kick.ResultKind is KickResultKind.Touchback20 or KickResultKind.Touchback35;
         if (touchback)
         {
