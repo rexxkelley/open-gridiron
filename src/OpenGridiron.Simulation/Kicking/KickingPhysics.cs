@@ -43,6 +43,50 @@ internal static class KickingPhysics
         };
     }
 
+    /// <summary>
+    /// Launches a place kick from the holder's spot with the same leg, aim and strike model as the
+    /// aggregate resolver, so the live field-goal phase keeps the established make rates.
+    /// </summary>
+    internal static BallSnapshot LaunchPlaceKick(KickIntent intent, int direction, float line,
+        KickerAttributes player, ulong seed, out float speed, out float elevation)
+    {
+        var random = new SplitMix64(seed);
+        KickFlight flight = Launch(intent, direction, line, player, ref random);
+        speed = flight.LaunchSpeed;
+        elevation = flight.LaunchElevation;
+        return flight.Ball;
+    }
+
+    /// <summary>One fixed physics step of a kicked ball, shared by the aggregate and live place kicks.</summary>
+    internal static BallStep StepBall(BallSnapshot ball, Vector2 bounds) =>
+        FootballPhysics.Step(ball, BallProperties, bounds, StepSeconds);
+
+    internal static float BallRadius => BallProperties.RadiusMeters;
+
+    internal static float PlaceStepSeconds => StepSeconds;
+
+    /// <summary>Reflects a ball off an upright or crossbar with the metal restitution used by both kick paths.</summary>
+    internal static BallSnapshot DeflectOffPost(BallSnapshot ball, GoalpostCrossing hit)
+    {
+        const float metalRestitution = 0.56f;
+        Vector3 velocity = ball.VelocityMetersPerSecond;
+        float normalSpeed = Vector3.Dot(velocity, hit.ContactNormal);
+        return ball with
+        {
+            PositionMeters = hit.Position + 0.001f * hit.ContactNormal,
+            VelocityMetersPerSecond = 0.85f * (velocity - (1 + metalRestitution) * normalSpeed * hit.ContactNormal),
+            AngularVelocityRadiansPerSecond = 0.7f * ball.AngularVelocityRadiansPerSecond
+        };
+    }
+
+    /// <summary>
+    /// The receiving team's spot after an unsuccessful field goal that it did not touch beyond the line:
+    /// the spot of the kick, or its own 20 when the kick was made from inside the 20.
+    /// </summary>
+    internal static float MissedFieldGoalSpot(float holdingSpotX, int direction, RulesetDefinition rules) =>
+        direction * MathF.Min(holdingSpotX * direction,
+            ScrimmageSpots.WorldX(rules.ScrimmageTouchbackYards, -direction) * direction);
+
     private static KickFlight Launch(KickIntent intent, int direction, float line,
         KickerAttributes player, ref SplitMix64 random)
     {
@@ -87,9 +131,7 @@ internal static class KickingPhysics
     {
         KickResultKind result = KickResultKind.None;
         Vector3? crossing = null;
-        float holdingSpot = flight.Point.X;
-        float missedSpot = direction * MathF.Min(holdingSpot * direction,
-            ScrimmageSpots.WorldX(rules.ScrimmageTouchbackYards, -direction) * direction);
+        float missedSpot = MissedFieldGoalSpot(flight.Point.X, direction, rules);
 
         // Keep the outgoing ball in the shot after it crosses the uprights so hang time and
         // landing position describe the flight. The extra space is outside the playable field.
@@ -308,17 +350,13 @@ internal static class KickingPhysics
             return true;
         }
 
+        internal readonly BallSnapshot Ball => _ball;
+        internal readonly float LaunchSpeed => speed;
+        internal readonly float LaunchElevation => elevation;
+
         internal void Deflect(BallStep step, GoalpostCrossing hit)
         {
-            const float metalRestitution = 0.56f;
-            Vector3 velocity = _ball.VelocityMetersPerSecond;
-            float normalSpeed = Vector3.Dot(velocity, hit.ContactNormal);
-            _ball = _ball with
-            {
-                PositionMeters = hit.Position + 0.001f * hit.ContactNormal,
-                VelocityMetersPerSecond = 0.85f * (velocity - (1 + metalRestitution) * normalSpeed * hit.ContactNormal),
-                AngularVelocityRadiansPerSecond = 0.7f * _ball.AngularVelocityRadiansPerSecond
-            };
+            _ball = DeflectOffPost(_ball, hit);
             Elapsed -= (1 - hit.Fraction) * step.SweepSeconds;
         }
 

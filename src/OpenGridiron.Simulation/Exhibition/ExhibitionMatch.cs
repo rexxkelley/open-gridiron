@@ -463,7 +463,8 @@ public sealed partial class ExhibitionMatch : IDisposable
                 (_phase == ExhibitionPhase.CoinToss ||
                  _phase == ExhibitionPhase.OvertimeCoinToss && command.TossChoice != CoinTossChoice.Defer),
             ExhibitionCommandKind.SelectOffensePlay => offense && CanSelectScrimmage() && _offense.ContainsKey(command.PlayId!),
-            ExhibitionCommandKind.SelectDefensePlay => !offense && CanSelectScrimmage() && _defense.ContainsKey(command.PlayId!),
+            ExhibitionCommandKind.SelectDefensePlay => !offense && (CanSelectScrimmage() || CanSelectTryDefense()) &&
+                _defense.ContainsKey(command.PlayId!),
             ExhibitionCommandKind.Audible => offense && _phase == ExhibitionPhase.PreSnap &&
                 _runner is not null && _offense.ContainsKey(command.PlayId!) &&
                 (!_hurryUpActive || (_offenseId is not null &&
@@ -500,6 +501,10 @@ public sealed partial class ExhibitionMatch : IDisposable
                 _hurryUpRequested = false;
                 _hurryUpRequestedPlayId = null;
                 SelectPlay(command.PlayId!, true);
+                break;
+            case ExhibitionCommandKind.SelectDefensePlay when CanSelectTryDefense():
+                _tryDefenseSelection = command.PlayId;
+                Emit(ExhibitionEventKind.PlaySelected, ScrimmageSpots.Other(_possession), command.PlayId);
                 break;
             case ExhibitionCommandKind.SelectDefensePlay: SelectPlay(command.PlayId!, false); break;
             case ExhibitionCommandKind.Audible:

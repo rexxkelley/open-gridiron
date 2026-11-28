@@ -30,6 +30,7 @@ public sealed partial class ExhibitionMatch
         _betweenPlaysUntil = 0;
         _pendingKick = null;
         _lastKick = null;
+        _tryDefenseSelection = null;
         _pendingRuling = null;
         _lastRuling = null;
         _offenseId = null;
@@ -106,6 +107,7 @@ public sealed partial class ExhibitionMatch
     private void SetTryOption(TryOption option)
     {
         int oldDistance = _tryOption == TryOption.ExtraPoint ? _config.Ruleset.ExtraPointSpotYards : _config.Ruleset.TwoPointSpotYards;
+        _tryDefenseSelection = option == TryOption.ExtraPoint ? _defenseId ?? _tryDefenseSelection : null;
         float adjustment = _down.LineOfScrimmageYardsFromOwnGoal - (100 - oldDistance);
         _tryOption = option;
         _offenseId = null;

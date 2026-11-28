@@ -9,9 +9,10 @@ using OpenGridiron.Simulation.Rules;
 namespace OpenGridiron.Simulation.Kicking;
 
 /// <summary>
-/// Inputs for one authoritative live kickoff or punt phase. <c>KickSpotX</c> is the ball's launch
-/// spot (the tee for a kickoff, the punter's spot for a punt); <c>LineOfScrimmageX</c> is the
-/// scrimmage line used for the punt snap path.
+/// Inputs for one authoritative live kick phase. <c>KickSpotX</c> is the ball's launch spot (the tee
+/// for a kickoff, the punter's spot for a punt, the holder's spot for a field goal or extra point);
+/// <c>LineOfScrimmageX</c> is the scrimmage line used for the snap path. <c>BlockPlay</c> is the
+/// selected place-kick block alignment and assignments; null uses the bundled block alignment.
 /// </summary>
 public sealed record KickLiveStart(
     MatchId MatchId,
@@ -25,7 +26,8 @@ public sealed record KickLiveStart(
     KickIntent Intent,
     RulesetDefinition Ruleset,
     ulong Seed,
-    long StartTick);
+    long StartTick,
+    PlayDefinition? BlockPlay = null);
 
 /// <summary>
 /// Single authoritative writer for a live kickoff or punt. Twenty-two actors move under AI (or one
@@ -108,14 +110,15 @@ public sealed partial class LiveKickPlay : IDisposable
         ArgumentNullException.ThrowIfNull(start.KickingTeamDefinition);
         ArgumentNullException.ThrowIfNull(start.ReceivingTeamDefinition);
         ArgumentNullException.ThrowIfNull(start.Ruleset);
-        if (start.Kind is not (KickKind.Kickoff or KickKind.OnsideKick or KickKind.Punt) ||
+        if (start.Kind is not (KickKind.Kickoff or KickKind.OnsideKick or KickKind.Punt or
+                KickKind.FieldGoal or KickKind.ExtraPoint) ||
             !Enum.IsDefined(start.Kind) || !Enum.IsDefined(start.KickingTeam) ||
             start.KickingAttackSign is not (-1 or 1) || !start.Intent.IsValid() || start.Intent.Kind != start.Kind ||
             !float.IsFinite(start.KickSpotX) || !float.IsFinite(start.LineOfScrimmageX) ||
             MathF.Abs(start.KickSpotX) > EndLine || MathF.Abs(start.LineOfScrimmageX) > EndLine ||
             start.StartTick < 0 || start.StartTick > long.MaxValue - MaximumTicks)
         {
-            throw new ArgumentException("The live kick start is not a valid kickoff or punt.", nameof(start));
+            throw new ArgumentException("The live kick start is not a valid kick.", nameof(start));
         }
 
         start.KickingTeamDefinition.Validate();
@@ -126,11 +129,23 @@ public sealed partial class LiveKickPlay : IDisposable
         _random = new SplitMix64(start.Seed);
         _launchTick = ScheduledStrikeTick(start.Kind);
         _launchHeight = start.Kind == KickKind.Punt ? 1.05f : 0.24f;
+        if (start.BlockPlay is { } blockPlay)
+        {
+            blockPlay.Validate();
+            if (blockPlay.Slots.Count != 11)
+            {
+                throw new ArgumentException("A place-kick block call must align eleven defenders.", nameof(start));
+            }
+        }
 
         var actors = new List<LiveActor>(22);
         if (start.Kind == KickKind.Punt)
         {
             BuildPuntUnits(actors);
+        }
+        else if (IsPlaceKick)
+        {
+            BuildPlaceKickUnits(actors);
         }
         else
         {
@@ -140,21 +155,33 @@ public sealed partial class LiveKickPlay : IDisposable
         actors.Sort(CompareActorOrder);
         AssignIdentities(actors);
         _actors = [.. actors];
-        _returnerIndex = FindRole(LiveRole.KickoffReturner, LiveRole.PuntReturner);
-        if (_returnerIndex < 0)
+        _returnerIndex = FindRole(LiveRole.KickoffReturner, LiveRole.PuntReturner, LiveRole.PlaceReturner);
+        if (_returnerIndex < 0 && !IsPlaceKick)
         {
             throw new InvalidOperationException("The live kick must include a receiving returner.");
         }
 
-        _controlledIndex = _returnerIndex;
+        _controlledIndex = IsPlaceKick ? DefaultPlaceControl() : _returnerIndex;
         _kickerIndex = FindRole(LiveRole.KickoffKicker);
         _punterIndex = FindRole(LiveRole.PuntPunter);
-        _returnTargetY = _actors[_returnerIndex].Position.Y;
+        _holderIndex = FindRole(LiveRole.PlaceHolder);
+        _placeKickerIndex = FindRole(LiveRole.PlaceKicker);
+        _returnTargetY = _returnerIndex >= 0 ? _actors[_returnerIndex].Position.Y : 0;
 
-        ComputeLaunch();
+        if (IsPlaceKick)
+        {
+            ComputePlaceLaunch();
+        }
+        else
+        {
+            ComputeLaunch();
+        }
+
         _ballPosition = start.Kind == KickKind.Punt
             ? new Vector3(start.LineOfScrimmageX, 0, 0.9f)
-            : new Vector3(start.KickSpotX, 0, _launchHeight);
+            : IsPlaceKick
+                ? new Vector3(start.LineOfScrimmageX, 0, 0.20f)
+                : new Vector3(start.KickSpotX, 0, _launchHeight);
         _ballVelocity = Vector3.Zero;
         _landingSpot = new Vector3(_predictedLanding.X, _predictedLanding.Y, BallRadiusMeters);
         _snapshot = BuildSnapshot();
@@ -170,7 +197,12 @@ public sealed partial class LiveKickPlay : IDisposable
     public KickOutcomeSnapshot? Outcome => _outcome;
 
     /// <summary>Animation timing for an uninterrupted kick windup, measured from live setup.</summary>
-    public static int ScheduledStrikeTick(KickKind kind) => kind == KickKind.Punt ? PuntLaunchTick : KickoffLaunchTick;
+    public static int ScheduledStrikeTick(KickKind kind) => kind switch
+    {
+        KickKind.Punt => PuntLaunchTick,
+        KickKind.FieldGoal or KickKind.ExtraPoint => PlaceLaunchTick,
+        _ => KickoffLaunchTick
+    };
 
     internal bool KickingTeamRecovered => _start.Kind == KickKind.Kickoff && _carrierIndex >= 0 &&
         _actors[_carrierIndex].KickingTeam;
@@ -240,7 +272,11 @@ public sealed partial class LiveKickPlay : IDisposable
 
         _elapsedTicks = checked(_elapsedTicks + 1);
         _lastTackler = -1;
-        if (_phase == KickLivePhase.Setup)
+        if (IsPlaceKick)
+        {
+            AdvancePlaceKick();
+        }
+        else if (_phase == KickLivePhase.Setup)
         {
             UpdateSetupBall();
             MoveActorsInSetup();
@@ -495,7 +531,8 @@ public sealed partial class LiveKickPlay : IDisposable
     {
         RosterPlayerDefinition player = team.Roster[rosterIndex];
         float side = _start.KickingAttackSign;
-        float jitter = (Unit(ref _random) - 0.5f) * 1.2f * side;
+        // Place-kick linemen stand in tight splits, so their stance varies far less than a kick unit's.
+        float jitter = (Unit(ref _random) - 0.5f) * (IsPlaceRole(role) ? 0.15f : 1.2f) * side;
         float speedScale = 0.96f + 0.08f * Unit(ref _random);
         float releaseJitter = Unit(ref _random);
         float y = Math.Clamp(position.Y * side + jitter, -Sideline + 0.8f, Sideline - 0.8f);
@@ -508,9 +545,11 @@ public sealed partial class LiveKickPlay : IDisposable
             LiveRole.PuntGunner => PuntLaunchTick + 5 + (int)(releaseJitter * 9),
             LiveRole.PuntCoverage or LiveRole.PuntSafety => PuntLaunchTick + 18 + (int)(releaseJitter * 15),
             LiveRole.PuntProtection or LiveRole.PuntProtector or LiveRole.PuntRusher => 1,
+            LiveRole.PlaceProtection or LiveRole.PlaceRusher or LiveRole.PlaceContain => 1,
+            LiveRole.PlaceSnapper => 6,
             _ => 0
         };
-        bool kicker = role is LiveRole.KickoffKicker or LiveRole.PuntPunter;
+        bool kicker = role is LiveRole.KickoffKicker or LiveRole.PuntPunter or LiveRole.PlaceKicker or LiveRole.PlaceHolder;
         float roleScale = role is LiveRole.KickoffReturner or LiveRole.PuntReturner or LiveRole.PuntRusher ? 1.02f : 1f;
         if (kicker)
         {
@@ -1088,12 +1127,18 @@ public sealed partial class LiveKickPlay : IDisposable
     {
         if (actor.EngagedWith >= 0)
         {
-            speed *= 0.48f;
+            speed *= IsPlaceKick ? PlaceEngagedSpeedScale : 0.48f;
         }
 
         if (_elapsedTicks < actor.StumbleUntilTick)
         {
             speed *= 0.35f;
+        }
+
+        if (IsPlaceKick && IsJumping(actor))
+        {
+            // A committed block jump gives up ground progress.
+            speed *= 0.3f;
         }
 
         if (direction.LengthSquared() > 1)
@@ -1221,8 +1266,10 @@ public sealed partial class LiveKickPlay : IDisposable
 
         blocker.BlockLeverage = power > 0.15f ? EngagementLeverage.BlockerAdvantage :
             power < -0.14f ? EngagementLeverage.DefenderAdvantage : EngagementLeverage.Neutral;
-        bool shed = age >= 14 && age % 7 == 0 && Unit(ref _random) < Math.Clamp(0.24f - power * 0.58f, 0.05f, 0.68f);
-        if (shed || distance > EngagementBreakMeters || age >= 69 ||
+        bool shed = IsPlaceKick
+            ? PlaceShed(age, power)
+            : age >= 14 && age % 7 == 0 && Unit(ref _random) < Math.Clamp(0.24f - power * 0.58f, 0.05f, 0.68f);
+        if (shed || distance > EngagementBreakMeters || age >= (IsPlaceKick ? PlaceEngagementTicks : 69) ||
             _start.Kind == KickKind.Kickoff && offset.X * _start.KickingAttackSign > 0.86f)
         {
             ReleaseAt(blockerIndex);
@@ -1884,7 +1931,11 @@ public sealed partial class LiveKickPlay : IDisposable
 
     private void FinishAtHardCap()
     {
-        if (_carrierIndex >= 0)
+        if (IsPlaceKick)
+        {
+            FinishPlaceAtHardCap();
+        }
+        else if (_carrierIndex >= 0)
         {
             Finish(KickResultKind.Returned, _actors[_carrierIndex].Position.X, carrier: true);
         }
@@ -1938,6 +1989,12 @@ public sealed partial class LiveKickPlay : IDisposable
             returnYards = (clampedFinal - startX) * -_start.KickingAttackSign / Yard;
         }
 
+        if (_placeBlocked && result == KickResultKind.Returned)
+        {
+            // A scooped block remains a blocked kick; the return yards and spot carry the advance.
+            result = KickResultKind.Blocked;
+        }
+
         returnYards = Math.Clamp(returnYards, -120, 120);
         float hangTime = _hangTimeSeconds;
         if (hangTime <= 0)
@@ -1950,7 +2007,7 @@ public sealed partial class LiveKickPlay : IDisposable
             : MathF.Max(_observedMaxHeight, _launchHeight);
         _outcome = new KickOutcomeSnapshot(
             _start.Kind, _launchSpeed, _launchAngle, maxHeight,
-            hangTime, _landingSpot, null, null, result, returnYards, clampedFinal);
+            hangTime, _landingSpot, _placeCrossing?.Y, _placeCrossing?.Z, result, returnYards, clampedFinal);
     }
 
     private static Vector3 ClipToBoundary(Vector3 start, Vector3 end)
@@ -1997,7 +2054,7 @@ public sealed partial class LiveKickPlay : IDisposable
         var ball = new KickBallSnapshot(_ballPosition, _ballVelocity, _ballInFlight, carrier);
         var tick = new SimulationTick(_start.StartTick + _elapsedTicks);
         var match = new MatchSnapshot(_start.MatchId, tick, players, contact: BuildContactSnapshot());
-        return new KickLiveSnapshot(match, ball, _phase, _elapsedTicks, controlled, _outcome);
+        return new KickLiveSnapshot(match, ball, _phase, _elapsedTicks, controlled, _outcome) { Kind = _start.Kind };
     }
 
     private ContactSnapshot? BuildContactSnapshot()
@@ -2059,7 +2116,9 @@ public sealed partial class LiveKickPlay : IDisposable
     }
 
     private static bool IsReturner(LiveActor actor) =>
-        actor.Role is LiveRole.KickoffReturner or LiveRole.PuntReturner;
+        actor.Role is LiveRole.KickoffReturner or LiveRole.PuntReturner or LiveRole.PlaceReturner;
+
+    private static bool IsPlaceRole(LiveRole role) => role >= LiveRole.PlaceKicker;
 
     private static bool IsKickingCoverage(LiveActor actor) =>
         actor.Role is LiveRole.KickoffCoverage or LiveRole.KickoffSafety or LiveRole.PuntGunner or
@@ -2070,7 +2129,7 @@ public sealed partial class LiveKickPlay : IDisposable
 
     private static bool IsBlockerRole(LiveRole role) =>
         role is LiveRole.KickoffBlocker or LiveRole.PuntVice or LiveRole.PuntBlocker or
-            LiveRole.PuntProtection or LiveRole.PuntProtector;
+            LiveRole.PuntProtection or LiveRole.PuntProtector or LiveRole.PlaceSnapper or LiveRole.PlaceProtection;
 
     private static float ClampX(float x) => Math.Clamp(x, -EndLine + 0.5f, EndLine - 0.5f);
 
@@ -2098,7 +2157,14 @@ public sealed partial class LiveKickPlay : IDisposable
         PuntReturner,
         PuntVice,
         PuntRusher,
-        PuntBlocker
+        PuntBlocker,
+        PlaceKicker,
+        PlaceHolder,
+        PlaceSnapper,
+        PlaceProtection,
+        PlaceRusher,
+        PlaceContain,
+        PlaceReturner
     }
 
     private sealed class LiveActor
@@ -2137,5 +2203,6 @@ public sealed partial class LiveKickPlay : IDisposable
         public int MissedTackleUntilTick { get; set; }
         public int StumbleUntilTick { get; set; }
         public int SelectionOrder { get; init; }
+        public int JumpStartTick { get; set; } = -10_000;
     }
 }

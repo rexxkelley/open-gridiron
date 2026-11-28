@@ -33,7 +33,8 @@ public static class ExhibitionFactory
         "punt-standard",
         "punt-return",
         "field-goal",
-        "field-goal-block"
+        "field-goal-block",
+        "field-goal-safe"
     };
 
     public static ExhibitionSessionBundle Create(
@@ -65,10 +66,15 @@ public static class ExhibitionFactory
         KickerAttributes awayPunter = DepthChartResolver.SelectPunterPlayer(awayTeam).Kicker!;
 
         var progression = new ExhibitionGameProgression(config.Ruleset, ExhibitionMatch.TickRateHz);
+        ImmutableArray<PlayDefinition> specialPlays = SpecialTeamsPlaybooks.Load(playsDir);
+        PlayDefinition placeKickBlock = specialPlays.Single(static play => play.Id == "field-goal-block");
+        PlayDefinition placeKickSafe = specialPlays.Single(static play => play.Id == "field-goal-safe");
         var specialTeams = new SpecialTeamsResolver(
             config.Ruleset,
             team => team == TeamSide.Home ? homeKicker : awayKicker,
-            team => team == TeamSide.Home ? homePunter : awayPunter);
+            team => team == TeamSide.Home ? homePunter : awayPunter,
+            placeKickBlock,
+            placeKickSafe);
         var stats = new ExhibitionStatsRecorder();
 
         ISituationalAiCoach? effectiveCoach = coach;

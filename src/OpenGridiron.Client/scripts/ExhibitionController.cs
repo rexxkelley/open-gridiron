@@ -1222,14 +1222,14 @@ public sealed partial class ExhibitionController : Node3D
                     .Add(player.PlayerId);
             }
             ExhibitionKickPresentation view = KickView(commit.Before);
-            KickKind kind = commit.Play?.Kick?.Kind ??
+            KickKind kind = live.Kind ?? commit.Play?.Kick?.Kind ??
                 (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
             view.BeginLive(commit.Before, live, kind);
             EnsureLiveKickPlayView(commit.Before, live, kind);
             _liveStrikeTick = LiveKickPlay.ScheduledStrikeTick(kind);
             PlayerSnapshot? kicker = live.Players.Players
                 .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId))
-                .MinBy(player => kind == KickKind.Punt
+                .MinBy(player => kind is KickKind.Punt or KickKind.FieldGoal or KickKind.ExtraPoint
                     ? player.PositionMeters.X * (commit.Before.DownDistance.AttackSign < 0 ? -1 : 1)
                     : System.Numerics.Vector3.DistanceSquared(player.PositionMeters, live.Ball.PositionMeters));
             _liveStrikeLeg = kicker is not null && _activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? actor)
@@ -1326,7 +1326,8 @@ public sealed partial class ExhibitionController : Node3D
             if (player is not null)
             {
                 PlayerConditionSnapshot condition = _bundle.Match.GetPlayerCondition(side, player.PlayerId);
-                string role = pose.PlayerId == returner ? kind == KickKind.Punt ? "PR" : "KR" :
+                string role = pose.PlayerId == returner && kind is KickKind.Kickoff or KickKind.Punt
+                    ? kind == KickKind.Punt ? "PR" : "KR" :
                     PlayVisuals.RoleLabel(player.PrimaryRole);
                 _activeRosterIdentities[pose.PlayerId] = new ActorRosterIdentity(pose.PlayerId, player, role,
                     condition.Stamina, Wear: condition.Wear, ConditionBand: condition.Band);

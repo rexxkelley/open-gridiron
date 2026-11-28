@@ -16,6 +16,9 @@ public sealed partial class ExhibitionMatch
     private KickKind _liveKickKind;
     private readonly long[] _liveKickSequences = new long[2];
 
+    // The defense's call survives the switch to a kicked try, whose alignment replaces the scrimmage play.
+    private string? _tryDefenseSelection;
+
     /// <summary>The committed visual state during a kickoff, including its whistle tick.</summary>
     public KickoffFrame? CurrentKickoff => Volatile.Read(ref _kickoffFrame);
 
@@ -37,6 +40,10 @@ public sealed partial class ExhibitionMatch
               _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap
             : _phase == ExhibitionPhase.PreSnap && kind is KickKind.Punt or KickKind.FieldGoal;
     }
+
+    /// <summary>A defensive call during a kicked try only selects the place-kick look.</summary>
+    private bool CanSelectTryDefense() => _down.IsTryAttempt && _tryOption == TryOption.ExtraPoint &&
+        _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap;
 
     private bool IsTrailing(TeamSide team) =>
         team == TeamSide.Home ? _score.HomeScore < _score.AwayScore : _score.AwayScore < _score.HomeScore;
@@ -99,8 +106,8 @@ public sealed partial class ExhibitionMatch
 
     private bool TryStartLiveKick(KickIntent intent, TeamSide kicking, int direction)
     {
-        if (_homeTeam is null || _awayTeam is null || _specialTeams is not SpecialTeamsResolver ||
-            intent.Kind is not (KickKind.Kickoff or KickKind.Punt))
+        if (_homeTeam is null || _awayTeam is null || _specialTeams is not SpecialTeamsResolver resolver ||
+            intent.Kind is not (KickKind.Kickoff or KickKind.Punt or KickKind.FieldGoal or KickKind.ExtraPoint))
         {
             return false;
         }
@@ -110,11 +117,21 @@ public sealed partial class ExhibitionMatch
         TeamDefinition receivingTeam = receiving == TeamSide.Home ? _homeTeam : _awayTeam;
         float lineOfScrimmageX = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, direction);
         float endLine = (float)FieldDimensions.Reference.EndLineXMeters;
-        float kickSpotX = intent.Kind == KickKind.Punt
-            ? Math.Clamp(lineOfScrimmageX - direction * 14 * ScrimmageSpots.Yard, -endLine + 0.5f, endLine - 0.5f)
-            : ScrimmageSpots.WorldX(_config.Ruleset.KickoffSpotYards, direction);
+        float kickSpotX = intent.Kind switch
+        {
+            KickKind.Punt => Math.Clamp(lineOfScrimmageX - direction * 14 * ScrimmageSpots.Yard, -endLine + 0.5f, endLine - 0.5f),
+            KickKind.FieldGoal or KickKind.ExtraPoint => Math.Clamp(
+                lineOfScrimmageX - direction * 7 * ScrimmageSpots.Yard, -endLine + 0.01f, endLine - 0.01f),
+            _ => ScrimmageSpots.WorldX(_config.Ruleset.KickoffSpotYards, direction)
+        };
+        string? selectedDefense = _defenseId ?? _tryDefenseSelection;
+        PlayDefinition? defenseCall = selectedDefense is not null && _defense.TryGetValue(selectedDefense, out PlayDefinition? call)
+            ? call
+            : null;
+        _tryDefenseSelection = null;
         var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
-            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick);
+            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick,
+            resolver.PlaceKickDefense(defenseCall));
         ClearPlay();
         _playNumber++;
         _liveKickPlay = new LiveKickPlay(start);
@@ -132,6 +149,11 @@ public sealed partial class ExhibitionMatch
     {
         if (_liveKickPlay is null || Control(receiving) == ControlMode.Human ||
             Control(kicking) != ControlMode.Human)
+        {
+            return;
+        }
+
+        if (_liveKickPlay.DefaultKickingControl is { } protector && _liveKickPlay.SetControlled(protector))
         {
             return;
         }
@@ -154,8 +176,9 @@ public sealed partial class ExhibitionMatch
         }
 
         live.Advance();
-        if (!_gameClock.Running && _gameClock.RemainingTicks > 0 &&
-            (_liveKickKind == KickKind.Punt || live.Snapshot.Phase == KickLivePhase.Return))
+        // Scrimmage kicks start the clock on the snap, a kickoff on the return; a try is untimed.
+        if (!_gameClock.Running && _gameClock.RemainingTicks > 0 && _liveKickKind != KickKind.ExtraPoint &&
+            (_liveKickKind is KickKind.Punt or KickKind.FieldGoal || live.Snapshot.Phase == KickLivePhase.Return))
         {
             _gameClock = _gameClock with { Running = true };
         }
@@ -259,7 +282,9 @@ public sealed partial class ExhibitionMatch
             x = ScrimmageSpots.WorldX(yards, -direction);
         }
 
-        if (kick.ResultKind == KickResultKind.Returned && x * -direction >= ScrimmageSpots.Goal)
+        bool advanced = kick.ResultKind == KickResultKind.Returned ||
+            kick.Kind == KickKind.FieldGoal && kick.ResultKind == KickResultKind.Blocked && kick.ReturnYards != 0;
+        if (advanced && x * -direction >= ScrimmageSpots.Goal)
         {
             scoring = ScoringKind.Touchdown;
             points = rules.TouchdownPoints;
@@ -295,7 +320,9 @@ public sealed partial class ExhibitionMatch
         ArgumentNullException.ThrowIfNull(kick);
         bool valid = kind switch
         {
-            KickKind.FieldGoal or KickKind.ExtraPoint => kick.ResultKind is KickResultKind.Good or
+            KickKind.FieldGoal => kick.ResultKind is KickResultKind.Good or KickResultKind.MissedWideLeft or
+                KickResultKind.MissedWideRight or KickResultKind.Short or KickResultKind.Blocked or KickResultKind.Returned,
+            KickKind.ExtraPoint => kick.ResultKind is KickResultKind.Good or
                 KickResultKind.MissedWideLeft or KickResultKind.MissedWideRight or KickResultKind.Short or KickResultKind.Blocked,
             KickKind.OnsideKick => kick.ResultKind is KickResultKind.OnsideRecoveredKicking or
                 KickResultKind.OnsideRecoveredReceiving or KickResultKind.OutOfBounds,
