@@ -112,6 +112,7 @@ public sealed record ExhibitionSnapshot(
     public KickOutcomeSnapshot? LastKick { get; init; }
     public bool HurryUpActive { get; init; }
     public int AcceleratedClockRunoffTicks { get; init; }
+    public KickLiveSnapshot? KickLive { get; init; }
 }
 
 internal static class ExhibitionValidation

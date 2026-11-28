@@ -12,6 +12,9 @@ public sealed partial class ExhibitionMatch
 {
     private KickoffSequence? _activeKickoff;
     private KickoffFrame? _kickoffFrame;
+    private LiveKickPlay? _liveKickPlay;
+    private KickKind _liveKickKind;
+    private readonly long[] _liveKickSequences = new long[2];
 
     /// <summary>The committed visual state during a kickoff, including its whistle tick.</summary>
     public KickoffFrame? CurrentKickoff => Volatile.Read(ref _kickoffFrame);
@@ -42,6 +45,11 @@ public sealed partial class ExhibitionMatch
     {
         TeamSide kicking = _kickingTeam ?? _possession;
         int kickingDirection = Direction(kicking);
+        if (TryStartLiveKick(intent, kicking, kickingDirection))
+        {
+            return;
+        }
+
         ulong seed = _kickRandom.Next();
         var context = new KickResolutionContext(Snapshot, kicking, kickingDirection, intent, seed);
         KickoffSequence? kickoff = intent.Kind == KickKind.Kickoff && _specialTeams is SpecialTeamsResolver resolver
@@ -89,6 +97,124 @@ public sealed partial class ExhibitionMatch
         SetPendingRuling(RuleKick(kick, kicking, kickingDirection));
     }
 
+    private bool TryStartLiveKick(KickIntent intent, TeamSide kicking, int direction)
+    {
+        if (_homeTeam is null || _awayTeam is null || _specialTeams is not SpecialTeamsResolver ||
+            intent.Kind is not (KickKind.Kickoff or KickKind.Punt))
+        {
+            return false;
+        }
+
+        TeamSide receiving = ScrimmageSpots.Other(kicking);
+        TeamDefinition kickingTeam = kicking == TeamSide.Home ? _homeTeam : _awayTeam;
+        TeamDefinition receivingTeam = receiving == TeamSide.Home ? _homeTeam : _awayTeam;
+        float lineOfScrimmageX = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, direction);
+        float endLine = (float)FieldDimensions.Reference.EndLineXMeters;
+        float kickSpotX = intent.Kind == KickKind.Punt
+            ? Math.Clamp(lineOfScrimmageX - direction * 14 * ScrimmageSpots.Yard, -endLine + 0.5f, endLine - 0.5f)
+            : ScrimmageSpots.WorldX(_config.Ruleset.KickoffSpotYards, direction);
+        var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
+            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick);
+        ClearPlay();
+        _playNumber++;
+        _liveKickPlay = new LiveKickPlay(start);
+        _liveKickKind = intent.Kind;
+        _phase = ExhibitionPhase.LivePlay;
+        _gameClock = _gameClock with { Running = false };
+        _playClock = _playClock with { RemainingTicks = 0, Running = false };
+        _liveKickSequences[0] = 0;
+        _liveKickSequences[1] = 0;
+        SelectLiveKickControl(kicking, receiving);
+        return true;
+    }
+
+    private void SelectLiveKickControl(TeamSide kicking, TeamSide receiving)
+    {
+        if (_liveKickPlay is null || Control(receiving) == ControlMode.Human ||
+            Control(kicking) != ControlMode.Human)
+        {
+            return;
+        }
+
+        var kickingTeamId = new TeamId(kicking == TeamSide.Home ? 1 : 2);
+        foreach (PlayerSnapshot player in _liveKickPlay.Snapshot.Players.Players)
+        {
+            if (player.TeamId == kickingTeamId && _liveKickPlay.SetControlled(player.PlayerId))
+            {
+                return;
+            }
+        }
+    }
+
+    private void AdvanceLiveKick()
+    {
+        if (_liveKickPlay is not { } live)
+        {
+            return;
+        }
+
+        live.Advance();
+        if (!_gameClock.Running && _gameClock.RemainingTicks > 0 &&
+            (_liveKickKind == KickKind.Punt || live.Snapshot.Phase == KickLivePhase.Return))
+        {
+            _gameClock = _gameClock with { Running = true };
+        }
+
+        if (!live.Complete)
+        {
+            return;
+        }
+
+        KickOutcomeSnapshot outcome = live.Outcome ??
+            throw new InvalidOperationException("A completed live kick must publish an outcome.");
+        ValidateKick(outcome, _liveKickKind);
+        TeamSide kicking = _kickingTeam ?? _possession;
+        _pendingKick = outcome;
+        SetPendingRuling(RuleKick(outcome, kicking, Direction(kicking), outcome.LandingSpotMeters.X,
+            live.KickingTeamRecovered));
+    }
+
+    private CommandReceipt SubmitLiveKick(TeamSide authenticatedTeam, in CommandEnvelope command)
+    {
+        if (_liveKickPlay is not { } live)
+        {
+            return new CommandReceipt(CommandRejection.DisallowedPhase);
+        }
+
+        var teamId = new TeamId(authenticatedTeam == TeamSide.Home ? 1 : 2);
+        bool belongs = false;
+        foreach (PlayerSnapshot player in live.Snapshot.Players.Players)
+        {
+            if (player.PlayerId == command.PlayerId && player.TeamId == teamId)
+            {
+                belongs = true;
+                break;
+            }
+        }
+
+        PlayerControl? binding = belongs ? new PlayerControl(command.PlayerId, command.ControllerId) : null;
+        CommandReceipt receipt = CommandValidation.ValidateAdmission(command, _matchId, new SimulationTick(_tick),
+            command.ControllerId, _liveKickSequences[(int)authenticatedTeam], binding, out CommandEnvelope admitted);
+        if (!receipt.IsScheduled)
+        {
+            return receipt;
+        }
+
+        if (command.IntendedTick.Value != _tick + 1)
+        {
+            return new CommandReceipt(CommandRejection.WrongExecutionTick);
+        }
+
+        if (admitted.Ball != default)
+        {
+            return new CommandReceipt(CommandRejection.DisallowedPhase);
+        }
+
+        _liveKickSequences[(int)authenticatedTeam] = command.Sequence;
+        live.Submit(admitted.PlayerId, admitted.Intent, admitted.Contact);
+        return new CommandReceipt(CommandRejection.None);
+    }
+
     private void AdvanceKickoff(KickoffSequence kickoff)
     {
         long elapsed = _tick - kickoff.StartTick;
@@ -106,7 +232,8 @@ public sealed partial class ExhibitionMatch
         }
     }
 
-    private PlayRuling RuleKick(KickOutcomeSnapshot kick, TeamSide kicking, int direction, float? foulX = null)
+    private PlayRuling RuleKick(KickOutcomeSnapshot kick, TeamSide kicking, int direction, float? foulX = null,
+        bool kickingTeamRecovered = false)
     {
         RulesetDefinition rules = _config.Ruleset;
         float x = kick.FinalSpotXMeters;
@@ -124,8 +251,6 @@ public sealed partial class ExhibitionMatch
             _ => 0
         };
         TeamSide receiver = ScrimmageSpots.Other(kicking);
-        TeamSide next = good || kick.Kind == KickKind.ExtraPoint || kick.ResultKind == KickResultKind.OnsideRecoveredKicking
-            ? kicking : receiver;
         bool touchback = kick.ResultKind is KickResultKind.Touchback20 or KickResultKind.Touchback35;
         if (touchback)
         {
@@ -139,6 +264,9 @@ public sealed partial class ExhibitionMatch
             scoring = ScoringKind.Touchdown;
             points = rules.TouchdownPoints;
         }
+
+        TeamSide next = kickingTeamRecovered || scoring == ScoringKind.Touchdown || good || kick.Kind == KickKind.ExtraPoint ||
+            kick.ResultKind == KickResultKind.OnsideRecoveredKicking ? kicking : receiver;
 
         ImmutableArray<PenaltyFlag> flags = [];
         if (_down.IsKickoff && kick.ResultKind is KickResultKind.OutOfBounds or KickResultKind.ShortOfLandingZone)

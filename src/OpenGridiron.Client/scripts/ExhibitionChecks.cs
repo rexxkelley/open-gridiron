@@ -233,8 +233,14 @@ internal static class ExhibitionChecks
                     static fact => fact.Kind == SimulationEventKind.TackleBroken) ?? 0;
                 MatchSnapshot? play = commit.After.ActivePlaySnapshot;
                 if (!sawLiveBreak && commit.After.Phase == ExhibitionPhase.LivePlay &&
-                    play is { Passing.Ball.Owner: { } runner, Contact.Diagnostics: { LastTackler: { } beaten,
-                        LastTackleOutcome: TackleOutcome.BrokenByCarrier } } &&
+                    play is
+                    {
+                        Passing.Ball.Owner: { } runner, Contact.Diagnostics:
+                        {
+                            LastTackler: { } beaten,
+                            LastTackleOutcome: TackleOutcome.BrokenByCarrier
+                        }
+                    } &&
                     play.Contact.Players.Any(player => player.Player == beaten && player.Status == ContactStatus.Stumbled))
                 {
                     var world = aiController.GetNode<Node3D>("ExhibitionPlayWorld");
@@ -247,10 +253,17 @@ internal static class ExhibitionChecks
 
                 if (!sawTackleFinish && commit.Before.Phase == ExhibitionPhase.LivePlay &&
                     commit.After.Phase == ExhibitionPhase.DeadBall &&
-                    play?.Contact is { Diagnostics: { LastTackler: { } tackler,
-                        LastTackleOutcome: TackleOutcome.Completed or TackleOutcome.Assisted } } contact &&
+                    play?.Passing is not null &&
+                    play?.Contact is
+                    {
+                        Diagnostics:
+                        {
+                            LastTackler: { } tackler,
+                            LastTackleOutcome: TackleOutcome.Completed or TackleOutcome.Assisted
+                        }
+                    } contact &&
                     contact.Players.FirstOrDefault(static player => player.Status == ContactStatus.Downed) is
-                        { Player.Value: > 0 } downed)
+                    { Player.Value: > 0 } downed)
                 {
                     var world = aiController.GetNode<Node3D>("ExhibitionPlayWorld");
                     Dictionary<PlayerId, ContactActor> actors = ContactActor.FindInScene(world);
@@ -413,6 +426,7 @@ internal static class ExhibitionChecks
         FieldIdentityChecks.Run(host, snapshot);
         PlayCallerChecks.Run(host);
         ConditionAndStatsChecks.Run(host, snapshot);
+        LiveKickChecks.Run(host);
     }
 
     private static void Require(bool condition, string message)

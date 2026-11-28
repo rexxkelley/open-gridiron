@@ -332,22 +332,46 @@ internal static class FieldIdentityChecks
             // Step through kickoff via presenting path to verify live kickoff cues too!
             bool sawLiveKickoffFrame = false;
             bool sawFieldedKickoffCue = false;
+            bool sawKickTackle = false;
             for (int tick = 0; tick < 2000; tick++)
             {
                 if (offController.IsPresentingKickForCheck)
                 {
                     offController.StepKickPresentationForCheck(StepDt);
-                    if (offController.Match.CurrentKickoff is { } kf)
+                    ExhibitionKickPresentation kv = offController.KickPresentationForCheck!;
+                    if ((offController.Match.Snapshot.KickLive ?? kv.LastLiveSnapshotForCheck) is { } live)
                     {
+                        if (!sawLiveKickoffFrame)
+                        {
+                            foreach (PlayerSnapshot pose in live.Players.Players)
+                            {
+                                Require(offController.ActiveRosterIdentitiesForCheck.TryGetValue(pose.PlayerId,
+                                    out ActorRosterIdentity? identity) && identity.RosterPlayer.PlayerId == pose.PlayerId,
+                                    "Live kick jerseys must belong to the committed roster, including noncontiguous IDs.");
+                            }
+                        }
+
                         sawLiveKickoffFrame = true;
-                        if (kf.Fielded)
+                        if (live.Ball.Carrier is { } carrier)
                         {
                             sawFieldedKickoffCue = true;
-                            ExhibitionKickPresentation kv = offController.KickPresentationForCheck!;
-                            Require(!kv.CatchCueVisibleForCheck && !kv.LandingZoneVisibleForCheck,
-                                "Live kickoff fielding must clear catch cue and landing zone.");
-                            Require(kv.GetActorForCheck(21).CarrierRingVisible,
-                                "Live kickoff returner must show ball-carrier ring on possession.");
+                            if (kv.Live)
+                            {
+                                Require(!kv.CatchCueVisibleForCheck && !kv.LandingZoneVisibleForCheck,
+                                    "Live kickoff fielding must clear catch cue and landing zone.");
+                                PlayerSnapshot carrierPose = live.Players.Players.First(player => player.EntityId == carrier);
+                                Require(offController.ActivePlayActorsForCheck.TryGetValue(carrierPose.PlayerId, out ContactActor? carrierActor) &&
+                                    carrierActor.CarrierRingVisible,
+                                    "Live kickoff returner must show ball-carrier ring on possession.");
+                                if (live.Players.Contact?.Diagnostics is
+                                    { LastTackler: { } tackler, LastTackleOutcome: TackleOutcome.Completed })
+                                {
+                                    Require(carrierActor!.InPhysicsTackle &&
+                                        offController.ActivePlayActorsForCheck[tackler].InPhysicsTackle,
+                                        "A kick return tackle must animate both committed contact participants.");
+                                    sawKickTackle = true;
+                                }
+                            }
                         }
                     }
 
@@ -369,8 +393,8 @@ internal static class FieldIdentityChecks
                 offController.AdvanceOneTickPresentingForCheck();
             }
 
-            Require(sawLiveKickoffFrame && sawFieldedKickoffCue,
-                "Live kickoff presentation check must observe flight and fielded return cues.");
+            Require(sawLiveKickoffFrame && sawFieldedKickoffCue && sawKickTackle,
+                "Live kickoff presentation check must observe flight, possession and the paired tackle finish.");
 
             if (offController.Match.Snapshot.Possession != TeamSide.Away)
             {

@@ -4,6 +4,7 @@ using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
+using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Client;
@@ -38,6 +39,7 @@ internal sealed class PlayView
     private ContactOptions _syntheticContact;
     private GameplayFeelConfig _feel = GameplayFeelConfig.Default;
     private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals;
+    private readonly Dictionary<PlayerId, PracticeMotion> _liveMotions = [];
     private readonly Dictionary<PlayerId, Label3D> _assignmentLabels = [];
     private readonly Label3D _quarterbackLabel;
     private readonly Label3D _passProfileCue;
@@ -582,6 +584,72 @@ internal sealed class PlayView
         _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
         _routePreview.SetVisible(_feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap);
         UpdateFilmState();
+    }
+
+    public void BindLiveKick(MatchSnapshot players)
+    {
+        ArgumentNullException.ThrowIfNull(players);
+        if (players.Players.Count != _world.Actors.Count)
+        {
+            throw new InvalidOperationException("The live kick roster must preserve the presentation actor count.");
+        }
+
+        _current = players;
+        _world.Reset(players, _syntheticContact, Array.Empty<ContactBinding>());
+        _world.Ball.Reset();
+        _world.SelectDriven(_focus);
+        _focusMotion = default;
+        _aimingPassLead = default;
+        _catchPointMarker.Visible = false;
+        _passLeadMesh.ClearSurfaces();
+        _passLeadOverlay.Visible = false;
+        _passProfileCue.Visible = false;
+        _lastHudTick = -1;
+        _assignmentLabelsDirty = true;
+        _filmMeshDirty = true;
+    }
+
+    /// <summary>
+    /// Commits one authoritative live kick tick into the existing 22 presentation actors. This adapts
+    /// poses, locomotion and committed contact; it creates no runner and decides no catch, tackle or possession fact.
+    /// The passing ball is hidden because the special-teams view owns the committed kick ball.
+    /// </summary>
+    public void CommitLiveKick(KickLiveSnapshot current, KickLiveSnapshot previous)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(previous);
+        _current = current.Players;
+        _world.Ball.Reset();
+        _liveMotions.Clear();
+        IReadOnlyList<PlayerSnapshot> currentPlayers = current.Players.Players;
+        IReadOnlyList<PlayerSnapshot> previousPlayers = previous.Players.Players;
+        PlayerId? carrier = null;
+        for (int index = 0; index < currentPlayers.Count; index++)
+        {
+            PlayerSnapshot pose = currentPlayers[index];
+            if (pose.EntityId == current.Ball.Carrier)
+            {
+                carrier = pose.PlayerId;
+            }
+            PlayerSnapshot from = index < previousPlayers.Count && previousPlayers[index].PlayerId == pose.PlayerId
+                ? previousPlayers[index]
+                : pose;
+            PlayerPhysicalProperties physical = _visuals.TryGetValue(pose.PlayerId, out PlayVisual? visual)
+                ? visual.Physical
+                : LocomotionProfiles.WideReceiver;
+            _liveMotions[pose.PlayerId] = PracticeMotion.From(from, pose, _stepSeconds, physical);
+        }
+
+        _world.ApplyPoses(previous.Players, current.Players, 1f);
+        _world.CommitLive(previous.Players, current.Players, carrier, _liveMotions);
+        if (carrier is { } receiver && current.Phase == KickLivePhase.Return && previous.Ball.Carrier is null)
+        {
+            _world.Actors.GetValueOrDefault(receiver)?.PlayCatch(previous.Ball.PositionMeters.Z);
+        }
+
+        UpdateMotion(_liveMotions, paused: false, snap: false);
+        _assignmentLabelsDirty = true;
+        _filmMeshDirty = true;
     }
 
     public void Commit(StepResult result, MatchSnapshot previous,

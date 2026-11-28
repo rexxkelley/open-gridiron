@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
 using OpenGridiron.Simulation.Teams;
 
@@ -200,7 +201,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
                 return onside;
             }
 
-            return BuildDynamicKickoffIntent(kicker, ref rng);
+            return LiveKickPlay.PlanDynamicKickoff(kicker, snapshot.Config.Ruleset, ref rng);
         }
 
         if (snapshot.Possession != team)
@@ -896,15 +897,6 @@ public sealed class SituationalCoach : ISituationalAiCoach
         }
 
         return MathF.Max(0.01f, score);
-    }
-
-    private static KickIntent BuildDynamicKickoffIntent(KickerAttributes kicker, ref SplitMix64 rng)
-    {
-        // Target launch speed ~28.9 m/s at ~43.5 deg lands cleanly inside the 0-20 dynamic kickoff landing zone.
-        float maxSpeed = 22f + 14f * kicker.LegStrength;
-        float power = Math.Clamp(28.9f / maxSpeed, 0.78f, 0.95f);
-        float aim = (float)((rng.NextUnitInterval() - 0.5) * 0.08);
-        return new KickIntent(KickKind.Kickoff, power, aim, 0.76f);
     }
 
     private static KickIntent BuildFieldGoalIntent(float estimatedDistanceYards)
