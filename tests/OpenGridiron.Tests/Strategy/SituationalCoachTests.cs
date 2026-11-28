@@ -716,6 +716,39 @@ public sealed class SituationalCoachTests
             trackerA.GetProfile(TeamSide.Away).ObservedOffensePlays > 10);
     }
 
+    [Fact]
+    public void SituationFlags_IdentifyEndOfHalfAndLateLead()
+    {
+        CoachFixture fixture = CoachFixture.Create("cascadia-timber", "harbor-sentinels");
+
+        ExhibitionSnapshot endOfHalf = fixture.CreateSnapshot(
+            quarter: 2, remainingSeconds: 92, down: 1, yardsToGain: 10f, ownYards: 42f,
+            homeScore: 14, awayScore: 7, possession: TeamSide.Home, clockRunning: true);
+        ExhibitionSnapshot notEndOfHalf = fixture.CreateSnapshot(
+            quarter: 2, remainingSeconds: 400, down: 1, yardsToGain: 10f, ownYards: 42f,
+            homeScore: 14, awayScore: 7, possession: TeamSide.Home, clockRunning: true);
+        ExhibitionSnapshot lateLead = fixture.CreateSnapshot(
+            quarter: 4, remainingSeconds: 240, down: 2, yardsToGain: 6f, ownYards: 40f,
+            homeScore: 24, awayScore: 17, possession: TeamSide.Home, clockRunning: true);
+        ExhibitionSnapshot lateTrail = fixture.CreateSnapshot(
+            quarter: 4, remainingSeconds: 240, down: 2, yardsToGain: 6f, ownYards: 40f,
+            homeScore: 17, awayScore: 24, possession: TeamSide.Home, clockRunning: true);
+        ExhibitionSnapshot defenseLead = fixture.CreateSnapshot(
+            quarter: 4, remainingSeconds: 48, down: 2, yardsToGain: 10f, ownYards: 45f,
+            homeScore: 24, awayScore: 17, possession: TeamSide.Away, clockRunning: true);
+
+        Assert.True(GameSituationEvaluator.Evaluate(
+            endOfHalf, TeamSide.Home, fixture.HomeTeam.Tendencies, fixture.HomeKicker).IsEndOfHalf);
+        Assert.False(GameSituationEvaluator.Evaluate(
+            notEndOfHalf, TeamSide.Home, fixture.HomeTeam.Tendencies, fixture.HomeKicker).IsEndOfHalf);
+        Assert.True(GameSituationEvaluator.Evaluate(
+            lateLead, TeamSide.Home, fixture.HomeTeam.Tendencies, fixture.HomeKicker).IsProtectingLead);
+        Assert.False(GameSituationEvaluator.Evaluate(
+            lateTrail, TeamSide.Home, fixture.HomeTeam.Tendencies, fixture.HomeKicker).IsProtectingLead);
+        Assert.False(GameSituationEvaluator.Evaluate(
+            defenseLead, TeamSide.Home, fixture.HomeTeam.Tendencies, fixture.HomeKicker).IsProtectingLead);
+    }
+
     private static bool IsDeepConcept(PlayDefinition play) =>
         play.Assignments.Any(static a => a.Kind == AssignmentKind.PassRoute && a.DepthMeters >= 18f);
 

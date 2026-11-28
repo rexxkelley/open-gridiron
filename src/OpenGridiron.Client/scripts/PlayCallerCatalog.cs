@@ -2,6 +2,8 @@
 
 using System.Globalization;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Strategy;
 
 namespace OpenGridiron.Client;
@@ -63,6 +65,12 @@ public sealed record PlayCallerCardItem(
     KickKind? KickKind = null,
     TryOption? TryOption = null,
     string? SpecialTeamsPlayId = null);
+
+/// <summary>Coach recommendation for a phase-specific decision card, with the reason tied to the current situation.</summary>
+public sealed record PlayCallerDecisionAdvice(
+    string RecommendedKey,
+    string CoachReason,
+    string Detail);
 
 /// <summary>
 /// Deterministic play classification, filtering, situational suggestion ranking, favorites,
@@ -216,7 +224,7 @@ public sealed class PlayCallerCatalog
 
         return category switch
         {
-            PlayCallerCategory.Suggestions => BuildSuggestions(snapshot, callingTeam, teamDef, isOffense, playbook, includeSpecialTeams),
+            PlayCallerCategory.Suggestions => BuildSuggestions(snapshot, callingTeam, teamDef, isOffense, playbook),
             PlayCallerCategory.Formation => BuildFormationCards(isOffense, activeFilter, playbook),
             PlayCallerCategory.PlayType => BuildConceptCards(snapshot, isOffense, activeFilter, playbook, includeSpecialTeams),
             PlayCallerCategory.Favorites => BuildFavoritesCards(isOffense, playbook),
@@ -244,6 +252,109 @@ public sealed class PlayCallerCatalog
             : "Recent",
         _ => category.ToString()
     };
+
+    /// <summary>
+    /// Chooses the fourth-down card the coach would take and explains it from the committed situation.
+    /// The decision screen leads on fourth down, so this never becomes a scrimmage suggestion.
+    /// </summary>
+    public static PlayCallerDecisionAdvice RecommendFourthDown(
+        ExhibitionSnapshot snapshot,
+        TeamDefinition teamDef,
+        bool fieldGoalAvailable)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(teamDef);
+
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(
+            snapshot, snapshot.Possession, teamDef.Tendencies, FindKicker(teamDef));
+        string tag = FourthDownTag(situation);
+        FourthDownDecision decision = situation.FourthDownDecision;
+        bool fieldGoalFallback = decision == FourthDownDecision.FieldGoal && !fieldGoalAvailable;
+        if (fieldGoalFallback)
+        {
+            decision = FourthDownDecision.Punt;
+        }
+
+        return decision switch
+        {
+            FourthDownDecision.FieldGoal => new PlayCallerDecisionAdvice(
+                "fourth-field-goal",
+                string.Create(CultureInfo.InvariantCulture,
+                    $"COACH PICK · {tag} · FG {situation.EstimatedFieldGoalDistanceYards:0} YD"),
+                string.Create(CultureInfo.InvariantCulture,
+                    $"{tag} · {situation.EstimatedFieldGoalMakeProbability * 100f:0}% make from {situation.EstimatedFieldGoalDistanceYards:0} yd")),
+            FourthDownDecision.Go => new PlayCallerDecisionAdvice(
+                "fourth-go",
+                string.Create(CultureInfo.InvariantCulture, $"COACH PICK · {tag} · {FourthDownGoLabel(situation)}"),
+                string.Create(CultureInfo.InvariantCulture, $"{tag} · {FourthDownRationale(situation)}")),
+            _ => new PlayCallerDecisionAdvice(
+                "fourth-punt",
+                string.Create(CultureInfo.InvariantCulture, $"COACH PICK · {tag} · PIN DEEP"),
+                string.Create(CultureInfo.InvariantCulture,
+                    $"{tag} · {(fieldGoalFallback ? "the kick is out of range; pin them deep" : FourthDownRationale(situation))}"))
+        };
+    }
+
+    /// <summary>Chooses the try card recommended by the score/time chart and explains it from the committed situation.</summary>
+    public static PlayCallerDecisionAdvice RecommendTry(
+        ExhibitionSnapshot snapshot,
+        TeamDefinition teamDef)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(teamDef);
+
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(
+            snapshot, snapshot.Possession, teamDef.Tendencies, FindKicker(teamDef));
+        string tag = string.Create(CultureInfo.InvariantCulture,
+            $"{PeriodClock(situation)} · {MarginLabel(situation.ScoreDifferential)}");
+        return situation.TryDecision == TryOption.TwoPoint
+            ? new PlayCallerDecisionAdvice(
+                "try-2pt",
+                string.Create(CultureInfo.InvariantCulture, $"COACH PICK · {tag} · GO FOR TWO"),
+                string.Create(CultureInfo.InvariantCulture, $"{tag} · two points improves the late-game score chart"))
+            : new PlayCallerDecisionAdvice(
+                "try-pat",
+                string.Create(CultureInfo.InvariantCulture, $"COACH PICK · {tag} · EXTRA POINT"),
+                string.Create(CultureInfo.InvariantCulture, $"{tag} · take the sure point"));
+    }
+
+    /// <summary>
+    /// True when a suggestion card is legal for the committed phase, down and field position. This mirrors the
+    /// play-caller surfaces: scrimmage cards need a scrimmage snap, punts need PreSnap, and a field goal is only
+    /// a PlaySelection suggestion when one last kick fits before halftime or the game ends. The catalog filters
+    /// suggestions with this predicate.
+    /// </summary>
+    public static bool IsSuggestionLegal(ExhibitionSnapshot snapshot, PlayCallerCardItem card)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(card);
+        if (snapshot.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap))
+        {
+            return false;
+        }
+
+        DownDistanceState down = snapshot.DownDistance;
+        return card.ActionKind switch
+        {
+            PlayCardActionKind.OffensePlay => card.Play is not null && !down.IsKickoff,
+            PlayCardActionKind.DefensePlay => card.Play is not null && !down.IsKickoff,
+            PlayCardActionKind.SpecialTeamsKick => card.KickKind switch
+            {
+                KickKind.Kickoff or KickKind.OnsideKick => down.IsKickoff,
+                KickKind.Punt => snapshot.Phase == ExhibitionPhase.PreSnap &&
+                    !down.IsKickoff && !down.IsTryAttempt,
+                KickKind.FieldGoal => snapshot.Phase == ExhibitionPhase.PreSnap ||
+                    (snapshot.Phase == ExhibitionPhase.PlaySelection && down.Down < 4 &&
+                     snapshot.GameClock.RemainingTicks is > 0 and <= 6 * ExhibitionMatch.TickRateHz),
+                KickKind.ExtraPoint => down.IsTryAttempt,
+                _ => false
+            },
+            PlayCardActionKind.SpecialTeamsDefense => down.IsTryAttempt,
+            PlayCardActionKind.TryOption => down.IsTryAttempt,
+            PlayCardActionKind.GoForIt => !down.IsKickoff && !down.IsTryAttempt && down.Down >= 4,
+            _ => false
+        };
+    }
 
     private static PlayMetadata ClassifyOffense(PlayDefinition play)
     {
@@ -757,31 +868,24 @@ public sealed class PlayCallerCatalog
         TeamSide callingTeam,
         TeamDefinition teamDef,
         bool isOffense,
-        IReadOnlyDictionary<string, PlayDefinition> playbook,
-        bool includeSpecialTeams)
+        IReadOnlyDictionary<string, PlayDefinition> playbook)
     {
-        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(snapshot, callingTeam, teamDef.Tendencies);
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(
+            snapshot, callingTeam, teamDef.Tendencies, FindKicker(teamDef));
         var scored = new List<(PlayCallerCardItem Card, float Score)>();
 
         if (isOffense)
         {
-            if (includeSpecialTeams && snapshot.DownDistance.Down >= 4)
+            if (!snapshot.DownDistance.IsTryAttempt && !snapshot.DownDistance.IsKickoff &&
+                situation.Down is >= 1 and < 4 &&
+                situation.QuarterSecondsRemaining <= 6f &&
+                (situation.Quarter == 2 || situation.Quarter >= 4 || situation.IsOvertime) &&
+                situation.ScoreDifferential is >= -3 and <= 0 &&
+                situation.EstimatedFieldGoalDistanceYards <= situation.MaxFieldGoalRangeYards + 2f)
             {
-                if (situation.FourthDownDecision == FourthDownDecision.FieldGoal)
-                {
-                    scored.Add((CreateFieldGoalCard(snapshot.DownDistance, "COACH PICK · FG RANGE"), 100f));
-                }
-                else if (situation.FourthDownDecision == FourthDownDecision.Punt)
-                {
-                    scored.Add((CreatePuntCard("COACH PICK · FIELD POSITION"), 100f));
-                }
-            }
-            else if (includeSpecialTeams && situation.QuarterSecondsRemaining <= 6f &&
-                     (situation.Quarter == 2 || situation.Quarter >= 4 || situation.IsOvertime) &&
-                     situation.ScoreDifferential is >= -3 and <= 0 &&
-                     situation.EstimatedFieldGoalDistanceYards <= situation.MaxFieldGoalRangeYards + 2f)
-            {
-                scored.Add((CreateFieldGoalCard(snapshot.DownDistance, "LAST-SECOND FG"), 110f));
+                string reason = string.Create(CultureInfo.InvariantCulture,
+                    $"{SuggestionTag(situation)} · LAST-SECOND FG");
+                scored.Add((CreateFieldGoalCard(snapshot.DownDistance, reason), 110f));
             }
 
             foreach (PlayDefinition play in playbook.Values)
@@ -810,7 +914,10 @@ public sealed class PlayCallerCatalog
         var selected = new List<PlayCallerCardItem>(MaxSuggestions);
         for (int i = 0; i < scored.Count && selected.Count < MaxSuggestions; i++)
         {
-            selected.Add(scored[i].Card);
+            if (IsSuggestionLegal(snapshot, scored[i].Card))
+            {
+                selected.Add(scored[i].Card);
+            }
         }
 
         return selected;
@@ -819,30 +926,112 @@ public sealed class PlayCallerCatalog
     private static (float Score, string Reason) ScoreOffenseSuggestion(
         PlayDefinition play, PlayMetadata meta, GameSituationAssessment situation, CoachingTendencies tendencies)
     {
-        if (situation.ShouldKneel && string.Equals(play.Id, "qb-kneel", StringComparison.OrdinalIgnoreCase))
+        string tag = SuggestionTag(situation);
+        bool isFourthDown = situation.Down == 4;
+
+        if (situation.ShouldKneel && IsPlayId(play, "qb-kneel"))
         {
-            return (120f, "VICTORY KNEEL");
+            return (200f, string.Create(CultureInfo.InvariantCulture, $"{tag} · VICTORY KNEEL"));
         }
 
-        if (situation.ShouldSpike && string.Equals(play.Id, "qb-spike", StringComparison.OrdinalIgnoreCase))
+        if (situation.ShouldSpike && IsPlayId(play, "qb-spike"))
         {
-            return (120f, "STOP THE CLOCK");
+            return (200f, string.Create(CultureInfo.InvariantCulture, $"{tag} · STOP THE CLOCK"));
         }
 
         if (meta.IsClockPlay)
         {
-            return (-50f, "CLOCK PLAY");
+            return (-1000f, string.Create(CultureInfo.InvariantCulture, $"{tag} · CLOCK PLAY"));
         }
 
         float score = 10f;
         string reason = meta.ConceptGroup == "Run" ? "BALANCED RUN" : "BALANCED PASS";
 
-        if (situation.Mode is SituationalMode.TwoMinuteDrill or SituationalMode.Desperation)
+        if (isFourthDown)
+        {
+            // The dedicated fourth-down screen already chose to go for it; these are conversion calls only.
+            if (situation.DistanceBucket == DistanceBucket.Short)
+            {
+                if (IsSneak(play))
+                {
+                    score += 55f;
+                    reason = "QB SNEAK · GO";
+                }
+                else if (play.Kind == PlayKind.Run && !IsOutsideRun(play))
+                {
+                    score += 38f;
+                    reason = "GO · SHORT YARDAGE";
+                }
+                else if (play.Kind == PlayKind.Pass && meta.MaxRouteDepthMeters <= 11f)
+                {
+                    score += 22f;
+                    reason = "GO · QUICK HIT";
+                }
+                else if (play.Kind == PlayKind.Run)
+                {
+                    score += 6f;
+                }
+            }
+            else if (situation.DistanceBucket == DistanceBucket.Long)
+            {
+                float neededMeters = situation.YardsToGain * 0.9144f;
+                if (play.Kind == PlayKind.Pass && meta.MaxRouteDepthMeters >= MathF.Min(16f, neededMeters))
+                {
+                    score += 42f;
+                    reason = "GO · PAST THE STICKS";
+                }
+                else if (play.Id.Contains("screen", StringComparison.OrdinalIgnoreCase))
+                {
+                    score += 30f;
+                    reason = "GO · SCREEN";
+                }
+                else if (play.Kind == PlayKind.Pass)
+                {
+                    score += 12f;
+                    reason = "GO · CHECK DOWN";
+                }
+                else
+                {
+                    score -= 12f;
+                }
+            }
+            else
+            {
+                if (play.Kind == PlayKind.Pass)
+                {
+                    score += 30f;
+                    reason = "GO · CONVERSION PASS";
+                }
+                else
+                {
+                    score += 26f;
+                    reason = "GO · CONVERSION RUN";
+                }
+            }
+        }
+        else if (situation.IsEndOfHalf && situation.ScoreDifferential > 0)
+        {
+            if (play.Kind == PlayKind.Run)
+            {
+                score += 44f;
+                reason = "RUN OUT THE HALF";
+            }
+            else if (meta.MaxRouteDepthMeters <= 12f)
+            {
+                score += 8f;
+                reason = "SAFE PASS";
+            }
+            else
+            {
+                score -= 28f;
+            }
+        }
+        else if (situation.Mode is SituationalMode.TwoMinuteDrill or SituationalMode.Desperation)
         {
             if (play.Id.Contains("two-minute", StringComparison.OrdinalIgnoreCase))
             {
                 score += 45f;
-                reason = "2-MIN SIDELINE";
+                reason = "SIDELINE";
             }
             else if (play.Kind == PlayKind.Pass)
             {
@@ -897,9 +1086,27 @@ public sealed class PlayCallerCatalog
         }
         else if (situation.Mode == SituationalMode.FourMinuteClockControl)
         {
-            if (play.Kind == PlayKind.Run)
+            if (situation.Down >= 3 && situation.DistanceBucket == DistanceBucket.Long)
             {
-                score += 32f;
+                if (play.Kind == PlayKind.Pass &&
+                    meta.MaxRouteDepthMeters >= MathF.Min(16f, situation.YardsToGain * 0.9144f))
+                {
+                    score += 34f;
+                    reason = "MOVE THE STICKS";
+                }
+                else if (play.Kind == PlayKind.Run)
+                {
+                    score += 14f;
+                    reason = "BURN CLOCK";
+                }
+                else
+                {
+                    score -= 6f;
+                }
+            }
+            else if (play.Kind == PlayKind.Run)
+            {
+                score += IsOutsideRun(play) ? 24f : 36f;
                 reason = "BURN CLOCK";
             }
             else
@@ -909,15 +1116,16 @@ public sealed class PlayCallerCatalog
         }
         else if (situation.Down >= 3 && situation.DistanceBucket == DistanceBucket.Long)
         {
-            if (play.Kind == PlayKind.Pass && meta.MaxRouteDepthMeters >= MathF.Min(16f, situation.YardsToGain * 0.9144f))
+            if (play.Kind == PlayKind.Pass &&
+                meta.MaxRouteDepthMeters >= MathF.Min(16f, situation.YardsToGain * 0.9144f))
             {
-                score += 34f;
+                score += 36f;
                 reason = "PAST THE STICKS";
             }
             else if (play.Id.Contains("screen", StringComparison.OrdinalIgnoreCase))
             {
-                score += 24f;
-                reason = "3RD & LONG SCREEN";
+                score += 26f;
+                reason = "LONG-YARDAGE SCREEN";
             }
             else if (play.Kind == PlayKind.Run)
             {
@@ -926,7 +1134,12 @@ public sealed class PlayCallerCatalog
         }
         else if (situation.DistanceBucket == DistanceBucket.Short)
         {
-            if (play.Kind == PlayKind.Run && !play.Id.Contains("outside", StringComparison.OrdinalIgnoreCase))
+            if (IsSneak(play))
+            {
+                score += 38f;
+                reason = "QB SNEAK";
+            }
+            else if (play.Kind == PlayKind.Run && !IsOutsideRun(play))
             {
                 score += 28f;
                 reason = "SHORT YARDAGE";
@@ -963,18 +1176,21 @@ public sealed class PlayCallerCatalog
             }
         }
 
-        // Mild penalty for goal-line specialty plays in open field.
-        if (!situation.IsRedZone && play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase))
+        // Goal-line specialty plays are weaker in the open field, but a short-yardage sneak is the exception.
+        bool shortSneak = situation.DistanceBucket == DistanceBucket.Short && IsSneak(play);
+        if (!situation.IsRedZone && !shortSneak &&
+            play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase))
         {
             score -= 18f;
         }
 
-        return (score, reason);
+        return (score, string.Create(CultureInfo.InvariantCulture, $"{tag} · {reason}"));
     }
 
     private static (float Score, string Reason) ScoreDefenseSuggestion(
         PlayDefinition play, PlayMetadata meta, GameSituationAssessment situation, CoachingTendencies tendencies)
     {
+        string tag = DefenseSuggestionTag(situation);
         float score = 10f;
         string reason = meta.ConceptBadge;
 
@@ -983,7 +1199,7 @@ public sealed class PlayCallerCatalog
             if (meta.IsPrevent)
             {
                 score += 60f;
-                reason = "PROTECT DEEP";
+                reason = "PREVENT DEEP";
             }
             else if (meta.FormationGroup == "Dime" && !meta.IsBlitz)
             {
@@ -1017,7 +1233,7 @@ public sealed class PlayCallerCatalog
             if (meta.FormationGroup == "Dime")
             {
                 score += 36f;
-                reason = "3RD & LONG DIME";
+                reason = "DIME SHELL";
             }
             else if (meta.IsMatchCoverage || meta.IsZoneCoverage)
             {
@@ -1028,7 +1244,7 @@ public sealed class PlayCallerCatalog
             if (meta.IsBlitz)
             {
                 score += 12f + tendencies.BlitzRate * 20f;
-                reason = "3RD DOWN PRESSURE";
+                reason = "PRESSURE";
             }
 
             if (meta.FormationGroup == "Goal Line")
@@ -1047,7 +1263,7 @@ public sealed class PlayCallerCatalog
             if (meta.IsBlitz)
             {
                 score += (tendencies.BlitzRate - 0.25f) * 35f;
-                reason = "PRESSURE CALL";
+                reason = "PRESSURE";
             }
 
             if (meta.IsPrevent)
@@ -1061,8 +1277,164 @@ public sealed class PlayCallerCatalog
             }
         }
 
-        return (score, reason);
+        return (score, string.Create(CultureInfo.InvariantCulture, $"{tag} · {reason}"));
     }
+
+    private static KickerAttributes? FindKicker(TeamDefinition teamDef)
+    {
+        KickerAttributes? kicker = null;
+        int bestDepth = int.MaxValue;
+        foreach (RosterPlayerDefinition player in teamDef.Roster)
+        {
+            if (player.Kicker is { } candidate && player.DepthOrder < bestDepth)
+            {
+                kicker = candidate;
+                bestDepth = player.DepthOrder;
+            }
+        }
+
+        return kicker;
+    }
+
+    private static bool IsPlayId(PlayDefinition play, string id) =>
+        string.Equals(play.Id, id, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsSneak(PlayDefinition play) =>
+        play.Id.Contains("sneak", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsOutsideRun(PlayDefinition play) =>
+        play.Id.Contains("outside", StringComparison.OrdinalIgnoreCase) ||
+        play.Id.Contains("sweep", StringComparison.OrdinalIgnoreCase) ||
+        play.Id.Contains("toss", StringComparison.OrdinalIgnoreCase);
+
+    private static string SuggestionTag(GameSituationAssessment situation)
+    {
+        if (situation.IsEndOfHalf || situation.IsProtectingLead)
+        {
+            string clock = string.Create(CultureInfo.InvariantCulture,
+                $"{PeriodClock(situation)} · {MarginLabel(situation.ScoreDifferential)}");
+            return situation.Down == 4
+                ? string.Create(CultureInfo.InvariantCulture, $"{FormatDownDistance(situation)} · {clock}")
+                : clock;
+        }
+
+        return FormatDownDistance(situation);
+    }
+
+    private static string DefenseSuggestionTag(GameSituationAssessment situation)
+    {
+        if (situation.IsPreventDefenseSituation && situation.ScoreDifferential > 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture,
+                $"{PeriodClock(situation)} · {MarginLabel(situation.ScoreDifferential)}");
+        }
+
+        if (situation.IsGoalLine)
+        {
+            return "GOAL LINE";
+        }
+
+        return situation.IsRedZone
+            ? string.Create(CultureInfo.InvariantCulture, $"{FormatDownDistance(situation)} · RED ZONE")
+            : FormatDownDistance(situation);
+    }
+
+    private static string FourthDownTag(GameSituationAssessment situation)
+    {
+        string down = FormatDownDistance(situation);
+        bool late = (situation.Quarter >= 4 || situation.IsOvertime) &&
+            situation.QuarterSecondsRemaining <= 300f;
+        return situation.IsEndOfHalf || situation.IsProtectingLead || late
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"{down} · {PeriodClock(situation)} · {MarginLabel(situation.ScoreDifferential)}")
+            : down;
+    }
+
+    private static string FourthDownGoLabel(GameSituationAssessment situation)
+    {
+        string reason = situation.FourthDownReason;
+        if (reason.Contains("need-td", StringComparison.Ordinal))
+        {
+            return "GO · NEED TD";
+        }
+
+        if (reason.Contains("seal-win", StringComparison.Ordinal))
+        {
+            return "GO · SEAL WIN";
+        }
+
+        if (reason.Contains("hail-mary", StringComparison.Ordinal))
+        {
+            return "GO · HAIL MARY";
+        }
+
+        if (reason.Contains("walkoff-go", StringComparison.Ordinal))
+        {
+            return "GO · WIN NOW";
+        }
+
+        if (reason.Contains("two-score", StringComparison.Ordinal))
+        {
+            return "GO · TWO SCORES";
+        }
+
+        if (reason.Contains("out-of-fg-range", StringComparison.Ordinal))
+        {
+            return "GO · OUT OF RANGE";
+        }
+
+        return "GO FOR IT";
+    }
+
+    private static string FourthDownRationale(GameSituationAssessment situation) =>
+        situation.FourthDownReason switch
+        {
+            "ev-fg" => "expected points favor the kick",
+            "half-ending-fg" => "points before halftime",
+            "late-trailing-fg-ties-or-leads" => "the kick ties or takes the lead",
+            "late-trailing-two-score-fg" => "the kick keeps two scores in reach",
+            "ev-punt" => "expected points favor field position",
+            "late-trailing-punt-with-timeouts" => "punt to keep timeouts and field position",
+            "ev-go" => "expected points favor going for it",
+            "late-trailing-go-need-td" => "a field goal does not help; need a touchdown",
+            "late-trailing-go-out-of-fg-range" => "outside field-goal range; keep the drive alive",
+            "late-trailing-two-score-go" => "need to score before the clock runs out",
+            "late-trailing-multi-score-go" => "need multiple scores; keep the drive alive",
+            "late-tied-walkoff-fg" => "a walk-off field goal wins it",
+            "late-tied-walkoff-go" => "a first down wins it",
+            "late-leading-seal-win-go" => "a first down seals the win",
+            "half-ending-hail-mary-go" => "only a Hail Mary can score before halftime",
+            _ => "situational recommendation"
+        };
+
+    private static string FormatDownDistance(GameSituationAssessment situation)
+    {
+        string ordinal = situation.Down switch
+        {
+            1 => "1ST",
+            2 => "2ND",
+            3 => "3RD",
+            _ => "4TH"
+        };
+        int distance = Math.Max(1, (int)MathF.Round(situation.YardsToGain));
+        return string.Create(CultureInfo.InvariantCulture, $"{ordinal} & {distance}");
+    }
+
+    private static string PeriodClock(GameSituationAssessment situation)
+    {
+        string period = situation.IsOvertime
+            ? "OT"
+            : string.Create(CultureInfo.InvariantCulture, $"Q{situation.Quarter}");
+        int seconds = Math.Max(0, (int)MathF.Ceiling(situation.QuarterSecondsRemaining));
+        return string.Create(CultureInfo.InvariantCulture, $"{period} {seconds / 60}:{seconds % 60:00}");
+    }
+
+    private static string MarginLabel(int differential) => differential switch
+    {
+        > 0 => string.Create(CultureInfo.InvariantCulture, $"+{differential}"),
+        < 0 => differential.ToString(CultureInfo.InvariantCulture),
+        _ => "TIED"
+    };
 
     private static PlayCallerCardItem ToPlayCard(PlayDefinition play, PlayMetadata meta, string? coachReason) => new(
         Key: play.Id,

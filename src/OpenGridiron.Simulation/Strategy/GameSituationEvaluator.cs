@@ -97,6 +97,12 @@ public sealed record GameSituationAssessment(
 
     /// <summary>Deterministic reason label explaining any clock-play override (kneel/spike).</summary>
     public string ClockPlayReason { get; init; } = string.Empty;
+
+    /// <summary>True in the final two minutes of the second quarter, before halftime.</summary>
+    public bool IsEndOfHalf { get; init; }
+
+    /// <summary>True when the offense is protecting a lead in the fourth quarter or overtime.</summary>
+    public bool IsProtectingLead { get; init; }
 }
 
 /// <summary>Structured, deterministic trace of one situational coaching decision.</summary>
@@ -186,6 +192,7 @@ public static class GameSituationEvaluator
         bool isLateHalfOrGame = clock.Quarter == 2 || clock.Quarter >= 4 || clock.IsOvertime;
         bool isQ4OrOt = clock.Quarter >= 4 || clock.IsOvertime;
         bool isQ2 = clock.Quarter == 2 && !clock.IsOvertime;
+        bool isEndOfHalf = isQ2 && quarterSeconds <= 120f;
         bool isTwoMinuteOffense = isOffense &&
             !down.IsKickoff &&
             !down.IsTryAttempt &&
@@ -315,7 +322,9 @@ public static class GameSituationEvaluator
             FourthDownReason = fourthDownReason,
             TimeoutReason = timeoutReason,
             TempoReason = tempoReason,
-            ClockPlayReason = clockPlayReason
+            ClockPlayReason = clockPlayReason,
+            IsEndOfHalf = isEndOfHalf,
+            IsProtectingLead = isFourMinuteClockControl
         };
     }
 

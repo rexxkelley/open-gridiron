@@ -11,6 +11,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --play --play-check
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
+& $godot --headless --path src/OpenGridiron.Client -- --exhibition-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
 ```
@@ -295,6 +296,46 @@ Hold `Z`/LT to pull the camera back and read the zone names/extents, man lines a
 human-controlled team is on defense, `Y`/left-stick click flips the strength call before the snap and the
 zone art must mirror with the defenders while the banner keeps the same coverage family.
 
+### Pre-snap offensive assignments and protection read
+
+While the human controls the offense, the same pre-snap art toggle (`Z`/LT, or the menu's pre-snap art
+setting) adds the committed offensive assignments and a protection/run-box banner. Every row comes from the
+committed `PlayOptions` and the committed poses; receiver identity comes from the existing exhibition roster
+identity and the active device determines the `1–5` or `A/B/X/Y/RB` binding:
+
+- the selected receiver route carries a filled-diamond `TGT` marker; other routes use an open-ring `SEC`
+  marker and check-release uses a release-fork `CHK` marker, with small branch forks at route breaks;
+- pass protectors draw a bracket glyph and publish `PRO <n>`; run blockers draw a wedge glyph and publish
+  `RUN BLK <n>` with the run-side/back-side split;
+- a dashed `MOTION Pn` trace connects the authored alignment to a shifted committed pose; the route then
+  starts from the shifted pose;
+- the Mike/count banner reads `MIKE P17 · LB · PRO 5` and `BOX 7 · L 3 R 3 M 1 · STRONG L` for a balanced
+  4-3, and `RUN LEFT · RUN BLK 9 (6/3)` with `BOX 7 · RUN 4 · BACK 3` for the dime front. Box sides, Mike
+  and the applied strength all follow the committed strength alignment; a pre-snap shift that changes
+  strength re-resolves them. No defensive assignment, coverage or pressure row is read.
+
+Manual scenario (repeatable, practice):
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --play --offense shotgun-verticals --defense base-43-cover2 --seed 7
+```
+
+Hold `Z`/LT before the snap. Expect `MIKE P17 · LB · PRO 5`, `BOX 7 · L 3 R 3 M 1`, five `PRO` brackets,
+receiver badges such as `1 · #11 … · WR` over the eligible receivers, and `TGT STREAK` on the selected
+receiver. Press `]` to cycle to the next offense selection; the route tags, branch ticks and badges must
+follow the new committed play. Practice has no team roster, so the badge identity falls back to `P3 · WR`;
+exhibition supplies the jersey and name. Press `Enter`/A; both overlays and the pre-snap receiver assignment
+lines must disappear on the first live frame, leaving only the compact throw binding. For the run read use
+`--offense shotgun-outside-zone --defense dime-cross-pressure`: expect `RUN LEFT · RUN BLK 9 (6/3)`,
+`BOX 7 · RUN 4 · BACK 3` and nine `BLK` wedges. For the overloaded front use `--defense goal-line-bear`: expect
+`BOX 9 · L 3 R 3 M 3`. In exhibition, the pre-snap audible bar rebuilds the same committed options, so
+the art changes with the audible exactly as it does with a practice selection change. The headless
+`--exhibition-check` covers the attack-direction flip, the audible, a committed motion shift, balanced and
+overloaded fronts and assignment-independent protection reads.
+
 ## M5 play-selection practice session
 
 A normal launch or `--play` opens an 11v11 practice session. Each play joins one offense fixture and one defense fixture
@@ -505,6 +546,34 @@ the calm-wind/no-wind-model cue, a seeded 45-yard make and miss through
 `SpecialTeamsResolver`, the read-only 3D aim guide, expired-banner clearing, and that the meter
 refuses to open over the coin toss. It prints
 `OPENGRIDIRON_KICK_AIM_OK profiles=5 wind=calm timing=keyboard+pad distance=short-long aim=off-center seeded=make+miss coinToss=clear`.
+
+#### Situational suggestions manual scenario (Issue #9)
+
+Launch a short game with a fixed seed and the human controlling the away team:
+
+```powershell
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --path src/OpenGridiron.Client -- --exhibition --seed 42 --home-control ai --away-control human
+```
+
+1. Choose to receive, open the offensive Suggestions tab, and confirm the first card names the
+   current situation (for example `3RD & 1 · QB SNEAK`). The inspector repeats the `★` rationale.
+   Move focus with the D-pad/arrows and press A to call the focused suggestion immediately.
+2. Run on first down and throw a short pass on second down to force a fourth down. The fourth-down
+   menu shows Punt / Field Goal / Go For It with a `COACH PICK` on the recommended card and a
+   distance/field-position explanation in the inspector. Choose Go For It and confirm the
+   Suggestions grid contains only scrimmage conversion plays, never another punt or field goal.
+3. Reach the two-minute warning of the second quarter with a lead. The Suggestions grid leads with
+   a run whose inspector reads `Q2 ... · RUN OUT THE HALF`.
+4. Take a lead into the fourth quarter with under five minutes left. The offense Suggestions grid
+   leads with a run labelled `Q4 ... · +N · BURN CLOCK`; on defense the grid leads with
+   `cover4-prevent` labelled `Q4 ... · +N · PREVENT DEEP`.
+5. After a fourth-quarter touchdown, the try menu marks the chart pick (for example
+   `COACH PICK · Q4 2:00 · -2 · GO FOR TWO`); press A to select the focused conversion.
+6. Re-run `--exhibition-check` for the deterministic version: it asserts these situations and
+   rationale strings, filters every suggestion with `IsSuggestionLegal`, verifies the authority
+   accepts a suggested scrimmage play and rejects a direct punt intent in PlaySelection, and
+   verifies gamepad A activates the focused suggestion.
 
 `--play --practice-check` runs three consecutive plays through the real authority with the default
 pools. It selects a pass concept on play zero, cycles the pre-snap offense to a run concept for play

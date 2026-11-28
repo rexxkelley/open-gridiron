@@ -986,6 +986,22 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             return;
         }
 
+        // The project's ui_accept map does not include gamepad A, so the focused card is activated
+        // explicitly. Only the card that actually owns viewport focus is accepted.
+        if (_callerPanel.Visible &&
+            @event is InputEventJoypadButton { ButtonIndex: JoyButton.A } &&
+            GetCurrentFocusedCardKey() is { } focusedKey)
+        {
+            PlayCallerCardItem? focused = _currentCards.FirstOrDefault(
+                card => string.Equals(card.Key, focusedKey, StringComparison.Ordinal));
+            if (focused is not null)
+            {
+                ActivateCard(focused);
+                GetViewport()?.SetInputAsHandled();
+                return;
+            }
+        }
+
         if (_callerPanel.Visible && !_showingTryChoice && !_showingKickoff)
         {
             bool prevCategory = @event is InputEventKey { PhysicalKeycode: Key.Q } ||
@@ -1169,6 +1185,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _subFiltersRow.Visible = false;
             _playGrid.Columns = 3;
             _hintLabel.Text = "Left / Right or D-Pad: Choose 4th-Down Call   |   Enter / A: Confirm";
+            PlayCallerDecisionAdvice advice = PlayCallerCatalog.RecommendFourthDown(
+                _snapshot!, _callingTeamDef!, _fieldGoalAvailable);
 
             var puntItem = new PlayCallerCardItem(
                 Key: "fourth-punt",
@@ -1176,8 +1194,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Title: "Punt",
                 FormationLabel: "Punt Unit",
                 ConceptBadge: "SPECIAL TEAMS",
-                DetailSummary: "Flip the field with the punt team",
-                CoachReason: null,
+                DetailSummary: advice.RecommendedKey == "fourth-punt"
+                    ? advice.Detail
+                    : "Flip the field with the punt team",
+                CoachReason: advice.RecommendedKey == "fourth-punt" ? advice.CoachReason : null,
                 Play: null,
                 Metadata: null,
                 KickKind: KickKind.Punt);
@@ -1187,8 +1207,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Title: "Go For It",
                 FormationLabel: "Scrimmage",
                 ConceptBadge: "OFFENSE",
-                DetailSummary: "Call a scrimmage play and try to convert",
-                CoachReason: null,
+                DetailSummary: advice.RecommendedKey == "fourth-go"
+                    ? advice.Detail
+                    : "Call a scrimmage play and try to convert",
+                CoachReason: advice.RecommendedKey == "fourth-go" ? advice.CoachReason : null,
                 Play: null,
                 Metadata: null);
 
@@ -1207,8 +1229,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     Title: string.Create(CultureInfo.InvariantCulture, $"Field Goal ({fgYards} yd)"),
                     FormationLabel: "Place Kick",
                     ConceptBadge: "SPECIAL TEAMS",
-                    DetailSummary: "Kick for three from the current spot",
-                    CoachReason: null,
+                    DetailSummary: advice.RecommendedKey == "fourth-field-goal"
+                        ? advice.Detail
+                        : "Kick for three from the current spot",
+                    CoachReason: advice.RecommendedKey == "fourth-field-goal" ? advice.CoachReason : null,
                     Play: null,
                     Metadata: null,
                     KickKind: KickKind.FieldGoal);
@@ -1222,7 +1246,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Button goBtn = CreatePlayCardButton(goItem, accent, disabled: false, tallCard: true);
             _playGrid.AddChild(goBtn);
             _cardButtonsByKey[goItem.Key] = goBtn;
-            UpdateInspector(puntItem);
+
+            PlayCallerCardItem advisedCard = _currentCards.First(card =>
+                string.Equals(card.Key, advice.RecommendedKey, StringComparison.Ordinal));
+            focusTarget = _cardButtonsByKey[advisedCard.Key];
+            UpdateInspector(advisedCard);
         }
         else if (_showingTryChoice)
         {
@@ -1230,6 +1258,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _subFiltersRow.Visible = false;
             _playGrid.Columns = 2;
             _hintLabel.Text = "Left / Right or D-Pad: Choose Conversion   |   Enter / A: Confirm";
+            PlayCallerDecisionAdvice advice = PlayCallerCatalog.RecommendTry(_snapshot!, _callingTeamDef!);
 
             var patItem = new PlayCallerCardItem(
                 Key: "try-pat",
@@ -1237,8 +1266,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Title: "Extra Point (1 PT)",
                 FormationLabel: "PAT Unit · 15-yd Line",
                 ConceptBadge: "SPECIAL TEAMS",
-                DetailSummary: "Kick 33-yard extra point through the uprights",
-                CoachReason: "STANDARD PAT",
+                DetailSummary: advice.RecommendedKey == "try-pat"
+                    ? advice.Detail
+                    : "Kick 33-yard extra point through the uprights",
+                CoachReason: advice.RecommendedKey == "try-pat" ? advice.CoachReason : null,
                 Play: null,
                 Metadata: null,
                 TryOption: TryOption.ExtraPoint);
@@ -1248,8 +1279,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Title: "2-Point Conversion (2 PTS)",
                 FormationLabel: "Goal Line · 2-yd Line",
                 ConceptBadge: "SCRIMMAGE",
-                DetailSummary: "Run or pass play from the 2-yard line for 2 points",
-                CoachReason: "GO FOR TWO",
+                DetailSummary: advice.RecommendedKey == "try-2pt"
+                    ? advice.Detail
+                    : "Run or pass play from the 2-yard line for 2 points",
+                CoachReason: advice.RecommendedKey == "try-2pt" ? advice.CoachReason : null,
                 Play: null,
                 Metadata: null,
                 TryOption: TryOption.TwoPoint);
@@ -1263,8 +1296,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _playGrid.AddChild(twoPtBtn);
             _cardButtonsByKey[patItem.Key] = patBtn;
             _cardButtonsByKey[twoPtItem.Key] = twoPtBtn;
-            focusTarget = patBtn;
-            UpdateInspector(patItem);
+
+            PlayCallerCardItem advisedCard = _currentCards.First(card =>
+                string.Equals(card.Key, advice.RecommendedKey, StringComparison.Ordinal));
+            focusTarget = _cardButtonsByKey[advisedCard.Key];
+            UpdateInspector(advisedCard);
         }
         else if (_snapshot is not null && _callingTeamDef is not null)
         {
