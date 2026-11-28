@@ -187,6 +187,7 @@ public sealed partial class ExhibitionController : Node3D
     public ExhibitionKickMeter KickMeter => _kickMeter;
 
     internal bool IsHumanOffenseForCheck => ControlOf(_bundle.Match.Snapshot.Possession) == ControlMode.Human;
+    internal PlayerId ControlledDefenderForCheck => _controlledDefender;
     internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
@@ -592,6 +593,26 @@ public sealed partial class ExhibitionController : Node3D
             }
         };
 
+        _playCaller.DefensiveStrengthRequested += call =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (snap.Phase == ExhibitionPhase.PreSnap && snap.DefensiveStrength is { Eligible: true } &&
+                ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
+            {
+                TrySubmitGameCommand(OtherTeam(snap.Possession), ExhibitionCommandKind.SetDefensiveStrength,
+                    strengthCall: call);
+            }
+        };
+
+        _playCaller.DefenderSwitchRequested += () =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (snap.Phase == ExhibitionPhase.PreSnap && ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
+            {
+                SwitchDefender();
+            }
+        };
+
         _kickMeter.KickSubmitted += intent =>
         {
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
@@ -853,7 +874,8 @@ public sealed partial class ExhibitionController : Node3D
             $"{snap.Phase}|{snap.Possession}|{snap.SelectedOffensePlayId}|{snap.SelectedDefensePlayId}|" +
             $"{snap.DownDistance.IsKickoff}|{snap.DownDistance.IsTryAttempt}|{_tryChoicePromptedForPlay}|" +
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
-            $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}");
+            $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
+            $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
             return;
@@ -2069,8 +2091,9 @@ public sealed partial class ExhibitionController : Node3D
 
                 GetViewport().SetInputAsHandled();
                 break;
-            case PlayCommand.FocusNext when ControlOf(snap.Possession) == ControlMode.Ai &&
-                    ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human:
+            case PlayCommand.FocusNext when ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human:
+                // Pre-snap defender selection is available whenever the defense is human, even when
+                // the offense is also human; offensive target focus stays on TargetPrev/TargetNext.
                 SwitchDefender();
                 GetViewport().SetInputAsHandled();
                 break;
@@ -2505,8 +2528,12 @@ public sealed partial class ExhibitionController : Node3D
 
     private void SwitchDefender()
     {
+        // Scrimmage snapshots use play-local team identities: the offensive slots come first and the
+        // defensive players follow them. Game-level commands use Home/Away sides, so read the
+        // defense's play-local TeamId from the authoritative roster boundary instead of assuming
+        // Home=1/Away=2 (or a fixed 2) here.
         if (_currentPlaySnapshot is { } play &&
-            DefensiveControl.Select(play, new TeamId(2), _controlledDefender) is { } next &&
+            DefensiveControl.Select(play, DefensiveTeamIdFor(play), _controlledDefender) is { } next &&
             next != _controlledDefender)
         {
             _defenseInput.Clear();
@@ -2514,6 +2541,20 @@ public sealed partial class ExhibitionController : Node3D
             _playView?.SetManualControl(next, controllingDefense: true);
             _playView?.OnUiSound(PlayUiSound.Switch);
         }
+    }
+
+    private TeamId DefensiveTeamIdFor(MatchSnapshot play)
+    {
+        int offenseSlots = _activePlayOptions?.Offense.Slots.Count ?? play.Players.Count / 2;
+        foreach (PlayerSnapshot player in play.Players)
+        {
+            if (player.PlayerId.Value > offenseSlots)
+            {
+                return player.TeamId;
+            }
+        }
+
+        return default;
     }
 
     private void ApplyPlayActorCues(ExhibitionSnapshot snap, MatchSnapshot playSnap)

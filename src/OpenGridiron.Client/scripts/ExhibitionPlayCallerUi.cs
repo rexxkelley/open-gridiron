@@ -66,6 +66,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly HBoxContainer _audibleRow;
     private readonly Button _preSnapTimeoutButton;
     private readonly Button _preSnapSnapButton;
+    private Button? _preSnapStrengthButton;
+    private Button? _preSnapDefenderButton;
 
     private readonly Dictionary<string, Button> _cardButtonsByKey = new(StringComparer.Ordinal);
     private readonly List<PlayCallerCardItem> _currentCards = [];
@@ -515,6 +517,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action<TryOption>? TryOptionSelected;
     public event Action? TimeoutRequested;
     public event Action? SnapRequested;
+    public event Action<DefensiveStrengthCall>? DefensiveStrengthRequested;
+    public event Action? DefenderSwitchRequested;
 
     public bool IsPlayCallerVisible => _callerPanel.Visible;
     public bool IsPreSnapBarVisible => _preSnapPanel.Visible;
@@ -680,6 +684,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapStyle.BorderColor = new Color(callingTeam.PrimaryColorHex);
         UpdatePreSnapConditionLabel(condition);
 
+        _preSnapStrengthButton = null;
+        _preSnapDefenderButton = null;
         ClearChildren(_audibleRow);
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
         {
@@ -741,7 +747,39 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
         else
         {
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE READY · WAIT FOR SNAP · Hold Z / LT: Play Art";
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE PRE-SNAP · SET STRENGTH / DEFENDER · Hold Z / LT: Play Art";
+
+            if (snapshot.DefensiveStrength is { Eligible: true } strength)
+            {
+                DefensiveStrengthCall next = DefensiveStrengthCue.NextCall(strength);
+                Button strengthBtn = ExhibitionMenuUi.CreateMenuButton($"Strength: {next}");
+                strengthBtn.Name = "PreSnapStrengthButton";
+                strengthBtn.CustomMinimumSize = new Vector2(0, 32);
+                strengthBtn.AddThemeFontSizeOverride("font_size", 12);
+                strengthBtn.Pressed += () =>
+                {
+                    if (!_isSuspendedForPause && _snapshot?.DefensiveStrength is { Eligible: true } current)
+                    {
+                        DefensiveStrengthRequested?.Invoke(DefensiveStrengthCue.NextCall(current));
+                    }
+                };
+                _audibleRow.AddChild(strengthBtn);
+                _preSnapStrengthButton = strengthBtn;
+            }
+
+            Button defenderBtn = ExhibitionMenuUi.CreateMenuButton("Defender: Next");
+            defenderBtn.Name = "PreSnapDefenderButton";
+            defenderBtn.CustomMinimumSize = new Vector2(0, 32);
+            defenderBtn.AddThemeFontSizeOverride("font_size", 12);
+            defenderBtn.Pressed += () =>
+            {
+                if (!_isSuspendedForPause)
+                {
+                    DefenderSwitchRequested?.Invoke();
+                }
+            };
+            _audibleRow.AddChild(defenderBtn);
+            _preSnapDefenderButton = defenderBtn;
         }
 
         int timeouts = _callingTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
@@ -759,6 +797,26 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     }
 
     internal void HandleInputForCheck(InputEvent @event) => _UnhandledInput(@event);
+
+    internal bool HasStrengthControlForCheck => _preSnapStrengthButton is { } button && button.IsVisibleInTree();
+    internal bool HasDefenderSwitchControlForCheck => _preSnapDefenderButton is { } button && button.IsVisibleInTree();
+    internal string StrengthControlTextForCheck => _preSnapStrengthButton?.Text ?? string.Empty;
+    internal string DefenderSwitchControlTextForCheck => _preSnapDefenderButton?.Text ?? string.Empty;
+
+    internal bool ActivateStrengthControlForCheck() => PressPreSnapControlForCheck(_preSnapStrengthButton);
+
+    internal bool ActivateDefenderSwitchControlForCheck() => PressPreSnapControlForCheck(_preSnapDefenderButton);
+
+    private bool PressPreSnapControlForCheck(Button? button)
+    {
+        if (_isSuspendedForPause || button is not { } target || !target.IsVisibleInTree())
+        {
+            return false;
+        }
+
+        target.EmitSignal(BaseButton.SignalName.Pressed);
+        return true;
+    }
 
     internal void SelectCategoryForCheck(PlayCallerCategory category)
     {

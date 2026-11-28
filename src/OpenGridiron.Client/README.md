@@ -351,6 +351,29 @@ During a live kickoff or punt, the kick camera follows the committed ball and Ta
 control across the receiving coverage actors; move and contact inputs are submitted for the controlled
 live actor. The client submits typed commands through `MatchRunner.Submit` and animates the committed results.
 
+#### Exhibition pre-snap defense controls
+
+When the human controls the defense, the exhibition pre-snap bar offers the timeout and two adjustments
+besides waiting for the snap:
+
+| Action | Control | Authority |
+|---|---|---|
+| Flip the strength call | `Strength: Flip` / `Strength: Auto` button, or `Y` / L3 | Validated `SetDefensiveStrength` for the human defense in `PreSnap`; the authority re-aligns the prepared play. |
+| Select the next defender | `Defender: Next` button, or `Tab` / D-pad up | Client-side control selection over the authoritative defensive roster; no simulation state is written. |
+
+The strength button names the call the next press submits and refreshes from the committed
+`ExhibitionSnapshot.DefensiveStrength`. The controller resolves the human defense with
+`OtherTeam(snapshot.Possession)` and reads the play-local defensive team identity from the
+authoritative roster, so the control works for either home or away defense. The chosen defender
+carries into the snap.
+
+The #23 repositioning half is not implemented. Moving or re-aligning an individually selected defender
+before the snap requires a new authority-owned alignment/ownership override contract (including
+offside and eligibility rules); that contract is not approved and does not exist on this base. The
+client therefore only selects among existing defenders and does not submit a reposition or movement
+command before the snap. Normal pre-snap player movement remains unavailable, and no alignment
+override is implied by the selection control.
+
 #### Defensive reps
 
 Start with `--play --offense shotgun-slants --defense cover1 --seed 42`. Press O in practice to

@@ -51,6 +51,12 @@ public sealed class DefensiveStrengthExhibitionTests
         // The re-aligned play still snaps normally.
         fixture.Submit(offense, ExhibitionCommandKind.Snap);
         Assert.Equal(ExhibitionPhase.LivePlay, fixture.Match.Snapshot.Phase);
+
+        // Strength is a pre-snap adjustment only; the live play state must not change.
+        string liveHash = fixture.Match.Snapshot.StateHash;
+        Assert.False(fixture.TrySubmit(defense, ExhibitionCommandKind.SetDefensiveStrength,
+            DefensiveStrengthCall.Auto));
+        Assert.Equal(liveHash, fixture.Match.Snapshot.StateHash);
     }
 
     [Fact]
