@@ -135,8 +135,18 @@ internal static class ExhibitionChecks
             // Snap & run LivePlay to completion
             if (controller.Match.Snapshot.Possession == TeamSide.Away)
             {
-                Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.Snap),
-                    "Human Snap command must be admitted.");
+                // The #23 step reserves Enter/A only while a defensive target is pending. With none, the same
+                // key must still snap the human offense exactly as before.
+                controller.HandleUnhandledInputForCheck(new InputEventKey
+                {
+                    PhysicalKeycode = Key.Enter,
+                    Pressed = true
+                });
+                Require(controller.Match.Snapshot.Phase == ExhibitionPhase.PreSnap,
+                    "The snap key is queued for the next authoritative tick.");
+                controller.AdvanceOneAuthoritativeTick();
+                Require(controller.Match.Snapshot.Phase == ExhibitionPhase.LivePlay,
+                    "Enter with no pending defensive step must still snap the human offense.");
             }
 
             StepUntil(controller, static s => s.Phase == ExhibitionPhase.LivePlay, 180, "LivePlay");
@@ -436,6 +446,7 @@ internal static class ExhibitionChecks
         KickCameraChecks.Run(host, snapshot);
         FieldIdentityChecks.Run(host, snapshot);
         PlayCallerChecks.Run(host);
+        RepositionControlChecks.Run(host);
         ConditionAndStatsChecks.Run(host, snapshot);
         LiveKickChecks.Run(host);
         PlayAssignmentArtChecks.Run(host);

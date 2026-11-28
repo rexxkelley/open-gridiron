@@ -63,6 +63,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly StyleBoxFlat _preSnapStyle;
     private readonly Label _preSnapTitle;
     private readonly Label _preSnapConditionLabel;
+    private readonly Label _preSnapRepositionLabel;
     private readonly HBoxContainer _audibleRow;
     private readonly HBoxContainer _adjustmentRow;
     private readonly Button _preSnapTimeoutButton;
@@ -72,6 +73,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Dictionary<string, Button> _audibleButtonsByPlay = new(StringComparer.Ordinal);
     private readonly List<Button> _hotRouteButtons = [];
     private readonly Dictionary<ProtectionSlide, Button> _slideButtons = [];
+    private readonly List<Button> _repositionButtons = [];
 
     private readonly Dictionary<string, Button> _cardButtonsByKey = new(StringComparer.Ordinal);
     private readonly List<PlayCallerCardItem> _currentCards = [];
@@ -486,6 +488,19 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapConditionLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
         preVbox.AddChild(_preSnapConditionLabel);
 
+        // Persistent #23 hint: the controller fills it from the committed snapshot and pending step each tick.
+        _preSnapRepositionLabel = new Label
+        {
+            Name = "PreSnapRepositionLabel",
+            Text = string.Empty,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Visible = false
+        };
+        _preSnapRepositionLabel.AddThemeFontSizeOverride("font_size", 11);
+        _preSnapRepositionLabel.AddThemeColorOverride("font_color", new Color("#8fd0ff"));
+        preVbox.AddChild(_preSnapRepositionLabel);
+
         var preRow = new HBoxContainer();
         preRow.AddThemeConstantOverride("separation", 8);
         preVbox.AddChild(preRow);
@@ -536,6 +551,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action? GoForItRequested;
     public event Action<DefensiveStrengthCall>? DefensiveStrengthRequested;
     public event Action? DefenderSwitchRequested;
+    public event Action<DefenderStepDirection>? DefenderStepRequested;
+    public event Action? DefenderStepConfirmRequested;
     public event Action? TimeoutRequested;
     public event Action? SnapRequested;
 
@@ -795,6 +812,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _audibleButtonsByPlay.Clear();
         _hotRouteButtons.Clear();
         _slideButtons.Clear();
+        _repositionButtons.Clear();
         ClearChildren(_audibleRow);
         ClearChildren(_adjustmentRow);
         _adjustmentRow.Visible = false;
@@ -882,6 +900,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 };
                 _audibleRow.AddChild(defenderBtn);
                 _preSnapDefenderButton = defenderBtn;
+                AddPreSnapDefenderStepControls();
             }
         }
 
@@ -945,6 +964,63 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _adjustmentRow.Visible = _adjustmentRow.GetChildCount() > 0;
     }
 
+    /// <summary>
+    /// Mouse/touch affordances for the #23 defensive step. Focus is disabled so the gamepad stick and D-pad keep
+    /// their existing pre-snap meaning; keyboard and gamepad users nudge through the controller bindings instead.
+    /// </summary>
+    private void AddPreSnapDefenderStepControls()
+    {
+        (DefenderStepDirection Direction, string Label)[] steps =
+        [
+            (DefenderStepDirection.Press, "Step ↑"),
+            (DefenderStepDirection.Drop, "Step ↓"),
+            (DefenderStepDirection.Left, "Step ←"),
+            (DefenderStepDirection.Right, "Step →")
+        ];
+        foreach ((DefenderStepDirection direction, string label) in steps)
+        {
+            Button stepBtn = ExhibitionMenuUi.CreateMenuButton(label);
+            stepBtn.Name = "PreSnapStep" + direction;
+            stepBtn.CustomMinimumSize = new Vector2(0, 28);
+            stepBtn.AddThemeFontSizeOverride("font_size", 11);
+            stepBtn.FocusMode = Control.FocusModeEnum.None;
+            DefenderStepDirection captured = direction;
+            stepBtn.Pressed += () =>
+            {
+                if (!_isSuspendedForPause)
+                {
+                    DefenderStepRequested?.Invoke(captured);
+                }
+            };
+            _adjustmentRow.AddChild(stepBtn);
+            _repositionButtons.Add(stepBtn);
+        }
+
+        Button confirmBtn = ExhibitionMenuUi.CreateMenuButton("Commit", primary: true);
+        confirmBtn.Name = "PreSnapStepConfirm";
+        confirmBtn.CustomMinimumSize = new Vector2(0, 28);
+        confirmBtn.AddThemeFontSizeOverride("font_size", 11);
+        confirmBtn.FocusMode = Control.FocusModeEnum.None;
+        confirmBtn.Pressed += () =>
+        {
+            if (!_isSuspendedForPause)
+            {
+                DefenderStepConfirmRequested?.Invoke();
+            }
+        };
+        _adjustmentRow.AddChild(confirmBtn);
+        _repositionButtons.Add(confirmBtn);
+        _adjustmentRow.Visible = true;
+    }
+
+    /// <summary>Filled by the controller from the committed snapshot and the pending step; never authoritative.</summary>
+    public void SetDefenderRepositionHint(string text, bool visible)
+    {
+        string hint = text ?? string.Empty;
+        _preSnapRepositionLabel.Text = hint;
+        _preSnapRepositionLabel.Visible = visible && !string.IsNullOrWhiteSpace(hint);
+    }
+
     public void HideAll()
     {
         _callerPanel.Visible = false;
@@ -958,6 +1034,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     internal bool HasStrengthControlForCheck => _preSnapStrengthButton is { } button && button.IsVisibleInTree();
     internal bool HasDefenderSwitchControlForCheck => _preSnapDefenderButton is { } button && button.IsVisibleInTree();
+    internal bool HasDefenderStepControlForCheck => _repositionButtons.Any(static button => button.IsVisibleInTree());
+    internal bool HasDefenderRepositionHintForCheck =>
+        _preSnapRepositionLabel.Visible && !string.IsNullOrWhiteSpace(_preSnapRepositionLabel.Text);
+    internal string DefenderRepositionHintForCheck => _preSnapRepositionLabel.Text;
     internal string StrengthControlTextForCheck => _preSnapStrengthButton?.Text ?? string.Empty;
     internal string DefenderSwitchControlTextForCheck => _preSnapDefenderButton?.Text ?? string.Empty;
 
