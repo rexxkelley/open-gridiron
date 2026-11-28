@@ -129,6 +129,75 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
         Assert.Fail("No seed produced a returned short miss.");
     }
 
+    [Theory]
+    [InlineData("cover1-blitz", 7)]
+    [InlineData("cover3", 5)]
+    [InlineData(null, 7)]
+    public void DefensiveCallMadeDuringTheTryRunsItsPlaceKickLook(string? call, int defendersOnTheBall)
+    {
+        // Both sides human: the defense calls its play after the offense switches to the kicked try,
+        // which used to discard the call and leave the defenders standing.
+        using ExhibitionMatch match = CreateMatch(new DownDistanceState(1, 2, 98, 100, true, 0, true, false),
+            new KickIntent(KickKind.FieldGoal, 0.9f, 0, 0.56f), seed: 4213, human: true);
+        var sequences = new long[2];
+        match.AdvanceOneTick();
+        Submit(match, sequences, TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+            tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive);
+        RunUntil(match, static snapshot => snapshot.DownDistance.IsKickoff && snapshot.KickingTeam is not null &&
+            snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap);
+        Submit(match, sequences, match.Snapshot.KickingTeam!.Value, ExhibitionCommandKind.KickIntent,
+            kick: new KickIntent(KickKind.Kickoff, 1f, 0f, MathF.PI / 4));
+        RunUntil(match, static snapshot => snapshot.DownDistance.IsTryAttempt &&
+            snapshot.Phase == ExhibitionPhase.PlaySelection);
+
+        TeamSide offense = match.Snapshot.Possession;
+        TeamSide defense = offense == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+        Submit(match, sequences, offense, ExhibitionCommandKind.ChooseTryOption, tryOption: TryOption.ExtraPoint);
+        if (call is not null)
+        {
+            Submit(match, sequences, defense, ExhibitionCommandKind.SelectDefensePlay, playId: call);
+        }
+
+        Submit(match, sequences, offense, ExhibitionCommandKind.KickIntent,
+            kick: new KickIntent(KickKind.ExtraPoint, 0.88f, 0, 0.68f));
+        KickLiveSnapshot live = Assert.IsType<KickLiveSnapshot>(match.Snapshot.KickLive);
+        Assert.Equal(KickKind.ExtraPoint, live.Kind);
+        float line = ScrimmageSpots.WorldX(match.Snapshot.DownDistance.LineOfScrimmageYardsFromOwnGoal,
+            match.Snapshot.DownDistance.AttackSign);
+        var defenseTeam = new TeamId(defense == TeamSide.Home ? 1 : 2);
+        int onTheBall = live.Players.Players.Count(player => player.TeamId == defenseTeam &&
+            MathF.Abs(player.PositionMeters.X - line) < 1.4f);
+        output.WriteLine($"call={call ?? "none"} defenders on the ball={onTheBall}");
+        Assert.Equal(defendersOnTheBall, onTheBall);
+
+        // The human defender starts on a rusher and the AI rushers attack the kick.
+        PlayerSnapshot controlled = live.Players.Players.Single(player => player.EntityId == live.ControlledPlayer);
+        Assert.Equal(defenseTeam, controlled.TeamId);
+    }
+
+    private static void RunUntil(ExhibitionMatch match, Func<ExhibitionSnapshot, bool> done)
+    {
+        for (int tick = 0; tick < MaximumTicks && !done(match.Snapshot); tick++)
+        {
+            match.AdvanceOneTick();
+        }
+
+        Assert.True(done(match.Snapshot), $"Condition not reached; phase={match.Snapshot.Phase}.");
+    }
+
+    private static void Submit(ExhibitionMatch match, long[] sequences, TeamSide team,
+        ExhibitionCommandKind kind, CoinTossCall? tossCall = null, CoinTossChoice? tossChoice = null,
+        KickIntent? kick = null, string? playId = null, TryOption? tryOption = null)
+    {
+        long sequence = ++sequences[(int)team];
+        long tick = match.Snapshot.GameTick.Value + 1;
+        bool accepted = match.Submit(team, new ExhibitionCommand(
+            1, match.Snapshot.MatchId, sequence, new SimulationTick(tick), team, kind,
+            PlayId: playId, TossCall: tossCall, TossChoice: tossChoice, Kick: kick, Try: tryOption));
+        Assert.True(accepted, $"Rejected {kind} for {team}.");
+        match.AdvanceOneTick();
+    }
+
     private void AssertMissCommitted(ExhibitionSnapshot before, ExhibitionCommit ruled, int expectedOwnYards)
     {
         KickOutcomeSnapshot kick = Assert.IsType<KickOutcomeSnapshot>(ruled.After.LastKick);
@@ -138,6 +207,10 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
             KickResultKind.MissedWideLeft, KickResultKind.MissedWideRight, KickResultKind.Short
         });
         Assert.Contains(ruled.Events, fact => fact.Kind == ExhibitionEventKind.FieldGoalMissed);
+
+        // Clock: the field goal ran the clock from the snap; the change of possession stops it.
+        Assert.True(before.GameClock.RemainingTicks > ruled.After.GameClock.RemainingTicks);
+        Assert.False(ruled.After.GameClock.Running);
         TeamSide defense = before.Possession == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
         PlayRuling ruling = ruled.After.LastRuling!;
         Assert.True(ruling.PossessionChanged);
@@ -181,7 +254,8 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
     private static int Score(ExhibitionSnapshot snapshot, TeamSide team) =>
         team == TeamSide.Home ? snapshot.Score.HomeScore : snapshot.Score.AwayScore;
 
-    private static ExhibitionMatch CreateMatch(DownDistanceState forced, KickIntent fieldGoal, ulong seed)
+    private static ExhibitionMatch CreateMatch(DownDistanceState forced, KickIntent fieldGoal, ulong seed,
+        bool human = false)
     {
         string baseDirectory = ExhibitionFactory.FindDefaultContentBaseDirectory();
         string plays = Path.Combine(baseDirectory, "plays");
@@ -190,16 +264,19 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
         TeamDefinition away = catalog.Get("sunbelt-zephyrs");
         (ImmutableArray<PlayDefinition> offense, ImmutableArray<PlayDefinition> defense) =
             ExhibitionFactory.LoadScrimmagePlaybooks(plays);
-        PlayDefinition block = SpecialTeamsPlaybooks.Load(plays).Single(static play => play.Id == "field-goal-block");
+        ImmutableArray<PlayDefinition> special = SpecialTeamsPlaybooks.Load(plays);
+        PlayDefinition block = special.Single(static play => play.Id == "field-goal-block");
+        PlayDefinition safe = special.Single(static play => play.Id == "field-goal-safe");
         var resolver = new SpecialTeamsResolver(Rules,
             team => DepthChartResolver.SelectKickerPlayer(team == TeamSide.Home ? home : away).Kicker!,
             team => DepthChartResolver.SelectPunterPlayer(team == TeamSide.Home ? home : away).Kicker!,
-            block);
+            block,
+            safe);
         var config = new ExhibitionConfig(
             HomeTeamId: "ironworks-forge",
             AwayTeamId: "sunbelt-zephyrs",
-            HomeControl: ControlMode.Ai,
-            AwayControl: ControlMode.Ai,
+            HomeControl: human ? ControlMode.Human : ControlMode.Ai,
+            AwayControl: human ? ControlMode.Human : ControlMode.Ai,
             Ruleset: Rules,
             Seed: seed,
             QuarterLengthSeconds: 600,

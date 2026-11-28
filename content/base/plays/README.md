@@ -1,6 +1,6 @@
 # Base playbooks
 
-These original fictional plays are licensed CC BY 4.0. Alignments are authored in meters relative to the line of scrimmage. Exhibition discovers the top-level offense and defense files and loads the six kicking formations through special teams. The two malformed documents under `invalid/` are loader test fixtures.
+These original fictional plays are licensed CC BY 4.0. Alignments are authored in meters relative to the line of scrimmage. Exhibition discovers the top-level offense and defense files and loads the kicking formations through special teams. Field goals and kicked tries run the defense's selected call through `field-goal-block` (a pressure call with five or more rushers, or no call) or `field-goal-safe` (a coverage call: five rushers, edge and flat contain and a deep returner). The two malformed documents under `invalid/` are loader test fixtures.
 
 ## Scrimmage inventory
 

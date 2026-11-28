@@ -17,7 +17,7 @@ public static class SpecialTeamsPlaybooks
         [
             ("kickoff-dynamic", true), ("kickoff-return", false),
             ("punt-standard", true), ("punt-return", false),
-            ("field-goal", true), ("field-goal-block", false),
+            ("field-goal", true), ("field-goal-block", false), ("field-goal-safe", false),
             ("qb-kneel", true), ("qb-spike", true)
         ];
 

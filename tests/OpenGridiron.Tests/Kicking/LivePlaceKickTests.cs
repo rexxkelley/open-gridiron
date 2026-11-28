@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
 using OpenGridiron.Simulation.Teams;
@@ -137,6 +138,50 @@ public sealed class LivePlaceKickTests(ITestOutputHelper output)
                 .PositionMeters.X < 0.5f));
         AdvanceUntilComplete(safe, 900);
         Assert.NotEqual(KickResultKind.Blocked, safe.Outcome!.ResultKind);
+    }
+
+    [Fact]
+    public void SelectedCallChoosesTheBlockOrSafeLook()
+    {
+        string plays = Path.Combine(ExhibitionFactory.FindDefaultContentBaseDirectory(), "plays");
+        PlayDefinition safePlay = SpecialTeamsPlaybooks.Load(plays).Single(static play => play.Id == "field-goal-safe");
+        var resolver = new SpecialTeamsResolver(Rules, placeKickBlockPlay: BlockPlay, placeKickSafePlay: safePlay);
+        PlayDefinition Defense(string id) => PlaybookLoader.LoadFile(Path.Combine(plays, id + ".defense.json"));
+        Assert.Same(BlockPlay, resolver.PlaceKickDefense(null));
+        Assert.Same(BlockPlay, resolver.PlaceKickDefense(Defense("cover1-blitz")));
+        Assert.Same(BlockPlay, resolver.PlaceKickDefense(Defense("goal-line-bear")));
+        Assert.Same(safePlay, resolver.PlaceKickDefense(Defense("cover3")));
+        Assert.Same(safePlay, resolver.PlaceKickDefense(Defense("cover4-prevent")));
+
+        // The safe look rushes five, keeps edge and flat contain and a deep returner.
+        KickLiveStart start = PlaceStart(KickKind.FieldGoal, opponentYardLine: 30, seed: 4204, block: safePlay);
+        using var play = new LiveKickPlay(start);
+        PlayerSnapshot[] defense = [.. play.Snapshot.Players.Players.Where(player => player.TeamId == new TeamId(2))];
+        Assert.Equal(5, defense.Count(player => player.PositionMeters.X - start.LineOfScrimmageX < 1.4f));
+        Assert.Single(defense, player => player.PositionMeters.X - start.LineOfScrimmageX > 20f);
+        AdvanceUntilComplete(play, 900);
+        Assert.Equal(KickResultKind.Good, play.Outcome!.ResultKind);
+    }
+
+    [Fact]
+    public void KickingSideHumanSteersAProtectorNotASpecialist()
+    {
+        using var play = new LiveKickPlay(PlaceStart(KickKind.FieldGoal, opponentYardLine: 20, seed: 4205));
+        PlayerId protector = Assert.IsType<PlayerId>(play.DefaultKickingControl);
+        Assert.True(play.SetControlled(protector));
+        PlayerSnapshot start = play.Snapshot.Players.Players.Single(player => player.PlayerId == protector);
+        Assert.Equal(new TeamId(1), start.TeamId);
+        Assert.True(MathF.Abs(start.PositionMeters.X - ScrimmageSpots.WorldX(80, 1)) < 1.5f,
+            "The default kicking-side control is a protector on the line.");
+        for (int tick = 0; tick < 30; tick++)
+        {
+            play.Submit(protector, new MoveIntent(0, 1, Sprint: false), default);
+            play.Advance();
+        }
+
+        PlayerSnapshot moved = play.Snapshot.Players.Players.Single(player => player.PlayerId == protector);
+        Assert.True(moved.PositionMeters.Y - start.PositionMeters.Y > 0.5f);
+        AdvanceUntilComplete(play, 900);
     }
 
     [Fact]

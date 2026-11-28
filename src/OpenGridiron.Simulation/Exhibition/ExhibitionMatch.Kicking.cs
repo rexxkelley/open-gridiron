@@ -16,6 +16,9 @@ public sealed partial class ExhibitionMatch
     private KickKind _liveKickKind;
     private readonly long[] _liveKickSequences = new long[2];
 
+    // The defense's call survives the switch to a kicked try, whose alignment replaces the scrimmage play.
+    private string? _tryDefenseSelection;
+
     /// <summary>The committed visual state during a kickoff, including its whistle tick.</summary>
     public KickoffFrame? CurrentKickoff => Volatile.Read(ref _kickoffFrame);
 
@@ -37,6 +40,10 @@ public sealed partial class ExhibitionMatch
               _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap
             : _phase == ExhibitionPhase.PreSnap && kind is KickKind.Punt or KickKind.FieldGoal;
     }
+
+    /// <summary>A defensive call during a kicked try only selects the place-kick look.</summary>
+    private bool CanSelectTryDefense() => _down.IsTryAttempt && _tryOption == TryOption.ExtraPoint &&
+        _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap;
 
     private bool IsTrailing(TeamSide team) =>
         team == TeamSide.Home ? _score.HomeScore < _score.AwayScore : _score.AwayScore < _score.HomeScore;
@@ -117,9 +124,14 @@ public sealed partial class ExhibitionMatch
                 lineOfScrimmageX - direction * 7 * ScrimmageSpots.Yard, -endLine + 0.01f, endLine - 0.01f),
             _ => ScrimmageSpots.WorldX(_config.Ruleset.KickoffSpotYards, direction)
         };
+        string? selectedDefense = _defenseId ?? _tryDefenseSelection;
+        PlayDefinition? defenseCall = selectedDefense is not null && _defense.TryGetValue(selectedDefense, out PlayDefinition? call)
+            ? call
+            : null;
+        _tryDefenseSelection = null;
         var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
             direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick,
-            resolver.PlaceKickBlockPlay);
+            resolver.PlaceKickDefense(defenseCall));
         ClearPlay();
         _playNumber++;
         _liveKickPlay = new LiveKickPlay(start);

@@ -14,19 +14,45 @@ public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
 
     public SpecialTeamsResolver(
         RulesetDefinition ruleset, Func<TeamSide, KickerAttributes>? kickerLookup = null,
-        Func<TeamSide, KickerAttributes>? punterLookup = null, PlayDefinition? placeKickBlockPlay = null)
+        Func<TeamSide, KickerAttributes>? punterLookup = null, PlayDefinition? placeKickBlockPlay = null,
+        PlayDefinition? placeKickSafePlay = null)
     {
         ArgumentNullException.ThrowIfNull(ruleset);
         ruleset.Validate();
         placeKickBlockPlay?.Validate();
+        placeKickSafePlay?.Validate();
         _ruleset = ruleset;
         _kickerLookup = kickerLookup;
         _punterLookup = punterLookup;
         PlaceKickBlockPlay = placeKickBlockPlay;
+        PlaceKickSafePlay = placeKickSafePlay;
     }
 
     /// <summary>The field-goal and extra-point block alignment and assignments the live kick executes.</summary>
     internal PlayDefinition? PlaceKickBlockPlay { get; }
+
+    /// <summary>The safe/return place-kick look used when the defense selected a coverage call.</summary>
+    internal PlayDefinition? PlaceKickSafePlay { get; }
+
+    /// <summary>
+    /// Translates the defense's selected call into its place-kick look: a pressure call (five or more
+    /// rushers) or no call sends the block unit; a coverage call plays the safe/return look.
+    /// </summary>
+    internal PlayDefinition? PlaceKickDefense(PlayDefinition? selected)
+    {
+        if (selected is null || PlaceKickSafePlay is null)
+        {
+            return PlaceKickBlockPlay;
+        }
+
+        int rushers = 0;
+        foreach (PlayAssignment assignment in selected.Assignments)
+        {
+            rushers += assignment.Kind == AssignmentKind.Rush ? 1 : 0;
+        }
+
+        return rushers >= 5 ? PlaceKickBlockPlay : PlaceKickSafePlay;
+    }
 
     public KickOutcomeSnapshot Resolve(KickResolutionContext context) => Resolve(context, null);
 

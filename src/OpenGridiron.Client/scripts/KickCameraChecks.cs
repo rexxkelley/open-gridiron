@@ -368,7 +368,8 @@ internal static class KickCameraChecks
                 ExhibitionCommit commit = controller.AdvanceOneTickPresentingForCheck();
                 if (commit.After.KickLive is { ElapsedTicks: 0 })
                 {
-                    KickKind kind = commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt;
+                    KickKind kind = commit.After.KickLive.Kind ??
+                        (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
                     Require(controller.IsPresentingKickForCheck, $"Live {kind} presentation must start on setup.");
                     for (int frame = 0; frame < 1600 && controller.IsPresentingKickForCheck; frame++)
                     {
@@ -386,6 +387,7 @@ internal static class KickCameraChecks
                         after.DownDistance.AttackSign, $"PostLive{kind}NextCamera");
                     sawKickoffResolve |= kind == KickKind.Kickoff;
                     sawPuntResolve |= kind == KickKind.Punt;
+                    sawPlaceKickResolve |= kind is KickKind.FieldGoal or KickKind.ExtraPoint;
                     continue;
                 }
 
@@ -461,7 +463,7 @@ internal static class KickCameraChecks
 
             Require(sawKickoffResolve, "AI verification match must resolve at least one kickoff.");
             Require(sawPuntResolve, "AI verification match must resolve at least one live punt.");
-            Require(sawPlaceKickResolve, "AI verification match must resolve at least one FG/PAT.");
+            Require(sawPlaceKickResolve, "AI verification match must resolve at least one live FG/PAT.");
         }
         finally
         {

@@ -23,8 +23,10 @@ public sealed class FullGameLifecycleTests
     [Fact]
     public void RegulationGameReconcilesScoreClockDownsPhasesAndBoxScore()
     {
+        // Seeded coverage game: it must contain a turnover, first down, penalty and two-minute warning.
+        // Live place kicks (#42) changed the seed-20260201 game into one without a turnover.
         var config = new ExhibitionConfig("ironworks-forge", "cascadia-timber", ControlMode.Ai,
-            ControlMode.Ai, RulesetCatalog.Pro2025, Seed: 20260201, QuarterLengthSeconds: 300,
+            ControlMode.Ai, RulesetCatalog.Pro2025, Seed: 20260202, QuarterLengthSeconds: 300,
             OvertimeEnabled: false);
         using ExhibitionSessionBundle bundle = ExhibitionFactory.Create(config);
         ExhibitionMatch match = bundle.Match;
