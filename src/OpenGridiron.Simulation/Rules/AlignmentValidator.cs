@@ -9,7 +9,7 @@ namespace OpenGridiron.Simulation.Rules;
 public static class AlignmentValidator
 {
     private const float LineToleranceMeters = 0.3f;
-    private const float NeutralZoneFrontMeters = 0.15f;
+    internal const float NeutralZoneFrontMeters = 0.15f;
 
     public static ImmutableArray<PenaltyFlag> Inspect(MatchSnapshot alignment, PlayDefinition offense,
         float lineOfScrimmageXMeters, int attackSign, TeamSide possessingTeam, SimulationTick tick)

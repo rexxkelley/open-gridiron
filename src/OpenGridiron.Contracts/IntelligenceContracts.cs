@@ -146,6 +146,43 @@ public sealed record PlayDefinition(
         return this with { SerializedReadTargetSlot = readTargetSlot >= 0 ? readTargetSlot : null };
     }
 
+    /// <summary>
+    /// Returns this definition with one existing pass-route assignment replaced by <paramref name="route"/> at
+    /// <paramref name="depthMeters"/>. Additive pre-snap hot-route helper; the caller still owns legality checks.
+    /// </summary>
+    public PlayDefinition WithRoute(int slot, RouteKind route, float depthMeters)
+    {
+        if (!Enum.IsDefined(route))
+        {
+            throw new ArgumentOutOfRangeException(nameof(route));
+        }
+
+        if (!float.IsFinite(depthMeters) || depthMeters is < -5 or > 40)
+        {
+            throw new ArgumentOutOfRangeException(nameof(depthMeters));
+        }
+
+        ArgumentNullException.ThrowIfNull(Assignments);
+        var replacements = Assignments.ToArray();
+        for (int index = 0; index < replacements.Length; index++)
+        {
+            if (replacements[index].Slot != slot)
+            {
+                continue;
+            }
+
+            if (replacements[index].Kind != AssignmentKind.PassRoute)
+            {
+                throw new ArgumentException("Hot routes may only replace a pass-route assignment.", nameof(slot));
+            }
+
+            replacements[index] = replacements[index] with { Route = route, DepthMeters = depthMeters };
+            return this with { Assignments = replacements };
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(slot), "The play has no assignment for that slot.");
+    }
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Slots);
@@ -464,6 +501,24 @@ public sealed record IntelligenceSnapshot(
     }
 }
 
+/// <summary>
+/// One post-strength, pre-snap defensive alignment override (#23). A play-local defensive player takes a new
+/// play-frame alignment before the snap. It changes alignment only: assignments, man targets, zone landmarks and
+/// depths stay authored, and the offense is never moved.
+/// </summary>
+public sealed record DefenderAlignmentOverride(int PlayerId, Vector2 AlignmentMeters)
+{
+    internal void Validate()
+    {
+        if (PlayerId is < 1 or > 22 || !float.IsFinite(AlignmentMeters.X) ||
+            !float.IsFinite(AlignmentMeters.Y) || MathF.Abs(AlignmentMeters.X) > 60 ||
+            MathF.Abs(AlignmentMeters.Y) > 40)
+        {
+            throw new ArgumentException("A defender alignment override needs a bounded player identity and finite alignment.");
+        }
+    }
+}
+
 /// <summary>Play practice options: one offensive definition against one defensive definition.</summary>
 public sealed record PlayOptions(
     PlayDefinition Offense, PlayDefinition Defense, CoverageShell Shell = CoverageShell.Man,
@@ -506,6 +561,22 @@ public sealed record PlayOptions(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public DefensiveStrengthCall DefensiveStrengthCall { get; init; }
 
+    /// <summary>
+    /// Optional single-defender pre-snap alignment override (#23), applied to the defensive definition after
+    /// strength alignment and before the play is built. Null leaves the called alignment unchanged.
+    /// </summary>
+    [JsonPropertyName("defenderAlignmentOverride")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DefenderAlignmentOverride? DefenderAlignmentOverride { get; init; }
+
+    /// <summary>
+    /// Offense's pre-snap protection slide. Additive: omitted at its default <see cref="ProtectionSlide.None"/> so
+    /// existing drill options, content digests and play hashes keep their serialized shape.
+    /// </summary>
+    [JsonPropertyName("protectionSlide")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ProtectionSlide ProtectionSlide { get; init; }
+
     [JsonIgnore]
     public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1;
 
@@ -520,9 +591,26 @@ public sealed record PlayOptions(
             throw new ArgumentException("Authored pre-snap motion belongs to the offense only.");
         }
 
+        if (DefenderAlignmentOverride is { } reposition)
+        {
+            reposition.Validate();
+            if (reposition.PlayerId <= Offense.Slots.Count ||
+                reposition.PlayerId > Offense.Slots.Count + Defense.Slots.Count)
+            {
+                throw new ArgumentException("A defender alignment override must reference a listed defensive player.");
+            }
+        }
+
         if (!Enum.IsDefined(Shell))
         {
             throw new ArgumentOutOfRangeException(nameof(Shell));
+        }
+
+        if (ProtectionSlide is not (OpenGridiron.Contracts.ProtectionSlide.None or
+            OpenGridiron.Contracts.ProtectionSlide.Left or OpenGridiron.Contracts.ProtectionSlide.Right or
+            OpenGridiron.Contracts.ProtectionSlide.Center))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ProtectionSlide));
         }
 
         if (AttackSign is not (1 or -1) || !float.IsFinite(LineOfScrimmageXMeters) ||

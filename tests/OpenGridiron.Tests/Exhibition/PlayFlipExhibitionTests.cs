@@ -145,6 +145,8 @@ public sealed class PlayFlipExhibitionTests
         Assert.Contains(committed.Events, static fact => fact.Kind == ExhibitionEventKind.PlayFlipped &&
             string.Equals(fact.Detail, "shotgun-slants", StringComparison.Ordinal));
         AssertOffenseMatchesCommittedFlip(flipped, expected);
+        Assert.NotEmpty(fixture.Match.GetAudibleOffensePlayIds());
+        Assert.NotEmpty(fixture.Match.GetHotRouteOptions());
 
         string flippedHash = flipped.StateHash;
         (int Id, float X, float Y)[] flippedPoses = Poses(flipped);

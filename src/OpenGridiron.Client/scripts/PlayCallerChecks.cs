@@ -49,6 +49,7 @@ internal static class PlayCallerChecks
             VerifyOffenseAndDefenseCategoryBrowsing(host, controller);
             VerifyPhaseSpecificSpecialTeams(host, controller);
             VerifyPauseExclusivityAndFocusRestore(host, controller, catalog);
+            VerifyOffensePreSnapAdjustmentControls(controller);
             VerifyDefensePreSnapAdjustmentControls(host, catalog);
             VerifyOffenseFlipAndTimeout(host, catalog);
         }
@@ -867,6 +868,117 @@ internal static class PlayCallerChecks
             "Pre-snap bar must be cleanly restored after resuming.");
         Require(controller.Match.Snapshot.Phase == ExhibitionPhase.PreSnap,
             "Resuming from Pause during PreSnap must NOT trigger an accidental snap.");
+    }
+
+    private static void VerifyOffensePreSnapAdjustmentControls(ExhibitionController controller)
+    {
+        ExhibitionSnapshot snap = controller.Match.Snapshot;
+        ExhibitionPlayCallerUi caller = controller.PlayCaller;
+        TeamSide offense = snap.Possession;
+        Require(snap.Phase == ExhibitionPhase.PreSnap && snap.SelectedOffensePlayId == "shotgun-slants",
+            $"The offense pre-snap adjustment check must start on shotgun-slants, got {snap.Phase}/{snap.SelectedOffensePlayId}.");
+        Require(caller.IsPreSnapBarVisible, "Offense PreSnap must show the pre-snap bar.");
+        Require(caller.HasAudibleControlForCheck("shotgun-inside-zone"),
+            "The pre-snap bar must offer the formation-compatible run audible.");
+        Require(!caller.HasAudibleControlForCheck("goal-line-power"),
+            "The pre-snap bar must not offer a personnel-changing audible.");
+
+        // Run call -> quick pass audible through the production button path.
+        Require(caller.ActivateAudibleControlForCheck("shotgun-inside-zone"), "The run audible control must activate.");
+        controller.AdvanceOneAuthoritativeTick();
+        Require(controller.Match.Snapshot.SelectedOffensePlayId == "shotgun-inside-zone",
+            "The compatible run audible must commit.");
+        Require(caller.ActivateAudibleControlForCheck("shotgun-slants"), "The quick-pass audible control must activate.");
+        controller.AdvanceOneAuthoritativeTick();
+        snap = controller.Match.Snapshot;
+        Require(snap.SelectedOffensePlayId == "shotgun-slants" && snap.Phase == ExhibitionPhase.PreSnap,
+            "The run-to-quick-pass audible must commit in PreSnap.");
+
+        // A direct incompatible request is rejected without changing the call, personnel or hash.
+        string beforeHash = snap.StateHash;
+        int[] beforeLineup = [.. controller.Match.ActiveOffenseLineup.Select(static p => p.PlayerId.Value).Order()];
+        Require(!controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.Audible, playId: "goal-line-power"),
+            "A personnel-changing audible must be rejected.");
+        Require(controller.Match.Snapshot.StateHash == beforeHash &&
+                controller.Match.Snapshot.SelectedOffensePlayId == "shotgun-slants" &&
+                controller.Match.ActiveOffenseLineup.Select(static p => p.PlayerId.Value).Order().SequenceEqual(beforeLineup),
+            "A rejected audible must not change the call, personnel or committed hash.");
+
+        // Hot route: the caller offers one legal option per eligible receiver, and one is accepted per snap.
+        IReadOnlyList<HotRouteState> hotRoutes = controller.Match.GetHotRouteOptions();
+        Require(hotRoutes.Count > 0 && caller.HasHotRouteControlForCheck,
+            "PreSnap must expose at least one legal hot-route control.");
+        Require(caller.HotRouteControlTextForCheck.StartsWith("Hot P", StringComparison.Ordinal),
+            $"The hot-route control must name its receiver, got '{caller.HotRouteControlTextForCheck}'.");
+        HotRouteState requested = hotRoutes[0];
+        Require(caller.ActivateHotRouteControlForCheck(), "The hot-route control must activate.");
+        controller.AdvanceOneAuthoritativeTick();
+        snap = controller.Match.Snapshot;
+        Require(snap.HotRoute == requested,
+            $"The accepted hot route must commit as {requested}, got {snap.HotRoute}.");
+        PlayerAssignmentSnapshot routeRow = snap.ActivePlaySnapshot!.Intelligence!.Players
+            .Single(assignment => assignment.Player.Value == requested.Slot + 1);
+        Require(routeRow.Kind == AssignmentKind.PassRoute && routeRow.Route == requested.Route,
+            "The committed assignment projection must carry the hot route.");
+        Require(controller.Match.ActiveOffenseLineup.Select(static p => p.PlayerId.Value).Order()
+                .SequenceEqual(beforeLineup),
+            "A hot route must not change personnel.");
+        Require(!caller.HasHotRouteControlForCheck,
+            "Only one hot route is legal per snap; the controls must hide after the accepted call.");
+        string afterHotRoute = snap.StateHash;
+        Require(!controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.HotRoute,
+                hotRouteSlot: requested.Slot, hotRouteRoute: RouteKind.Slant),
+            "A second hot route in the same pre-snap must be rejected.");
+        Require(controller.Match.Snapshot.StateHash == afterHotRoute,
+            "A rejected second hot route must not change the committed hash.");
+
+        // Protection slide against the called pressure look, then the same one-per-snap rule.
+        Require(caller.HasProtectionSlideControlForCheck(ProtectionSlide.Left) &&
+                caller.HasProtectionSlideControlForCheck(ProtectionSlide.Right) &&
+                caller.HasProtectionSlideControlForCheck(ProtectionSlide.Center),
+            "PreSnap must expose all three protection-slide directions.");
+        Require(caller.ActivateProtectionSlideControlForCheck(ProtectionSlide.Left),
+            "The left protection-slide control must activate.");
+        controller.AdvanceOneAuthoritativeTick();
+        snap = controller.Match.Snapshot;
+        Require(snap.ProtectionSlide == ProtectionSlide.Left,
+            $"The left protection slide must commit, got {snap.ProtectionSlide}.");
+        PlayOptions options = controller.ActivePlayOptionsForCheck ??
+            throw new InvalidOperationException("The offense play options must be bound in PreSnap.");
+        ProtectionRead read = PlayProtectionArt.Read(options, snap.ActivePlaySnapshot, snap.DefensiveStrength);
+        Require(read.Banner.Contains("SLIDE L", StringComparison.Ordinal),
+            $"The protection read must publish the accepted slide, got '{read.Banner}'.");
+        if (controller.ProtectionBannerForCheck.Length > 0)
+        {
+            Require(controller.ProtectionBannerForCheck.Contains("SLIDE L", StringComparison.Ordinal),
+                "The rendered protection banner must publish the accepted slide.");
+        }
+
+        Require(!caller.HasProtectionSlideControlForCheck(ProtectionSlide.Right),
+            "Slide controls must hide after the one accepted slide.");
+        string afterSlide = snap.StateHash;
+        Require(!controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.ProtectionSlide,
+                protectionSlide: ProtectionSlide.Right),
+            "A second protection slide in the same pre-snap must be rejected.");
+        Require(controller.Match.Snapshot.StateHash == afterSlide,
+            "A rejected second slide must not change the committed hash.");
+
+        // Late requests after the snap are rejected and leave live play untouched.
+        Require(controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.Snap), "The snap must be admitted.");
+        controller.AdvanceOneAuthoritativeTick();
+        Require(controller.Match.Snapshot.Phase == ExhibitionPhase.LivePlay,
+            "The offense must reach LivePlay after the snap.");
+        string liveHash = controller.Match.Snapshot.StateHash;
+        Require(!controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.HotRoute,
+                hotRouteSlot: requested.Slot, hotRouteRoute: RouteKind.Curl),
+            "A late hot route must be rejected in LivePlay.");
+        Require(!controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.ProtectionSlide,
+                protectionSlide: ProtectionSlide.Center),
+            "A late protection slide must be rejected in LivePlay.");
+        Require(!controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.Audible, playId: "shotgun-verticals"),
+            "A late audible must be rejected in LivePlay.");
+        Require(controller.Match.Snapshot.StateHash == liveHash,
+            "Rejected late adjustments must not change the live committed hash.");
     }
 
     private static void VerifyDefensePreSnapAdjustmentControls(Node3D host, TeamCatalog catalog)

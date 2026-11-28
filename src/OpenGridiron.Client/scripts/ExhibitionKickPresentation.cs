@@ -42,6 +42,11 @@ internal sealed class ExhibitionKickPresentation
     private readonly MeshInstance3D _catchCueCrossA;
     private readonly MeshInstance3D _catchCueCrossB;
     private readonly StandardMaterial3D _catchCueMaterial;
+    private readonly Node3D _aimGuideRoot;
+    private readonly MeshInstance3D _aimGuideLine;
+    private readonly MeshInstance3D _aimGuideRing;
+    private readonly MeshInstance3D _aimGuidePost;
+    private readonly StandardMaterial3D _aimGuideMaterial;
     private readonly KickoffGroundContactDeduplicator _groundContactDedup = new();
     private RulesetDefinition _ruleset = new();
     private KickoffLandingZoneBounds _landingZoneBounds;
@@ -170,6 +175,43 @@ internal sealed class ExhibitionKickPresentation
         _catchCueRoot.AddChild(_catchCueCrossB);
         _root.AddChild(_catchCueRoot);
 
+        // Read-only aim ruler shown while the human kick meter is open. The controller feeds it the
+        // resolver's noise-free preview; it never moves the ball or decides a result.
+        _aimGuideMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color("#ffd36e")
+        };
+        _aimGuideRoot = new Node3D { Name = "KickAimGuide", Visible = false };
+        var lineMesh = new ImmediateMesh();
+        _aimGuideLine = new MeshInstance3D
+        {
+            Name = "KickAimGuideLine",
+            Mesh = lineMesh,
+            MaterialOverride = _aimGuideMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _aimGuideRing = new MeshInstance3D
+        {
+            Name = "KickAimGuideRing",
+            Mesh = new TorusMesh { InnerRadius = 0.55f, OuterRadius = 0.76f, Rings = 28, RingSegments = 8 },
+            Scale = new Vector3(1f, 0.20f, 1f),
+            MaterialOverride = _aimGuideMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _aimGuidePost = new MeshInstance3D
+        {
+            Name = "KickAimGuidePost",
+            Mesh = new BoxMesh { Size = Vector3.One },
+            MaterialOverride = _aimGuideMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        _aimGuideRoot.AddChild(_aimGuideLine);
+        _aimGuideRoot.AddChild(_aimGuideRing);
+        _aimGuideRoot.AddChild(_aimGuidePost);
+        _root.AddChild(_aimGuideRoot);
+
         _camera = new Camera3D { Name = "SpecialTeamsCamera", Fov = 52, Far = 400 };
         _root.AddChild(_camera);
     }
@@ -227,8 +269,62 @@ internal sealed class ExhibitionKickPresentation
         }
     }
 
-    public ActorRosterIdentity? GetActorIdentity(int index) =>
-        _rosterIdentities is not null && index >= 0 && index < _rosterIdentities.Length
+    /// <summary>
+    /// Draws the meter's read-only aim line, landing ring and end-line height marker. Presentation
+    /// only: it does not alter the ball, formations, camera or the authoritative kick result.
+    /// </summary>
+    public void ShowAimGuide(KickPreviewSnapshot preview, bool onTarget)
+    {
+        if (!Showing)
+        {
+            return;
+        }
+
+        bool goalKick = _kind is KickKind.FieldGoal or KickKind.ExtraPoint;
+        FieldPoint end = goalKick && preview.EndLineCrossingYMeters is { } crossingY
+            ? new FieldPoint(_direction * (float)FieldDimensions.Reference.EndLineXMeters, crossingY, 0.045f)
+            : preview.LandingSpotMeters with { Z = 0.045f };
+        if (!float.IsFinite(end.X) || !float.IsFinite(end.Y))
+        {
+            HideAimGuide();
+            return;
+        }
+
+        _aimGuideRoot.Visible = true;
+        _aimGuideMaterial.AlbedoColor = onTarget
+            ? new Color("#7ee787e0")
+            : new Color("#ff6b6be0");
+        FieldPoint origin = Origin(_kind, _line, _direction);
+        var mesh = (ImmediateMesh)_aimGuideLine.Mesh;
+        mesh.ClearSurfaces();
+        mesh.SurfaceBegin(Mesh.PrimitiveType.LineStrip, _aimGuideMaterial);
+        mesh.SurfaceAddVertex(PracticeField.Point(origin with { Z = 0.05f }));
+        mesh.SurfaceAddVertex(PracticeField.Point(end));
+        mesh.SurfaceEnd();
+        _aimGuideRing.Position = PracticeField.Point(end);
+        float? crossingHeight = goalKick ? preview.EndLineCrossingZMeters : null;
+        _aimGuidePost.Visible = crossingHeight.HasValue;
+        if (crossingHeight is { } crossingZ)
+        {
+            float height = Math.Clamp(crossingZ, 0.2f, 24f);
+            _aimGuidePost.Position = PracticeField.Point(new FieldPoint(end.X, end.Y, height * 0.5f));
+            _aimGuidePost.Scale = new Vector3(0.10f, height, 0.10f);
+        }
+
+        AimGuideEndForCheck = end;
+    }
+
+    public void HideAimGuide()
+    {
+        _aimGuideRoot.Visible = false;
+        _aimGuidePost.Visible = false;
+        AimGuideEndForCheck = null;
+    }
+
+    internal bool AimGuideVisibleForCheck => _aimGuideRoot.Visible;
+    internal FieldPoint? AimGuideEndForCheck { get; private set; }
+
+    public ActorRosterIdentity? GetActorIdentity(int index) => _rosterIdentities is not null && index >= 0 && index < _rosterIdentities.Length
             ? _rosterIdentities[index]
             : null;
 
@@ -251,6 +347,7 @@ internal sealed class ExhibitionKickPresentation
 
     public void Preview(ExhibitionSnapshot snapshot, KickKind kind)
     {
+        HideAimGuide();
         int direction = snapshot.DownDistance.IsKickoff ? -snapshot.DownDistance.AttackSign : snapshot.DownDistance.AttackSign;
         float line = IsTee(kind) ? (snapshot.Config.Ruleset.KickoffSpotYards - 50) * Yard * direction
             : ExhibitionHuddleTransition.LineX(snapshot.DownDistance);
@@ -294,6 +391,7 @@ internal sealed class ExhibitionKickPresentation
 
     public void Start(ExhibitionSnapshot before, KickOutcomeSnapshot kick)
     {
+        HideAimGuide();
         Preview(before, kick.Kind);
         _kick = kick;
         _trajectory = new KickTrajectory(Origin(_kind, _line, _direction), _direction, kick);
@@ -302,6 +400,7 @@ internal sealed class ExhibitionKickPresentation
 
     public void StartKickoff(ExhibitionSnapshot before, KickoffFrame kickoff)
     {
+        HideAimGuide();
         Preview(before, KickKind.Kickoff);
         _kickoff = kickoff;
         if (_groundContactDedup.TryConsume(kickoff.FirstGroundContact, out FieldPoint groundPos))
@@ -339,6 +438,7 @@ internal sealed class ExhibitionKickPresentation
 
     public void EndKickoff()
     {
+        HideAimGuide();
         _kickoff = null;
         _committedGroundPoint = null;
         _live = false;
@@ -479,6 +579,7 @@ internal sealed class ExhibitionKickPresentation
     public void Hide()
     {
         _root.Hide();
+        HideAimGuide();
         _kick = null;
         _kickoff = null;
         _live = false;

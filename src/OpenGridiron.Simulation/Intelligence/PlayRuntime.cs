@@ -243,7 +243,8 @@ internal sealed class PlayRuntime
 
         Span<int> blockTargets = stackalloc int[OffenseCount];
         Span<bool> doubleTeamHelp = stackalloc bool[OffenseCount];
-        OffensePolicy.AssignBlocks(_options.Offense, previous, blockTargets, doubleTeamHelp, Span<DecisionReason>.Empty);
+        OffensePolicy.AssignBlocks(_options.Offense, previous, blockTargets, doubleTeamHelp,
+            Span<DecisionReason>.Empty, _options.ProtectionSlide);
 
         for (int slot = 0; slot < _roster.Length; slot++)
         {
@@ -399,7 +400,7 @@ internal sealed class PlayRuntime
                 {
                     PlayIntent plan = OffensePolicy.PlanForPlay(
                         _options.Offense, assignment, _rosterSlots[slot], previous, slot,
-                        (int)tick.Value, blockTargets[slot], doubleTeamHelp[slot],
+                        (int)tick.Value, blockTargets[slot], doubleTeamHelp[slot], _options.ProtectionSlide,
                         out PlayerDecisionDiagnostic blockDiag);
                     moves[slot] = plan.Move;
                     contacts[slot] = plan.Contact;

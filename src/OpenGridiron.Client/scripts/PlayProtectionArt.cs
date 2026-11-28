@@ -123,6 +123,17 @@ internal static class PlayProtectionArt
             second += strength.Applied == StrengthSide.Left ? " · STRONG L" : " · STRONG R";
         }
 
+        if (front == "PASS")
+        {
+            second += options.ProtectionSlide switch
+            {
+                ProtectionSlide.Left => " · SLIDE L",
+                ProtectionSlide.Right => " · SLIDE R",
+                ProtectionSlide.Center => " · SLIDE C",
+                _ => string.Empty
+            };
+        }
+
         return new ProtectionRead(
             FormattableString.Invariant($"{first}\n{second}"),
             front,

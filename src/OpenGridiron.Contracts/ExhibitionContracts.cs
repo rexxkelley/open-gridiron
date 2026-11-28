@@ -2,6 +2,7 @@
 
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
 
@@ -79,11 +80,24 @@ public enum ExhibitionCommandKind
     ManualMotion,
 
     /// <summary>
+    /// Additive #23 intent: the human-controlled defense moves one listed defender to a new pre-snap
+    /// alignment. Accepted only before the snap, only for the defense, and only once per snap.
+    /// </summary>
+    RepositionDefender,
+    HotRoute, ProtectionSlide,
+
+    /// <summary>
     /// Additive #11 intent: the human-controlled offense mirrors the selected play across the play-frame
     /// lateral axis. Accepted at most once per call, before the snap.
     /// </summary>
     FlipOffensePlay
 }
+
+/// <summary>Legal direction of a pre-snap pass-protection slide. <see cref="None"/> is the unadjusted call.</summary>
+public enum ProtectionSlide { None, Left, Right, Center }
+
+/// <summary>One committed hot-route adjustment: the receiver slot, route kind and its authored depth.</summary>
+public readonly record struct HotRouteState(int Slot, RouteKind Route, float DepthMeters);
 
 /// <summary>One game-level intent for the next exhibition tick. Player input uses CommandEnvelope on the active play.</summary>
 public sealed record ExhibitionCommand(
@@ -100,6 +114,27 @@ public sealed record ExhibitionCommand(
     /// <summary>Play-local destination alignment in meters, carried only by <see cref="ExhibitionCommandKind.ManualMotion"/>.</summary>
     public Vector2? MotionAlignmentMeters { get; init; }
 
+    /// <summary>
+    /// Play-local defensive player identity (the defensive roster starts after the offensive slots), carried only by
+    /// <see cref="ExhibitionCommandKind.RepositionDefender"/>.
+    /// </summary>
+    public int? DefenderPlayerId { get; init; }
+
+    /// <summary>
+    /// Play-local destination alignment in meters, carried only by
+    /// <see cref="ExhibitionCommandKind.RepositionDefender"/>.
+    /// </summary>
+    public Vector2? DefenderAlignmentMeters { get; init; }
+
+    /// <summary>Receiver slot carried only by <see cref="ExhibitionCommandKind.HotRoute"/>.</summary>
+    public int? HotRouteSlot { get; init; }
+
+    /// <summary>Route kind carried only by <see cref="ExhibitionCommandKind.HotRoute"/>.</summary>
+    public RouteKind? HotRouteRoute { get; init; }
+
+    /// <summary>Slide direction carried only by <see cref="ExhibitionCommandKind.ProtectionSlide"/>.</summary>
+    public ProtectionSlide? ProtectionSlide { get; init; }
+
     public bool IsWellFormed() =>
         SchemaVersion == 1 && MatchId.Value > 0 && Sequence > 0 && IntendedTick.Value > 0 &&
         Enum.IsDefined(Team) && Enum.IsDefined(Kind) &&
@@ -113,12 +148,23 @@ public sealed record ExhibitionCommand(
               float.IsFinite(motion.X) && float.IsFinite(motion.Y) &&
               MathF.Abs(motion.X) <= 60 && MathF.Abs(motion.Y) <= 40
             : MotionSlot is null && MotionAlignmentMeters is null) &&
+        (Kind == ExhibitionCommandKind.RepositionDefender
+            ? DefenderPlayerId is >= 1 and <= 22 && DefenderAlignmentMeters is { } alignment &&
+              float.IsFinite(alignment.X) && float.IsFinite(alignment.Y) &&
+              MathF.Abs(alignment.X) <= 60 && MathF.Abs(alignment.Y) <= 40
+            : DefenderPlayerId is null && DefenderAlignmentMeters is null) &&
         (Kind == ExhibitionCommandKind.ChooseCoinToss
             ? TossCall.HasValue && Enum.IsDefined(TossCall.Value) &&
               TossChoice.HasValue && Enum.IsDefined(TossChoice.Value)
             : TossCall is null && TossChoice is null) &&
         (Kind == ExhibitionCommandKind.KickIntent ? Kick is { } kick && kick.IsValid() : Kick is null) &&
-        (Kind == ExhibitionCommandKind.ChooseTryOption ? Try.HasValue && Enum.IsDefined(Try.Value) : Try is null);
+        (Kind == ExhibitionCommandKind.ChooseTryOption ? Try.HasValue && Enum.IsDefined(Try.Value) : Try is null) &&
+        (Kind == ExhibitionCommandKind.HotRoute
+            ? HotRouteSlot is >= 0 and <= 21 && HotRouteRoute is { } route && Enum.IsDefined(route)
+            : HotRouteSlot is null && HotRouteRoute is null) &&
+        (Kind == ExhibitionCommandKind.ProtectionSlide
+            ? ProtectionSlide is { } slide && Enum.IsDefined(slide) && slide != OpenGridiron.Contracts.ProtectionSlide.None
+            : ProtectionSlide is null);
 }
 
 public enum ExhibitionEventKind
@@ -129,6 +175,8 @@ public enum ExhibitionEventKind
     OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff,
     /// <summary>An accepted #18 manual pre-snap motion committed a new alignment.</summary>
     ManualMotion,
+    /// <summary>An accepted #23 defensive reposition committed a new pre-snap alignment.</summary>
+    RepositionDefender, HotRouteChanged, ProtectionSlideChanged,
     /// <summary>An accepted #11 offense flip committed the mirrored play definition.</summary>
     PlayFlipped
 }
@@ -160,11 +208,24 @@ public sealed record ExhibitionSnapshot(
     public DefensiveStrengthState? DefensiveStrength { get; init; }
 
     /// <summary>
+    /// Committed pre-snap pass-protection slide for the prepared scrimmage play. Additive: omitted at its default
+    /// <see cref="OpenGridiron.Contracts.ProtectionSlide.None"/> so legacy snapshots keep their serialized shape and hashes.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ProtectionSlide ProtectionSlide { get; init; }
+
+    /// <summary>
+    /// Committed hot-route adjustment for one eligible receiver on the prepared play. Null when the called routes
+    /// are unchanged; omitted from serialization when null.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HotRouteState? HotRoute { get; init; }
+
+    /// <summary>
     /// Committed play mirror when the human offense has accepted a flip for the current call. Null otherwise, so
     /// snapshots without a flip serialize and hash exactly as before.
     /// </summary>
-    [System.Text.Json.Serialization.JsonIgnore(
-        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OffensePlayFlipState? OffenseFlip { get; init; }
 }
 

@@ -48,6 +48,7 @@ public sealed partial class ExhibitionController : Node3D
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
     private readonly ExhibitionKickMeter _kickMeter;
+    private readonly SpecialTeamsResolver? _kickPreviewResolver;
     private readonly bool _presentationEnabled = DisplayServer.GetName() != "headless";
     private ExhibitionHuddleTransition? _huddle;
     private MatchSnapshot? _huddlePose;
@@ -166,7 +167,18 @@ public sealed partial class ExhibitionController : Node3D
         _hud = new ExhibitionHud();
         _playCaller = new ExhibitionPlayCallerUi();
         _playCaller.SetInsightSource(new StatsRecorderInsightSource(_bundle.Stats), _bundle.HomeTeam, _bundle.AwayTeam);
-        _kickMeter = new ExhibitionKickMeter();
+        KickerAttributes homeKicker = DepthChartResolver.SelectKickerPlayer(_bundle.HomeTeam).Kicker!;
+        KickerAttributes awayKicker = DepthChartResolver.SelectKickerPlayer(_bundle.AwayTeam).Kicker!;
+        KickerAttributes homePunter = DepthChartResolver.SelectPunterPlayer(_bundle.HomeTeam).Kicker!;
+        KickerAttributes awayPunter = DepthChartResolver.SelectPunterPlayer(_bundle.AwayTeam).Kicker!;
+        _kickPreviewResolver = new SpecialTeamsResolver(config.Ruleset,
+            team => team == TeamSide.Home ? homeKicker : awayKicker,
+            team => team == TeamSide.Home ? homePunter : awayPunter);
+        _kickMeter = new ExhibitionKickMeter
+        {
+            PreviewSource = (snap, team, direction, intent) => _kickPreviewResolver.Preview(
+                new KickResolutionContext(snap, team, direction, intent, 0))
+        };
         _scrimmageMarkers = new FieldScrimmageMarkers(this, FieldDimensions.Reference);
         _strengthCue = new DefensiveStrengthCue(this);
         AddChild(_hud);
@@ -189,12 +201,13 @@ public sealed partial class ExhibitionController : Node3D
     public ExhibitionKickMeter KickMeter => _kickMeter;
 
     internal bool IsHumanOffenseForCheck => ControlOf(_bundle.Match.Snapshot.Possession) == ControlMode.Human;
-    internal PlayOptions? ActivePlayOptionsForCheck => _activePlayOptions;
     internal PlayerId ControlledDefenderForCheck => _controlledDefender;
     internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
     internal int VisibleReceiverBadgeCountForCheck => _playView?.VisibleReceiverBadgeCount ?? 0;
+    internal string ProtectionBannerForCheck => _playView?.ProtectionBannerText ?? string.Empty;
+    internal PlayOptions? ActivePlayOptionsForCheck => _activePlayOptions;
     internal ForwardPassState ForwardPassStateForCheck => _activePlayOptions is not null && _currentPlaySnapshot is not null
         ? ForwardPassEligibility.Evaluate(_activePlayOptions, _currentPlaySnapshot)
         : default;
@@ -436,7 +449,10 @@ public sealed partial class ExhibitionController : Node3D
         CoinTossChoice? tossChoice = null,
         KickIntent? kick = null,
         TryOption? tryOption = null,
-        DefensiveStrengthCall? strengthCall = null)
+        DefensiveStrengthCall? strengthCall = null,
+        int? hotRouteSlot = null,
+        RouteKind? hotRouteRoute = null,
+        ProtectionSlide? protectionSlide = null)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         long nextSeq = checked(_gameCommandSeq[(int)team] + 1);
@@ -453,7 +469,10 @@ public sealed partial class ExhibitionController : Node3D
             Kick: kick,
             Try: tryOption)
         {
-            StrengthCall = strengthCall
+            StrengthCall = strengthCall,
+            HotRouteSlot = hotRouteSlot,
+            HotRouteRoute = hotRouteRoute,
+            ProtectionSlide = protectionSlide
         };
 
         if (_bundle.Match.Submit(team, command))
@@ -542,6 +561,30 @@ public sealed partial class ExhibitionController : Node3D
             }
         };
 
+        _playCaller.HotRouteRequested += option =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.HotRoute,
+                hotRouteSlot: option.Slot, hotRouteRoute: option.Route))
+            {
+                _hud.ShowBanner("HOT ROUTE!", FormattableString.Invariant($"P{option.Slot + 1} {option.Route}"),
+                    new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
+                FinishHuddleBreak();
+            }
+        };
+
+        _playCaller.ProtectionSlideRequested += slide =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.ProtectionSlide,
+                protectionSlide: slide))
+            {
+                _hud.ShowBanner("PROTECTION SLIDE", slide.ToString().ToUpperInvariant(),
+                    new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
+                FinishHuddleBreak();
+            }
+        };
+
         _playCaller.TryOptionSelected += option =>
         {
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
@@ -562,7 +605,8 @@ public sealed partial class ExhibitionController : Node3D
             {
                 TeamSide kicking = snap.KickingTeam ?? snap.Possession;
                 _playCaller.HideAll();
-                _kickMeter.Open(kind, kind == KickKind.OnsideKick ? "ONSIDE KICK" : "KICKOFF",
+                _hud.ClearExpiredNotifications();
+                _kickMeter.Open(snap, kind, kind == KickKind.OnsideKick ? "ONSIDE KICK" : "KICKOFF",
                     new Color(TeamFor(kicking).PrimaryColorHex));
                 return;
             }
@@ -904,6 +948,7 @@ public sealed partial class ExhibitionController : Node3D
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
             $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}|" +
+            $"{snap.ProtectionSlide}|{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}|" +
             $"{snap.OffenseFlip?.PlayId}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
@@ -912,6 +957,9 @@ public sealed partial class ExhibitionController : Node3D
 
         _lastUiStateKey = uiKey;
         _lastPresentedPhase = snap.Phase;
+
+        // Expired phase banners must not linger under the next modal or kick meter.
+        _hud.ClearExpiredNotifications();
 
         // Hide transient overlays before showing the phase-appropriate one.
         if (snap.Phase is not (ExhibitionPhase.CoinToss or ExhibitionPhase.OvertimeCoinToss))
@@ -1066,7 +1114,9 @@ public sealed partial class ExhibitionController : Node3D
                     {
                         TeamSide caller = humanOffense ? snap.Possession : OtherTeam(snap.Possession);
                         _playCaller.ShowPreSnapBar(snap, humanOffense, TeamFor(caller),
-                            CommittedOffenseBook(snap), _bundle.Match.GetTeamCondition(caller));
+                            CommittedOffenseBook(snap), _bundle.Match.GetTeamCondition(caller),
+                            audiblePlayIds: humanOffense ? _bundle.Match.GetAudibleOffensePlayIds() : null,
+                            hotRouteOptions: humanOffense ? _bundle.Match.GetHotRouteOptions() : null);
                     }
                     else
                     {
@@ -1119,6 +1169,12 @@ public sealed partial class ExhibitionController : Node3D
 
     private void OpenKickMeterFor(ExhibitionSnapshot snap, KickKind kind)
     {
+        if (_hud.IsCoinTossVisible)
+        {
+            _kickMeter.Close();
+            return;
+        }
+
         TeamSide kicking = snap.KickingTeam ?? snap.Possession;
         string title = kind switch
         {
@@ -1129,7 +1185,8 @@ public sealed partial class ExhibitionController : Node3D
             KickKind.OnsideKick => "ONSIDE KICK",
             _ => "KICKOFF"
         };
-        _kickMeter.Open(kind, title, new Color(TeamFor(kicking).PrimaryColorHex));
+        _hud.ClearExpiredNotifications();
+        _kickMeter.Open(snap, kind, title, new Color(TeamFor(kicking).PrimaryColorHex));
     }
 
     private ExhibitionKickPresentation KickView(ExhibitionSnapshot snap)
@@ -1806,6 +1863,12 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        if (snap.HotRoute is { } hotRoute &&
+            offensePlay.Assignments.Any(a => a.Slot == hotRoute.Slot && a.Kind == AssignmentKind.PassRoute))
+        {
+            offensePlay = offensePlay.WithRoute(hotRoute.Slot, hotRoute.Route, hotRoute.DepthMeters);
+        }
+
         float losWorldX = ExhibitionHuddleTransition.LineX(snap.DownDistance);
         var options = new PlayOptions(
             offensePlay,
@@ -1815,7 +1878,10 @@ public sealed partial class ExhibitionController : Node3D
             ScriptedQuarterback: ControlOf(snap.Possession) == ControlMode.Ai,
             LineOfScrimmageXMeters: losWorldX,
             AttackSign: snap.DownDistance.AttackSign,
-            FullField: true);
+            FullField: true)
+        {
+            ProtectionSlide = snap.ProtectionSlide
+        };
 
         _activePlayOptions = options;
         _visuals = PlayVisuals.Build(options);
@@ -1967,7 +2033,17 @@ public sealed partial class ExhibitionController : Node3D
 
             if (PreviewKickKind(snap) is { } kickKind)
             {
-                KickView(snap).Preview(snap, kickKind);
+                ExhibitionKickPresentation view = KickView(snap);
+                view.Preview(snap, kickKind);
+                if (_kickMeter.IsActive && _kickMeter.PreviewForCheck is { } preview)
+                {
+                    view.ShowAimGuide(preview, _kickMeter.AimOnTargetForCheck);
+                }
+                else
+                {
+                    view.HideAimGuide();
+                }
+
                 return;
             }
 

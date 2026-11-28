@@ -184,11 +184,26 @@ public static class DefensiveStrength
     internal static PlayDefinition AlignDefense(PlayOptions options, out DefensiveStrengthState state)
     {
         state = Resolve(options);
+        PlayDefinition aligned;
         if (!state.Mirrored)
         {
-            return options.Defense;
+            aligned = options.Defense;
+        }
+        else
+        {
+            aligned = MirrorDefense(options);
         }
 
+        // #23: a manual adjustment commits after strength alignment, so the requested play-frame point is exact and
+        // cannot be negated by a mirrored front. It changes alignment only; assignments stay authored.
+        return options.DefenderAlignmentOverride is { } reposition
+            ? PreSnapReposition.Apply(options.Offense, aligned, reposition,
+                options.LineOfScrimmageXMeters, options.AttackSign)
+            : aligned;
+    }
+
+    private static PlayDefinition MirrorDefense(PlayOptions options)
+    {
         PlayDefinition defense = options.Defense;
         float ball = 0f;
         var offenseBySlot = new Dictionary<int, Vector2>(options.Offense.Slots.Count);
