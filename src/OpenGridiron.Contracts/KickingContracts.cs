@@ -43,3 +43,67 @@ public sealed record KickOutcomeSnapshot(
     KickKind Kind, float LaunchSpeedMetersPerSecond, float LaunchAngleRadians, float MaxHeightMeters,
     float HangTimeSeconds, Vector3 LandingSpotMeters, float? GoalpostCrossingYMeters, float? GoalpostCrossingZMeters,
     KickResultKind ResultKind, float ReturnYards, float FinalSpotXMeters);
+
+/// <summary>Live phase of a kickoff or punt. Pre-snap alignment stays in the normal presentation phase.</summary>
+public enum KickLivePhase
+{
+    Setup,
+    Flight,
+    Return,
+    Dead
+}
+
+/// <summary>Committed ball state for a live kickoff or punt.</summary>
+public readonly record struct KickBallSnapshot(
+    Vector3 PositionMeters,
+    Vector3 VelocityMetersPerSecond,
+    bool InFlight,
+    EntityId? Carrier = null)
+{
+    public bool IsFinite() =>
+        float.IsFinite(PositionMeters.X) && float.IsFinite(PositionMeters.Y) && float.IsFinite(PositionMeters.Z) &&
+        float.IsFinite(VelocityMetersPerSecond.X) && float.IsFinite(VelocityMetersPerSecond.Y) &&
+        float.IsFinite(VelocityMetersPerSecond.Z);
+}
+
+/// <summary>
+/// One committed live kick tick. Players are authoritative world positions; the presentation only consumes them.
+/// ControlledPlayer is the user's current actor, or null when the unit is fully AI-controlled.
+/// </summary>
+public sealed record KickLiveSnapshot(
+    MatchSnapshot Players,
+    KickBallSnapshot Ball,
+    KickLivePhase Phase,
+    int ElapsedTicks,
+    EntityId? ControlledPlayer = null,
+    KickOutcomeSnapshot? Outcome = null)
+{
+    public void Validate()
+    {
+        ArgumentNullException.ThrowIfNull(Players);
+        if (!Ball.IsFinite() || ElapsedTicks < 0)
+        {
+            throw new ArgumentException("The live kick snapshot has invalid ball or elapsed state.", nameof(Ball));
+        }
+
+        if (Ball.InFlight && Ball.Carrier is not null)
+        {
+            throw new ArgumentException("A ball in flight cannot have a carrier.", nameof(Ball));
+        }
+
+        if (Ball.Carrier is { } carrier && !Players.Players.Any(player => player.EntityId == carrier))
+        {
+            throw new ArgumentException("The ball carrier must belong to the committed roster.", nameof(Ball));
+        }
+
+        if (ControlledPlayer is { } controlled && !Players.Players.Any(player => player.EntityId == controlled))
+        {
+            throw new ArgumentException("The controlled player must belong to the committed roster.", nameof(ControlledPlayer));
+        }
+
+        if (Phase == KickLivePhase.Dead && Outcome is null)
+        {
+            throw new ArgumentException("A dead live kick must carry its final outcome.", nameof(Outcome));
+        }
+    }
+}
