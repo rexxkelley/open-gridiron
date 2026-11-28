@@ -136,7 +136,8 @@ internal static class PlayOptionsParser
         }
 
         return new PlaySetup(options, debug, root, offensePool, defensePool, offenseDefinitions,
-            defenseDefinitions, seed, maxPlays) { FeelConfig = feel };
+            defenseDefinitions, seed, maxPlays)
+        { FeelConfig = feel };
     }
 
     /// <summary>The M5 session derives the coverage shell from the selected defense fixture, like the CLI.</summary>

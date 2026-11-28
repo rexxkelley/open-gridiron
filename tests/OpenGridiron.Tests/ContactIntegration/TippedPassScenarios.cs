@@ -116,9 +116,14 @@ public sealed class TippedPassScenarios
         {
             Ball = initial.Ball with
             {
-                Phase = BallPhase.InFlight, Owner = null, PositionMeters = release, VelocityMetersPerSecond = velocity
+                Phase = BallPhase.InFlight,
+                Owner = null,
+                PositionMeters = release,
+                VelocityMetersPerSecond = velocity
             },
-            PhaseStartedTick = new SimulationTick(1), ReleasedTick = 1, PassDiag = pass
+            PhaseStartedTick = new SimulationTick(1),
+            ReleasedTick = 1,
+            PassDiag = pass
         };
         PlayerSnapshot[] players = roster.Select(player => player.Pose).ToArray();
         var events = new List<SimulationEvent> { RulesFixture.Event(1, SimulationEventKind.PassReleased, 1) };
