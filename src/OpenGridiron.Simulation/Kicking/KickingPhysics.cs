@@ -57,6 +57,65 @@ internal static class KickingPhysics
         return flight.Ball;
     }
 
+    /// <summary>
+    /// Forecasts the deterministic launch and first landing for a kick intent without consuming
+    /// random state, resolving a rush or officiating a result. Presentation uses it for expected
+    /// distance and aim feedback; the committed resolver remains the only outcome authority.
+    /// </summary>
+    internal static KickPreviewSnapshot Preview(KickResolutionContext context, RulesetDefinition rules,
+        KickerAttributes player)
+    {
+        ArgumentNullException.ThrowIfNull(context.Snapshot);
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(player);
+        KickIntent intent = context.Intent;
+        if (!intent.IsValid() || context.KickingAttackSign is not (-1 or 1))
+        {
+            throw new ArgumentException("The kick preview needs a valid intent and attack direction.", nameof(context));
+        }
+
+        int direction = context.KickingAttackSign;
+        float line = ScrimmageSpots.WorldX(intent.Kind is KickKind.Kickoff or KickKind.OnsideKick
+            ? rules.KickoffSpotYards : context.Snapshot.DownDistance.LineOfScrimmageYardsFromOwnGoal, direction);
+        KickFlight flight = LaunchExpected(intent, direction, line, player);
+        Vector3 origin = flight.Point;
+        float plane = direction * EndLine;
+        float? crossingY = null;
+        float? crossingZ = null;
+
+        // Same fine fixed step and bounds as the aggregate resolver, stopping at first ground or
+        // boundary contact so the forecast describes the landing rather than a bounce.
+        var bounds = new Vector2(150, ScrimmageSpots.Sideline);
+        while (flight.TryAdvance(bounds, out BallStep step))
+        {
+            if (crossingY is null &&
+                (step.SweepStart.X - plane) * direction < 0 &&
+                (step.SweepEnd.X - plane) * direction >= 0)
+            {
+                float denominator = step.SweepEnd.X - step.SweepStart.X;
+                if (MathF.Abs(denominator) > 0.000001f)
+                {
+                    float fraction = (plane - step.SweepStart.X) / denominator;
+                    Vector3 crossing = Vector3.Lerp(step.SweepStart, step.SweepEnd, fraction);
+                    crossingY = crossing.Y;
+                    crossingZ = crossing.Z;
+                }
+            }
+
+            if (step.GroundContact || step.OutOfBounds)
+            {
+                break;
+            }
+        }
+
+        Vector3 landing = flight.Point;
+        float deltaX = landing.X - origin.X;
+        float deltaY = landing.Y - origin.Y;
+        float carry = MathF.Sqrt(deltaX * deltaX + deltaY * deltaY);
+        return new KickPreviewSnapshot(flight.LaunchSpeed, flight.LaunchElevation, flight.Elapsed,
+            flight.MaxHeight, landing, carry, crossingY, crossingZ);
+    }
+
     /// <summary>One fixed physics step of a kicked ball, shared by the aggregate and live place kicks.</summary>
     internal static BallStep StepBall(BallSnapshot ball, Vector2 bounds) =>
         FootballPhysics.Step(ball, BallProperties, bounds, StepSeconds);
@@ -90,6 +149,21 @@ internal static class KickingPhysics
     private static KickFlight Launch(KickIntent intent, int direction, float line,
         KickerAttributes player, ref SplitMix64 random)
     {
+        float inconsistency = 1 - player.Consistency;
+        float inaccuracy = 1 - player.Accuracy;
+        float speedError = (0.25f + 1.8f * inconsistency) * Normal(ref random);
+        float aimError = (0.022f + 0.12f * inaccuracy + 0.05f * inconsistency) * Normal(ref random);
+        float elevationError = (0.018f + 0.10f * (1 - player.Technique) + 0.065f * inaccuracy +
+            0.05f * inconsistency) * Normal(ref random);
+        return Launch(intent, direction, line, player, speedError, aimError, elevationError);
+    }
+
+    private static KickFlight LaunchExpected(KickIntent intent, int direction, float line,
+        KickerAttributes player) => Launch(intent, direction, line, player, 0, 0, 0);
+
+    private static KickFlight Launch(KickIntent intent, int direction, float line, KickerAttributes player,
+        float speedError, float aimError, float elevationError)
+    {
         (float depth, float height, float maxSpeed, float spin, float aimScale) = intent.Kind switch
         {
             KickKind.Kickoff => (0, 0.24f, 22 + 14 * player.LegStrength, 23, 0.65f),
@@ -98,15 +172,10 @@ internal static class KickingPhysics
             _ => (HoldDepthMeters, 0.16f, 18 + 16 * player.LegStrength, 25, 1)
         };
 
-        float inconsistency = 1 - player.Consistency;
-        float inaccuracy = 1 - player.Accuracy;
         float speed = Math.Clamp(
-            (maxSpeed + 0.5f * (player.Technique - 0.8f) + (0.25f + 1.8f * inconsistency) * Normal(ref random))
-            * intent.Power, 0, FootballPhysics.MaximumBallSpeedMetersPerSecond);
-        float aim = intent.AimOffsetRadians +
-            aimScale * (0.022f + 0.12f * inaccuracy + 0.05f * inconsistency) * Normal(ref random);
-        float elevationError = (0.018f + 0.10f * (1 - player.Technique) + 0.065f * inaccuracy + 0.05f * inconsistency)
-            * Normal(ref random);
+            (maxSpeed + 0.5f * (player.Technique - 0.8f) + speedError) * intent.Power,
+            0, FootballPhysics.MaximumBallSpeedMetersPerSecond);
+        float aim = intent.AimOffsetRadians + aimScale * aimError;
         float strikeLift = 0.08f * (player.Technique - 0.8f);
         float elevation = Math.Clamp(intent.ElevationRadians + strikeLift + elevationError * aimScale, 0,
             intent.Kind == KickKind.OnsideKick ? 0.22f : MathF.PI / 2);
@@ -353,6 +422,7 @@ internal static class KickingPhysics
         internal readonly BallSnapshot Ball => _ball;
         internal readonly float LaunchSpeed => speed;
         internal readonly float LaunchElevation => elevation;
+        internal readonly float MaxHeight => _maxHeight;
 
         internal void Deflect(BallStep step, GoalpostCrossing hit)
         {

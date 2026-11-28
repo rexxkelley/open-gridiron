@@ -388,10 +388,37 @@ public sealed partial class MainMenuRouter : Node3D
             await WaitFramesAsync(4);
             SaveViewportPng(Path.Combine(outputDir, "04b_play_caller_last_play.png"));
 
-            // Display Kick Meter overlay over the live stadium for visual inspection.
-            _exhibition.KickMeter.Open(KickKind.FieldGoal, "42 YD FIELD GOAL",
+            // Display the #38 kick meter over the stadium for visual inspection.
+            ExhibitionSnapshot liveSnap = _exhibition.Match.Snapshot;
+            ExhibitionSnapshot kickSnap = liveSnap with
+            {
+                Phase = ExhibitionPhase.PreSnap,
+                Possession = TeamSide.Away,
+                KickingTeam = TeamSide.Away,
+                DownDistance = liveSnap.DownDistance with
+                {
+                    Down = 4,
+                    IsKickoff = false,
+                    IsTryAttempt = false,
+                    LineOfScrimmageYardsFromOwnGoal = 72
+                }
+            };
+            _exhibition.PlayCaller.HideAll();
+            _exhibition.Hud.HideBanner();
+            _exhibition.Hud.UpdateScoreboard(kickSnap, _exhibition.HomeTeam, _exhibition.AwayTeam);
+            _exhibition.KickMeter.Open(kickSnap, KickKind.FieldGoal, "45 YD FIELD GOAL",
                 new Color(_exhibition.AwayTeam.PrimaryColorHex));
+            _exhibition.KickMeter.SetPowerForCheck(0.92f);
             _exhibition.PresentActivePlay(1.0 / 60.0);
+            if (_exhibition.KickPresentationForCheck is { } meterView)
+            {
+                meterView.Preview(kickSnap, KickKind.FieldGoal);
+                if (_exhibition.KickMeter.PreviewForCheck is { } meterPreview)
+                {
+                    meterView.ShowAimGuide(meterPreview, _exhibition.KickMeter.AimOnTargetForCheck);
+                }
+            }
+
             await WaitFramesAsync(4);
             SaveViewportPng(Path.Combine(outputDir, "06_kick_meter.png"));
             _exhibition.KickMeter.Close();

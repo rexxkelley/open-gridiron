@@ -130,6 +130,7 @@ internal static class ExhibitionChecks
             StepUntil(controller, static s => s.Phase == ExhibitionPhase.PreSnap, 40, "PreSnap");
             Require(controller.Match.Snapshot.ActivePlaySnapshot is not null, "ActivePlaySnapshot must exist in PreSnap.");
             VerifyPresentationMath(host, controller.Match.Snapshot);
+            KickAimChecks.Run(host, controller);
 
             // Snap & run LivePlay to completion
             if (controller.Match.Snapshot.Possession == TeamSide.Away)
