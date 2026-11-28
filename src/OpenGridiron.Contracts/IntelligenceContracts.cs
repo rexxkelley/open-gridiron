@@ -25,6 +25,12 @@ public enum CoverageShell { Man, Cover2, Cover3 }
 /// <summary>Play family: a dropback pass concept or a designed quarterback run concept.</summary>
 public enum PlayKind { Pass, Run }
 
+/// <summary>
+/// Authored concept layered on <see cref="PlayKind"/>: standard dropback/run, play-action, bootleg, or a
+/// run-pass option. Standard is the default and keeps every schema-v1 document and digest unchanged.
+/// </summary>
+public enum PlayConcept { Standard, PlayAction, Bootleg, RunPassOption }
+
 /// <summary>One aligned participant slot in a play definition.</summary>
 public sealed record PlaySlot(
     int Slot, PositionRole Role, Vector2 AlignmentMeters, bool Eligible)
@@ -69,13 +75,40 @@ public sealed record PlayAssignment(
 /// <summary>
 /// Versioned play definition: eleven offense or defense slots aligned from the line of scrimmage. Offense and
 /// defense definitions join at play creation; the authority validates uniqueness and legal participation.
+/// <see cref="Concept"/> and <see cref="ReadTargetSlot"/> are additive schema-v1 members; both default to the
+/// legacy behavior so existing documents, digests and replay hashes are unchanged.
 /// </summary>
 public sealed record PlayDefinition(
     string Id, int SchemaVersion, string Name, bool Shotgun,
     IReadOnlyList<PlaySlot> Slots, IReadOnlyList<PlayAssignment> Assignments,
-    PlayKind Kind = PlayKind.Pass, CoverageShell? Shell = null)
+    PlayKind Kind = PlayKind.Pass, CoverageShell? Shell = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PlayConcept Concept = PlayConcept.Standard)
 {
     public const int CurrentSchemaVersion = 1;
+
+    /// <summary>
+    /// Serialized form of <see cref="ReadTargetSlot"/>: omitted when unset so every legacy definition keeps its
+    /// existing replay and state hash. Named reads participate in hashes and content digests.
+    /// </summary>
+    [JsonInclude]
+    [JsonPropertyName("readTargetSlot")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal int? SerializedReadTargetSlot { get; init; }
+
+    /// <summary>Authored receiver read target, or -1 when the concept does not name one.</summary>
+    [JsonIgnore]
+    public int ReadTargetSlot => SerializedReadTargetSlot ?? -1;
+
+    /// <summary>Returns this definition with an explicit read target; -1 clears it.</summary>
+    public PlayDefinition WithReadTargetSlot(int readTargetSlot)
+    {
+        if (readTargetSlot is < -1 or > 21)
+        {
+            throw new ArgumentOutOfRangeException(nameof(readTargetSlot));
+        }
+
+        return this with { SerializedReadTargetSlot = readTargetSlot >= 0 ? readTargetSlot : null };
+    }
 
     public void Validate()
     {
@@ -89,6 +122,18 @@ public sealed record PlayDefinition(
         if (!Enum.IsDefined(Kind))
         {
             throw new ArgumentException("The play definition kind must be defined.");
+        }
+
+        if (!Enum.IsDefined(Concept))
+        {
+            throw new ArgumentException("The play definition concept must be defined.");
+        }
+
+        if (Concept == PlayConcept.PlayAction && Kind != PlayKind.Pass ||
+            Concept == PlayConcept.Bootleg && Kind != PlayKind.Pass ||
+            Concept == PlayConcept.RunPassOption && Kind != PlayKind.Run)
+        {
+            throw new ArgumentException("The play concept must agree with the base pass or run kind.");
         }
 
         if (Shell.HasValue && !Enum.IsDefined(Shell.Value))
@@ -126,6 +171,24 @@ public sealed record PlayDefinition(
         if (assigned.Count != seen.Count)
         {
             throw new ArgumentException("Every play slot needs an assignment.");
+        }
+
+        if (ReadTargetSlot is < -1 or > 21 ||
+            (ReadTargetSlot >= 0 && !seen.Contains(ReadTargetSlot)))
+        {
+            throw new ArgumentException("The read target slot must be -1 or a slot defined by this play.");
+        }
+
+        if (Concept == PlayConcept.RunPassOption)
+        {
+            PlaySlot? readSlot = Slots.FirstOrDefault(slot => slot.Slot == ReadTargetSlot);
+            if (readSlot is not { Eligible: true } ||
+                !Assignments.Any(assignment =>
+                    assignment.Slot == ReadTargetSlot && assignment.Kind == AssignmentKind.PassRoute))
+            {
+                throw new ArgumentException(
+                    "A run-pass option needs an eligible receiver with a pass route as its read target.");
+            }
         }
     }
 }
@@ -198,7 +261,11 @@ public enum DecisionReason
     RunCutbackSpy,
     PursuitIntercept,
     TackleCommit,
-    LooseBallRecover
+    LooseBallRecover,
+    PlayActionFake,
+    BootlegFake,
+    BootKeep,
+    RunPassOptionRead
 }
 
 /// <summary>Structured per-player AI decision diagnostic published when tracing is enabled.</summary>

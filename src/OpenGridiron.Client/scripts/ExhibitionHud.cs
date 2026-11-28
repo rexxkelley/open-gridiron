@@ -46,6 +46,9 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly PanelContainer _matchStatsPanel;
     private readonly Label _matchStatsLabel;
 
+    // Original text-only home-field pressure cue for the visiting offense (OGR-FILM-24)
+    private readonly HomeFieldPressureCue _homeFieldPressureCue;
+
     // Event / scoring banner
     private readonly PanelContainer _bannerPanel;
     private readonly StyleBoxFlat _bannerStyle;
@@ -326,6 +329,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _matchStatsLabel.AddThemeColorOverride("font_color", new Color("#dce9f2"));
         _matchStatsPanel.AddChild(_matchStatsLabel);
 
+        _homeFieldPressureCue = new HomeFieldPressureCue(this);
+
         // 2. Scoring / Big-Play Banner (just below scorebug)
         _bannerStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e"));
         _bannerStyle.ContentMarginLeft = 22;
@@ -411,6 +416,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
     internal string IdentityConditionText => _identityConditionLabel.Text;
     internal bool IsMatchStatsVisible => _matchStatsPanel.Visible;
     internal string MatchStatsText => _matchStatsLabel.Text;
+    internal bool IsHomeFieldPressureCueVisible => _homeFieldPressureCue.Visible;
+    internal string HomeFieldPressureCueText => _homeFieldPressureCue.Text;
     internal bool BannerVisible => _bannerPanel.Visible;
     internal string BannerTitleText => _bannerTitle.Text;
     internal string BannerDetailText => _bannerDetail.Text;
@@ -505,6 +512,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
             : snapshot.Phase == ExhibitionPhase.Halftime
                 ? "HALFTIME"
                 : SituationDisplayFormatter.FormatDownDistance(snapshot);
+        _homeFieldPressureCue.Sync(snapshot);
     }
 
     internal void UpdateMatchStats(
@@ -620,6 +628,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _identityPanel.Visible = false;
         _matchStatsPanel.Visible = false;
         _matchStatsLabel.Text = string.Empty;
+        _homeFieldPressureCue.Hide();
     }
 
     public void ShowCoinToss(TeamDefinition awayTeam, bool isOvertime)
