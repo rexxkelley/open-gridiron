@@ -293,8 +293,14 @@ rotating default.
 | Change the defense selection | { / } | LB/RB |
 | Snap the selected play | Enter | A |
 | Move the quarterback, runner or defender relative to the camera | WASD or arrows | Left stick |
-| Request sprint | Shift | RT |
+| Request sprint (burst while rested) | Shift | RT |
 | Protect the ball while running | X or Space | RB |
+| Carrier juke left / right (controller moves: runner only) | J / L | Right stick flick left / right |
+| Carrier spin | K | B |
+| Carrier stiff-arm | I | Y |
+| Carrier truck | U | Right stick flick up |
+| Carrier dive or reach | Y | X |
+| Quarterback give-up slide | N | Right stick flick down |
 | Strafe or backpedal while holding facing | Ctrl | L3 |
 | Throw on offense or use the contextual defensive action | Space | A |
 | Wrap or play the receiver on live defense | G | LB |
@@ -323,6 +329,21 @@ find the selected target. Control follows an offensive receiver when the simulat
 On designed handoffs, neutral input runs the exchange by default. Sprint through the mesh to keep
 the ball, or queue the handoff with Space or A. Protecting the ball trades sprint speed for security.
 A human-controlled carrier accelerates faster when sprinting in the direction they are facing.
+
+Ball-carrier moves are requests: the authority starts one only while the HUD-published `CarrierMove`
+projection lists it as available, and resolves every outcome. Sprinting above jog speed drains stamina
+(`STA` in the status line); below 20% the carrier is `TIRED`, loses the burst and runs at jog speed until
+he recovers. A juke (cut) or spin keeps most of the carrier's speed and opens a short window in which one
+tackle attempt from the front or side can miss; a stiff-arm or truck can break a side or frontal attempt.
+Each costs stamina and has a cooldown. A move that meets a tackler from the wrong angle, too late or simply
+loses the seeded contest is shown as `STUFFED`: the carrier loses balance and the tackle still resolves. A
+dive lunges about two meters and the carrier is down where he lands, unless the ball crosses the goal line
+first. The quarterback slide gives the quarterback up at once: he is down at the spot where the slide
+begins and the whistle stops further contact. Controller moves (B/X/Y and right-stick flicks) apply only when the
+carrier cannot throw a forward pass; in the pocket they stay receiver buttons and the pass-lead stick.
+Keyboard J/K/L/I share keys with the pass-lead nudge, which is read only at a throw release. Move cues reuse
+the existing contact clips (no move-specific animation is authored yet); the capsule fallback shows the
+lean and the authoritative path.
 Tab or D-pad up selects a defender before the snap and during live defense in practice or exhibition.
 The switch favors the runner's path or the projected catch point. A defender who gains possession
 takes control for the return. In practice, press O to change sides. Use `--auto-qb` for film mode.

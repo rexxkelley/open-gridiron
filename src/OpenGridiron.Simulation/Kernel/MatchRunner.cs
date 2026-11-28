@@ -515,12 +515,19 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             int carrierSlot = _play is not null &&
                 _snapshot.Passing?.Ball is { Phase: BallPhase.Possessed, Owner.Value: > 0 and <= 11 } ball
                 ? ball.Owner!.Value.Value - 1 : -1;
+            bool carrierRested = carrierSlot < 0 || ContactRuntime.HasBurst(_playState!.Contact, carrierSlot);
+            if (!carrierRested)
+            {
+                // An exhausted carrier loses the burst and the sprint gear until stamina recovers.
+                _intents[carrierSlot] = _intents[carrierSlot] with { Sprint = false };
+            }
+
             foreach (int slot in _entityOrder)
             {
                 _nextPlayers[slot] = _locomotion
                     ? PlayerLocomotion.Advance(_snapshot.Players[slot], _intents[slot],
                         _roster[slot].PhysicalProperties, stepSeconds, _practiceHalfExtents,
-                        carrierBurst: slot == carrierSlot && _commanded[slot])
+                        carrierBurst: slot == carrierSlot && _commanded[slot] && carrierRested)
                     : DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
             }
 

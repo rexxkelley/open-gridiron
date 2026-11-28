@@ -32,8 +32,13 @@ internal sealed record ContactState(
     PassDiagnostics PassDiag = default,
     bool BallCaughtFromPass = false,
     int TipCooldownPlayerSlot = -1,
-    long TipCooldownUntilTick = -1)
+    long TipCooldownUntilTick = -1,
+    ImmutableArray<float> Stamina = default,
+    CarrierMoveState CarrierMove = default)
 {
+    /// <summary>Stamina in [0, 1]; a state without a stamina track is fully rested.</summary>
+    public float StaminaOf(int slot) => Stamina.IsDefault ? 1f : Stamina[slot];
+
     public static ContactState Initial(ContactSnapshot projection, BallSnapshot ball, int players, ulong outcomeSeed) => new(
         projection, ball, default,
         ImmutableArray.CreateRange(new ContactStatus[players]),
@@ -113,6 +118,9 @@ internal sealed class ContactRuntime(
     private readonly bool[] _eligibleImpaired = new bool[roster.Length];
     private readonly ContactManifold[] _passive = new ContactManifold[PairCount(roster.Length)];
 
+    // Working copy of the carrier move for the tick being advanced; committed into the next state.
+    private CarrierMoveState _move;
+
     private readonly record struct BallAdvance(
         BallSnapshot Ball, BallIntent Pending, long Deadline, PassDiagnostics PassDiag,
         bool BallCaughtFromPass, int TipCooldownPlayerSlot, long TipCooldownUntilTick, bool ResetAttemptAnchor);
@@ -170,9 +178,25 @@ internal sealed class ContactRuntime(
                 engagement.DefenderSlot == SlotOf(command.PlayerId)),
             ContactActionKind.ProtectBall => ball.Owner == command.PlayerId,
             ContactActionKind.Recover => ball.Phase is BallPhase.Loose or BallPhase.Grounded,
+            ContactActionKind.Juke or ContactActionKind.Spin or ContactActionKind.StiffArm or
+                ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide =>
+                ball.Phase == BallPhase.Possessed && ball.Owner == command.PlayerId &&
+                (MovesAvailable(state, SlotOf(command.PlayerId), command.IntendedTick.Value) &
+                    CarrierMoves.Flag(command.Contact.Kind)) != 0,
             _ => false
         };
     }
+
+    /// <summary>True when the slot has the stamina for the sprint burst (and full sprint speed).</summary>
+    public static bool HasBurst(ContactState state, int slot) =>
+        state.StaminaOf(slot) >= CarrierMoves.BurstStaminaThreshold;
+
+    private CarrierMoveAvailability MovesAvailable(ContactState state, int slot, long tick) =>
+        CarrierMoves.Available(slot, SlideEligible(slot), state.Statuses[slot], state.Balances[slot],
+            state.StaminaOf(slot), state.CarrierMove, tick);
+
+    // The give-up slide belongs to the quarterback of a scrimmage play.
+    private bool SlideEligible(int slot) => playOffense is not null && slot == QuarterbackSlot;
 
     /// <summary>
     /// Execution-time legality for the envelope's optional ball action in the contested drill: only the
@@ -453,6 +477,13 @@ internal sealed class ContactRuntime(
         }
 
         ApplyStumbleRecovery(statuses, balances);
+        float[] stamina = new float[roster.Length];
+        for (int slot = 0; slot < stamina.Length; slot++)
+        {
+            stamina[slot] = state.StaminaOf(slot);
+        }
+
+        _move = AdvanceCarrierMove(state, previous, players, statuses, stamina, wraps, contactIntents, events, tick);
         BuildBodies(players, statuses, balances);
 
         int manifoldCount = repEnded ? 0 : ContactGeometry.Detect(_bodies, _manifolds, bounds);
@@ -547,6 +578,23 @@ internal sealed class ContactRuntime(
         // recovery attempts instead of trailing one tick behind.
         BuildBodies(players, statuses, balances);
 
+        bool gaveUp = _move.Outcome == CarrierMoveOutcome.GaveUp && state.CarrierMove.Outcome != CarrierMoveOutcome.GaveUp;
+        if (scrimmage is { } fallFrame && !repEnded && !gaveUp && state.Ball.Owner is { } fallen &&
+            statuses[fallen.Value - 1] == ContactStatus.Downed && state.Statuses[fallen.Value - 1] != ContactStatus.Downed)
+        {
+            // A carrier tackled while driving forward lands ahead of the contact point (the ball is spotted where
+            // he goes down, not where he was hit). The lean can carry the ball across the goal line.
+            int slot = fallen.Value - 1;
+            int sign = players[slot].TeamId.Value == 1 ? fallFrame.AttackSign : -fallFrame.AttackSign;
+            float fall = CarrierMoves.FallForwardMeters(previous.Players[slot], sign, _attributes[slot]);
+            if (fall > 0)
+            {
+                Vector3 landed = players[slot].PositionMeters + new Vector3(sign * fall, 0, 0);
+                landed.X = Math.Clamp(landed.X, -bounds.X, bounds.X);
+                players[slot] = WithPose(players[slot], landed, players[slot].VelocityMetersPerSecond);
+            }
+        }
+
         // A down is a contact fact: publish it before any ball-outcome facts.
         Vector3? attemptAnchor = state.FirstAttemptPositionMeters;
         bool downedNow = false;
@@ -565,13 +613,15 @@ internal sealed class ContactRuntime(
             }
             else if (downed)
             {
-                diagnostics = diagnostics with
-                {
-                    RepState = ContactRepState.Ended,
-                    LastTackleOutcome = diagnostics.LastTackleOutcome == TackleOutcome.Assisted
-                        ? TackleOutcome.Assisted : TackleOutcome.Completed,
-                    LastTackleReason = TackleReason.CarrierDowned
-                };
+                diagnostics = gaveUp
+                    ? diagnostics with { RepState = ContactRepState.Ended }
+                    : diagnostics with
+                    {
+                        RepState = ContactRepState.Ended,
+                        LastTackleOutcome = diagnostics.LastTackleOutcome == TackleOutcome.Assisted
+                            ? TackleOutcome.Assisted : TackleOutcome.Completed,
+                        LastTackleReason = TackleReason.CarrierDowned
+                    };
                 Add(events, tick, SimulationEventKind.CarrierDowned, state.Ball.Owner ?? ContactDrill.CarrierId);
                 downedNow = true;
                 endedBeforeBall = scrimmage.HasValue;
@@ -654,7 +704,7 @@ internal sealed class ContactRuntime(
             released = tick.Value;
         }
 
-        var projection = Projection(
+        ContactSnapshot projection = Projection(
             BuildPlayers(statuses, balances),
             engagements
                 .OrderBy(static e => e.BlockerSlot).ThenBy(static e => e.DefenderSlot)
@@ -662,7 +712,7 @@ internal sealed class ContactRuntime(
                     roster[e.BlockerSlot].Pose.PlayerId, roster[e.DefenderSlot].Pose.PlayerId,
                     e.Leverage, e.StartedTick) { Restrained = e.Restrained })
                 .ToList(),
-            diagnostics);
+            diagnostics) with { CarrierMove = CarrierMoveProjection(advance.Ball, diagnostics, statuses, balances, stamina, tick) };
         cooldowns.Sort(static (a, b) =>
         {
             int c = a.BlockerSlot.CompareTo(b.BlockerSlot);
@@ -674,7 +724,164 @@ internal sealed class ContactRuntime(
             [.. statuses], [.. balances], [.. engagements], [.. wraps], state.RouteCursors,
             advance.Pending, advance.Deadline, released, repEnd, rng.State,
             attemptAnchor, [.. cooldowns], advance.PassDiag, advance.BallCaughtFromPass,
-            advance.TipCooldownPlayerSlot, advance.TipCooldownUntilTick);
+            advance.TipCooldownPlayerSlot, advance.TipCooldownUntilTick,
+            [.. stamina], _move);
+    }
+
+    /// <summary>
+    /// Starts, steers and ends ball-carrier moves against the locomotion-proposed poses and drains sprint stamina.
+    /// A move starts only when its intent is still available against the prior committed state.
+    /// </summary>
+    private CarrierMoveState AdvanceCarrierMove(ContactState state, MatchSnapshot previous, PlayerSnapshot[] players,
+        ContactStatus[] statuses, float[] stamina, List<WrapState> wraps, ReadOnlySpan<ContactIntent> intents,
+        List<SimulationEvent> events, SimulationTick tick)
+    {
+        CarrierMoveState move = state.CarrierMove;
+        int carrier = state.Ball.Phase == BallPhase.Possessed && state.Ball.Owner is { } owner ? owner.Value - 1 : -1;
+        if (move.IsActive && (move.Slot != carrier || (move.Kind != ContactActionKind.Dive && tick.Value > move.EndTick)))
+        {
+            move = move with { Outcome = CarrierMoveOutcome.Expired };
+        }
+
+        for (int slot = 0; slot < stamina.Length; slot++)
+        {
+            Vector3 velocity = players[slot].VelocityMetersPerSecond;
+            bool sprinting = slot == carrier && new Vector2(velocity.X, velocity.Y).Length() >
+                roster[slot].PhysicalProperties.MaxSpeedMetersPerSecond + 0.1f;
+            stamina[slot] = Math.Clamp(stamina[slot] +
+                (sprinting ? -CarrierMoves.SprintDrainPerSecond : CarrierMoves.RecoveryPerSecond) * _dt, 0, 1);
+        }
+
+        if (carrier < 0 || statuses[carrier] == ContactStatus.Downed)
+        {
+            return move;
+        }
+
+        PlayerId carrierId = roster[carrier].Pose.PlayerId;
+        if (move.IsActive && move.Kind == ContactActionKind.Dive)
+        {
+            players[carrier] = CarrierMoves.Glide(previous.Players[carrier], move.Direction, _dt);
+            if (tick.Value >= move.EndTick)
+            {
+                GiveUp(carrier, statuses, wraps, events, tick, carrierId);
+                move = move with { Outcome = CarrierMoveOutcome.GaveUp };
+            }
+
+            return move;
+        }
+
+        ContactActionKind kind = intents[carrier].Kind;
+        if (!ContactIntent.IsCarrierMove(kind) ||
+            (MovesAvailable(state, carrier, tick.Value) & CarrierMoves.Flag(kind)) == 0)
+        {
+            return move;
+        }
+
+        CarrierMoveTuning tuning = CarrierMoves.Tuning(kind);
+        PlayerSnapshot before = previous.Players[carrier];
+        Vector2 direction = CarrierMoves.TravelDirection(before);
+        float side = kind is ContactActionKind.Juke or ContactActionKind.Spin
+            ? CarrierMoves.ResolveSide(intents[carrier].Aggressiveness, direction, before, previous.Players)
+            : 0;
+        stamina[carrier] = MathF.Max(0, stamina[carrier] - tuning.StaminaCost);
+        Add(events, tick, SimulationEventKind.CarrierMoveStarted, carrierId);
+        players[carrier] = CarrierMoves.Begin(kind, before, players[carrier], direction, side,
+            roster[carrier].PhysicalProperties.MaxSprintSpeedMetersPerSecond,
+            statuses[carrier] == ContactStatus.Wrapped, _dt);
+        move = new CarrierMoveState(carrier, kind, CarrierMoveOutcome.Active, tick.Value,
+            tick.Value + CarrierMoves.Ticks(tuning.WindowSeconds, rate), side, direction,
+            tick.Value + CarrierMoves.Ticks(tuning.CooldownSeconds, rate));
+        if (kind == ContactActionKind.Slide)
+        {
+            GiveUp(carrier, statuses, wraps, events, tick, carrierId);
+            move = move with { Outcome = CarrierMoveOutcome.GaveUp };
+        }
+
+        return move;
+    }
+
+    private static void GiveUp(int carrier, ContactStatus[] statuses, List<WrapState> wraps,
+        List<SimulationEvent> events, SimulationTick tick, PlayerId carrierId)
+    {
+        statuses[carrier] = ContactStatus.Downed;
+        int wrap = IndexOfCarrierWrap(wraps, carrier);
+        if (wrap >= 0)
+        {
+            wraps.RemoveAt(wrap);
+        }
+
+        Add(events, tick, SimulationEventKind.CarrierGaveUp, carrierId);
+    }
+
+    /// <summary>
+    /// Resolves an active juke, spin, stiff-arm or truck against one tackle attempt with one seeded draw. Returns
+    /// true when the move defeats the attempt. A failed move costs balance and the attempt proceeds against the
+    /// weakened carrier, so a mistimed or wrong-angle move stays punishable.
+    /// </summary>
+    private bool ResolveCarrierMove(in ContactBody tackler, ref ContactBody carrier, TackleEligibility eligibility,
+        PlayerSnapshot[] finalized, ContactStatus[] statuses, float[] balances, List<SimulationEvent> events,
+        SimulationTick tick, ref SplitMix64 rng, ref ContactDiagnostics diagnostics)
+    {
+        ContactActionKind kind = _move.Kind;
+        float chance = CarrierMoves.CounterChance(kind, carrier, tackler, eligibility.ApproachAngleRadians,
+            (int)(tick.Value - _move.StartTick), (int)(_move.EndTick - _move.StartTick));
+        double roll = rng.NextUnitInterval();
+        int carrierSlot = carrier.Slot;
+        bool power = kind is ContactActionKind.StiffArm or ContactActionKind.Truck;
+        if (roll < chance)
+        {
+            statuses[tackler.Slot] = ContactStatus.Stumbled;
+            balances[tackler.Slot] = Math.Clamp(balances[tackler.Slot] - (power ? 0.55f : 0.4f), 0, 1);
+            balances[carrierSlot] = Math.Clamp(balances[carrierSlot] - (kind == ContactActionKind.Truck ? 0.12f : 0.04f), 0, 1);
+            float keep = kind switch { ContactActionKind.Truck => 0.85f, ContactActionKind.StiffArm => 0.93f, _ => 1f };
+            finalized[carrierSlot] = WithPose(finalized[carrierSlot], finalized[carrierSlot].PositionMeters,
+                finalized[carrierSlot].VelocityMetersPerSecond * keep);
+            Add(events, tick, power ? SimulationEventKind.TackleBroken : SimulationEventKind.TackleMissed,
+                power ? carrier.Player : tackler.Player);
+            diagnostics = diagnostics with
+            {
+                LastTackler = tackler.Player,
+                LastTackleOutcome = power ? TackleOutcome.BrokenByCarrier : TackleOutcome.Missed,
+                LastTackleReason = power ? TackleReason.CarrierStrength : TackleReason.PoorAngle
+            };
+            _move = _move with { Outcome = power ? CarrierMoveOutcome.Broke : CarrierMoveOutcome.Evaded };
+            return true;
+        }
+
+        balances[carrierSlot] = Math.Clamp(balances[carrierSlot] - CarrierMoves.Tuning(kind).FailBalancePenalty, 0, 1);
+        if (balances[carrierSlot] < ContactImpairedBalance && statuses[carrierSlot] == ContactStatus.Open)
+        {
+            statuses[carrierSlot] = ContactStatus.Stumbled;
+        }
+
+        finalized[carrierSlot] = WithPose(finalized[carrierSlot], finalized[carrierSlot].PositionMeters,
+            finalized[carrierSlot].VelocityMetersPerSecond * 0.85f);
+        Add(events, tick, SimulationEventKind.CarrierMoveFailed, carrier.Player);
+        _move = _move with { Outcome = CarrierMoveOutcome.Failed };
+        carrier = LiveBody(carrierSlot, finalized, statuses, balances);
+        return false;
+    }
+
+    private CarrierMoveSnapshot? CarrierMoveProjection(BallSnapshot ball, ContactDiagnostics diagnostics,
+        ContactStatus[] statuses, float[] balances, float[] stamina, SimulationTick tick)
+    {
+        if (ball.Owner is not { } holder || ball.Phase is not (BallPhase.Possessed or BallPhase.Preparing))
+        {
+            return null;
+        }
+
+        int slot = SlotOf(holder);
+        CarrierMoveAvailability available = diagnostics.RepState == ContactRepState.Live &&
+            ball.Phase == BallPhase.Possessed
+            ? CarrierMoves.Available(slot, SlideEligible(slot), statuses[slot], balances[slot], stamina[slot], _move,
+                tick.Value + 1)
+            : CarrierMoveAvailability.None;
+        bool own = _move.Slot == slot && _move.Kind != ContactActionKind.None;
+        return new CarrierMoveSnapshot(holder,
+            own ? _move.Kind : ContactActionKind.None,
+            own ? _move.Outcome : CarrierMoveOutcome.None,
+            own ? new SimulationTick(_move.StartTick) : default,
+            stamina[slot], available, own ? _move.Side : 0);
     }
 
     private static bool IsOutsideField(Vector3 position, Vector2 field) =>
@@ -1086,6 +1293,15 @@ internal sealed class ContactRuntime(
         }
 
         Add(events, tick, SimulationEventKind.TackleAttempted, attemptTackler.Value.Player);
+        if (_move.IsActive && _move.Slot == carrierSlot && _move.Kind is ContactActionKind.Juke or
+                ContactActionKind.Spin or ContactActionKind.StiffArm or ContactActionKind.Truck &&
+            ResolveCarrierMove(attemptTackler.Value, ref carrier, eligibility, finalized, statuses, balances,
+                events, tick, ref rng, ref diagnostics))
+        {
+            // The move beat the attempt; the pair separates passively this tick.
+            return false;
+        }
+
         TackleResult attempt = Tackling.Attempt(attemptTackler.Value, carrier, tackle,
             manifold, existing >= 0 ? wraps[existing] : default, _dt, ref rng,
             openFieldMode: openFieldTackle, dive: dive);
@@ -2309,6 +2525,9 @@ internal sealed class ContactRuntime(
         players[carrierSlot] = new PlayerSnapshot(carrier.EntityId, carrier.PlayerId, carrier.TeamId,
             carrier.PositionMeters, velocity, carrier.HeadingRadians);
     }
+
+    private static PlayerSnapshot WithPose(PlayerSnapshot player, Vector3 position, Vector3 velocity) =>
+        new(player.EntityId, player.PlayerId, player.TeamId, position, velocity, player.HeadingRadians);
 
     private static PlayerSnapshot WithDisplacement(PlayerSnapshot player, Vector3 displacement) =>
         displacement == Vector3.Zero ? player : new PlayerSnapshot(player.EntityId, player.PlayerId,

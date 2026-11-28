@@ -96,6 +96,7 @@ public partial class PlayPractice : Node3D
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
     private int _runnerProtectBufferTicks;
+    private readonly CarrierMoveInput _carrierMoves = new();
     private bool _controllingDefense;
     private PlayerId _controlledDefender;
     private readonly DefensivePlayInput _defenseInput = new();
@@ -299,6 +300,12 @@ public partial class PlayPractice : Node3D
 
                 return true;
             }
+        }
+
+        if (_phase == PlayPhase.Live && !_controllingDefense && OffensiveCarrier.HasValue &&
+            _carrierMoves.Capture(@event, CanThrow(), _feel.InputBufferTicks))
+        {
+            return true;
         }
 
         if (_phase == PlayPhase.Live && _controllingDefense &&
@@ -707,7 +714,8 @@ public partial class PlayPractice : Node3D
         bool runnerMode = !quarterback || passState.IsQuarterbackRunner || _qbScrambleLatched ||
             _options.Offense.Kind == PlayKind.Run;
         _protectBallHeld = runnerMode && (PracticeInput.IsProtectBallHeld() || runnerProtectBuffered);
-        ContactIntent contact = _protectBallHeld ? ContactIntent.ProtectBall() : default;
+        ContactIntent contact = _carrierMoves.Take(_current, carrier) ??
+            (_protectBallHeld ? ContactIntent.ProtectBall() : default);
         CommandReceipt receipt = _submitter.Submit(PlayDrill.Controller, carrier, movement, ball, contact);
         if (!receipt.IsScheduled)
         {
@@ -938,6 +946,7 @@ public partial class PlayPractice : Node3D
         _defenseInput.Clear();
         _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;
+        _carrierMoves.Clear();
     }
 
     private PlayerSnapshot Player(PlayerId id) => _current.Players[id.Value - 1];

@@ -816,6 +816,24 @@ internal sealed class ContactView
                 }
 
                 break;
+            case SimulationEventKind.CarrierMoveStarted:
+                if (ActorFor(simulationEvent.PlayerId) is { } mover &&
+                    snapshot.Contact?.CarrierMove is { } started && started.Carrier == simulationEvent.PlayerId)
+                {
+                    mover.PlayCarrierMove(started.Move, CutDirection(simulationEvent.PlayerId, started.Side));
+                }
+
+                break;
+            case SimulationEventKind.CarrierMoveFailed:
+                ActorFor(simulationEvent.PlayerId)?.PlayTackleRecoil();
+                break;
+            case SimulationEventKind.CarrierGaveUp:
+                // A dive or slide has no tackler: skip the paired tackle finish and fall where the authority spots it.
+                _gaveUp = (simulationEvent.Tick, simulationEvent.PlayerId);
+                ActorFor(simulationEvent.PlayerId)?.PlayTakedownFall();
+                break;
+            case SimulationEventKind.CarrierDowned when _gaveUp == (simulationEvent.Tick, simulationEvent.PlayerId):
+                break;
             case SimulationEventKind.CarrierDowned:
             case SimulationEventKind.QuarterbackSacked:
                 StartPhysicsTackleFinish(simulationEvent.PlayerId, snapshot);
@@ -1079,6 +1097,30 @@ internal sealed class ContactView
         _tackleFinish = new TackleFollowThrough(
             primaryActor, downedRunner, hitDefender, hitRunner, incomingDefender, incomingRunner, extras,
             onTurfImpact: _turfSpray.EmitBurst);
+    }
+
+    private (SimulationTick Tick, PlayerId Player)? _gaveUp;
+
+    /// <summary>World-space cut direction for a carrier move: the side of travel, or forward when no side applies.</summary>
+    private Vector3 CutDirection(PlayerId carrier, float side)
+    {
+        if (PoseFor(_current, carrier) is not { } runner)
+        {
+            return Vector3.Zero;
+        }
+
+        System.Numerics.Vector3 velocity = runner.VelocityMetersPerSecond;
+        var travel = new System.Numerics.Vector2(velocity.X, velocity.Y);
+        if (travel.LengthSquared() < 0.01f)
+        {
+            travel = new System.Numerics.Vector2(MathF.Cos((float)runner.HeadingRadians), MathF.Sin((float)runner.HeadingRadians));
+        }
+
+        travel = System.Numerics.Vector2.Normalize(travel);
+        System.Numerics.Vector2 cut = side == 0 ? travel : new System.Numerics.Vector2(travel.Y, -travel.X) * side;
+        Vector3 world = PracticeField.Point(new System.Numerics.Vector3(cut, 0));
+        world.Y = 0;
+        return world.Normalized();
     }
 
     private void ApplyTackleImpulse(PlayerId tackler, PlayerId carrier, bool broken)
