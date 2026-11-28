@@ -132,6 +132,8 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
     [Theory]
     [InlineData("cover1-blitz", 7)]
     [InlineData("cover3", 5)]
+    [InlineData("field-goal-block", 7)]
+    [InlineData("field-goal-safe", 5)]
     [InlineData(null, 7)]
     public void DefensiveCallMadeDuringTheTryRunsItsPlaceKickLook(string? call, int defendersOnTheBall)
     {
@@ -156,6 +158,7 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
         if (call is not null)
         {
             Submit(match, sequences, defense, ExhibitionCommandKind.SelectDefensePlay, playId: call);
+            Assert.Equal(call, match.Snapshot.SelectedDefensePlayId);
         }
 
         Submit(match, sequences, offense, ExhibitionCommandKind.KickIntent,
@@ -286,8 +289,35 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
             specialTeams: resolver,
             coach: new PlaceKickCoach(fieldGoal),
             homeTeam: home,
-            awayTeam: away);
+            awayTeam: away,
+            kickDefense: [block, safe]);
     }
+
+    [Fact]
+    public void KickDefenseLookIsRejectedOutsideAKickedTry()
+    {
+        using ExhibitionMatch match = CreateMatch(new DownDistanceState(4, 10, 63, 73, false, 0, false, false),
+            new KickIntent(KickKind.FieldGoal, 0.9f, 0, 0.56f), seed: 4214, human: true);
+        var sequences = new long[2];
+        match.AdvanceOneTick();
+        Submit(match, sequences, TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+            tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive);
+        RunUntil(match, static snapshot => snapshot.DownDistance.IsKickoff && snapshot.KickingTeam is not null &&
+            snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap);
+        Submit(match, sequences, match.Snapshot.KickingTeam!.Value, ExhibitionCommandKind.KickIntent,
+            kick: new KickIntent(KickKind.Kickoff, 1f, 0f, MathF.PI / 4));
+        RunUntil(match, static snapshot => !snapshot.DownDistance.IsKickoff &&
+            snapshot.Phase == ExhibitionPhase.PlaySelection);
+
+        TeamSide defense = Other(match.Snapshot.Possession);
+        long sequence = ++sequences[(int)defense];
+        bool accepted = match.Submit(defense, new ExhibitionCommand(
+            1, match.Snapshot.MatchId, sequence, new SimulationTick(match.Snapshot.GameTick.Value + 1),
+            defense, ExhibitionCommandKind.SelectDefensePlay, PlayId: "field-goal-block"));
+        Assert.False(accepted, "A place-kick look must not be selectable on a scrimmage down.");
+    }
+
+    private static TeamSide Other(TeamSide team) => team == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
 
     /// <summary>
     /// Baseline progression, except that the first drive after the opening kickoff starts in the

@@ -256,6 +256,45 @@ tick by tick, presents a transcript through the production film view, and prints
 `OPENGRIDIRON_PLAY_CHECK_OK shells=3 plays=3 assignments=22 passes=<n>`, exiting nonzero on failure.
 The play overlay adds no authority and no visual outcome computation.
 
+### Pre-snap defensive play art
+
+While the human controls the defense, holding `Z`/LT (or leaving the pre-snap art setting on) shows the
+called coverage instead of the opponent's routes. The diagram is built only from committed
+`IntelligenceSnapshot` rows plus the aligned authoritative defense, so it changes on a strength flip or
+a new pre-snap call and disappears on the snap:
+
+- translucent turf bands name and bound every `ZoneCover` responsibility (`DEEP 1/2 L`, `DEEP 1/3 C`,
+  `DEEP 1/4 RC`, `FLAT R`, `HOOK MID`, `ROBBER`, and so on), with the committed depth in metres. The
+  landmark and depth come from the aligned authoritative defense; the band edges are presentation
+  partitioning around those landmarks, never rule inputs;
+- a line and `MAN WR P5`-style label connect each `ManCover` defender to its committed target;
+- arrows show each `Rush` path to the quarterback and each `Contain` edge;
+- a banner publishes the executed family/structure (`COVER 2 · 2 DEEP · 5 UNDER`,
+  `QUARTERS`, `COVER 1 · BLITZ`), rush count and a coverage key (#1 vertical/#2 flat for Cover 2,
+  #2 vertical/crossers for Cover 3, #2 in-out for quarters, trail-man/depth help for man).
+
+The art is hidden while the human is on offense, so the AI defense's assignments are not revealed.
+`--play --play-check` includes the defensive-art checks: Cover 2, Cover 3, quarters, Cover 1 and two
+blitz calls are built from real snapshots for both attack directions and both strength calls, compared
+row-for-row with the committed assignments, then the production `PlayView` verifies side ownership and
+immediate cleanup at the snap.
+
+Manual verification (practice):
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --play --defense cover2 --shell cover2 --seed 7
+```
+
+Press `Tab`/D-pad Up until the HUD shows `Defense P…`; the defensive art replaces the offensive routes.
+Hold `Z`/LT to pull the camera back and read the zone names/extents, man lines and rush arrows. Press
+`Enter`/A to snap; all play art must disappear on the first live frame. Repeat with `cover3`,
+`dime-quarters`, `cover1` and `cover1-blitz` using `{`/`}` to cycle the defense. In exhibition, when the
+human-controlled team is on defense, `Y`/left-stick click flips the strength call before the snap and the
+zone art must mirror with the defenders while the banner keeps the same coverage family.
+
 ## M5 play-selection practice session
 
 A normal launch or `--play` opens an 11v11 practice session. Each play joins one offense fixture and one defense fixture
@@ -351,6 +390,29 @@ During a live kickoff or punt, the kick camera follows the committed ball and Ta
 control across the receiving coverage actors; move and contact inputs are submitted for the controlled
 live actor. The client submits typed commands through `MatchRunner.Submit` and animates the committed results.
 
+#### Exhibition pre-snap defense controls
+
+When the human controls the defense, the exhibition pre-snap bar offers the timeout and two adjustments
+besides waiting for the snap:
+
+| Action | Control | Authority |
+|---|---|---|
+| Flip the strength call | `Strength: Flip` / `Strength: Auto` button, or `Y` / L3 | Validated `SetDefensiveStrength` for the human defense in `PreSnap`; the authority re-aligns the prepared play. |
+| Select the next defender | `Defender: Next` button, or `Tab` / D-pad up | Client-side control selection over the authoritative defensive roster; no simulation state is written. |
+
+The strength button names the call the next press submits and refreshes from the committed
+`ExhibitionSnapshot.DefensiveStrength`. The controller resolves the human defense with
+`OtherTeam(snapshot.Possession)` and reads the play-local defensive team identity from the
+authoritative roster, so the control works for either home or away defense. The chosen defender
+carries into the snap.
+
+The #23 repositioning half is not implemented. Moving or re-aligning an individually selected defender
+before the snap requires a new authority-owned alignment/ownership override contract (including
+offside and eligibility rules); that contract is not approved and does not exist on this base. The
+client therefore only selects among existing defenders and does not submit a reposition or movement
+command before the snap. Normal pre-snap player movement remains unavailable, and no alignment
+override is implied by the selection control.
+
 #### Defensive reps
 
 Start with `--play --offense shotgun-slants --defense cover1 --seed 42`. Press O in practice to
@@ -378,6 +440,11 @@ Run the seeded authority scenarios with
 `dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~BatchFiveDefenseScenarios --logger "console;verbosity=detailed"`.
 Exact 11v11 play recordings use backend `m4-play-v7`. Record fresh tapes for this backend.
 `--exhibition-check` exercises a live broken tackle with retained possession and a paired finish at the whistle.
+Phase-specific special teams are selected in the play caller: a kicked try opens a two-card PAT
+defense menu (`field-goal-block` / `field-goal-safe`) before the offense kick meter, and fourth
+down opens a Punt / Field Goal / Go For It decision instead of the old pre-snap Punt and FG
+buttons. Kickoff and punt return variants, fakes and trick plays are not executed by the
+authority yet, so the menus intentionally omit them; issue #37 is therefore only partially met.
 The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
 exchange, catch and carrier checks.
 
@@ -391,6 +458,35 @@ unbound defender is rejected, presents the final result through the production v
 `R` advances to the next pre-snap play. The marker is
 `OPENGRIDIRON_PRACTICE_SESSION_OK plays=3 ended=<n> selection=<offense pool count>`; `selection` is the
 number of offense plays offered by the pre-snap selection (5 with the default pool).
+
+## Home-field pressure cue (Issue #24)
+
+The exhibition HUD shows an original, text-only **ROAD CROWD · SILENT COUNT** cue on the top right
+during a pressured visiting pre-snap. It is computed from the committed `ExhibitionSnapshot` by the
+same `HomeFieldPressureEvaluator` the authority uses; it never reads audio and never changes a play.
+The cue is hidden for a home possession, a neutral-site game, a kickoff, a try, a calm first-half
+possession and every non-pre-snap phase.
+
+The authoritative effect is a single fixed **silent-count play-clock cost** charged when the visiting
+offense enters `PreSnap`. The cost is bounded by heat:
+
+| Context | Heat | Play-clock cost |
+|---|---|---|
+| Visiting offense, Q3 or later, blowout, early down | 1 | 0.1 s |
+| Plus a one-score game (8 points or fewer) or a third/fourth down | 2 | 0.2 s |
+| Plus a third/fourth down of 7+ yards, capped at maximum heat | 3 | 0.4 s |
+
+No random stream is used. The cost is applied once per scrimmage pre-snap, is part of the committed
+snapshot and state hash, and is not re-charged by an audible or a defensive strength flip. It applies
+to the visiting offense only; a home offense and a neutral-site game pay nothing. Audio is
+presentation only: the simulation outcome and the cue are identical with audio disabled.
+
+Players can respond by breaking the huddle earlier, spending the visible play clock deliberately,
+using no-huddle or a timeout to reset communication, and avoiding third-and-long. There is no
+difficulty slider and no hidden penalty beyond the displayed fixed cost. `--exhibition-check` prints
+`OPENGRIDIRON_HOME_FIELD_PRESSURE_CHECK_OK road=True home=False neutral=False calm=False cadence=0.4s
+audio=off` after checking the road cue, the home/neutral absence and the calm-road absence through the
+real HUD in a headless, audio-disabled process.
 
 ## M2 passing drill
 

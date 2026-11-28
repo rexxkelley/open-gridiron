@@ -34,8 +34,10 @@ internal sealed class PlayView
     private readonly ContactView _world;
     private readonly PlayAudio _audio;
     private readonly PlayRoutePreview _routePreview;
+    private readonly PlayDefensePreview _defensePreview;
     private readonly double _stepSeconds;
     private PlayOptions _options;
+    private DefensiveStrengthState? _defensiveStrength;
     private ContactOptions _syntheticContact;
     private GameplayFeelConfig _feel = GameplayFeelConfig.Default;
     private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals;
@@ -123,6 +125,8 @@ internal sealed class PlayView
         _world.SelectDriven(_focus);
         _audio = new PlayAudio(scene);
         _routePreview = new PlayRoutePreview(scene);
+        _defensePreview = new PlayDefensePreview(scene);
+        _defensiveStrength = DefensiveStrength.Resolve(options);
 
         // Glowing controlled-player ground ring + directional facing chevron.
         _controlledRingMaterial = new StandardMaterial3D
@@ -457,6 +461,32 @@ internal sealed class PlayView
     public string AssignmentLabelText(PlayerId player) =>
         _assignmentLabels.TryGetValue(player, out Label3D? label) ? label.Text : string.Empty;
 
+    internal bool OffenseRoutePreviewVisible => _routePreview.Visible;
+    internal bool DefenseArtVisible => _defensePreview.Visible;
+    internal int DefenseArtZoneCount => _defensePreview.ZoneCount;
+    internal int DefenseArtManCount => _defensePreview.ManCount;
+    internal int DefenseArtPressureCount => _defensePreview.PressureCount;
+    internal string DefenseArtBannerText => _defensePreview.BannerText;
+    internal string DefenseArtCoverageFamily => _defensePreview.CoverageFamily;
+    internal string DefenseArtCoverageKey => _defensePreview.CoverageKey;
+    internal IReadOnlyList<DefenseZoneArt> DefenseArtZones => _defensePreview.Zones;
+    internal IReadOnlyList<DefenseManArt> DefenseArtMan => _defensePreview.Man;
+
+    /// <summary>
+    /// Binds the authoritative strength state published with an exhibition play. Practice derives it from
+    /// <see cref="_options"/>; exhibition passes the committed state so a pre-snap flip updates the art immediately.
+    /// </summary>
+    public void SetDefensiveStrength(DefensiveStrengthState? strength)
+    {
+        if (Equals(_defensiveStrength, strength))
+        {
+            return;
+        }
+
+        _defensiveStrength = strength;
+        UpdatePlayArtVisibility();
+    }
+
     public void ApplyFeelConfig(GameplayFeelConfig feel)
     {
         ArgumentNullException.ThrowIfNull(feel);
@@ -464,8 +494,7 @@ internal sealed class PlayView
         _audio.ApplySettings(new PlayAudioSettings(
             feel.MasterVolume, feel.SfxVolume, feel.Muted, feel.HapticsEnabled, feel.HapticsIntensity));
         _world.SetBallLandingReticleVisible(feel.ShowBallLandingReticle);
-        bool preSnap = (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap;
-        _routePreview.SetVisible(preSnap && (feel.ShowPreSnapRoutes || _inspectingPlayArt));
+        UpdatePlayArtVisibility();
     }
 
     public void SetPlayArtInspect(bool inspecting)
@@ -476,16 +505,34 @@ internal sealed class PlayView
         }
 
         _inspectingPlayArt = inspecting;
-        if ((_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap)
-        {
-            bool showRoutes = _feel.ShowPreSnapRoutes || _inspectingPlayArt;
-            if (showRoutes)
-            {
-                _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
-            }
+        UpdatePlayArtVisibility();
+    }
 
-            _routePreview.SetVisible(showRoutes);
+    /// <summary>
+    /// Shows the human's own unit pre-snap: offensive routes while controlling the offense, defensive zone/man/
+    /// pressure art while controlling the defense. The opponent's hidden assignments are never drawn.
+    /// </summary>
+    private void UpdatePlayArtVisibility()
+    {
+        bool preSnap = (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap;
+        bool show = preSnap && (_feel.ShowPreSnapRoutes || _inspectingPlayArt);
+        bool showRoutes = show && !_controllingDefense && _current.Intelligence is not null;
+        bool showDefense = show && _controllingDefense && _current.Intelligence is not null &&
+            _defensiveStrength is not null;
+
+        if (showRoutes)
+        {
+            _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
         }
+
+        _routePreview.SetVisible(showRoutes);
+
+        if (showDefense)
+        {
+            _defensePreview.Rebuild(_options, _defensiveStrength, _current);
+        }
+
+        _defensePreview.SetVisible(showDefense);
     }
 
     public void OnSnapAudio() => _audio.OnSnap();
@@ -503,6 +550,11 @@ internal sealed class PlayView
         {
             _world.FollowCamera(snap: !smoothCamera);
         }
+
+        if (changed)
+        {
+            UpdatePlayArtVisibility();
+        }
     }
 
     /// <summary>M5 selection changes swap the playbook pair before tick zero is rebuilt.</summary>
@@ -512,8 +564,10 @@ internal sealed class PlayView
         _options = options;
         _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
         _visuals = PlayVisuals.Build(options);
+        _defensiveStrength = DefensiveStrength.Resolve(options);
         RebuildReceiverBadges();
         _assignmentLabelsDirty = true;
+        UpdatePlayArtVisibility();
         if (FilmVisible)
         {
             UpdateAssignmentLabels();
@@ -543,12 +597,12 @@ internal sealed class PlayView
 
         if ((_feel.ShowPreSnapRoutes || _inspectingPlayArt) && frame?.Phase == PlayPhase.PreSnap)
         {
-            _routePreview.Rebuild(_options, frame.SelectedTarget, _current);
-            _routePreview.SetVisible(true);
+            UpdatePlayArtVisibility();
         }
         else
         {
             _routePreview.SetVisible(false);
+            _defensePreview.SetVisible(false);
         }
     }
 
@@ -582,7 +636,7 @@ internal sealed class PlayView
         }
 
         _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
-        _routePreview.SetVisible(_feel.ShowPreSnapRoutes && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap);
+        UpdatePlayArtVisibility();
         UpdateFilmState();
     }
 
@@ -604,6 +658,8 @@ internal sealed class PlayView
         _passLeadMesh.ClearSurfaces();
         _passLeadOverlay.Visible = false;
         _passProfileCue.Visible = false;
+        _routePreview.SetVisible(false);
+        _defensePreview.SetVisible(false);
         _lastHudTick = -1;
         _assignmentLabelsDirty = true;
         _filmMeshDirty = true;
@@ -648,6 +704,8 @@ internal sealed class PlayView
         }
 
         UpdateMotion(_liveMotions, paused: false, snap: false);
+        _routePreview.SetVisible(false);
+        _defensePreview.SetVisible(false);
         _assignmentLabelsDirty = true;
         _filmMeshDirty = true;
     }
@@ -708,10 +766,7 @@ internal sealed class PlayView
         _world.Present(previous, current, alpha, motions, paused, drivenActor, _frame?.SelectedTarget, protectPlayer,
             rejection, message, default);
 
-        if ((_feel.ShowPreSnapRoutes || _inspectingPlayArt) && (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap)
-        {
-            _routePreview.Rebuild(_options, _frame?.SelectedTarget, current);
-        }
+        UpdatePlayArtVisibility();
 
         UpdateCameraContext(current, playingDefense);
         UpdateIndicators(current, playingDefense);

@@ -100,7 +100,9 @@ public static class ExhibitionFactory
             coach: effectiveCoach,
             stats: stats,
             homeTeam: homeTeam,
-            awayTeam: awayTeam);
+            awayTeam: awayTeam,
+            kickDefense: specialPlays.Where(static play =>
+                play.Id is "field-goal-block" or "field-goal-safe"));
 
         return new ExhibitionSessionBundle(match, stats, homeTeam, awayTeam);
     }
