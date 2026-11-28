@@ -67,6 +67,18 @@ internal static class HomeFieldPressureChecks
             Require(!hud.IsHomeFieldPressureCueVisible && hud.HomeFieldPressureCueText.Length == 0,
                 "A calm road possession must not show the home-field pressure cue.");
 
+            foreach (ExhibitionSnapshot excluded in new[]
+            {
+                roadPressure with { DownDistance = roadPressure.DownDistance with { IsKickoff = true } },
+                roadPressure with { DownDistance = roadPressure.DownDistance with { IsTryAttempt = true } },
+                roadPressure with { Phase = ExhibitionPhase.LivePlay }
+            })
+            {
+                hud.UpdateScoreboard(excluded, home, away);
+                Require(!hud.IsHomeFieldPressureCueVisible,
+                    "The road crowd cue must hide on kickoffs, tries, and at the snap.");
+            }
+
             hud.UpdateScoreboard(roadPressure, home, away);
             Require(hud.IsHomeFieldPressureCueVisible && hud.HomeFieldPressureCueText == pressuredText,
                 "Returning to pressure must restore the same deterministic cue text.");

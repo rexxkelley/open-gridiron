@@ -27,6 +27,7 @@ namespace OpenGridiron.Client;
 public sealed partial class ExhibitionController : Node3D
 {
     private const int MaxTicksPerFrame = 4;
+    private const string RepositionRefusedTitle = "REPOSITION REFUSED";
     private static readonly PlayerId RunningBack = new(2);
     private static readonly ControllerId OffenseController = new(1);
     private static readonly ControllerId DefenseController = new(2);
@@ -116,6 +117,8 @@ public sealed partial class ExhibitionController : Node3D
     private int _runnerProtectBufferTicks;
     private readonly CarrierMoveInput _carrierMoves = new();
     private PlayerId _controlledDefender = new(12);
+    private MatchId? _defenderSelectionMatch;
+    private TeamSide? _defenderSelectionTeam;
     private readonly DefensivePlayInput _defenseInput = new();
     private readonly CameraRelativeInputStabilizer _inputStabilizer = new();
 
@@ -123,7 +126,7 @@ public sealed partial class ExhibitionController : Node3D
     private FieldDirection? _repositionPending;
     private int _repositionPendingPlayerId = -1;
     private string _repositionPendingFormation = string.Empty;
-    private int _repositionUsedPlayNumber = -1;
+    private (MatchId Match, int Play)? _repositionUsed;
     private string _repositionSignature = string.Empty;
     private string _repositionRejection = string.Empty;
     private bool _repositionStickArmed = true;
@@ -214,7 +217,7 @@ public sealed partial class ExhibitionController : Node3D
     internal FieldDirection? RepositionPendingForCheck => _repositionPending;
     internal string RepositionStatusForCheck => _playCaller.DefenderRepositionHintForCheck;
     internal bool IsRepositionUsedThisSnapForCheck =>
-        _repositionUsedPlayNumber == _bundle.Match.Snapshot.PlayNumber;
+        RepositionUsed(_bundle.Match.Snapshot);
     internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
@@ -850,6 +853,13 @@ public sealed partial class ExhibitionController : Node3D
             EnsurePlayViewBound(after, activeSnap);
         }
 
+        if (commit.Events.Any(static ev => ev.Kind == ExhibitionEventKind.RepositionDefender))
+        {
+            _repositionUsed = (after.MatchId, after.PlayNumber);
+            _hud.ShowBanner("DEFENDER STEPPED", "Alignment committed", new Color(TeamFor(OtherTeam(after.Possession)).PrimaryColorHex), 1.6);
+            _playView?.OnUiSound(PlayUiSound.Select);
+        }
+
         if (playStep is { } step && _currentPlaySnapshot is { } previous)
         {
             _livePlayTicks++;
@@ -1060,6 +1070,8 @@ public sealed partial class ExhibitionController : Node3D
                 {
                     TeamSide defense = OtherTeam(snap.Possession);
                     _playCaller.ShowTryDefenseSelection(snap, defense, TeamFor(defense),
+                        _bundle.Match.GetPlaceKickDefense("field-goal-block"),
+                        _bundle.Match.GetPlaceKickDefense("field-goal-safe"),
                         _bundle.Match.GetTeamCondition(defense),
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
                             snap, defense, isOffense: false, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
@@ -1904,7 +1916,14 @@ public sealed partial class ExhibitionController : Node3D
             _defaultTarget = null;
         }
 
-        _controlledDefender = new PlayerId(offensePlay.Slots.Count + 1);
+        TeamSide defense = OtherTeam(snap.Possession);
+        if (_defenderSelectionMatch != snap.MatchId || _defenderSelectionTeam != defense ||
+            !DefenderRepositionControl.TryCommittedAlignment(activeSnap, snap.DownDistance, _controlledDefender, out _))
+        {
+            _controlledDefender = new PlayerId(offensePlay.Slots.Count + 1);
+            _defenderSelectionMatch = snap.MatchId;
+            _defenderSelectionTeam = defense;
+        }
         MatchSnapshot? fromHuddle = _huddlePose;
         TeamSide? fromOffense = _huddlePoseOffense;
 
@@ -2765,13 +2784,17 @@ public sealed partial class ExhibitionController : Node3D
 
     private void SwitchDefender()
     {
+        ExhibitionSnapshot snapshot = _bundle.Match.Snapshot;
         // Scrimmage snapshots use play-local team identities: the offensive slots come first and the
         // defensive players follow them. Game-level commands use Home/Away sides, so read the
         // defense's play-local TeamId from the authoritative roster boundary instead of assuming
         // Home=1/Away=2 (or a fixed 2) here.
-        if (_currentPlaySnapshot is { } play &&
-            DefensiveControl.Select(play, DefensiveTeamIdFor(play), _controlledDefender) is { } next &&
-            next != _controlledDefender)
+        PlayerId? selection = IsDefenderStepAvailable(snapshot) && _activePlayOptions is { } options
+            ? DefenderRepositionControl.NextDefender(options, _controlledDefender)
+            : _currentPlaySnapshot is { } play
+                ? DefensiveControl.Select(play, DefensiveTeamIdFor(play), _controlledDefender)
+                : null;
+        if (selection is { } next && next != _controlledDefender)
         {
             _defenseInput.Clear();
             _controlledDefender = next;
@@ -2781,7 +2804,7 @@ public sealed partial class ExhibitionController : Node3D
             _repositionRejection = string.Empty;
             _playView?.SetManualControl(next, controllingDefense: true);
             _playView?.OnUiSound(PlayUiSound.Switch);
-            RefreshPreSnapReposition(_bundle.Match.Snapshot);
+            RefreshPreSnapReposition(snapshot);
         }
     }
 
@@ -2801,7 +2824,7 @@ public sealed partial class ExhibitionController : Node3D
             return false;
         }
 
-        if (_repositionUsedPlayNumber == snap.PlayNumber)
+        if (RepositionUsed(snap))
         {
             _repositionPending = null;
             _repositionPendingFormation = string.Empty;
@@ -2829,6 +2852,10 @@ public sealed partial class ExhibitionController : Node3D
         _repositionPendingFormation =
             DefenderRepositionControl.OffenseAlignmentFingerprint(snap.ActivePlaySnapshot);
         _repositionRejection = string.Empty;
+        if (_hud.BannerTitleText == RepositionRefusedTitle)
+        {
+            _hud.HideBanner();
+        }
         RefreshPreSnapReposition(snap);
         _playView?.OnUiSound(PlayUiSound.Target);
         return true;
@@ -2854,15 +2881,15 @@ public sealed partial class ExhibitionController : Node3D
         var player = new PlayerId(_repositionPendingPlayerId);
         TeamSide defense = OtherTeam(snap.Possession);
         if (!IsDefenderStepAvailable(snap) ||
-            _repositionUsedPlayNumber == snap.PlayNumber)
+            RepositionUsed(snap))
         {
             _repositionRejection = DefenderRepositionControl.Rejection(
-                    snap, _repositionUsedPlayNumber == snap.PlayNumber, player, target)
+                    snap, RepositionUsed(snap), player, target)
                 ?? "The authority refused the adjustment.";
             _repositionPending = null;
             _repositionPendingFormation = string.Empty;
             RefreshPreSnapReposition(snap);
-            _hud.ShowBanner("REPOSITION REFUSED", _repositionRejection, new Color("#ff6b6b"), 2.4);
+            _hud.ShowBanner(RepositionRefusedTitle, _repositionRejection, new Color("#ff6b6b"), 2.4);
             return false;
         }
 
@@ -2870,15 +2897,9 @@ public sealed partial class ExhibitionController : Node3D
             defenderPlayerId: player.Value, defenderAlignmentMeters: target);
         if (submitted)
         {
-            _repositionUsedPlayNumber = snap.PlayNumber;
             _repositionPending = null;
             _repositionPendingFormation = string.Empty;
             _repositionRejection = string.Empty;
-            _hud.ShowBanner("DEFENDER STEPPED",
-                FormattableString.Invariant(
-                    $"P{player.Value} → {target.X:0.0} m deep, {target.Y:+0.0;-0.0;0.0} m lateral"),
-                new Color(TeamFor(defense).PrimaryColorHex), 1.6);
-            _playView?.OnUiSound(PlayUiSound.Select);
         }
         else
         {
@@ -2886,13 +2907,15 @@ public sealed partial class ExhibitionController : Node3D
                 ?? "The authority refused the adjustment.";
             _repositionPending = null;
             _repositionPendingFormation = string.Empty;
-            _hud.ShowBanner("REPOSITION REFUSED", _repositionRejection, new Color("#ff6b6b"), 2.4);
+            _hud.ShowBanner(RepositionRefusedTitle, _repositionRejection, new Color("#ff6b6b"), 2.4);
             _playView?.OnUiSound(PlayUiSound.Switch);
         }
 
         RefreshPreSnapReposition(snap);
         return submitted;
     }
+
+    private bool RepositionUsed(ExhibitionSnapshot snap) => _repositionUsed == (snap.MatchId, snap.PlayNumber);
 
     private bool IsDefenderStepAvailable(ExhibitionSnapshot snap) =>
         snap.Phase == ExhibitionPhase.PreSnap && !snap.DownDistance.IsKickoff && !snap.DownDistance.IsTryAttempt &&
@@ -2939,7 +2962,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private string DescribePreSnapReposition(ExhibitionSnapshot snap)
     {
-        bool used = _repositionUsedPlayNumber == snap.PlayNumber;
+        bool used = RepositionUsed(snap);
         if (!DefenderRepositionControl.TryCommittedAlignment(snap, _controlledDefender, out FieldDirection committed))
         {
             return "STEP DEFENDER · select a listed defender · Arrows/R-Stick nudge · Enter/A commit";

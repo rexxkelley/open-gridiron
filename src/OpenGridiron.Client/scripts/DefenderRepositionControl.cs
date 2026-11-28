@@ -38,10 +38,33 @@ internal static class DefenderRepositionControl
     {
         DefenderStepDirection.Press => new Vector2(target.X - StepMeters, target.Y),
         DefenderStepDirection.Drop => new Vector2(target.X + StepMeters, target.Y),
-        DefenderStepDirection.Left => new Vector2(target.X, target.Y - StepMeters),
-        DefenderStepDirection.Right => new Vector2(target.X, target.Y + StepMeters),
+        DefenderStepDirection.Left => new Vector2(target.X, target.Y + StepMeters),
+        DefenderStepDirection.Right => new Vector2(target.X, target.Y - StepMeters),
         _ => target
     };
+
+    internal static PlayerId? NextDefender(PlayOptions options, PlayerId current)
+    {
+        PlayerId? first = null;
+        int id = options.Offense.Slots.Count;
+        foreach (PlaySlot slot in options.Defense.Slots.OrderBy(static slot => slot.Slot))
+        {
+            id++;
+            if (!PreSnapReposition.IsRepositionableRole(slot.Role))
+            {
+                continue;
+            }
+
+            var player = new PlayerId(id);
+            first ??= player;
+            if (id > current.Value)
+            {
+                return player;
+            }
+        }
+
+        return first;
+    }
 
     /// <summary>
     /// Reads one defender's committed play-frame alignment from the authoritative roster. The offense is

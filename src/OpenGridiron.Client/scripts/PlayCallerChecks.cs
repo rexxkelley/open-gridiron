@@ -628,13 +628,22 @@ internal static class PlayCallerChecks
             caller.DefensePlaySelected += lookSpy;
             try
             {
-                caller.ShowTryDefenseSelection(snap, defense, defenseTeam);
+                caller.ShowTryDefenseSelection(snap, defense, defenseTeam,
+                    controller.Match.GetPlaceKickDefense("field-goal-block"),
+                    controller.Match.GetPlaceKickDefense("field-goal-safe"));
                 Require(caller.VisibleCards.Count == 2, "PAT defense caller must show exactly two cards.");
                 Require(caller.VisibleCards.All(static card => card.ActionKind == PlayCardActionKind.SpecialTeamsDefense),
                     "PAT defense cards must be special-teams looks, not scrimmage defenses.");
                 Require(caller.VisibleCards.Select(static card => card.SpecialTeamsPlayId)
                         .SequenceEqual(["field-goal-block", "field-goal-safe"]),
                     "PAT defense caller must show block then safe.");
+                foreach (PlayCallerCardItem card in caller.VisibleCards)
+                {
+                    PlayDefinition play = controller.Match.GetPlaceKickDefense(card.SpecialTeamsPlayId!);
+                    int rushers = play.Assignments.Count(static assignment => assignment.Kind == AssignmentKind.Rush);
+                    Require(card.Play == play && card.FormationLabel.Contains($"{rushers} Rushers", StringComparison.Ordinal),
+                        "Each PAT card must use the authority's formation and rush count.");
+                }
                 Require(caller.FocusCardByKeyForCheck("try-defense-safe"), "Must focus the safe PAT look.");
                 Require(caller.ActivateFocusedCardForCheck(), "Activating the safe PAT look must succeed.");
                 Require(selectedLook == "field-goal-safe", "The safe PAT card must submit the authoritative safe id.");
@@ -1018,6 +1027,33 @@ internal static class PlayCallerChecks
                 "Tab/FocusNext must select a different defender before the snap when the defense is human.");
             Require(IsDefensivePlayer(snap, controller.ControlledDefenderForCheck),
                 "Tab/FocusNext must select a player on the defense, not the offense.");
+
+            PlayerId cycleStart = controller.ControlledDefenderForCheck;
+            var defenders = new HashSet<PlayerId>();
+            for (int i = 0; i < 11; i++)
+            {
+                PlayerId selected = controller.ControlledDefenderForCheck;
+                Require(IsDefensivePlayer(snap, selected) && defenders.Add(selected),
+                    "The pre-snap cycle must visit each defender once, including linemen, linebackers and backs.");
+                controller.HandleUnhandledInputForCheck(KeyPress(Key.Tab));
+            }
+
+            Require(controller.ControlledDefenderForCheck == cycleStart, "The defender cycle must wrap.");
+
+            int visitingTimeouts = snap.Score.AwayTimeouts;
+            for (int remaining = snap.Score.HomeTimeouts; remaining > 0; remaining--)
+            {
+                Require(caller.HasPreSnapTimeoutForCheck, "The defense must offer its remaining timeouts.");
+                caller.HandleInputForCheck(KeyPress(Key.T));
+                ExhibitionCommit timeout = controller.AdvanceOneAuthoritativeTick();
+                Require(timeout.After.Score.HomeTimeouts == remaining - 1 &&
+                        timeout.After.Score.AwayTimeouts == visitingTimeouts,
+                    "The timeout shortcut must spend the calling defense's timeout.");
+            }
+
+            Require(!caller.HasPreSnapTimeoutForCheck &&
+                    !controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.CallTimeout),
+                "Both the control and the authority must refuse a timeout when the defense has none left.");
         }
         finally
         {
