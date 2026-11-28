@@ -35,6 +35,10 @@ public sealed partial class ExhibitionMatch
         _lastRuling = null;
         _offenseId = null;
         _defenseId = null;
+        _protectionSlide = ProtectionSlide.None;
+        _protectionSlideUsed = false;
+        _hotRoute = null;
+        _hotRouteUsed = false;
         _activeOffenseLineup = [];
         _activeDefenseLineup = [];
         _activeOffenseSubstitutions = [];
@@ -643,7 +647,7 @@ public sealed partial class ExhibitionMatch
         Emit(ExhibitionEventKind.HurryUpStarted, _possession, offenseId);
         Emit(ExhibitionEventKind.PlaySelected, _possession, offenseId);
         Emit(ExhibitionEventKind.PlaySelected, defense, defenseId);
-        PreparePlay();
+        PreparePlay(newSnap: true);
     }
 
     private ImmutableArray<string> GetCompatibleOffensePlayIds(string referencePlayId)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
 
@@ -70,8 +71,14 @@ public enum ExhibitionCommandKind
 {
     ChooseCoinToss, SelectOffensePlay, SelectDefensePlay, Audible, CallTimeout, Snap,
     AcceptPenalty, DeclinePenalty, AdvancePhase, KickIntent, ChooseTryOption, Rematch,
-    RequestHurryUp, SetDefensiveStrength
+    RequestHurryUp, SetDefensiveStrength, HotRoute, ProtectionSlide
 }
+
+/// <summary>Legal direction of a pre-snap pass-protection slide. <see cref="None"/> is the unadjusted call.</summary>
+public enum ProtectionSlide { None, Left, Right, Center }
+
+/// <summary>One committed hot-route adjustment: the receiver slot, route kind and its authored depth.</summary>
+public readonly record struct HotRouteState(int Slot, RouteKind Route, float DepthMeters);
 
 /// <summary>One game-level intent for the next exhibition tick. Player input uses CommandEnvelope on the active play.</summary>
 public sealed record ExhibitionCommand(
@@ -81,6 +88,15 @@ public sealed record ExhibitionCommand(
 {
     /// <summary>Strength call carried only by <see cref="ExhibitionCommandKind.SetDefensiveStrength"/>.</summary>
     public DefensiveStrengthCall? StrengthCall { get; init; }
+
+    /// <summary>Receiver slot carried only by <see cref="ExhibitionCommandKind.HotRoute"/>.</summary>
+    public int? HotRouteSlot { get; init; }
+
+    /// <summary>Route kind carried only by <see cref="ExhibitionCommandKind.HotRoute"/>.</summary>
+    public RouteKind? HotRouteRoute { get; init; }
+
+    /// <summary>Slide direction carried only by <see cref="ExhibitionCommandKind.ProtectionSlide"/>.</summary>
+    public ProtectionSlide? ProtectionSlide { get; init; }
 
     public bool IsWellFormed() =>
         SchemaVersion == 1 && MatchId.Value > 0 && Sequence > 0 && IntendedTick.Value > 0 &&
@@ -95,7 +111,13 @@ public sealed record ExhibitionCommand(
               TossChoice.HasValue && Enum.IsDefined(TossChoice.Value)
             : TossCall is null && TossChoice is null) &&
         (Kind == ExhibitionCommandKind.KickIntent ? Kick is { } kick && kick.IsValid() : Kick is null) &&
-        (Kind == ExhibitionCommandKind.ChooseTryOption ? Try.HasValue && Enum.IsDefined(Try.Value) : Try is null);
+        (Kind == ExhibitionCommandKind.ChooseTryOption ? Try.HasValue && Enum.IsDefined(Try.Value) : Try is null) &&
+        (Kind == ExhibitionCommandKind.HotRoute
+            ? HotRouteSlot is >= 0 and <= 21 && HotRouteRoute is { } route && Enum.IsDefined(route)
+            : HotRouteSlot is null && HotRouteRoute is null) &&
+        (Kind == ExhibitionCommandKind.ProtectionSlide
+            ? ProtectionSlide is { } slide && Enum.IsDefined(slide) && slide != OpenGridiron.Contracts.ProtectionSlide.None
+            : ProtectionSlide is null);
 }
 
 public enum ExhibitionEventKind
@@ -103,7 +125,7 @@ public enum ExhibitionEventKind
     GameStarted, CoinTossResolved, PlaySelected, Snap, PlayRuled, FirstDown, Touchdown, FieldGoalGood, FieldGoalMissed,
     ExtraPointGood, ExtraPointMissed, TwoPointGood, TwoPointFailed, Safety, Touchback, Turnover, TurnoverOnDowns,
     PenaltyFlagged, PenaltyEnforced, PenaltyDeclined, TimeoutCalled, TwoMinuteWarning, QuarterEnded, Halftime,
-    OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff
+    OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff, HotRouteChanged, ProtectionSlideChanged
 }
 
 public sealed record ExhibitionEvent(
@@ -125,6 +147,20 @@ public sealed record ExhibitionSnapshot(
 
     /// <summary>Authoritative strength alignment of the prepared scrimmage play; null when no play is aligned.</summary>
     public DefensiveStrengthState? DefensiveStrength { get; init; }
+
+    /// <summary>
+    /// Committed pre-snap pass-protection slide for the prepared scrimmage play. Additive: omitted at its default
+    /// <see cref="OpenGridiron.Contracts.ProtectionSlide.None"/> so legacy snapshots keep their serialized shape and hashes.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ProtectionSlide ProtectionSlide { get; init; }
+
+    /// <summary>
+    /// Committed hot-route adjustment for one eligible receiver on the prepared play. Null when the called routes
+    /// are unchanged; omitted from serialization when null.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public HotRouteState? HotRoute { get; init; }
 }
 
 internal static class ExhibitionValidation

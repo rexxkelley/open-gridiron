@@ -101,8 +101,11 @@ public static class PlayDrill
         string strength = options.DefensiveStrengthCall == DefensiveStrengthCall.Auto
             ? string.Empty
             : $"|strength-call-v1|{options.DefensiveStrengthCall}";
+        string slide = options.ProtectionSlide == ProtectionSlide.None
+            ? string.Empty
+            : $"|protection-slide-v1|{options.ProtectionSlide}";
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength)));
+            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength, slide)));
         return Convert.ToHexStringLower(bytes);
     }
 

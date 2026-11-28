@@ -31,6 +31,18 @@ diagnostics) when a drill enables physical confrontation. New event kinds cover 
 recovery and contest facts; existing kinds are unchanged. The contact solver, tackle, block, contest and fumble
 helpers are internal to `OpenGridiron.Simulation.Contact`. [M3 contact contract](milestones/M3-contact-contract.md).
 
+M5 exhibition pre-snap adjustments (#17) extend `ExhibitionCommand` additively. `Audible` now admits only a play
+whose shotgun/under-center family, role count and role-by-slot assignment match the prepared call, so a quick call
+cannot substitute personnel. `HotRoute` carries a receiver slot and `RouteKind`; the authority validates pre-snap
+phase, receiver eligibility, an existing pass-route assignment, one hot route per snap, the route family's bounded
+depth and that the mirrored route stays inside the sideline, then commits a `HotRouteState` on the snapshot and
+publishes the adjusted route assignment. `ProtectionSlide` carries `Left`, `Right` or `Center`, is accepted once per
+snap on a prepared pass protection, and is committed as `ExhibitionSnapshot.ProtectionSlide`. Both adjustments also
+appear on `PlayOptions` (`ProtectionSlide`) and in the protection read. Default `None`/null values are omitted from
+serialization so legacy snapshots, play hashes and content digests retain their shape. New event kinds
+`HotRouteChanged` and `ProtectionSlideChanged` are appended; existing enum values are unchanged. Play flip,
+favorites, packages and substitutions remain #11.
+
 M0-08 owns a small manifest for a player/field fixture. It includes an explicit supported schema version, stable pack ID and revision, gameplay resources and declared numeric units. Use an ordered set of normalized relative paths and resolved IDs to compute a deterministic gameplay digest from verified bytes. Freeze digest rules alongside the manifest version. Duplicate IDs, missing references, unsupported versions, nonfinite values, unit mismatches and unsafe paths fail before match creation. Keep authored field geometry in rules/fixture content and supply the resolved `FieldDimensions` to both the kernel and client through configuration. `FieldDimensions.Reference` is a bootstrap default. It defines neither a renderer mesh nor a complete professional rulebook.
 
 Gameplay envelope version, resolved configuration schema version, content pack schema/version and replay file format are independent. Unknown major formats require explicit support before loading. Content changes yield a new gameplay digest, even when the schema version stays the same. During a run, the configuration and gameplay data remain fixed.
