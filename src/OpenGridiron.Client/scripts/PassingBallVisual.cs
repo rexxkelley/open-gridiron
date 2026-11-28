@@ -323,7 +323,9 @@ internal sealed class PassingBallVisual
             return;
         }
 
-        if (!GodotObject.IsInstanceValid(_root) || _heldHands is not { } hands || !hands.IsVisibleInTree())
+        if (!GodotObject.IsInstanceValid(_root) || !_root.IsInsideTree() ||
+            _heldHands is not { } hands || !GodotObject.IsInstanceValid(hands) ||
+            !hands.IsInsideTree() || !hands.Skeleton.IsInsideTree() || !hands.IsVisibleInTree())
         {
             return;
         }
