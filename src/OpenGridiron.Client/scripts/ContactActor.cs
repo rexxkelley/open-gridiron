@@ -53,6 +53,7 @@ internal sealed class ContactActor
     private bool _debugVisible;
     private bool _downed;
     private bool _finishingTackle;
+    private bool _pairedFinish;
     private Vector3 _impactDirection;
     private float _impactSpeed;
     private float _impactAge = 1f;
@@ -263,6 +264,7 @@ internal sealed class ContactActor
     public string? PlayingClip => _rig?.Playing;
     public string? LastStartedClip => _rig?.LastStartedClip;
     internal Transform3D ContactVisualTransform => _contactPivot.Transform;
+    public bool InPairedFinish => _pairedFinish;
     public IReadOnlyCollection<string> Clips => _rig?.Clips ?? Array.Empty<string>();
     public IReadOnlyCollection<string> UnboundClips => _rig?.UnboundClips ?? Array.Empty<string>();
     public bool Selected => _selected;
@@ -477,6 +479,7 @@ internal sealed class ContactActor
     {
         _downed = false;
         _finishingTackle = false;
+        _pairedFinish = false;
         _impactAge = 1f;
         _capsuleFall = 0f;
         _contactPivot.Transform = Transform3D.Identity;
@@ -513,7 +516,10 @@ internal sealed class ContactActor
                 _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0, 0.08f);
             }
 
-            _rig?.SetState(ContactAnimationPlan.Grounded);
+            if (!_pairedFinish)
+            {
+                _rig?.SetState(ContactAnimationPlan.Grounded);
+            }
         }
         else if (!_finishingTackle)
         {
@@ -614,15 +620,36 @@ internal sealed class ContactActor
         if (PlayingClip == ContactAnimationPlan.TackleDive)
         {
             _rig?.MarkTackleDiveSettle(true);
+            _rig?.SetState(ContactAnimationPlan.Grounded);
         }
         else
         {
-            // Blend the reaching pose directly into the driving/fall segment.
-            _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0.18f, 0.07f, playbackScale: 1.22f,
+            _rig?.PlayOneShot(ContactAnimationPlan.WrapDriveFinish, 0.18f, 0.07f,
                 allowEarlyExit: false);
         }
+    }
 
-        _rig?.SetState(ContactAnimationPlan.Grounded);
+    public void StartPairedFinish(string clip, bool defender)
+    {
+        _pairedFinish = true;
+        _downed = !defender;
+        _finishingTackle = defender;
+        _impactAge = 1f;
+        _rig?.SetWrappingSustain(false);
+        _rig?.SetState(null);
+        if (_rig?.Hands is { } hands)
+        {
+            hands.LeftTuck = clip == ContactAnimationPlan.WrapDrivenDownRight;
+        }
+
+        _rig?.StartPairedFinish(clip);
+    }
+
+    public void SamplePairedFinish(Vector3 offset, float seconds)
+    {
+        _contactPivot.Position = _root.Basis.Inverse() * offset;
+        _contactPivot.Rotation = Vector3.Zero;
+        _rig?.SamplePairedFinish(seconds);
     }
 
     public void ApplyContactImpulse(Vector3 direction, float speed)
@@ -645,7 +672,10 @@ internal sealed class ContactActor
             _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0.10f, 0.07f, playbackScale: 1.16f);
         }
 
-        _rig?.SetState(ContactAnimationPlan.Grounded);
+        if (!_pairedFinish)
+        {
+            _rig?.SetState(ContactAnimationPlan.Grounded);
+        }
     }
 
     public void PlayBrokenTackle() => _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
@@ -883,6 +913,7 @@ internal sealed class ContactRig
 
     private readonly Node3D _model;
     private readonly AnimationPlayer _player;
+    private readonly AnimationMixer.AnimationCallbackModeProcess _ordinaryAnimationProcess;
     private readonly Dictionary<string, StringName> _clips;
     private readonly LocomotionPlayback _locomotion;
     private readonly float _stancePhaseOffset;
@@ -902,6 +933,7 @@ internal sealed class ContactRig
     {
         _model = model;
         _player = player;
+        _ordinaryAnimationProcess = player.CallbackModeProcess;
         _clips = clips;
         _stancePhaseOffset = BodyPolishModifier.PhaseOffsetFor(playerId);
         BodyPolish = BodyPolishModifier.Attach(model, player, playerId);
@@ -1161,6 +1193,7 @@ internal sealed class ContactRig
 
     public void Reset()
     {
+        _player.CallbackModeProcess = _ordinaryAnimationProcess;
         _player.Stop();
         _stateClip = null;
         _stateSpeed = 1;
@@ -1190,6 +1223,22 @@ internal sealed class ContactRig
     }
 
     public void SetVisualYawTarget(float radians) => _locomotion.SetVisualYawTarget(radians);
+
+    public void StartPairedFinish(string clip)
+    {
+        _player.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
+        PlayOneShot(clip, blend: 0, allowEarlyExit: false);
+        _player.Advance(0);
+    }
+
+    public void SamplePairedFinish(float seconds)
+    {
+        if (_playing is ContactAnimationPlan.WrapDriveFinish or ContactAnimationPlan.WrapDrivenDown or
+            ContactAnimationPlan.WrapDrivenDownRight)
+        {
+            _player.Seek(Math.Min(seconds, _player.CurrentAnimationLength - 0.001), update: true, updateOnly: true);
+        }
+    }
 
     public void SetWrappingSustain(bool wrapping)
     {

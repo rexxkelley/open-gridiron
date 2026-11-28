@@ -188,7 +188,10 @@ def source_check(animation):
     # Report the whole evaluated mesh floor clearance at the most grounded poses.
     depsgraph = bpy.context.evaluated_depsgraph_get()
     for clip, marker in (("Grounded", "Settle"), ("FallForward", "Settle"),
-                         ("TackleDive", "Settle"), ("GetUp", "Push")):
+                         ("TackleDive", "Settle"), ("GetUp", "Push"),
+                         ("WrapDriveFinish", "KneeDown"), ("WrapDriveFinish", "Settle"),
+                         ("WrapDrivenDown", "HipDown"), ("WrapDrivenDown", "Settle"),
+                         ("WrapDrivenDownRight", "HipDown"), ("WrapDrivenDownRight", "Settle")):
         action = bpy.data.actions[clip]
         rig.animation_data.action = action
         rig.animation_data.action_slot = action.slots[0]

@@ -347,9 +347,9 @@ defend against the scripted QB. Tab before the snap to choose a defender and pre
   Near the carrier, use G or LB to wrap, H or RB for power, or Space or A while closing at sprint
   speed for a longer, riskier dive in full-field play.
 - A fast, balanced runner has a better chance of breaking an open-field wrap from the side or behind.
-  On a break the defender recoils and the runner can keep going. On a finish both players go to the
-  turf. The client uses committed impact direction and speed to drive a damped visual response
-  over the authored poses. The authoritative positions and rules still determine possession and the spot.
+  On a break the defender recoils and the runner can keep going. A wrap finish pairs the defender's
+  shoulder and knee drive with the runner's brace and side landing. Visual momentum, grip, gravity
+  and turf drag time the finish. The authoritative positions and rules still determine possession and the spot.
 
 Run the seeded authority scenarios with
 `dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~BatchFiveDefenseScenarios --logger "console;verbosity=detailed"`.

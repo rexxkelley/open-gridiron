@@ -254,13 +254,34 @@ internal static class ExhibitionChecks
                 {
                     var world = aiController.GetNode<Node3D>("ExhibitionPlayWorld");
                     Dictionary<PlayerId, ContactActor> actors = ContactActor.FindInScene(world);
-                    Require(actors[downed.Player].PlayingClip == ContactAnimationPlan.FallForward &&
-                        actors[tackler].PlayingClip is ContactAnimationPlan.FallForward or ContactAnimationPlan.TackleDive,
-                        "Both tackle participants start their finish on the whistle tick.");
-                    aiController.PresentActivePlay(0.10);
-                    Require(actors[tackler].ContactVisualTransform != Transform3D.Identity &&
-                        actors[downed.Player].ContactVisualTransform != Transform3D.Identity,
-                        "The committed finish gives both players a directional visual impulse.");
+                    ContactActor defender = actors[tackler];
+                    ContactActor carrier = actors[downed.Player];
+                    Require(carrier.PlayingClip is ContactAnimationPlan.WrapDrivenDown or
+                        ContactAnimationPlan.WrapDrivenDownRight &&
+                        defender.PlayingClip == ContactAnimationPlan.WrapDriveFinish,
+                        "The tackle participants start their distinct poses on the whistle tick.");
+                    aiController.PresentActivePlay(0);
+                    Vector3 defenderRoot = defender.Root.Position;
+                    Vector3 carrierRoot = carrier.Root.Position;
+                    for (int frame = 0; frame < 6; frame++)
+                    {
+                        aiController.PresentActivePlay(1.0 / 60.0);
+                    }
+
+                    float driveDefenderHips = HipHeight(defender);
+                    float driveCarrierHips = HipHeight(carrier);
+                    for (int frame = 6; frame < 45; frame++)
+                    {
+                        aiController.PresentActivePlay(1.0 / 60.0);
+                    }
+
+                    Require(defender.ContactVisualTransform != Transform3D.Identity &&
+                        carrier.ContactVisualTransform != Transform3D.Identity &&
+                        defender.Root.Position == defenderRoot && carrier.Root.Position == carrierRoot,
+                        "The contact-driven visual finish keeps both authoritative roots stationary.");
+                    Require(HipHeight(defender) < driveDefenderHips - 0.22f &&
+                        HipHeight(carrier) < driveCarrierHips - 0.24f,
+                        "Both rigs lower from planted drive into the final contact pose.");
                     sawTackleFinish = true;
                 }
 
@@ -293,6 +314,12 @@ internal static class ExhibitionChecks
         }
 
         GD.Print("OPENGRIDIRON_EXHIBITION_OK");
+    }
+
+    private static float HipHeight(ContactActor actor)
+    {
+        Skeleton3D skeleton = actor.Hands!.Skeleton;
+        return skeleton.ToGlobal(skeleton.GetBoneGlobalPose(skeleton.FindBone("Pelvis")).Origin).Y - actor.Root.Position.Y;
     }
 
     private static void StepUntil(ExhibitionController controller, Func<ExhibitionSnapshot, bool> predicate,

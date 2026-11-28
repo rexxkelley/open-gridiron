@@ -13,6 +13,9 @@ internal static class ContactAnimationPlan
 {
     public const string TackleWrap = "TackleWrap";
     public const string TackleDive = "TackleDive";
+    public const string WrapDriveFinish = "WrapDriveFinish";
+    public const string WrapDrivenDown = "WrapDrivenDown";
+    public const string WrapDrivenDownRight = "WrapDrivenDownRight";
     public const string Stumble = "Stumble";
     public const string BrokenTackle = "BrokenTackle";
     public const string FallForward = "FallForward";
@@ -45,7 +48,8 @@ internal static class ContactAnimationPlan
 
     public static readonly string[] AllClips =
     [
-        TackleWrap, TackleDive, Stumble, BrokenTackle, FallForward, Grounded, GetUp, OffensiveLineStance,
+        TackleWrap, TackleDive, WrapDriveFinish, WrapDrivenDown, WrapDrivenDownRight, Stumble, BrokenTackle,
+        FallForward, Grounded, GetUp, OffensiveLineStance,
         DefensiveLineStance, BlockEngage, BlockDrive, BullRush, BlockShed, CatchElevated, PassBreakup, CarryProtect
     ];
 

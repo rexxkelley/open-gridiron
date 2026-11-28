@@ -36,6 +36,7 @@ internal static class ContactChecks
         CheckBallGrip(view.Ball, riggedActor);
         CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
         CheckImpactMotion(riggedActor);
+        CheckPairedPoseSampling(riggedActor);
 
         Transcript? presentation = null;
         int terminal = 0;
@@ -65,6 +66,26 @@ internal static class ContactChecks
         GD.Print($"OPENGRIDIRON_CONTACT_VIEW players={view.Actors.Count} contact_rigs={view.ContactRigCount} " +
             $"capsules={view.CapsuleCount} unbound={view.UnboundClipCount} drills_ended={terminal}/4 " +
             $"ball_asset={view.HasBallAsset}");
+    }
+
+    private static void CheckPairedPoseSampling(ContactActor actor)
+    {
+        Skeleton3D skeleton = actor.Hands!.Skeleton;
+        int pelvis = skeleton.FindBone("Pelvis");
+        foreach (string clip in new[] { ContactAnimationPlan.WrapDriveFinish, ContactAnimationPlan.WrapDrivenDown,
+                     ContactAnimationPlan.WrapDrivenDownRight })
+        {
+            actor.Reset();
+            actor.StartPairedFinish(clip, defender: clip == ContactAnimationPlan.WrapDriveFinish);
+            actor.SamplePairedFinish(Vector3.Zero, 0.12f);
+            float drive = skeleton.GetBoneGlobalPose(pelvis).Origin.Y;
+            actor.SamplePairedFinish(Vector3.Zero, 0.81f);
+            float settle = skeleton.GetBoneGlobalPose(pelvis).Origin.Y;
+            Require(drive - settle > 0.30f, $"{clip} must lower the pelvis from drive to settle. {drive:F2} to {settle:F2} m.");
+        }
+
+        actor.Reset();
+        GD.Print("OPENGRIDIRON_PAIRED_TACKLE_POSES_OK roles=3");
     }
 
     private static void CheckImpactMotion(ContactActor actor)
@@ -471,9 +492,9 @@ internal static class ContactChecks
             ContactAnimationPlan.ContestClip(SimulationEventKind.Interception) == ContactAnimationPlan.CatchElevated &&
             ContactAnimationPlan.ContestClip(SimulationEventKind.PassDefended) == ContactAnimationPlan.PassBreakup,
             "Contest events select the elevated catch or pass-breakup clip.");
-        Require(ContactAnimationPlan.AllClips.Length == 16 &&
-            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 16,
-            "The priority clip set has sixteen distinct names.");
+        Require(ContactAnimationPlan.AllClips.Length == 19 &&
+            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 19,
+            "The priority clip set includes the three distinct paired tackle poses.");
 
         var carrier = Pose(1, 1, 1, 0, 0, 9);
         var ahead = Pose(2, 2, 2, 2, 0, 0);
@@ -744,8 +765,9 @@ internal static class ContactChecks
                 if (simulationEvent.Kind == SimulationEventKind.CarrierDowned &&
                     view.Actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? downed))
                 {
-                    Require(downed.PlayingClip is ContactAnimationPlan.FallForward or ContactAnimationPlan.Grounded,
-                        "A committed CarrierDowned selects the fall or grounded clip.");
+                    Require(downed.PlayingClip is ContactAnimationPlan.FallForward or ContactAnimationPlan.Grounded or
+                        ContactAnimationPlan.WrapDrivenDown or ContactAnimationPlan.WrapDrivenDownRight,
+                        "A committed CarrierDowned selects the paired carrier pose or the unpaired fall.");
                 }
             }
 
@@ -787,11 +809,11 @@ internal static class ContactChecks
                     break;
                 case SimulationEventKind.CarrierDowned:
                 case SimulationEventKind.QuarterbackSacked:
-                    if (step.Snapshot.Contact?.Diagnostics is { LastTackler: { } finisher } &&
-                        view.Actors.TryGetValue(finisher, out ContactActor? finishingActor) &&
-                        finishingActor.PlayingClip == ContactAnimationPlan.FallForward)
+                    if (step.Snapshot.Contact?.Diagnostics is
+                        { LastTackleOutcome: TackleOutcome.Completed or TackleOutcome.Assisted,
+                          LastTackler: { } finisher } && finisher != simulationEvent.PlayerId)
                     {
-                        expected[finisher] = ContactAnimationPlan.FallForward;
+                        expected[finisher] = ContactAnimationPlan.WrapDriveFinish;
                     }
 
                     break;
@@ -836,7 +858,7 @@ internal static class ContactChecks
         Require(view.ContactRigCount == view.Actors.Count, "Every contact actor uses the M3 rig.");
         Require(view.UnboundClipCount == 0, "All contact and borrowed locomotion tracks bind on PracticeHumanoid.");
         Require(view.Actors.Values.All(actor => ContactAnimationPlan.AllClips.All(clip => actor.Clips.Contains(clip))),
-            "Every actor exposes the sixteen priority contact clips.");
+            "Every actor exposes the priority contact clips, including the paired tackle poses.");
         Require(view.Actors.Values.All(actor => Near(actor.CollisionRadius,
             ContactRoles.CollisionRadius(practice.Resolved, actor.PlayerId))),
             "Actor collision rings use the resolved contact profile radius.");

@@ -62,6 +62,21 @@ CLIPS = {
         "phases": {"Engage": 10, "Impact": 30, "Settle": 54},
         "speed": 1.0, "blend_in": 0.10, "blend_out": 0.25,
     },
+    "WrapDriveFinish": {
+        "frames": 51, "loop": False,
+        "phases": {"Shoulder": 8, "Drive": 18, "KneeDown": 33, "Settle": 51},
+        "speed": 1.0, "blend_in": 0.07, "blend_out": 0.12,
+    },
+    "WrapDrivenDown": {
+        "frames": 51, "loop": False,
+        "phases": {"Brace": 8, "Plant": 18, "HipDown": 33, "Settle": 51},
+        "speed": 1.0, "blend_in": 0.07, "blend_out": 0.12,
+    },
+    "WrapDrivenDownRight": {
+        "frames": 51, "loop": False,
+        "phases": {"Brace": 8, "Plant": 18, "HipDown": 33, "Settle": 51},
+        "speed": 1.0, "blend_in": 0.07, "blend_out": 0.12,
+    },
     "Stumble": {
         "frames": 42, "loop": False,
         "phases": {"Impact": 6, "Stagger": 18, "Recover": 36},
@@ -376,6 +391,81 @@ def tackle_dive():
                    hand_L=(.250, -.780, .145), hand_R=(-.250, -.780, .145),
                    knee_pole=(0, 0, 1))),
     ]
+
+
+def wrap_drive_finish():
+    # Split stance, shoulder into the waist, rear-leg push, knee to the turf.
+    return [
+        (0.0, pose(pelvis=(.025, -.06, -.22), chest_pitch=33, chest_bank=-8, chest_yaw=11,
+                   foot_L=(.23, -.18, .01, 8), foot_R=(-.20, .20, 0, 0),
+                   hand_L=(.19, -.42, 1.12), hand_R=(-.17, -.49, 1.10))),
+        (.14, pose(pelvis=(.055, -.10, -.31), pelvis_yaw=10, chest_pitch=48, chest_bank=-14,
+                   chest_yaw=15, head_pitch=10, head_bank=-12,
+                   foot_L=(.24, -.33, 0, 0), foot_R=(-.18, .19, 0, 26),
+                   hand_L=(.14, -.56, .95), hand_R=(-.11, -.57, .93))),
+        (.33, pose(pelvis=(.08, -.21, -.35), pelvis_pitch=17, chest_pitch=56, chest_bank=-15,
+                   chest_yaw=17, head_pitch=16, head_bank=-16,
+                   foot_L=(.24, -.33, 0, 8), foot_R=(-.16, -.08, .08, 42),
+                   hand_L=(.14, -.65, .82), hand_R=(-.13, -.66, .80))),
+        (.54, pose(pelvis=(.095, -.27, -.58), pelvis_pitch=30, pelvis_bank=-12, chest_pitch=70,
+                   chest_bank=-9, chest_yaw=15, head_pitch=40, head_bank=-13,
+                   foot_L=(.27, -.36, 0, 14), foot_R=(-.18, .11, .04, 74),
+                   hand_L=(.18, -.66, .51), hand_R=(-.17, -.65, .48))),
+        (.78, pose(pelvis=(.10, -.30, -.72), pelvis_pitch=40, pelvis_bank=-18, chest_pitch=77,
+                   chest_bank=-8, chest_yaw=21, head_pitch=49, head_bank=-15,
+                   foot_L=(.31, -.31, 0, 23), foot_R=(-.15, .16, .025, 105),
+                   hand_L=(.21, -.65, .34), hand_R=(-.24, -.61, .26), knee_pole=(0, -.55, .6))),
+        (1.0, pose(pelvis=(.095, -.29, -.74), pelvis_pitch=43, pelvis_bank=-16, chest_pitch=75,
+                   chest_bank=-7, chest_yaw=22, head_pitch=49, head_bank=-15,
+                   foot_L=(.31, -.30, 0, 21), foot_R=(-.15, .16, .02, 101),
+                   hand_L=(.22, -.62, .32), hand_R=(-.26, -.58, .25), knee_pole=(0, -.55, .6))),
+    ]
+
+
+def wrap_driven_down():
+    # The right arm keeps the ball tucked. The left arm braces as the hips turn and land.
+    return [
+        (0.0, carry_ready()),
+        (.14, pose(pelvis=(.03, -.045, -.20), pelvis_bank=10, chest_pitch=23, chest_bank=15,
+                   chest_yaw=-15, head_bank=6, head_yaw=-12,
+                   foot_L=(.28, -.19, .05, 3), foot_R=(-.20, .12, 0, 4),
+                   hand_L=(.32, -.16, 1.10), hand_R=(-.17, -.25, 1.05))),
+        (.34, pose(pelvis=(.105, -.075, -.35), pelvis_bank=28, pelvis_yaw=-10, chest_pitch=28,
+                   chest_bank=35, chest_yaw=-16, head_bank=19, head_yaw=-12,
+                   foot_L=(.32, -.26, 0, 5), foot_R=(-.14, .10, .10, 37),
+                   hand_L=(.49, -.12, .83), hand_R=(-.10, -.24, .88))),
+        (.53, pose(pelvis=(.20, -.073, -.59), pelvis_bank=53, pelvis_yaw=-19, chest_pitch=27,
+                   chest_bank=61, chest_yaw=-11, head_bank=44, head_yaw=-10,
+                   foot_L=(.32, -.27, .02, 28), foot_R=(-.02, .23, .09, 64),
+                   hand_L=(.61, -.10, .35), hand_R=(.10, -.22, .65), knee_pole=(.45, -.6, .35))),
+        (.76, pose(pelvis=(.275, -.064, -.699), pelvis_bank=79, pelvis_yaw=-23, chest_pitch=20,
+                   chest_bank=86, chest_yaw=-9, head_bank=68, head_yaw=-8,
+                   foot_L=(.16, -.15, .02, 54), foot_R=(-.24, .23, .07, 77),
+                   hand_L=(.68, -.15, .12), hand_R=(.32, -.21, .50), knee_pole=(.15, -.30, .90))),
+        (1.0, pose(pelvis=(.28, -.063, -.699), pelvis_bank=83, pelvis_yaw=-23, chest_pitch=18,
+                   chest_bank=87, chest_yaw=-8, head_bank=75, head_yaw=-8,
+                   foot_L=(.12, -.14, .01, 56), foot_R=(-.24, .20, .055, 79),
+                   hand_L=(.67, -.14, .12), hand_R=(.33, -.21, .50), knee_pole=(.15, -.30, .90))),
+    ]
+
+
+def wrap_driven_down_right():
+    keys = []
+    for time, left in wrap_driven_down():
+        right = left.copy()
+        for body in ("pelvis", "chest", "head"):
+            for angle in ("bank", "yaw"):
+                key = f"{body}_{angle}"
+                right[key] = -left[key]
+        for key in ("pelvis", "knee_pole"):
+            x, y, z = left[key]
+            right[key] = (-x, y, z)
+        for limb in ("foot", "hand"):
+            for side, opposite in (("L", "R"), ("R", "L")):
+                x, *rest = left[f"{limb}_{opposite}"]
+                right[f"{limb}_{side}"] = (-x, *rest)
+        keys.append((time, right))
+    return keys
 
 
 def stumble():
@@ -726,6 +816,9 @@ def carry_protect():
 KEYS = {
     "TackleWrap": tackle_wrap,
     "TackleDive": tackle_dive,
+    "WrapDriveFinish": wrap_drive_finish,
+    "WrapDrivenDown": wrap_driven_down,
+    "WrapDrivenDownRight": wrap_driven_down_right,
     "Stumble": stumble,
     "BrokenTackle": broken_tackle,
     "FallForward": fall_forward,

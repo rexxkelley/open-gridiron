@@ -56,6 +56,7 @@ internal sealed class ContactView
     private PlayerId? _explicitTarget;
     private PlayerId? _protectPlayer;
     private (PlayerId Tackler, PlayerId Carrier)? _confirmedTackle;
+    private TackleFollowThrough? _tackleFinish;
     private (PlayerId Giver, PlayerId Receiver, float RemainingSeconds, float DurationSeconds)? _handoffFollowThrough;
     private PlayerId? _lastReleasedOwner;
     private bool _handoffCompletedThisRep;
@@ -240,6 +241,7 @@ internal sealed class ContactView
         _repEnded = initial.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         _protectPlayer = null;
         _confirmedTackle = null;
+        _tackleFinish = null;
         _handoffFollowThrough = null;
         _lastReleasedOwner = null;
         _handoffCompletedThisRep = false;
@@ -490,6 +492,7 @@ internal sealed class ContactView
         float elapsed = (float)Math.Clamp(seconds, 0, 0.1);
         if (!paused)
         {
+            _tackleFinish?.Advance(elapsed);
             if (_handoffFollowThrough is { } follow)
             {
                 float remaining = follow.RemainingSeconds - elapsed;
@@ -772,20 +775,25 @@ internal sealed class ContactView
                 break;
             case SimulationEventKind.CarrierDowned:
             case SimulationEventKind.QuarterbackSacked:
-                ActorFor(simulationEvent.PlayerId)?.PlayTakedownFall();
                 if (_confirmedTackle is { } downedPair && downedPair.Carrier == simulationEvent.PlayerId &&
-                    ActorFor(downedPair.Tackler) is { } finishingTackler)
+                    ActorFor(downedPair.Tackler) is { } finishingTackler &&
+                    ActorFor(downedPair.Carrier) is { } downedRunner &&
+                    PoseFor(_current, downedPair.Tackler) is { } hitDefender &&
+                    PoseFor(_current, downedPair.Carrier) is { } hitRunner)
                 {
-                    finishingTackler.PlayTackleFinish();
+                    _tackleFinish ??= new TackleFollowThrough(finishingTackler, downedRunner, hitDefender, hitRunner,
+                        PoseFor(_previous, downedPair.Tackler) ?? hitDefender,
+                        PoseFor(_previous, downedPair.Carrier) ?? hitRunner);
                     if (snapshot.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Assisted &&
                         _previous.Contact?.Diagnostics?.LastTackler is { } lead && lead != downedPair.Tackler &&
                         ContactStatusFor(lead) == ContactStatus.Wrapping)
                     {
                         ActorFor(lead)?.PlayTackleFinish();
-                        ApplyTackleImpulse(lead, downedPair.Carrier, broken: false);
                     }
-
-                    ApplyTackleImpulse(downedPair.Tackler, downedPair.Carrier, broken: false);
+                }
+                else
+                {
+                    ActorFor(simulationEvent.PlayerId)?.PlayTakedownFall();
                 }
 
                 float closingSpeed = snapshot.Contact?.Diagnostics?.LastClosingSpeedMetersPerSecond ?? 0;
@@ -1123,6 +1131,22 @@ internal sealed class ContactView
             }
 
             PlayerHands? hands = actor.Hands;
+            if (actor.InPairedFinish)
+            {
+                if (_tackleFinish is { } finish && finish.Defender == actor)
+                {
+                    actor.SetVisualYawTarget(VisualYawOffsetToward(actor, finish.Runner.Root.GlobalPosition, 0.60f));
+                    hands?.SetContact(finish.Gripping ? finish.Runner : null,
+                        finish.Gripping ? ContactGrip.Wrap : ContactGrip.None);
+                }
+                else
+                {
+                    hands?.SetContact(null, ContactGrip.None);
+                }
+
+                continue;
+            }
+
             ContactStatus status = ContactStatusFor(actor.PlayerId);
             bool isConfirmedTackler = _confirmedTackle is { } tackle && tackle.Tackler == actor.PlayerId &&
                 (actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive ||
@@ -1178,6 +1202,13 @@ internal sealed class ContactView
         {
             if (_rosterActors[index] is not { BodyPolish: { } polish } actor)
             {
+                continue;
+            }
+
+            if (actor.InPairedFinish)
+            {
+                polish.SetUpperBodyFocus(null, 0f, 0f, 0f);
+                polish.SetHeadLookTarget(null, 0f);
                 continue;
             }
 

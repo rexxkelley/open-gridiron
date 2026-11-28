@@ -37,6 +37,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private bool _alignmentActive;
 
     public Skeleton3D Skeleton => _skeleton;
+    public bool LeftTuck { get; set; }
 
     public static PlayerHands? Attach(Node3D model, AnimationPlayer player)
     {
@@ -156,6 +157,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     public void ResetAlignment()
     {
+        LeftTuck = false;
         _ballGrip = BallGrip.None;
         _ballTarget = null;
         _partner = null;
@@ -196,7 +198,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     public Transform3D HeldBallPose()
     {
-        Vector3 position = Palm(right: true);
+        Vector3 position = Palm(right: !LeftTuck);
         Vector3 axis = _actor.GlobalBasis.Z.Normalized();
         if (_handoffIsGiver && _handoffWeight > 0.01f)
         {
@@ -223,7 +225,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         }
         else
         {
-            position += TuckOffset();
+            position += LeftTuck ? -TuckOffset() + Vector3.Up * 0.056f : TuckOffset();
         }
 
         Vector3 up = Mathf.Abs(axis.Dot(Vector3.Up)) > 0.96f ? _actor.GlobalBasis.Z.Normalized() : Vector3.Up;
