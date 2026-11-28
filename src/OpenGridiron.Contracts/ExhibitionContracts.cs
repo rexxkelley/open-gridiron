@@ -64,7 +64,7 @@ public enum ExhibitionCommandKind
 {
     ChooseCoinToss, SelectOffensePlay, SelectDefensePlay, Audible, CallTimeout, Snap,
     AcceptPenalty, DeclinePenalty, AdvancePhase, KickIntent, ChooseTryOption, Rematch,
-    RequestHurryUp
+    RequestHurryUp, SetDefensiveStrength
 }
 
 /// <summary>One game-level intent for the next exhibition tick. Player input uses CommandEnvelope on the active play.</summary>
@@ -73,6 +73,9 @@ public sealed record ExhibitionCommand(
     ExhibitionCommandKind Kind, string? PlayId = null, CoinTossCall? TossCall = null,
     CoinTossChoice? TossChoice = null, KickIntent? Kick = null, TryOption? Try = null)
 {
+    /// <summary>Strength call carried only by <see cref="ExhibitionCommandKind.SetDefensiveStrength"/>.</summary>
+    public DefensiveStrengthCall? StrengthCall { get; init; }
+
     public bool IsWellFormed() =>
         SchemaVersion == 1 && MatchId.Value > 0 && Sequence > 0 && IntendedTick.Value > 0 &&
         Enum.IsDefined(Team) && Enum.IsDefined(Kind) &&
@@ -113,6 +116,9 @@ public sealed record ExhibitionSnapshot(
     public bool HurryUpActive { get; init; }
     public int AcceleratedClockRunoffTicks { get; init; }
     public KickLiveSnapshot? KickLive { get; init; }
+
+    /// <summary>Authoritative strength alignment of the prepared scrimmage play; null when no play is aligned.</summary>
+    public DefensiveStrengthState? DefensiveStrength { get; init; }
 }
 
 internal static class ExhibitionValidation

@@ -15,7 +15,7 @@ namespace OpenGridiron.Simulation.Intelligence;
 /// <summary>Constructs one 11v11 assignment-driven play repetition for the client and headless drivers.</summary>
 public static class PlayDrill
 {
-    public const string BackendId = "m4-play-v6";
+    public const string BackendId = "m4-play-v7";
     public static PlayerId QuarterbackId { get; } = new(1);
     public static ControllerId Controller { get; } = new(1);
 
@@ -30,6 +30,11 @@ public static class PlayDrill
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
+        if (!Enum.IsDefined(options.DefensiveStrengthCall))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Undefined defensive strength call.");
+        }
+
         PlayOptions frozen = Freeze(options);
         var configuration = new SimulationConfiguration(1, 60, FieldDimensions.Reference,
             SimulationConfiguration.DefaultPracticeRunoffMeters);
@@ -93,8 +98,11 @@ public static class PlayDrill
         string field = options.UsesFullField
             ? string.Create(CultureInfo.InvariantCulture, $"|scrimmage-v1|{options.LineOfScrimmageXMeters:R}|{options.AttackSign}")
             : string.Empty;
+        string strength = options.DefensiveStrengthCall == DefensiveStrengthCall.Auto
+            ? string.Empty
+            : $"|strength-call-v1|{options.DefensiveStrengthCall}";
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field)));
+            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength)));
         return Convert.ToHexStringLower(bytes);
     }
 

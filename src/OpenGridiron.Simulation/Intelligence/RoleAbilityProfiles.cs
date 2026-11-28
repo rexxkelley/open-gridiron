@@ -127,7 +127,9 @@ internal static class RoleAbilityProfiles
     internal static ResolvedRoster Resolve(PlayOptions options)
     {
         int offenseCount = options.Offense.Slots.Count;
-        int totalCount = offenseCount + options.Defense.Slots.Count;
+        // Strength alignment (#20) reflects eligible defenses before slots are mapped onto the roster.
+        PlayDefinition defense = DefensiveStrength.AlignDefense(options, out _);
+        int totalCount = offenseCount + defense.Slots.Count;
 
         var slots = new PlaySlot[totalCount];
         var assignments = new PlayAssignment[totalCount];
@@ -138,7 +140,7 @@ internal static class RoleAbilityProfiles
         QuarterbackAttributes quarterback = QuarterbackAttributes.Reference;
 
         PlaySlot[] sortedOffenseSlots = SortSlots(options.Offense.Slots);
-        PlaySlot[] sortedDefenseSlots = SortSlots(options.Defense.Slots);
+        PlaySlot[] sortedDefenseSlots = SortSlots(defense.Slots);
 
         for (int i = 0; i < sortedOffenseSlots.Length; i++)
         {
@@ -160,7 +162,7 @@ internal static class RoleAbilityProfiles
         for (int i = 0; i < sortedDefenseSlots.Length; i++)
         {
             PlaySlot source = sortedDefenseSlots[i];
-            PlayAssignment assignment = FindAssignment(options.Defense.Assignments, source.Slot);
+            PlayAssignment assignment = FindAssignment(defense.Assignments, source.Slot);
             int rosterIndex = offenseCount + i;
             slots[rosterIndex] = new PlaySlot(rosterIndex, source.Role, source.AlignmentMeters, source.Eligible);
             assignments[rosterIndex] = assignment with

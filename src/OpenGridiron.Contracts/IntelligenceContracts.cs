@@ -345,6 +345,13 @@ public sealed record PlayOptions(
         init => AttackSign = value ?? 1;
     }
 
+    /// <summary>
+    /// Defense's strength call. Auto aligns eligible defenses to the detected offensive strength; Flip mirrors it.
+    /// </summary>
+    [JsonPropertyName("defensiveStrengthCall")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public DefensiveStrengthCall DefensiveStrengthCall { get; init; }
+
     [JsonIgnore]
     public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1;
 
