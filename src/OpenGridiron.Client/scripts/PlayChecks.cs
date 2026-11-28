@@ -279,8 +279,32 @@ internal static class PlayChecks
         Require(practice.Current.Tick.Value == 0, "The final play replay rebuilds tick zero.");
     }
 
+    private static void CheckCarrierMoveControls()
+    {
+        bool armed = true;
+        Require(CarrierMoveInput.MoveFor(new InputEventKey { PhysicalKeycode = Key.J, Pressed = true }, false, ref armed) ==
+            (ContactActionKind.Juke, -1f), "Keyboard J jukes left.");
+        Require(CarrierMoveInput.MoveFor(new InputEventKey { PhysicalKeycode = Key.L, Pressed = true }, true, ref armed) ==
+            (ContactActionKind.Juke, 1f), "Keyboard L jukes right, even in the pocket.");
+        Require(CarrierMoveInput.MoveFor(new InputEventKey { PhysicalKeycode = Key.N, Pressed = true }, false, ref armed) ==
+            (ContactActionKind.Slide, 0f), "Keyboard N requests the quarterback slide.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadButton { ButtonIndex = JoyButton.X, Pressed = true },
+            false, ref armed) == (ContactActionKind.Dive, 0f), "Gamepad X dives for a runner.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadButton { ButtonIndex = JoyButton.B, Pressed = true },
+            true, ref armed) is null, "Gamepad B stays a receiver button while a forward pass is possible.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadMotion { Axis = JoyAxis.RightX, AxisValue = 0.9f },
+            false, ref armed) == (ContactActionKind.Juke, 1f), "Right-stick flick right jukes right.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadMotion { Axis = JoyAxis.RightX, AxisValue = 0.95f },
+            false, ref armed) is null, "A held flick does not repeat until the stick returns.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadMotion { Axis = JoyAxis.RightY, AxisValue = 0f },
+            false, ref armed) is null && armed, "Centering the stick re-arms flicks.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadMotion { Axis = JoyAxis.RightY, AxisValue = -0.9f },
+            false, ref armed) == (ContactActionKind.Truck, 0f), "Right-stick flick up trucks.");
+    }
+
     private static void CheckControls()
     {
+        CheckCarrierMoveControls();
         Require(PlayControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.R, Pressed = true }) ==
             PlayCommand.Reset, "Keyboard replay binding.");
         Require(PlayControls.CommandFor(new InputEventKey { PhysicalKeycode = Key.C, Pressed = true }) ==

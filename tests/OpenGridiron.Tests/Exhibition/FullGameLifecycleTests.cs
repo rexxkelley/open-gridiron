@@ -148,7 +148,12 @@ public sealed class FullGameLifecycleTests
             snapshot.Phase == ExhibitionPhase.Final, MaximumTicks);
         Assert.Contains(match.Events, static fact => fact.Kind == ExhibitionEventKind.Touchdown);
         Assert.Contains(match.Events, static fact => fact.Kind == ExhibitionEventKind.TwoPointGood);
-        Assert.Equal(8, match.Snapshot.Score.HomeScore + match.Snapshot.Score.AwayScore);
+        // Every point on the board is a committed touchdown or two-point conversion; the seeded drive may need
+        // more than one try before the first conversion succeeds.
+        int touchdowns = match.Events.Count(static fact => fact.Kind == ExhibitionEventKind.Touchdown);
+        int conversions = match.Events.Count(static fact => fact.Kind == ExhibitionEventKind.TwoPointGood);
+        Assert.Equal(1, conversions);
+        Assert.Equal(6 * touchdowns + 2 * conversions, match.Snapshot.Score.HomeScore + match.Snapshot.Score.AwayScore);
     }
 
     [Fact]

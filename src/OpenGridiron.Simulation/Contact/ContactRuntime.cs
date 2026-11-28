@@ -55,7 +55,8 @@ internal sealed record ContactState(
             CatchKind: CatchKind.None),
         BallCaughtFromPass: false,
         TipCooldownPlayerSlot: -1,
-        TipCooldownUntilTick: -1);
+        TipCooldownUntilTick: -1,
+        Stamina: ImmutableArray.CreateRange(Filled(players, 1f)));
 
     private static float[] Filled(int players, float value)
     {
@@ -704,7 +705,7 @@ internal sealed class ContactRuntime(
             released = tick.Value;
         }
 
-        ContactSnapshot projection = Projection(
+        var projection = Projection(
             BuildPlayers(statuses, balances),
             engagements
                 .OrderBy(static e => e.BlockerSlot).ThenBy(static e => e.DefenderSlot)
@@ -712,7 +713,11 @@ internal sealed class ContactRuntime(
                     roster[e.BlockerSlot].Pose.PlayerId, roster[e.DefenderSlot].Pose.PlayerId,
                     e.Leverage, e.StartedTick) { Restrained = e.Restrained })
                 .ToList(),
-            diagnostics) with { CarrierMove = CarrierMoveProjection(advance.Ball, diagnostics, statuses, balances, stamina, tick) };
+            diagnostics);
+        projection = projection with
+        {
+            CarrierMove = CarrierMoveProjection(advance.Ball, diagnostics, statuses, balances, stamina, tick)
+        };
         cooldowns.Sort(static (a, b) =>
         {
             int c = a.BlockerSlot.CompareTo(b.BlockerSlot);

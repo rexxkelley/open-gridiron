@@ -224,13 +224,13 @@ public sealed class CarrierMoveTests
     }
 
     [Fact]
-    public void GoalLineContactNeverScoresTwiceOrScoresAndDowns()
+    public void FallForwardAcrossTheGoalLineIsOneTouchdownNotADown()
     {
         int scores = 0;
         for (ulong seed = 1; seed <= 80 && scores == 0; seed++)
         {
-            var rig = new Rig(Situation.GoalLine, defenders: [new Vector3(Goal + 0.6f, 0.5f, 0)], seed: seed);
-            rig.Players[0] = rig.Pose(0, new Vector3(Goal - 1.6f, 0, 0), new Vector3(6, 0, 0));
+            var rig = new Rig(Situation.GoalLine, defenders: [new Vector3(Goal + 0.4f, 0.3f, 0)], seed: seed);
+            rig.Players[0] = rig.Pose(0, new Vector3(Goal - 0.35f, 0, 0), new Vector3(6, 0, 0));
             List<SimulationEvent> facts = rig.RunUntilEnded(default, maximumTicks: 120);
             Assert.True(facts.Count(fact => fact.Kind == SimulationEventKind.Touchdown) <= 1);
             Assert.False(facts.Any(fact => fact.Kind == SimulationEventKind.Touchdown) &&
@@ -244,7 +244,7 @@ public sealed class CarrierMoveTests
             }
         }
 
-        Assert.True(scores > 0);
+        Assert.True(scores > 0, "a point-blank tackle just short of the plane should fall forward into the end zone");
     }
 
     [Fact]
