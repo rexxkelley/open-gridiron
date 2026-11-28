@@ -247,101 +247,101 @@ public sealed record PlayDiagramModel(
             switch (assignment.Kind)
             {
                 case AssignmentKind.PassRoute when assignment.Slot > 0:
-                {
-                    Vector2[] pts = BuildRoutePoints(slot, assignment);
-                    if (pts.Length >= 2)
                     {
+                        Vector2[] pts = BuildRoutePoints(slot, assignment);
+                        if (pts.Length >= 2)
+                        {
+                            strokes.Add(new DiagramStroke(
+                                assignment.Slot == primaryRouteSlot
+                                    ? DiagramStrokeKind.PassRoutePrimary
+                                    : DiagramStrokeKind.PassRouteSecondary,
+                                pts,
+                                HasArrowhead: true,
+                                HasBlockCap: false,
+                                Dashed: false));
+                        }
+
+                        break;
+                    }
+
+                case AssignmentKind.CheckRelease when assignment.Slot > 0:
+                    {
+                        Vector2[] pts = BuildRoutePoints(slot, assignment);
+                        if (pts.Length >= 2)
+                        {
+                            strokes.Add(new DiagramStroke(
+                                DiagramStrokeKind.CheckRelease,
+                                pts,
+                                HasArrowhead: true,
+                                HasBlockCap: false,
+                                Dashed: true));
+                        }
+
+                        break;
+                    }
+
+                case AssignmentKind.Carry:
+                    {
+                        // On back handoff plays, draw the run path from RB (slot 1), not duplicate from QB (slot 0).
+                        if (backCarry is not null && assignment.Slot == 0)
+                        {
+                            break;
+                        }
+
+                        if (assignment.DepthMeters < 0f)
+                        {
+                            // Kneel down marker
+                            Vector2 start = ToOffenseUv(slot.AlignmentMeters);
+                            Vector2 end = ToOffenseUv(slot.AlignmentMeters + new NumericsVector2(-1.4f, 0f));
+                            strokes.Add(new DiagramStroke(DiagramStrokeKind.PassProtect, [start, end], false, true, false));
+                            break;
+                        }
+
+                        float laneY = assignment.ZoneCenter == NumericsVector2.Zero
+                            ? slot.AlignmentMeters.Y
+                            : assignment.ZoneCenter.Y;
+                        float landmarkX = MathF.Max(slot.AlignmentMeters.X + 1.5f, assignment.ZoneCenter.X);
+                        float endX = MathF.Max(assignment.DepthMeters, landmarkX + 2.8f);
+                        Vector2 p0 = ToOffenseUv(slot.AlignmentMeters);
+                        Vector2 p1 = ToOffenseUv(new NumericsVector2(landmarkX, laneY));
+                        Vector2 p2 = ToOffenseUv(new NumericsVector2(MathF.Min(endX, OffenseMaxXMeters - 1.2f), laneY));
                         strokes.Add(new DiagramStroke(
-                            assignment.Slot == primaryRouteSlot
-                                ? DiagramStrokeKind.PassRoutePrimary
-                                : DiagramStrokeKind.PassRouteSecondary,
-                            pts,
+                            DiagramStrokeKind.RunPath,
+                            [p0, p1, p2],
                             HasArrowhead: true,
                             HasBlockCap: false,
                             Dashed: false));
-                    }
-
-                    break;
-                }
-
-                case AssignmentKind.CheckRelease when assignment.Slot > 0:
-                {
-                    Vector2[] pts = BuildRoutePoints(slot, assignment);
-                    if (pts.Length >= 2)
-                    {
-                        strokes.Add(new DiagramStroke(
-                            DiagramStrokeKind.CheckRelease,
-                            pts,
-                            HasArrowhead: true,
-                            HasBlockCap: false,
-                            Dashed: true));
-                    }
-
-                    break;
-                }
-
-                case AssignmentKind.Carry:
-                {
-                    // On back handoff plays, draw the run path from RB (slot 1), not duplicate from QB (slot 0).
-                    if (backCarry is not null && assignment.Slot == 0)
-                    {
                         break;
                     }
-
-                    if (assignment.DepthMeters < 0f)
-                    {
-                        // Kneel down marker
-                        Vector2 start = ToOffenseUv(slot.AlignmentMeters);
-                        Vector2 end = ToOffenseUv(slot.AlignmentMeters + new NumericsVector2(-1.4f, 0f));
-                        strokes.Add(new DiagramStroke(DiagramStrokeKind.PassProtect, [start, end], false, true, false));
-                        break;
-                    }
-
-                    float laneY = assignment.ZoneCenter == NumericsVector2.Zero
-                        ? slot.AlignmentMeters.Y
-                        : assignment.ZoneCenter.Y;
-                    float landmarkX = MathF.Max(slot.AlignmentMeters.X + 1.5f, assignment.ZoneCenter.X);
-                    float endX = MathF.Max(assignment.DepthMeters, landmarkX + 2.8f);
-                    Vector2 p0 = ToOffenseUv(slot.AlignmentMeters);
-                    Vector2 p1 = ToOffenseUv(new NumericsVector2(landmarkX, laneY));
-                    Vector2 p2 = ToOffenseUv(new NumericsVector2(MathF.Min(endX, OffenseMaxXMeters - 1.2f), laneY));
-                    strokes.Add(new DiagramStroke(
-                        DiagramStrokeKind.RunPath,
-                        [p0, p1, p2],
-                        HasArrowhead: true,
-                        HasBlockCap: false,
-                        Dashed: false));
-                    break;
-                }
 
                 case AssignmentKind.RunBlock:
-                {
-                    Vector2 p0 = ToOffenseUv(slot.AlignmentMeters);
-                    float blockForward = slot.Role is PositionRole.Receiver or PositionRole.TightEnd ? 2.4f : 1.9f;
-                    Vector2 p1 = ToOffenseUv(slot.AlignmentMeters + new NumericsVector2(blockForward, runLeanY));
-                    strokes.Add(new DiagramStroke(
-                        DiagramStrokeKind.RunBlock,
-                        [p0, p1],
-                        HasArrowhead: false,
-                        HasBlockCap: true,
-                        Dashed: false));
-                    break;
-                }
+                    {
+                        Vector2 p0 = ToOffenseUv(slot.AlignmentMeters);
+                        float blockForward = slot.Role is PositionRole.Receiver or PositionRole.TightEnd ? 2.4f : 1.9f;
+                        Vector2 p1 = ToOffenseUv(slot.AlignmentMeters + new NumericsVector2(blockForward, runLeanY));
+                        strokes.Add(new DiagramStroke(
+                            DiagramStrokeKind.RunBlock,
+                            [p0, p1],
+                            HasArrowhead: false,
+                            HasBlockCap: true,
+                            Dashed: false));
+                        break;
+                    }
 
                 case AssignmentKind.PassProtect:
-                {
-                    Vector2 p0 = ToOffenseUv(slot.AlignmentMeters);
-                    float dropX = slot.Role is PositionRole.Tackle ? -1.4f : -0.9f;
-                    float kickY = slot.AlignmentMeters.Y < -0.5f ? -0.55f : slot.AlignmentMeters.Y > 0.5f ? 0.55f : 0f;
-                    Vector2 p1 = ToOffenseUv(slot.AlignmentMeters + new NumericsVector2(dropX, kickY));
-                    strokes.Add(new DiagramStroke(
-                        DiagramStrokeKind.PassProtect,
-                        [p0, p1],
-                        HasArrowhead: false,
-                        HasBlockCap: true,
-                        Dashed: false));
-                    break;
-                }
+                    {
+                        Vector2 p0 = ToOffenseUv(slot.AlignmentMeters);
+                        float dropX = slot.Role is PositionRole.Tackle ? -1.4f : -0.9f;
+                        float kickY = slot.AlignmentMeters.Y < -0.5f ? -0.55f : slot.AlignmentMeters.Y > 0.5f ? 0.55f : 0f;
+                        Vector2 p1 = ToOffenseUv(slot.AlignmentMeters + new NumericsVector2(dropX, kickY));
+                        strokes.Add(new DiagramStroke(
+                            DiagramStrokeKind.PassProtect,
+                            [p0, p1],
+                            HasArrowhead: false,
+                            HasBlockCap: true,
+                            Dashed: false));
+                        break;
+                    }
             }
         }
 
@@ -380,76 +380,76 @@ public sealed record PlayDiagramModel(
             switch (assignment.Kind)
             {
                 case AssignmentKind.Rush:
-                {
-                    bool isBlitzRusher = slot.Role is not (PositionRole.End or PositionRole.DefensiveTackle) ||
-                        meta.RusherCount >= 6;
-                    float attackX = isBlitzRusher ? -2.4f : -1.5f;
-                    float slantY = slot.AlignmentMeters.Y * (isBlitzRusher ? 0.45f : 0.72f);
-                    Vector2 p0 = ToDefenseUv(slot.AlignmentMeters);
-                    Vector2 p1 = ToDefenseUv(new NumericsVector2(attackX, slantY));
-                    strokes.Add(new DiagramStroke(
-                        isBlitzRusher ? DiagramStrokeKind.Blitz : DiagramStrokeKind.Rush,
-                        [p0, p1],
-                        HasArrowhead: true,
-                        HasBlockCap: false,
-                        Dashed: false));
-                    break;
-                }
+                    {
+                        bool isBlitzRusher = slot.Role is not (PositionRole.End or PositionRole.DefensiveTackle) ||
+                            meta.RusherCount >= 6;
+                        float attackX = isBlitzRusher ? -2.4f : -1.5f;
+                        float slantY = slot.AlignmentMeters.Y * (isBlitzRusher ? 0.45f : 0.72f);
+                        Vector2 p0 = ToDefenseUv(slot.AlignmentMeters);
+                        Vector2 p1 = ToDefenseUv(new NumericsVector2(attackX, slantY));
+                        strokes.Add(new DiagramStroke(
+                            isBlitzRusher ? DiagramStrokeKind.Blitz : DiagramStrokeKind.Rush,
+                            [p0, p1],
+                            HasArrowhead: true,
+                            HasBlockCap: false,
+                            Dashed: false));
+                        break;
+                    }
 
                 case AssignmentKind.ZoneCover:
-                {
-                    Vector2 start = ToDefenseUv(slot.AlignmentMeters);
-                    NumericsVector2 centerMeters = assignment.ZoneCenter == NumericsVector2.Zero
-                        ? new NumericsVector2(MathF.Max(slot.AlignmentMeters.X, assignment.DepthMeters), slot.AlignmentMeters.Y)
-                        : assignment.ZoneCenter;
-                    Vector2 center = ToDefenseUv(centerMeters);
-                    bool isDeep = assignment.DepthMeters >= 15f || centerMeters.X >= 15f;
-                    bool isPreventZone = meta.IsPrevent && isDeep;
-                    Vector2 radii = isPreventZone
-                        ? new Vector2(0.115f, 0.095f)
-                        : isDeep
-                            ? new Vector2(0.105f, 0.085f)
-                            : new Vector2(0.085f, 0.068f);
+                    {
+                        Vector2 start = ToDefenseUv(slot.AlignmentMeters);
+                        NumericsVector2 centerMeters = assignment.ZoneCenter == NumericsVector2.Zero
+                            ? new NumericsVector2(MathF.Max(slot.AlignmentMeters.X, assignment.DepthMeters), slot.AlignmentMeters.Y)
+                            : assignment.ZoneCenter;
+                        Vector2 center = ToDefenseUv(centerMeters);
+                        bool isDeep = assignment.DepthMeters >= 15f || centerMeters.X >= 15f;
+                        bool isPreventZone = meta.IsPrevent && isDeep;
+                        Vector2 radii = isPreventZone
+                            ? new Vector2(0.115f, 0.095f)
+                            : isDeep
+                                ? new Vector2(0.105f, 0.085f)
+                                : new Vector2(0.085f, 0.068f);
 
-                    strokes.Add(new DiagramStroke(
-                        DiagramStrokeKind.ZoneDropStem,
-                        [start, center],
-                        HasArrowhead: false,
-                        HasBlockCap: false,
-                        Dashed: meta.IsMatchCoverage));
-                    zones.Add(new DiagramZoneBubble(center, radii, isDeep, isPreventZone, meta.IsMatchCoverage));
-                    break;
-                }
+                        strokes.Add(new DiagramStroke(
+                            DiagramStrokeKind.ZoneDropStem,
+                            [start, center],
+                            HasArrowhead: false,
+                            HasBlockCap: false,
+                            Dashed: meta.IsMatchCoverage));
+                        zones.Add(new DiagramZoneBubble(center, radii, isDeep, isPreventZone, meta.IsMatchCoverage));
+                        break;
+                    }
 
                 case AssignmentKind.ManCover:
-                {
-                    Vector2 start = ToDefenseUv(slot.AlignmentMeters);
-                    NumericsVector2 targetMeters = CanonicalOffenseTargetSpot(assignment.TargetSlot, slot.AlignmentMeters.Y);
-                    Vector2 end = ToDefenseUv(targetMeters);
-                    strokes.Add(new DiagramStroke(
-                        DiagramStrokeKind.ManLink,
-                        [start, end],
-                        HasArrowhead: true,
-                        HasBlockCap: false,
-                        Dashed: false));
-                    break;
-                }
+                    {
+                        Vector2 start = ToDefenseUv(slot.AlignmentMeters);
+                        NumericsVector2 targetMeters = CanonicalOffenseTargetSpot(assignment.TargetSlot, slot.AlignmentMeters.Y);
+                        Vector2 end = ToDefenseUv(targetMeters);
+                        strokes.Add(new DiagramStroke(
+                            DiagramStrokeKind.ManLink,
+                            [start, end],
+                            HasArrowhead: true,
+                            HasBlockCap: false,
+                            Dashed: false));
+                        break;
+                    }
 
                 case AssignmentKind.Contain:
-                {
-                    Vector2 start = ToDefenseUv(slot.AlignmentMeters);
-                    NumericsVector2 landmark = assignment.ZoneCenter == NumericsVector2.Zero
-                        ? new NumericsVector2(MathF.Max(2.5f, slot.AlignmentMeters.X), slot.AlignmentMeters.Y)
-                        : assignment.ZoneCenter;
-                    Vector2 end = ToDefenseUv(landmark);
-                    strokes.Add(new DiagramStroke(
-                        DiagramStrokeKind.Contain,
-                        [start, end],
-                        HasArrowhead: false,
-                        HasBlockCap: true,
-                        Dashed: false));
-                    break;
-                }
+                    {
+                        Vector2 start = ToDefenseUv(slot.AlignmentMeters);
+                        NumericsVector2 landmark = assignment.ZoneCenter == NumericsVector2.Zero
+                            ? new NumericsVector2(MathF.Max(2.5f, slot.AlignmentMeters.X), slot.AlignmentMeters.Y)
+                            : assignment.ZoneCenter;
+                        Vector2 end = ToDefenseUv(landmark);
+                        strokes.Add(new DiagramStroke(
+                            DiagramStrokeKind.Contain,
+                            [start, end],
+                            HasArrowhead: false,
+                            HasBlockCap: true,
+                            Dashed: false));
+                        break;
+                    }
             }
         }
 
