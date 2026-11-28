@@ -292,71 +292,71 @@ internal sealed class TackleFollowThrough
         switch (_impactKind)
         {
             case TackleImpactKind.ChaseDive:
-            {
-                // Rear chase / dive tackle: defender drives into runner's hips & thighs from behind.
-                // Lower body decelerates on contact while upper torso pitches forward & sideways into an athletic sprawl!
-                Vector3 driveDir = baseComVel.LengthSquared() > 0.36f ? baseComVel.Normalized() : runnerForward;
-                float torqueScale = Mathf.Clamp(runnerVel.Length() * 0.22f + 0.80f, 0.95f, 2.35f);
+                {
+                    // Rear chase / dive tackle: defender drives into runner's hips & thighs from behind.
+                    // Lower body decelerates on contact while upper torso pitches forward & sideways into an athletic sprawl!
+                    Vector3 driveDir = baseComVel.LengthSquared() > 0.36f ? baseComVel.Normalized() : runnerForward;
+                    float torqueScale = Mathf.Clamp(runnerVel.Length() * 0.22f + 0.80f, 0.95f, 2.35f);
 
-                AddVelocity(_runnerBody, [Chest, ShoulderL, ShoulderR, Head],
-                    driveDir * (0.70f * torqueScale) + sideNormal * (lateralSign * 0.65f) + Vector3.Down * 1.55f);
-                AddVelocity(_runnerBody, [Pelvis, HipL, HipR],
-                    driveDir * (0.20f * torqueScale) + sideNormal * (lateralSign * 0.35f) + Vector3.Down * 0.90f);
-                AddVelocity(_runnerBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
-                    -driveDir * (1.20f * torqueScale) + Vector3.Up * 1.10f - sideNormal * (lateralSign * 0.25f));
+                    AddVelocity(_runnerBody, [Chest, ShoulderL, ShoulderR, Head],
+                        driveDir * (0.70f * torqueScale) + sideNormal * (lateralSign * 0.65f) + Vector3.Down * 1.55f);
+                    AddVelocity(_runnerBody, [Pelvis, HipL, HipR],
+                        driveDir * (0.20f * torqueScale) + sideNormal * (lateralSign * 0.35f) + Vector3.Down * 0.90f);
+                    AddVelocity(_runnerBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
+                        -driveDir * (1.20f * torqueScale) + Vector3.Up * 1.10f - sideNormal * (lateralSign * 0.25f));
 
-                // Defender launches into a low driving wrap right behind/beside the runner's hips & legs.
-                Vector3 defDiveDir = (driveDir - sideNormal * (lateralSign * 0.22f)).Normalized();
-                AddVelocity(_primaryDefenderBody, [Chest, ShoulderL, ShoulderR, Head, ElbowL, ElbowR, WristL, WristR],
-                    defDiveDir * (0.65f * torqueScale) + Vector3.Down * 1.85f);
-                AddVelocity(_primaryDefenderBody, [Pelvis, HipL, HipR],
-                    driveDir * (0.25f * torqueScale) - sideNormal * (lateralSign * 0.32f) + Vector3.Down * 1.25f);
-                AddVelocity(_primaryDefenderBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
-                    -driveDir * (0.70f * torqueScale) + Vector3.Up * 0.80f);
-                break;
-            }
+                    // Defender launches into a low driving wrap right behind/beside the runner's hips & legs.
+                    Vector3 defDiveDir = (driveDir - sideNormal * (lateralSign * 0.22f)).Normalized();
+                    AddVelocity(_primaryDefenderBody, [Chest, ShoulderL, ShoulderR, Head, ElbowL, ElbowR, WristL, WristR],
+                        defDiveDir * (0.65f * torqueScale) + Vector3.Down * 1.85f);
+                    AddVelocity(_primaryDefenderBody, [Pelvis, HipL, HipR],
+                        driveDir * (0.25f * torqueScale) - sideNormal * (lateralSign * 0.32f) + Vector3.Down * 1.25f);
+                    AddVelocity(_primaryDefenderBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
+                        -driveDir * (0.70f * torqueScale) + Vector3.Up * 0.80f);
+                    break;
+                }
 
             case TackleImpactKind.FormWrap:
-            {
-                // Head-on form tackle / big hit: defender drops shoulder into carrier's midsection & drives THROUGH!
-                // Carrier's hips & torso drive back onto back/side while tackler rides forward over/beside them!
-                float driveForce = Mathf.Clamp(1.45f + _closingSpeed * 0.16f, 1.45f, 3.0f);
-                AddVelocity(_runnerBody, [Pelvis, HipL, HipR],
-                    hitDir * (driveForce * (0.88f + runShare * 0.35f)) + sideNormal * (lateralSign * 0.35f) + Vector3.Up * 0.22f);
-                AddVelocity(_runnerBody, [Chest, ShoulderL, ShoulderR, Head],
-                    hitDir * (driveForce * (1.08f + runShare * 0.40f)) + sideNormal * (lateralSign * 0.55f) + Vector3.Down * 0.95f);
-                AddVelocity(_runnerBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
-                    -hitDir * (driveForce * 0.40f) + Vector3.Up * 1.35f);
+                {
+                    // Head-on form tackle / big hit: defender drops shoulder into carrier's midsection & drives THROUGH!
+                    // Carrier's hips & torso drive back onto back/side while tackler rides forward over/beside them!
+                    float driveForce = Mathf.Clamp(1.45f + _closingSpeed * 0.16f, 1.45f, 3.0f);
+                    AddVelocity(_runnerBody, [Pelvis, HipL, HipR],
+                        hitDir * (driveForce * (0.88f + runShare * 0.35f)) + sideNormal * (lateralSign * 0.35f) + Vector3.Up * 0.22f);
+                    AddVelocity(_runnerBody, [Chest, ShoulderL, ShoulderR, Head],
+                        hitDir * (driveForce * (1.08f + runShare * 0.40f)) + sideNormal * (lateralSign * 0.55f) + Vector3.Down * 0.95f);
+                    AddVelocity(_runnerBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
+                        -hitDir * (driveForce * 0.40f) + Vector3.Up * 1.35f);
 
-                // Defender stays square and drives shoulder straight through along hitDir, landing beside/over the runner!
-                AddVelocity(_primaryDefenderBody, [Chest, ShoulderL, ShoulderR, Head],
-                    hitDir * (driveForce * (0.82f + defShare * 0.25f)) - sideNormal * (lateralSign * 0.24f) + Vector3.Down * 1.65f);
-                AddVelocity(_primaryDefenderBody, [Pelvis, HipL, HipR],
-                    hitDir * (driveForce * 0.65f) - sideNormal * (lateralSign * 0.20f) + Vector3.Down * 1.15f);
-                AddVelocity(_primaryDefenderBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
-                    -hitDir * 0.45f + Vector3.Up * 0.60f);
-                break;
-            }
+                    // Defender stays square and drives shoulder straight through along hitDir, landing beside/over the runner!
+                    AddVelocity(_primaryDefenderBody, [Chest, ShoulderL, ShoulderR, Head],
+                        hitDir * (driveForce * (0.82f + defShare * 0.25f)) - sideNormal * (lateralSign * 0.24f) + Vector3.Down * 1.65f);
+                    AddVelocity(_primaryDefenderBody, [Pelvis, HipL, HipR],
+                        hitDir * (driveForce * 0.65f) - sideNormal * (lateralSign * 0.20f) + Vector3.Down * 1.15f);
+                    AddVelocity(_primaryDefenderBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
+                        -hitDir * 0.45f + Vector3.Up * 0.60f);
+                    break;
+                }
 
             case TackleImpactKind.SideAngle:
-            {
-                // Side / sideline angle tackle: strong lateral impulse into near hip rolls runner onto far shoulder!
-                float sideForce = Mathf.Clamp(1.30f + _closingSpeed * 0.16f, 1.30f, 2.85f);
-                AddVelocity(_runnerBody, [Pelvis, HipL, HipR],
-                    hitDir * (sideForce * 0.85f) + Vector3.Up * 0.22f);
-                AddVelocity(_runnerBody, [Chest, ShoulderL, ShoulderR, Head],
-                    hitDir * (sideForce * 1.10f) + Vector3.Down * 1.05f);
-                AddVelocity(_runnerBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
-                    -hitDir * (sideForce * 0.50f) + Vector3.Up * 1.15f);
+                {
+                    // Side / sideline angle tackle: strong lateral impulse into near hip rolls runner onto far shoulder!
+                    float sideForce = Mathf.Clamp(1.30f + _closingSpeed * 0.16f, 1.30f, 2.85f);
+                    AddVelocity(_runnerBody, [Pelvis, HipL, HipR],
+                        hitDir * (sideForce * 0.85f) + Vector3.Up * 0.22f);
+                    AddVelocity(_runnerBody, [Chest, ShoulderL, ShoulderR, Head],
+                        hitDir * (sideForce * 1.10f) + Vector3.Down * 1.05f);
+                    AddVelocity(_runnerBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
+                        -hitDir * (sideForce * 0.50f) + Vector3.Up * 1.15f);
 
-                AddVelocity(_primaryDefenderBody, [Chest, ShoulderL, ShoulderR, Head],
-                    hitDir * (sideForce * 0.65f) + Vector3.Down * 1.75f);
-                AddVelocity(_primaryDefenderBody, [Pelvis, HipL, HipR],
-                    hitDir * (sideForce * 0.50f) + Vector3.Down * 1.25f);
-                AddVelocity(_primaryDefenderBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
-                    -hitDir * 0.40f + Vector3.Up * 0.60f);
-                break;
-            }
+                    AddVelocity(_primaryDefenderBody, [Chest, ShoulderL, ShoulderR, Head],
+                        hitDir * (sideForce * 0.65f) + Vector3.Down * 1.75f);
+                    AddVelocity(_primaryDefenderBody, [Pelvis, HipL, HipR],
+                        hitDir * (sideForce * 0.50f) + Vector3.Down * 1.25f);
+                    AddVelocity(_primaryDefenderBody, [KneeL, KneeR, AnkleL, AnkleR, ToeL, ToeR],
+                        -hitDir * 0.40f + Vector3.Up * 0.60f);
+                    break;
+                }
         }
 
         // Extra assisting tacklers dive/pile into the carrier's hips from their own approach angle.

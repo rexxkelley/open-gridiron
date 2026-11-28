@@ -11,10 +11,11 @@ namespace OpenGridiron.Client;
 
 /// <summary>
 /// Deterministic headless checks for Issue #7 (controller-first play selection with procedural play
-/// diagrams, offense & defense categories/filters, favorites, recents), Issue #55 (pause menu
-/// exclusive layering, input blocking, and exact focus restoration across offense, defense,
-/// special teams, and pre-snap), and Issues #22/#23 (validated defensive strength and pre-snap
-/// defender selection controls). Wired into <c>--exhibition-check</c>.
+/// diagrams, offense & defense categories/filters, favorites, recents), Issue #37 (phase-specific
+/// PAT defense and fourth-down special-teams menus), Issue #55 (pause menu exclusive layering,
+/// input blocking, and exact focus restoration across offense, defense, special teams, and pre-snap),
+/// and Issues #22/#23 (validated defensive strength and pre-snap defender selection controls).
+/// Wired into <c>--exhibition-check</c>.
 /// </summary>
 internal static class PlayCallerChecks
 {
@@ -40,6 +41,7 @@ internal static class PlayCallerChecks
         {
             VerifyPlaybookCatalogAndDiagrams(controller);
             VerifyOffenseAndDefenseCategoryBrowsing(controller);
+            VerifyPhaseSpecificSpecialTeams(host, controller);
             VerifyPauseExclusivityAndFocusRestore(host, controller, catalog);
             VerifyDefensePreSnapAdjustmentControls(host, catalog);
         }
@@ -332,6 +334,83 @@ internal static class PlayCallerChecks
         // Restore Defense play caller for subsequent pause checks.
         caller.ShowPlaySelection(controller.Match.Snapshot, defenseTeam, isOffense: false, defDef,
             controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false);
+    }
+
+    private static void VerifyPhaseSpecificSpecialTeams(Node3D host, ExhibitionController controller)
+    {
+        ExhibitionSnapshot snap = controller.Match.Snapshot;
+        TeamSide offense = snap.Possession;
+        TeamSide defense = offense == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+        TeamDefinition offenseTeam = offense == TeamSide.Home ? controller.HomeTeam : controller.AwayTeam;
+        TeamDefinition defenseTeam = defense == TeamSide.Home ? controller.HomeTeam : controller.AwayTeam;
+
+        // Drive a dedicated caller: pressing these cards on the controller's caller would route the
+        // kick requests into the live match and carry it out of scrimmage PlaySelection before the
+        // pause checks run. The cards, focus and request payloads are the production UI code.
+        var caller = new ExhibitionPlayCallerUi();
+        host.AddChild(caller);
+        try
+        {
+            // The PAT defense caller offers exactly the two authored place-kick looks the authority accepts.
+            string? selectedLook = null;
+            Action<string> lookSpy = id => selectedLook = id;
+            caller.DefensePlaySelected += lookSpy;
+            try
+            {
+                caller.ShowTryDefenseSelection(snap, defense, defenseTeam);
+                Require(caller.VisibleCards.Count == 2, "PAT defense caller must show exactly two cards.");
+                Require(caller.VisibleCards.All(static card => card.ActionKind == PlayCardActionKind.SpecialTeamsDefense),
+                    "PAT defense cards must be special-teams looks, not scrimmage defenses.");
+                Require(caller.VisibleCards.Select(static card => card.SpecialTeamsPlayId)
+                        .SequenceEqual(["field-goal-block", "field-goal-safe"]),
+                    "PAT defense caller must show block then safe.");
+                Require(caller.FocusCardByKeyForCheck("try-defense-safe"), "Must focus the safe PAT look.");
+                Require(caller.ActivateFocusedCardForCheck(), "Activating the safe PAT look must succeed.");
+                Require(selectedLook == "field-goal-safe", "The safe PAT card must submit the authoritative safe id.");
+            }
+            finally
+            {
+                caller.DefensePlaySelected -= lookSpy;
+            }
+
+            // The fourth-down decision menu replaces the old pre-snap Punt button.
+            KickKind? requestedKick = null;
+            bool goForIt = false;
+            Action<KickKind> kickSpy = kind => requestedKick = kind;
+            Action goSpy = () => goForIt = true;
+            caller.SpecialTeamsKickRequested += kickSpy;
+            caller.GoForItRequested += goSpy;
+            try
+            {
+                caller.ShowFourthDownDecision(snap, offense, offenseTeam, fieldGoalAvailable: true);
+                Require(caller.VisibleCards.Select(static card => card.Key)
+                        .SequenceEqual(["fourth-punt", "fourth-field-goal", "fourth-go"]),
+                    "Fourth-down menu must show punt, field goal and go-for-it.");
+                Require(caller.FocusCardByKeyForCheck("fourth-field-goal"), "Must focus the field-goal card.");
+                Require(caller.ActivateFocusedCardForCheck() && requestedKick == KickKind.FieldGoal,
+                    "The field-goal card must request a field-goal kick.");
+                requestedKick = null;
+                Require(caller.FocusCardByKeyForCheck("fourth-punt") && caller.ActivateFocusedCardForCheck() &&
+                        requestedKick == KickKind.Punt,
+                    "The punt card must request a punt.");
+                Require(caller.FocusCardByKeyForCheck("fourth-go") && caller.ActivateFocusedCardForCheck() && goForIt,
+                    "The go-for-it card must return to the scrimmage caller.");
+
+                caller.ShowFourthDownDecision(snap, offense, offenseTeam, fieldGoalAvailable: false);
+                Require(caller.VisibleCards.All(static card => card.Key != "fourth-field-goal"),
+                    "Out-of-range fourth downs must hide the field-goal card.");
+            }
+            finally
+            {
+                caller.SpecialTeamsKickRequested -= kickSpy;
+                caller.GoForItRequested -= goSpy;
+            }
+        }
+        finally
+        {
+            host.RemoveChild(caller);
+            caller.QueueFree();
+        }
     }
 
     private static void VerifyPauseExclusivityAndFocusRestore(

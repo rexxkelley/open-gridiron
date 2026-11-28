@@ -275,7 +275,7 @@ internal static class ContestedCatching
                 impact, participants[participantIndex], candidate.Opportunity, residual);
             return new ContestResolution(
                 ContestOutcome.PassDeflected, default, candidate.Player, deflection, CatchReason.SkillError)
-                { DeflectionPositionMeters = impact.PositionMeters };
+            { DeflectionPositionMeters = impact.PositionMeters };
         }
 
         return new ContestResolution(

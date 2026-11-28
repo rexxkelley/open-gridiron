@@ -19,8 +19,10 @@ public sealed class FullFieldPlayTests
     {
         var options = new JsonSerializerOptions
         {
-            IncludeFields = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, RespectRequiredConstructorParameters = true
+            IncludeFields = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+            RespectRequiredConstructorParameters = true
         };
         var practice = new PlayOptions(RulesFixture.Offense, RulesFixture.Defense);
         string legacyJson = JsonSerializer.Serialize(practice, options);

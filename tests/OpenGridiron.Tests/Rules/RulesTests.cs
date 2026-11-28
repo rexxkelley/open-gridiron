@@ -81,7 +81,8 @@ public sealed class RulesTests
         PlayerSnapshot blocker = RulesFixture.Player(1, 1, 0, 0);
         PlayerSnapshot defender = RulesFixture.Player(12, 2, 0, 0.7f);
         var engagement = new EngagementSnapshot(blocker.PlayerId, defender.PlayerId,
-            EngagementLeverage.DefenderAdvantage, new SimulationTick(5)) { Restrained = true };
+            EngagementLeverage.DefenderAdvantage, new SimulationTick(5))
+        { Restrained = true };
         MatchSnapshot before = RulesFixture.Frame(95, [blocker, defender], blocker.PlayerId, blocker.PositionMeters,
             engagements: [engagement]);
         MatchSnapshot after = RulesFixture.Frame(96, [blocker, defender], blocker.PlayerId, blocker.PositionMeters,
@@ -114,7 +115,8 @@ public sealed class RulesTests
             ReleaseVelocityMetersPerSecond = new Vector3(15, 0, 3)
         };
         var engagement = new EngagementSnapshot(defender.PlayerId, receiver.PlayerId,
-            EngagementLeverage.Neutral, new SimulationTick(101)) { Restrained = true };
+            EngagementLeverage.Neutral, new SimulationTick(101))
+        { Restrained = true };
         MatchSnapshot before = RulesFixture.Frame(100, [receiver, defender], null, new Vector3(ballX, 0, 1.5f),
             phase: BallPhase.InFlight, pass: pass);
         MatchSnapshot after = RulesFixture.Frame(101, [receiver, defender], null, new Vector3(ballX, 0, 1.5f),
@@ -206,6 +208,7 @@ internal static class RulesFixture
 {
     internal static PlayDefinition Offense { get; } = Load("shotgun-slants.offense.json");
     internal static PlayDefinition Defense { get; } = Load("cover3.defense.json");
+    internal static PlayDefinition Kneel { get; } = Load("qb-kneel.offense.json");
 
     internal static MatchSnapshot Alignment(int sign, bool offside = false, bool invalidFormation = false)
     {

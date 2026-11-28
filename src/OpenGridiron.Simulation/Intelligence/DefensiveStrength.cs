@@ -171,6 +171,13 @@ public static class DefensiveStrength
     public static float LateralSign(StrengthSide side) => side == StrengthSide.Left ? 1f : -1f;
 
     /// <summary>
+    /// Authoritative defense definition after applying the resolved strength call, including reflected slot
+    /// alignments and zone centers. This is the exact definition the runtime resolves for the play, exposed read-only
+    /// for presentation and diagnostics. It is pure and idempotent: the authored definition is never mutated.
+    /// </summary>
+    public static PlayDefinition AlignedDefense(PlayOptions options) => AlignDefense(options, out _);
+
+    /// <summary>
     /// Returns the defense definition aligned to the resolved strength. Pure and idempotent with respect to
     /// <paramref name="options"/>: the authored definition is never mutated, so freezing/rebuilding cannot double-apply.
     /// </summary>

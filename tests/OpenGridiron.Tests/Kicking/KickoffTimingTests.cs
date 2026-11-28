@@ -25,8 +25,11 @@ public sealed class KickoffTimingTests(ITestOutputHelper output)
     {
         var rules = KickFixture.Rules with
         {
-            Id = "timed-kickoff-test", KickoffLandingZoneEndYards = zoneEnd, ShortKickoffSpotYards = 41,
-            BouncedTouchbackYards = 21, FlyTouchbackYards = 34
+            Id = "timed-kickoff-test",
+            KickoffLandingZoneEndYards = zoneEnd,
+            ShortKickoffSpotYards = 41,
+            BouncedTouchbackYards = 21,
+            FlyTouchbackYards = 34
         };
         var config = KickFixture.Config with { Ruleset = rules, HomeControl = ControlMode.Human, AwayControl = ControlMode.Human };
         var plays = SpecialTeamsPlaybooks.Load(Path.Combine(FoundationTestSupport.BaseContentDirectory, "plays"));

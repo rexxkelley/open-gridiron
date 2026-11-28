@@ -94,6 +94,8 @@ public sealed partial class ExhibitionController : Node3D
     private int _lastResultCuePlayNumber = -1;
     private readonly List<ExhibitionResultCue> _resultCueHistoryForCheck = [];
     private bool _tryChoicePromptedForPlay;
+    private bool _patDefensePromptedForPlay;
+    private int _fourthDownResolvedPlay = -1;
     private KickKind? _pendingHumanKick;
     private string? _lastUiStateKey;
 
@@ -521,6 +523,11 @@ public sealed partial class ExhibitionController : Node3D
         _playCaller.DefensePlaySelected += playId =>
         {
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (snap.DownDistance.IsTryAttempt)
+            {
+                _patDefensePromptedForPlay = true;
+            }
+
             TrySubmitGameCommand(OtherTeam(snap.Possession), ExhibitionCommandKind.SelectDefensePlay, playId: playId);
         };
 
@@ -570,6 +577,13 @@ public sealed partial class ExhibitionController : Node3D
                 string fallbackPlay = _bundle.Match.OffensePlayIds[0];
                 TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.SelectOffensePlay, playId: fallbackPlay);
             }
+        };
+
+        _playCaller.GoForItRequested += () =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            _fourthDownResolvedPlay = snap.PlayNumber;
+            SyncUiAndWorld(snap, force: true);
         };
 
         _playCaller.TimeoutRequested += () =>
@@ -857,6 +871,8 @@ public sealed partial class ExhibitionController : Node3D
         {
             _lastPresentedPlayNumber = snap.PlayNumber;
             _tryChoicePromptedForPlay = false;
+            _patDefensePromptedForPlay = false;
+            _fourthDownResolvedPlay = -1;
         }
 
         if (snap.ActivePlaySnapshot is { } activeSnap)
@@ -873,6 +889,7 @@ public sealed partial class ExhibitionController : Node3D
         string uiKey = string.Create(CultureInfo.InvariantCulture,
             $"{snap.Phase}|{snap.Possession}|{snap.SelectedOffensePlayId}|{snap.SelectedDefensePlayId}|" +
             $"{snap.DownDistance.IsKickoff}|{snap.DownDistance.IsTryAttempt}|{_tryChoicePromptedForPlay}|" +
+            $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|" +
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
             $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}");
@@ -956,6 +973,15 @@ public sealed partial class ExhibitionController : Node3D
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
                             snap, offTeam, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
+                else if (snap.DownDistance.IsTryAttempt && !_patDefensePromptedForPlay &&
+                         ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
+                {
+                    TeamSide defense = OtherTeam(snap.Possession);
+                    _playCaller.ShowTryDefenseSelection(snap, defense, TeamFor(defense),
+                        _bundle.Match.GetTeamCondition(defense),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, defense, isOffense: false, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
+                }
                 else if (_pendingHumanKick == KickKind.ExtraPoint && ControlOf(snap.Possession) == ControlMode.Human)
                 {
                     _playCaller.HideAll();
@@ -963,6 +989,17 @@ public sealed partial class ExhibitionController : Node3D
                     {
                         OpenKickMeterFor(snap, KickKind.ExtraPoint);
                     }
+                }
+                else if (snap.SelectedOffensePlayId is null && ControlOf(snap.Possession) == ControlMode.Human &&
+                         snap.DownDistance is { Down: 4, IsKickoff: false, IsTryAttempt: false } &&
+                         _fourthDownResolvedPlay != snap.PlayNumber)
+                {
+                    TeamSide offTeam = snap.Possession;
+                    _playCaller.ShowFourthDownDecision(snap, offTeam, TeamFor(offTeam),
+                        fieldGoalAvailable: ExhibitionPlayCallerUi.EstimateFieldGoalYards(snap.DownDistance) <= 64,
+                        _bundle.Match.GetTeamCondition(offTeam),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, offTeam, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
                 else if (snap.SelectedOffensePlayId is null && ControlOf(snap.Possession) == ControlMode.Human)
                 {
@@ -1827,6 +1864,7 @@ public sealed partial class ExhibitionController : Node3D
 
         _playView.SetManualControl(controllingDefense ? _controlledDefender : PlayDrill.QuarterbackId,
             controllingDefense, smoothCamera: false);
+        _playView.SetDefensiveStrength(snap.DefensiveStrength);
         ApplyPlayActorCues(snap, activeSnap);
         RefreshPlayMotions(snap: true);
         if (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap && fromHuddle is { Players.Count: 22 } &&
@@ -1963,6 +2001,7 @@ public sealed partial class ExhibitionController : Node3D
             : null;
 
         _playView.SetManualControl(controlled, controllingDefense, smoothCamera: true);
+        _playView.SetDefensiveStrength(snap.DefensiveStrength);
         _playView.SetAimingPassLead(!controllingDefense && phase == PlayPhase.Live && passState.CanThrowForwardPass
             ? PracticeInput.ReadPassLead(_playView.CameraBasis, _feel)
             : default);

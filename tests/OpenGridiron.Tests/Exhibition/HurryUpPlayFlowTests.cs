@@ -475,7 +475,7 @@ public sealed class HurryUpPlayFlowTests
         {
             PlayDefinition offense = RulesFixture.Offense;
             PlayDefinition defense = RulesFixture.Defense;
-            PlayDefinition kneel = offense with { Id = "qb-kneel" };
+            PlayDefinition kneel = RulesFixture.Kneel;
             PlayDefinition spike = offense with { Id = "qb-spike" };
 
             Progression = new BoundaryProgression(quarter);
