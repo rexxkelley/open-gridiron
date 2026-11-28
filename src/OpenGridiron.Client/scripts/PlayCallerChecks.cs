@@ -3,6 +3,7 @@
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Rules;
 using OpenGridiron.Simulation.Teams;
 
@@ -11,8 +12,9 @@ namespace OpenGridiron.Client;
 /// <summary>
 /// Deterministic headless checks for Issue #7 (controller-first play selection with procedural play
 /// diagrams, offense & defense categories/filters, favorites, recents), Issue #37 (phase-specific
-/// PAT defense and fourth-down special-teams menus) and Issue #55 (pause menu exclusive layering,
-/// input blocking, and exact focus restoration across offense, defense, special teams, and pre-snap).
+/// PAT defense and fourth-down special-teams menus), Issue #55 (pause menu exclusive layering,
+/// input blocking, and exact focus restoration across offense, defense, special teams, and pre-snap),
+/// and Issues #22/#23 (validated defensive strength and pre-snap defender selection controls).
 /// Wired into <c>--exhibition-check</c>.
 /// </summary>
 internal static class PlayCallerChecks
@@ -41,6 +43,7 @@ internal static class PlayCallerChecks
             VerifyOffenseAndDefenseCategoryBrowsing(controller);
             VerifyPhaseSpecificSpecialTeams(host, controller);
             VerifyPauseExclusivityAndFocusRestore(host, controller, catalog);
+            VerifyDefensePreSnapAdjustmentControls(host, catalog);
         }
         finally
         {
@@ -48,7 +51,7 @@ internal static class PlayCallerChecks
             controller.QueueFree();
         }
 
-        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK offense=26 defense=14 diagrams=procedural pauseExclusivity=verified");
+        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK offense=26 defense=14 diagrams=procedural pauseExclusivity=verified defensePreSnap=verified");
     }
 
     private static void VerifyPlaybookCatalogAndDiagrams(ExhibitionController controller)
@@ -551,6 +554,159 @@ internal static class PlayCallerChecks
             "Pre-snap bar must be cleanly restored after resuming.");
         Require(controller.Match.Snapshot.Phase == ExhibitionPhase.PreSnap,
             "Resuming from Pause during PreSnap must NOT trigger an accidental snap.");
+    }
+
+    private static void VerifyDefensePreSnapAdjustmentControls(Node3D host, TeamCatalog catalog)
+    {
+        var config = new ExhibitionConfig(
+            HomeTeamId: catalog.Teams[1].Id,
+            AwayTeamId: catalog.Teams[0].Id,
+            HomeControl: ControlMode.Human,
+            AwayControl: ControlMode.Ai,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 101,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: false);
+
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            AdvanceToHumanDefensePreSnap(controller);
+            ExhibitionPlayCallerUi caller = controller.PlayCaller;
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            Require(snap.Phase == ExhibitionPhase.PreSnap && snap.Possession == TeamSide.Away &&
+                    !snap.DownDistance.IsKickoff,
+                "Defense-control check must reach a scrimmage PreSnap with the Away AI on offense.");
+            Require(snap.DefensiveStrength is { Eligible: true },
+                "Human defense PreSnap must publish an eligible defensive strength state.");
+            Require(caller.IsPreSnapBarVisible, "Defense PreSnap must show the pre-snap bar.");
+            Require(caller.HasStrengthControlForCheck && caller.HasDefenderSwitchControlForCheck,
+                "Defense pre-snap bar must expose strength and defender controls.");
+
+            DefensiveStrengthCall expectedCall = DefensiveStrengthCue.NextCall(snap.DefensiveStrength!);
+            Require(caller.StrengthControlTextForCheck == $"Strength: {expectedCall}",
+                $"Strength control must name the next authoritative call, got '{caller.StrengthControlTextForCheck}'.");
+            Require(caller.DefenderSwitchControlTextForCheck == "Defender: Next",
+                $"Defender control must read 'Defender: Next', got '{caller.DefenderSwitchControlTextForCheck}'.");
+
+            DefensiveStrengthCall? strengthRequested = null;
+            Action<DefensiveStrengthCall> strengthSpy = call => strengthRequested = call;
+            caller.DefensiveStrengthRequested += strengthSpy;
+            try
+            {
+                Require(caller.ActivateStrengthControlForCheck(), "Strength control must activate.");
+                Require(strengthRequested == expectedCall,
+                    $"Strength control must request {expectedCall}, got {strengthRequested}.");
+                controller.AdvanceOneAuthoritativeTick();
+                snap = controller.Match.Snapshot;
+                Require(snap.Phase == ExhibitionPhase.PreSnap && snap.DefensiveStrength?.Call == expectedCall,
+                    $"Strength request must commit as {expectedCall}, got {snap.DefensiveStrength?.Call}.");
+                Require(caller.StrengthControlTextForCheck ==
+                        $"Strength: {DefensiveStrengthCue.NextCall(snap.DefensiveStrength!)}",
+                    "Strength control must refresh from the committed authoritative call.");
+            }
+            finally
+            {
+                caller.DefensiveStrengthRequested -= strengthSpy;
+            }
+
+            int switchesRequested = 0;
+            Action switchSpy = () => switchesRequested++;
+            caller.DefenderSwitchRequested += switchSpy;
+            try
+            {
+                PlayerId before = controller.ControlledDefenderForCheck;
+                Require(caller.ActivateDefenderSwitchControlForCheck(), "Defender control must activate.");
+                Require(switchesRequested == 1,
+                    $"Defender control must request exactly one switch, got {switchesRequested}.");
+                Require(controller.ControlledDefenderForCheck != before,
+                    "Defender control must move control to a different authoritative defender.");
+                Require(IsDefensivePlayer(snap, controller.ControlledDefenderForCheck),
+                    "Defender control must select a player on the defense, not the offense.");
+            }
+            finally
+            {
+                caller.DefenderSwitchRequested -= switchSpy;
+            }
+
+            PlayerId beforeKey = controller.ControlledDefenderForCheck;
+            controller.HandleUnhandledInputForCheck(KeyPress(Key.Tab));
+            Require(controller.ControlledDefenderForCheck != beforeKey,
+                "Tab/FocusNext must select a different defender before the snap when the defense is human.");
+            Require(IsDefensivePlayer(snap, controller.ControlledDefenderForCheck),
+                "Tab/FocusNext must select a player on the defense, not the offense.");
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    private static bool IsDefensivePlayer(ExhibitionSnapshot snap, PlayerId id)
+    {
+        if (snap.ActivePlaySnapshot is not { } play)
+        {
+            return false;
+        }
+
+        PlayerSnapshot? quarterback = play.Players.FirstOrDefault(static p => p.PlayerId == PlayDrill.QuarterbackId);
+        PlayerSnapshot? selected = play.Players.FirstOrDefault(p => p.PlayerId == id);
+        return quarterback is not null && selected is not null && selected.TeamId != quarterback.TeamId;
+    }
+
+    private static void AdvanceToHumanDefensePreSnap(ExhibitionController controller)
+    {
+        StepUntil(controller, static s => s.Phase == ExhibitionPhase.CoinToss, 20, "CoinToss");
+        for (int i = 0; i < 3000; i++)
+        {
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            if (snap.Phase == ExhibitionPhase.PreSnap && !snap.DownDistance.IsKickoff &&
+                snap.Possession == TeamSide.Away && snap.DefensiveStrength is { Eligible: true })
+            {
+                return;
+            }
+
+            TeamSide deciding = snap.PendingPenalties.IsDefaultOrEmpty
+                ? TeamSide.Home
+                : snap.PendingPenalties[0].OffendingTeam == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+            if (snap.Phase == ExhibitionPhase.PenaltyEnforcement && !snap.PendingPenalties.IsDefaultOrEmpty &&
+                deciding == TeamSide.Home)
+            {
+                controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AcceptPenalty);
+            }
+            else if (snap.DownDistance.IsKickoff &&
+                     snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
+                     (snap.KickingTeam ?? snap.Possession) == TeamSide.Home)
+            {
+                controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.KickIntent,
+                    kick: ExhibitionKickMeter.BuildIntent(KickKind.Kickoff, 0.90f, 0f, 0.52f));
+            }
+            else if (!snap.DownDistance.IsKickoff && snap.Phase == ExhibitionPhase.PlaySelection &&
+                     snap.Possession == TeamSide.Away && snap.SelectedDefensePlayId is null)
+            {
+                controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.SelectDefensePlay,
+                    playId: "cover2");
+            }
+            else if (!snap.DownDistance.IsKickoff && snap.Phase == ExhibitionPhase.PlaySelection &&
+                     snap.Possession == TeamSide.Home && snap.SelectedOffensePlayId is null)
+            {
+                controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.SelectOffensePlay,
+                    playId: "shotgun-slants");
+            }
+            else if (!snap.DownDistance.IsKickoff && snap.Phase == ExhibitionPhase.PreSnap &&
+                     snap.Possession == TeamSide.Home)
+            {
+                controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.Snap);
+            }
+
+            controller.AdvanceOneAuthoritativeTick();
+        }
+
+        throw new InvalidOperationException(
+            $"Failed to reach a human-defense PreSnap (phase={controller.Match.Snapshot.Phase}, " +
+            $"possession={controller.Match.Snapshot.Possession}).");
     }
 
     private static void AdvanceToFirstScrimmagePlaySelection(ExhibitionController controller)
