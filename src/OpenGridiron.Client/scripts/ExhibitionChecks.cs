@@ -319,6 +319,8 @@ internal static class ExhibitionChecks
             aiController.QueueFree();
         }
 
+        HomeFieldPressureChecks.Run(host);
+
         GD.Print("OPENGRIDIRON_EXHIBITION_OK");
     }
 

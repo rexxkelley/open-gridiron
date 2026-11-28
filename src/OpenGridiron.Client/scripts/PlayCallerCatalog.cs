@@ -22,7 +22,9 @@ public enum PlayCardActionKind
     OffensePlay,
     DefensePlay,
     SpecialTeamsKick,
-    TryOption
+    SpecialTeamsDefense,
+    TryOption,
+    GoForIt
 }
 
 /// <summary>Structured presentation metadata derived directly from a committed <see cref="PlayDefinition"/>.</summary>
@@ -59,7 +61,8 @@ public sealed record PlayCallerCardItem(
     PlayDefinition? Play,
     PlayMetadata? Metadata,
     KickKind? KickKind = null,
-    TryOption? TryOption = null);
+    TryOption? TryOption = null,
+    string? SpecialTeamsPlayId = null);
 
 /// <summary>
 /// Deterministic play classification, filtering, situational suggestion ranking, favorites,

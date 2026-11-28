@@ -565,6 +565,12 @@ public sealed class SituationalCoach : ISituationalAiCoach
                 score *= 1.10f + 0.35f * play.SidelineRouteCount;
             }
 
+            // Long-developing concepts (deep play-action, boots and verticals) are poor clock-stopping calls.
+            if (situation.Mode == SituationalMode.TwoMinuteDrill && play.MaxRouteDepthMeters >= 18f)
+            {
+                score *= 0.25f;
+            }
+
             if (situation.Mode == SituationalMode.Desperation && play.IsDeepPass)
             {
                 score *= 1.80f;

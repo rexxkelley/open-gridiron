@@ -44,6 +44,12 @@ public sealed record ExhibitionConfig(
     /// </summary>
     public int? AcceleratedClockFloorSeconds { get; init; }
 
+    /// <summary>
+    /// True when the game is played at a neutral site. Additive with a default of false, so existing
+    /// configurations are unchanged. Disables the visiting offense's home-field pressure cadence.
+    /// </summary>
+    public bool NeutralSite { get; init; }
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Ruleset);

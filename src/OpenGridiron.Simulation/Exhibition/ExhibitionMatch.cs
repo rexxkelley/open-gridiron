@@ -9,6 +9,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Strategy;
 using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Simulation.Exhibition;
@@ -28,6 +29,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private readonly ExhibitionConfig _config;
     private readonly SortedDictionary<string, PlayDefinition> _offense;
     private readonly SortedDictionary<string, PlayDefinition> _defense;
+    private readonly SortedDictionary<string, PlayDefinition> _kickDefense;
     private readonly ImmutableArray<string> _offenseIds;
     private readonly ImmutableArray<string> _defenseIds;
     private readonly string _catalogHash;
@@ -111,7 +113,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     public ExhibitionMatch(ExhibitionConfig config, IEnumerable<PlayDefinition> offense,
         IEnumerable<PlayDefinition> defense, MatchId? matchId = null, IGameProgression? progression = null,
         ISpecialTeamsResolver? specialTeams = null, ISituationalAiCoach? coach = null,
-        IExhibitionStatsRecorder? stats = null, TeamDefinition? homeTeam = null, TeamDefinition? awayTeam = null)
+        IExhibitionStatsRecorder? stats = null, TeamDefinition? homeTeam = null, TeamDefinition? awayTeam = null,
+        IEnumerable<PlayDefinition>? kickDefense = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Validate();
@@ -129,6 +132,19 @@ public sealed partial class ExhibitionMatch : IDisposable
 
         _offense = FreezePlaybook(offense, offenseBook: true);
         _defense = FreezePlaybook(defense, offenseBook: false);
+        _kickDefense = new SortedDictionary<string, PlayDefinition>(StringComparer.Ordinal);
+        if (kickDefense is not null)
+        {
+            foreach (PlayDefinition play in kickDefense)
+            {
+                ArgumentNullException.ThrowIfNull(play);
+                play.Validate();
+                if (!_kickDefense.TryAdd(play.Id, play))
+                {
+                    throw new ArgumentException("Kick-defense play IDs must be unique.", nameof(kickDefense));
+                }
+            }
+        }
         _offenseIds = [.. _offense.Keys];
         _defenseIds = [.. _defense.Keys];
         _catalogHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(
@@ -465,8 +481,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 (_phase == ExhibitionPhase.CoinToss ||
                  _phase == ExhibitionPhase.OvertimeCoinToss && command.TossChoice != CoinTossChoice.Defer),
             ExhibitionCommandKind.SelectOffensePlay => offense && CanSelectScrimmage() && _offense.ContainsKey(command.PlayId!),
-            ExhibitionCommandKind.SelectDefensePlay => !offense && (CanSelectScrimmage() || CanSelectTryDefense()) &&
-                _defense.ContainsKey(command.PlayId!),
+            ExhibitionCommandKind.SelectDefensePlay => !offense && CanSelectDefense(command.PlayId!),
             ExhibitionCommandKind.Audible => offense && _phase == ExhibitionPhase.PreSnap &&
                 _runner is not null && _offense.ContainsKey(command.PlayId!) &&
                 (!_hurryUpActive || (_offenseId is not null &&
@@ -491,6 +506,15 @@ public sealed partial class ExhibitionMatch : IDisposable
 
     private bool CanSelectScrimmage() => _phase == ExhibitionPhase.PlaySelection &&
         !_down.IsKickoff && (!_down.IsTryAttempt || _tryOption == TryOption.TwoPoint);
+
+    /// <summary>
+    /// A defensive call is legal when it belongs to the current phase's book. Scrimmage defenses are legal for
+    /// scrimmage plays; a kicked try additionally accepts the authored block and safe looks that the live kick
+    /// executes, so the displayed call and the aligned unit always match.
+    /// </summary>
+    private bool CanSelectDefense(string playId) =>
+        (CanSelectScrimmage() && _defense.ContainsKey(playId)) ||
+        (CanSelectTryDefense() && (_defense.ContainsKey(playId) || _kickDefense.ContainsKey(playId)));
 
     private void Apply(ExhibitionCommand command)
     {
@@ -853,7 +877,32 @@ public sealed partial class ExhibitionMatch : IDisposable
         _defensiveStrength = DefensiveStrength.Resolve(options);
         _playHash = _runner.ComputeStateHash();
         _preSnapTick = _tick;
+        ApplyHomeFieldPressureCadence();
         _phase = ExhibitionPhase.PreSnap;
+    }
+
+    /// <summary>
+    /// Charges the visiting offense's fixed silent-count cost once when a scrimmage play enters PreSnap.
+    /// Audibles and strength flips rebuild the same pre-snap state and must not charge it again.
+    /// </summary>
+    private void ApplyHomeFieldPressureCadence()
+    {
+        if (_phase == ExhibitionPhase.PreSnap)
+        {
+            return;
+        }
+
+        HomeFieldPressureAssessment pressure = HomeFieldPressureEvaluator.Evaluate(
+            _possession, _score, _gameClock, _down, ExhibitionPhase.PreSnap, _config.NeutralSite);
+        if (pressure.CadenceTicks <= 0)
+        {
+            return;
+        }
+
+        _playClock = _playClock with
+        {
+            RemainingTicks = Math.Max(0, _playClock.RemainingTicks - pressure.CadenceTicks)
+        };
     }
 
     private void AdvancePreSnap()
@@ -1138,7 +1187,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         TeamSide? winner = !final || _score.HomeScore == _score.AwayScore ? null :
             _score.HomeScore > _score.AwayScore ? TeamSide.Home : TeamSide.Away;
         var snapshot = new ExhibitionSnapshot(_matchId, new SimulationTick(_tick), _phase, _config, _possession,
-            _kickingTeam, _score, _gameClock, _playClock, _down, null, _offenseId, _defenseId,
+            _kickingTeam, _score, _gameClock, _playClock, _down, null, _offenseId, _tryDefenseSelection ?? _defenseId,
             _pendingRuling?.Penalties ?? _pendingFlags, _lastRuling, _playNumber, _driveNumber, winner,
             final && winner is null, string.Empty)
         {
