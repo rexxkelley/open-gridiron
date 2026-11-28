@@ -1473,6 +1473,10 @@ internal sealed class PlayView
         bool runningAfterCatch = current.Passing?.Ball.Owner is { Value: > 1 } runner &&
             runner.Value <= _options.Offense.Slots.Count && !playingDefense;
         string protectTag = _frame?.ProtectBallHeld == true ? "  ·  PROTECT" : string.Empty;
+        if (!playingDefense && phase == PlayPhase.Live && current.Passing?.Ball.Owner is { } moveCarrier)
+        {
+            protectTag += CarrierMoveInput.HudTag(current, moveCarrier);
+        }
         string control = playingDefense
             ? $"Defense P{_focus.Value} ({qb})"
             : runningAfterCatch

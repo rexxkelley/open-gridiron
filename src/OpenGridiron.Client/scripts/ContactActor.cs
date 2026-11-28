@@ -767,6 +767,35 @@ internal sealed class ContactActor
         }
     }
 
+    /// <summary>
+    /// Presentation cue for a committed carrier move. Reuses authored contact clips (no move-specific clips exist yet)
+    /// and the procedural lean; the capsule fallback shows the lean and the authoritative path only.
+    /// </summary>
+    public void PlayCarrierMove(ContactActionKind move, Vector3 cutDirection)
+    {
+        switch (move)
+        {
+            case ContactActionKind.Juke:
+                ApplyContactImpulse(cutDirection, 3f);
+                break;
+            case ContactActionKind.Spin:
+                ApplyContactImpulse(cutDirection, 2f);
+                _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle, 0, 0.05f, playbackScale: 1.25f, restart: true);
+                break;
+            case ContactActionKind.StiffArm:
+                _rig?.PlayOneShot(ContactAnimationPlan.BlockShed, ContactAnimationPlan.BlockShedShedSeconds * 0.5f,
+                    0.06f, playbackScale: 1.2f, restart: true);
+                break;
+            case ContactActionKind.Truck:
+                _rig?.PlayOneShot(ContactAnimationPlan.BullRush, 0, 0.06f, playbackScale: 1.2f, restart: true);
+                break;
+            case ContactActionKind.Dive:
+                _rig?.PlayOneShot(ContactAnimationPlan.TackleDive, ContactAnimationPlan.TackleDiveStartSeconds, 0.05f,
+                    restart: true, allowEarlyExit: false);
+                break;
+        }
+    }
+
     public void PlayBrokenTackle() => _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
         ContactAnimationPlan.BrokenTackleBreakSeconds, 0.06f, restart: true);
 

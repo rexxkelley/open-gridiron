@@ -34,7 +34,10 @@ public enum SimulationEventKind
     QuarterbackSacked,
     Touchdown,
     Safety,
-    SimultaneousCatch
+    SimultaneousCatch,
+    CarrierMoveStarted,
+    CarrierMoveFailed,
+    CarrierGaveUp
 }
 
 /// <summary>A committed fact identified within its match by tick and zero-based ordinal.</summary>

@@ -4,7 +4,28 @@ using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
 
-public enum ContactActionKind { None, Tackle, Block, Shed, ProtectBall, Recover }
+public enum ContactActionKind
+{
+    None, Tackle, Block, Shed, ProtectBall, Recover,
+
+    /// <summary>Ball-carrier sidestep. Aggressiveness sign picks the side: negative left, positive right, 0 away from pursuit.</summary>
+    Juke,
+
+    /// <summary>Ball-carrier spin away from contact. Aggressiveness sign picks the side like <see cref="Juke"/>.</summary>
+    Spin,
+
+    /// <summary>Ball-carrier arm extension against a side or frontal tackle.</summary>
+    StiffArm,
+
+    /// <summary>Ball-carrier lowered-shoulder run through a frontal tackle.</summary>
+    Truck,
+
+    /// <summary>Ball-carrier forward lunge that ends with the carrier down where he lands.</summary>
+    Dive,
+
+    /// <summary>Quarterback feet-first slide: the carrier gives himself up at the spot where the slide begins.</summary>
+    Slide
+}
 
 /// <summary>Tackle commitment. Wrap is conservative, Aggressive trades balance for closing force.</summary>
 public enum TackleStyle { Standard, Wrap, Aggressive }
@@ -48,6 +69,17 @@ public readonly record struct ContactIntent(
     public static ContactIntent Shed(float aggressiveness = 0) => new(ContactActionKind.Shed, null, aggressiveness);
     public static ContactIntent ProtectBall() => new(ContactActionKind.ProtectBall);
     public static ContactIntent Recover() => new(ContactActionKind.Recover);
+    public static ContactIntent Juke(float side = 0) => new(ContactActionKind.Juke, null, side);
+    public static ContactIntent Spin(float side = 0) => new(ContactActionKind.Spin, null, side);
+    public static ContactIntent StiffArm() => new(ContactActionKind.StiffArm);
+    public static ContactIntent Truck() => new(ContactActionKind.Truck);
+    public static ContactIntent Dive() => new(ContactActionKind.Dive);
+    public static ContactIntent Slide() => new(ContactActionKind.Slide);
+
+    /// <summary>True for the ball-carrier move actions (juke through slide).</summary>
+    public static bool IsCarrierMove(ContactActionKind kind) =>
+        kind is ContactActionKind.Juke or ContactActionKind.Spin or ContactActionKind.StiffArm or
+            ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide;
 
     internal bool IsCanonical() => Kind switch
     {
@@ -57,6 +89,9 @@ public readonly record struct ContactIntent(
         ContactActionKind.Shed => Target is null && IsCanonicalEffort(),
         ContactActionKind.ProtectBall => Target is null && Aggressiveness == 0,
         ContactActionKind.Recover => Target is null && Aggressiveness == 0,
+        ContactActionKind.Juke or ContactActionKind.Spin => Target is null && Aggressiveness is -1 or 0 or 1,
+        ContactActionKind.StiffArm or ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide =>
+            Target is null && Aggressiveness == 0,
         _ => false
     };
 
@@ -157,8 +192,13 @@ public sealed record ContactSnapshot(
 {
     public ContactDiagnostics? Diagnostics { get; init; }
 
+    /// <summary>Ball-carrier move and stamina projection while a carrier possesses the ball, otherwise null.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CarrierMoveSnapshot? CarrierMove { get; init; }
+
     internal void Validate(IReadOnlyList<PlayerSnapshot> roster, SimulationTick tick)
     {
+        CarrierMove?.Validate(tick);
         ArgumentNullException.ThrowIfNull(Players);
         ArgumentNullException.ThrowIfNull(Engagements);
         int lastPlayerId = 0;

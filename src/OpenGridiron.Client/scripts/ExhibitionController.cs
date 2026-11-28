@@ -111,6 +111,7 @@ public sealed partial class ExhibitionController : Node3D
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
     private int _runnerProtectBufferTicks;
+    private readonly CarrierMoveInput _carrierMoves = new();
     private PlayerId _controlledDefender = new(12);
     private readonly DefensivePlayInput _defenseInput = new();
     private readonly CameraRelativeInputStabilizer _inputStabilizer = new();
@@ -2126,6 +2127,13 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        if (humanOffense && _currentPlaySnapshot is { } moveSnap && OffensiveCarrier(moveSnap).HasValue &&
+            _carrierMoves.Capture(@event, passState.CanThrowForwardPass, _feel.InputBufferTicks))
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (humanOffense && passState.CanThrowForwardPass)
         {
             if (PlayControls.IsLiveThrowawayEvent(@event))
@@ -2284,7 +2292,8 @@ public sealed partial class ExhibitionController : Node3D
             bool runnerMode = !qb || passState.IsQuarterbackRunner || _qbScrambleLatched ||
                 _activePlayOptions.Offense.Kind == PlayKind.Run;
             _protectBallHeld = runnerMode && (PracticeInput.IsProtectBallHeld() || runnerProtectBuffered);
-            ContactIntent contact = _protectBallHeld ? ContactIntent.ProtectBall() : default;
+            ContactIntent contact = _carrierMoves.Take(playSnap, carrier) ??
+                (_protectBallHeld ? ContactIntent.ProtectBall() : default);
             SubmitPlayCommand(snap.Possession, OffenseController, playSnap, carrier, move, ball, contact);
         }
 
@@ -2436,6 +2445,7 @@ public sealed partial class ExhibitionController : Node3D
         _defenseInput.Clear();
         _runnerProtectBufferTicks = 0;
         _protectBallHeld = false;
+        _carrierMoves.Clear();
         _inputStabilizer.Reset();
     }
 
