@@ -22,6 +22,7 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
     private readonly List<DriveSummary> _drives = [];
     private readonly TeamAccumulator _home = new(TeamSide.Home);
     private readonly TeamAccumulator _away = new(TeamSide.Away);
+    private readonly PlayCallLog _calls = new();
 
     private MatchId _matchId = new(1);
     private ScoreState _score = new(0, 0, [0, 0, 0, 0], [0, 0, 0, 0], 0, 0);
@@ -119,6 +120,30 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         }
     }
 
+    /// <summary>
+    /// The most recent ruled down with the calls the authority executed (after audibles), or null before the
+    /// first ruling. Pre-snap dead-ball fouls are skipped because neither call ran.
+    /// </summary>
+    public ExecutedPlayCall? GetLastExecutedCall()
+    {
+        lock (_gate)
+        {
+            return _calls.Last;
+        }
+    }
+
+    /// <summary>
+    /// Per-call usage for <paramref name="team"/> as offense (<paramref name="offense"/> true) or defense.
+    /// Counting semantics are documented on <see cref="PlayCallUsage"/>.
+    /// </summary>
+    public ImmutableArray<PlayCallUsage> GetPlayCallUsage(TeamSide team, bool offense)
+    {
+        lock (_gate)
+        {
+            return _calls.Usage(team, offense);
+        }
+    }
+
     /// <summary>Clears every aggregate so the recorder can be reused for another match.</summary>
     public void Reset()
     {
@@ -134,6 +159,7 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         _committed.Clear();
         _scoringPlays.Clear();
         _drives.Clear();
+        _calls.Clear();
         _home.Clear();
         _away.Clear();
         _matchId = new MatchId(1);
@@ -190,6 +216,7 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         if (noPlay)
         {
             // A nullified play never ends the series, so the active drive remains open.
+            _calls.Record(commit, play, officialScrimmagePlay: false, offensiveYards: 0f);
             return;
         }
 
@@ -197,10 +224,20 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         if (play.Kick is { } kick)
         {
             CreditKick(commit, play, kick);
+            _calls.Record(commit, play, officialScrimmagePlay: false, offensiveYards: 0f);
         }
         else if (scrimmage)
         {
+            // The call log takes the exact box-score delta so per-call yards always reconcile with team totals.
+            TeamAccumulator offenseTotals = Team(play.Offense);
+            float yardsBefore = offenseTotals.NetPassingYards + offenseTotals.RushingYards;
             CreditScrimmagePlay(play);
+            _calls.Record(commit, play, officialScrimmagePlay: true,
+                offenseTotals.NetPassingYards + offenseTotals.RushingYards - yardsBefore);
+        }
+        else
+        {
+            _calls.Record(commit, play, officialScrimmagePlay: false, offensiveYards: 0f);
         }
 
         if (scrimmage || scrimmageKick)

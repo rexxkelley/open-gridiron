@@ -161,6 +161,7 @@ public sealed partial class ExhibitionController : Node3D
 
         _hud = new ExhibitionHud();
         _playCaller = new ExhibitionPlayCallerUi();
+        _playCaller.SetInsightSource(new StatsRecorderInsightSource(_bundle.Stats), _bundle.HomeTeam, _bundle.AwayTeam);
         _kickMeter = new ExhibitionKickMeter();
         _scrimmageMarkers = new FieldScrimmageMarkers(this, FieldDimensions.Reference);
         AddChild(_hud);

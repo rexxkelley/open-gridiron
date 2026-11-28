@@ -207,6 +207,15 @@ internal static class PlayCallerChecks
         Require(caller.VisibleCards.Count >= 5 &&
                 caller.VisibleCards.All(static c => c.Metadata?.FormationGroup == "Shotgun"),
             "Every card under Offense Formation > Shotgun must accurately carry Shotgun formation metadata.");
+        // #8: formation pills carry the book's play count and the inspector reports usage and key players.
+        int shotgunCount = PlayCallerInsights.CountPlaysInFormation(controller.Match.OffensePlaybook, true, "Shotgun");
+        Require(shotgunCount == caller.VisibleCards.Count,
+            $"Shotgun pill count {shotgunCount} must equal the Shotgun cards shown ({caller.VisibleCards.Count}).");
+        Require(caller.InspectorUsageText.Contains("Not called yet", StringComparison.Ordinal) &&
+                caller.InspectorUsageText.Contains("Shotgun:", StringComparison.Ordinal) &&
+                caller.InspectorUsageText.Contains("Key: ", StringComparison.Ordinal),
+            $"Offense inspector must show call usage, formation usage and key players, got '{caller.InspectorUsageText}'.");
+        Require(caller.OpponentInfoText.Length == 0, "The offense caller must not show the defensive pre-call line.");
 
         // Cycle category via gamepad RB: Formation -> Concept (PlayType)
         caller.HandleInputForCheck(JoyPress(JoyButton.RightShoulder));
@@ -244,6 +253,19 @@ internal static class PlayCallerChecks
         controller.AdvanceOneAuthoritativeTick();
         Require(controller.Match.Snapshot.SelectedOffensePlayId == "shotgun-slants",
             "Authoritative match must admit the called offensive play.");
+
+        // #10: before the defensive call only public personnel is shown, never the live offensive call.
+        string opponentInfo = caller.OpponentInfoText;
+        PlayDefinition liveCall = controller.Match.OffensePlaybook["shotgun-slants"];
+        Require(opponentInfo.Contains("PERSONNEL", StringComparison.Ordinal),
+            $"Defense caller must show the offense's personnel grouping, got '{opponentInfo}'.");
+        Require(!opponentInfo.Contains("slant", StringComparison.OrdinalIgnoreCase) &&
+                !opponentInfo.Contains(liveCall.Name, StringComparison.OrdinalIgnoreCase) &&
+                !opponentInfo.Contains("Shotgun", StringComparison.OrdinalIgnoreCase),
+            $"Defense pre-call info must not leak the live offensive call, got '{opponentInfo}'.");
+        Require(caller.PreviousMatchup is null ||
+                caller.PreviousMatchup.Offense.Title.Contains("Kick", StringComparison.Ordinal),
+            "Before the first scrimmage ruling the previous matchup can only be the opening kick.");
 
         // 2. Defense category tabs, sub-filters, gamepad navigation, favorites, and diagram verification!
         Require(caller.IsPlayCallerVisible && caller.AreCategoryTabsVisible,
