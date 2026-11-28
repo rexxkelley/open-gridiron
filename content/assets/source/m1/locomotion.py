@@ -9,13 +9,13 @@ from mathutils import Quaternion, Vector
 SIDES = (("L", 1), ("R", -1))
 # Frames at 30 Hz, speed in m/s, stance fraction, swing lift, pelvis drop, torso pitch, arm swing.
 GAITS = {
-    "Walk": (30, 1.6, .60, .09, .063, 3, 23),
-    "Jog": (24, 3.4, .40, .21, .090, 10, 32),
-    "Run": (22, 4.8, .30, .31, .120, 16, 46),
-    "Sprint": (20, 6.8, .22, .43, .130, 23, 61),
-    "StrafeLeft": (24, 3.0, .55, .13, .159, 13, 12),
-    "StrafeRight": (24, 3.0, .55, .13, .159, 13, 12),
-    "Backpedal": (24, 2.7, .55, .15, .134, 15, 18),
+    "Walk": (30, 1.6, .60, .10, .064, 4, 24),
+    "Jog": (24, 3.4, .40, .24, .098, 12, 40),
+    "Run": (22, 4.8, .30, .35, .132, 18, 54),
+    "Sprint": (20, 6.8, .22, .48, .148, 26, 68),
+    "StrafeLeft": (24, 3.0, .55, .15, .210, 20, 14),
+    "StrafeRight": (24, 3.0, .55, .15, .210, 20, 14),
+    "Backpedal": (24, 2.7, .55, .18, .195, 24, 26),
 }
 TRANSITIONS = {"Brake": (21, 4.0), "CutLeft": (18, 4.5), "CutRight": (18, 4.5)}
 STRAFE_CONTACT_SPEED = 1.65
@@ -64,18 +64,21 @@ def leg(rig, side, target, foot_delta):
     world_rotation(rig, names[2], foot_delta)
 
 
-def body_pose(rig, shift, lean, twist, bank=0):
+def body_pose(rig, shift, lean, twist, bank=0, pelvis_bank=0, head_pitch_scale=.25):
     pelvis = rig.pose.bones["Pelvis"]
     pelvis.location = pelvis.bone.matrix_local.to_quaternion().inverted() @ Vector(shift)
-    world_rotation(rig, "Pelvis", yaw(-twist * .45))
+    world_rotation(rig, "Pelvis",
+                   Quaternion((0, 1, 0), radians(pelvis_bank)) @ yaw(-twist * .52))
     world_rotation(rig, "Chest", Quaternion((0, 1, 0), radians(bank)) @ pitch(lean) @ yaw(twist))
-    world_rotation(rig, "Head", pitch(lean * .20) @ yaw(twist * .35))
+    # Keep eyes level and locked downfield while the shoulders drive and counter-rotate.
+    world_rotation(rig, "Head", pitch(lean * head_pitch_scale) @ yaw(twist * .22))
 
 
-def arms(rig, side, sign, swing, bend, spread):
+def arms(rig, side, sign, swing, bend, spread, inward_yaw=0):
     upper = Quaternion((0, 1, 0), radians(-sign * spread)) @ pitch(swing)
     world_rotation(rig, f"UpperArm.{side}", upper)
-    world_rotation(rig, f"Forearm.{side}", upper @ pitch(-bend))
+    fore = upper @ yaw(-sign * inward_yaw) @ pitch(-bend)
+    world_rotation(rig, f"Forearm.{side}", fore)
 
 
 def boot(boot_vertices, side, x, forward, lift, angle):
@@ -111,10 +114,28 @@ def cyclic(rig, boot_vertices, name, t):
     reverse = name == "Backpedal"
     travel = (-1 if name == "StrafeRight" or reverse else 1)
     wave = cos(tau * t)
-    bounce = .027 if name in ("Run", "Sprint") else .015
-    body_pose(rig, (.016 * wave, 0, -drop - bounce * cos(2 * tau * t)),
-              lean + 2 * sin(2 * tau * t), (5 if lateral else 10) * wave,
-              -travel * 8 if lateral else 0)
+    quad = sin(tau * t)
+    if name == "Sprint":
+        bounce, twist_amp, hip_roll, chest_bank = .034, 17, 5.2, -3.5 * wave
+    elif name == "Run":
+        bounce, twist_amp, hip_roll, chest_bank = .029, 13, 4.0, -2.5 * wave
+    elif name == "Jog":
+        bounce, twist_amp, hip_roll, chest_bank = .020, 9, 2.5, -1.5 * wave
+    elif lateral:
+        bounce, twist_amp, hip_roll, chest_bank = .018, 6, 3.0, -travel * 11
+    elif reverse:
+        bounce, twist_amp, hip_roll, chest_bank = .016, 11, 3.0, -1.8 * wave
+    else:
+        bounce, twist_amp, hip_roll, chest_bank = .013, 6, 2.0, -1.0 * wave
+
+    lat_sway = (.024 if name in ("Run", "Sprint") else .018) * wave
+    head_scale = .10 if (reverse or lateral) else (.16 if name in ("Run", "Sprint") else .22)
+    body_pose(rig, (lat_sway, 0, -drop - bounce * cos(2 * tau * t)),
+              lean + (3.2 if name in ("Run", "Sprint") else 2.0) * sin(2 * tau * t),
+              twist_amp * wave,
+              chest_bank,
+              pelvis_bank=hip_roll * quad,
+              head_pitch_scale=head_scale)
     distance = speed * frames / 30 * stance
     feet = []
     for side, s in SIDES:
@@ -122,7 +143,9 @@ def cyclic(rig, boot_vertices, name, t):
         if phase < stance:
             stride = distance * (.5 - phase / stance)
             height = 0
-            roll = -13 * (1 - ease(phase / (.19 * stance))) + 26 * ease((phase / stance - .73) / .27)
+            heel_angle = -16 if name in ("Run", "Sprint") else -13
+            toe_angle = 34 if name == "Sprint" else (30 if name == "Run" else 24)
+            roll = heel_angle * (1 - ease(phase / (.19 * stance))) + toe_angle * ease((phase / stance - .70) / .30)
         else:
             recovery = (phase - stance) / (1 - stance)
             stride = distance * (ease(recovery) - .5)
@@ -135,28 +158,46 @@ def cyclic(rig, boot_vertices, name, t):
                 stride -= swing_tangent * recovery * (1 - recovery / edge) ** 2
             elif lead < edge:
                 stride += swing_tangent * lead * (1 - lead / edge) ** 2
-            height = lift * sin(pi * recovery) ** 1.4
-            roll = 26 * (1 - ease(recovery / .48)) - 13 * ease((recovery - .62) / .38)
+            height = lift * sin(pi * recovery) ** 1.32
+            heel_angle = -16 if name in ("Run", "Sprint") else -13
+            toe_angle = 34 if name == "Sprint" else (30 if name == "Run" else 24)
+            roll = toe_angle * (1 - ease(recovery / .46)) + heel_angle * ease((recovery - .60) / .40)
         if lateral:
-            # Place the feet wider for the lateral plant and preserve separation through the shuffle.
-            x = .41 * s + travel * stride * (STRAFE_CONTACT_SPEED / speed)
-            feet.append(boot(boot_vertices, side, x, .075 * s, height, roll * .26))
+            # Wide athletic shuffle base with clear knee bend and separation.
+            x = .43 * s + travel * stride * (STRAFE_CONTACT_SPEED / speed)
+            feet.append(boot(boot_vertices, side, x, .085 * s, height, roll * .24))
         else:
-            feet.append(boot(boot_vertices, side, .149 * s, travel * stride, height, travel * roll))
-        arm_phase = cos(tau * (phase - .035))
-        elbow = (33 if name == "Walk" else 68) + 17 * arm_phase
-        arms(rig, side, s, swing * arm_phase + (1 if name == "Walk" else 12),
-             elbow, 6 if lateral else -4)
+            stance_w = .165 if reverse else .148
+            feet.append(boot(boot_vertices, side, stance_w * s, travel * stride, height, travel * roll))
+        arm_phase = cos(tau * (phase - .04))
+        if lateral:
+            # Coiled athletic defensive ready hands during lateral shuffle.
+            arms(rig, side, s, -28 + swing * arm_phase, 88 - 8 * arm_phase, 18, inward_yaw=14)
+        elif reverse:
+            # Compact DB backpedal pump biased forward to keep weight over toes.
+            arms(rig, side, s, -18 + swing * arm_phase, 94 - 12 * arm_phase, 11, inward_yaw=12)
+        elif name == "Walk":
+            arms(rig, side, s, swing * arm_phase + 2, 24 - 10 * arm_phase, 7, inward_yaw=6)
+        else:
+            # Cheek-to-hip sprinter pump: elbow tighter driving forward, opens slightly driving back.
+            fwd_drive = max(0.0, -arm_phase)
+            elbow = (86 if name == "Jog" else 94) + 18 * fwd_drive - 14 * max(0.0, arm_phase)
+            spread = 10 + 4 * fwd_drive
+            inward = (14 if name == "Sprint" else 11) * fwd_drive + 4
+            arms(rig, side, s, swing * arm_phase - 6, elbow, spread, inward_yaw=inward)
     plant_feet(rig, feet)
 
 
 def idle(rig, boot_vertices, t):
     breath = sin(tau * t)
-    body_pose(rig, (.013 * breath, 0, -.106 + .009 * breath), 12 + 1.5 * breath, 2 * breath)
+    shift = sin(tau * t + .7)
+    body_pose(rig, (.018 * shift, 0, -.124 + .011 * breath),
+              14 + 1.8 * breath, 3.2 * shift, bank=1.4 * shift, pelvis_bank=-1.2 * shift,
+              head_pitch_scale=.18)
     feet = []
     for side, s in SIDES:
-        feet.append(boot(boot_vertices, side, s * .195, .064 * s, 0, 0))
-        arms(rig, side, s, -13 + 4 * s + 2 * breath, 44, 0)
+        feet.append(boot(boot_vertices, side, s * .215, .072 * s, 0, 0))
+        arms(rig, side, s, -16 + 3 * s + 2.5 * breath, 52 - 3 * breath, 10, inward_yaw=10)
     plant_feet(rig, feet)
 
 
@@ -165,27 +206,30 @@ def transition(rig, boot_vertices, name, t):
     lead = -1 if name == "CutRight" else 1
     settle = ease((t - .48) / .52)
     load = sin(pi * ease(t))
-    lateral = lead * .17 * load if cut else 0
-    body_pose(rig, (lateral, .06 * load, -.112 - .105 * load),
-              12 - (8 if cut else 21) * load, lead * 18 * load if cut else 5 * load,
-              lead * -19 * load if cut else 0)
+    lateral = lead * .22 * load if cut else 0
+    body_pose(rig, (lateral, .08 * load, -.130 - .145 * load),
+              14 - (6 if cut else 24) * load, lead * 26 * load if cut else 7 * load,
+              lead * -24 * load if cut else 0,
+              pelvis_bank=lead * -10 * load if cut else 0,
+              head_pitch_scale=.16)
     feet = []
     for side, s in SIDES:
         planted = s == lead
         if planted:
             advance = ease(t / .27)
-            forward = .12 + .48 * advance - .54 * settle
-            width = .195 + (.19 if cut else .034) * advance * (1 - settle)
-            lift = .09 * sin(pi * advance) + .09 * sin(pi * settle)
-            roll = -16 * sin(pi * advance)
+            forward = .14 + .52 * advance - .58 * settle
+            width = .210 + (.24 if cut else .050) * advance * (1 - settle)
+            lift = .10 * sin(pi * advance) + .10 * sin(pi * settle)
+            roll = -20 * sin(pi * advance)
         else:
             catch_up = ease((t - .34) / .52)
-            forward = -.32 + .25 * catch_up
-            width = .195
-            lift = .16 * sin(pi * catch_up)
-            roll = 18 * (1 - catch_up)
+            forward = -.36 + .28 * catch_up
+            width = .205
+            lift = .20 * sin(pi * catch_up)
+            roll = 22 * (1 - catch_up)
         feet.append(boot(boot_vertices, side, s * width, forward, lift, roll))
-        arms(rig, side, s, -13 + 4 * s + (34 if planted else -22) * load, 44 + 15 * load, 16 * load)
+        arm_swing = -14 + 4 * s + (46 if planted else -38) * load
+        arms(rig, side, s, arm_swing, 66 + 24 * load, 18 * load + 9, inward_yaw=12 * (1 - load))
     plant_feet(rig, feet)
 
 

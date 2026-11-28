@@ -11,9 +11,9 @@ namespace OpenGridiron.Client;
 /// </summary>
 internal sealed partial class BodyPolishModifier : SkeletonModifier3D
 {
-    private const float MaxSpineTwistRadians = 0.21f; // ~12 deg
-    private const float MaxHeadYawRadians = 0.56f;    // ~32 deg
-    private const float MaxHeadPitchRadians = 0.24f;  // ~14 deg
+    private const float MaxSpineTwistRadians = 0.28f; // ~16 deg
+    private const float MaxHeadYawRadians = 0.60f;    // ~34 deg
+    private const float MaxHeadPitchRadians = 0.26f;  // ~15 deg
 
     private Skeleton3D _skeleton = null!;
     private AnimationPlayer _player = null!;
@@ -186,11 +186,21 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
 
         // 1. Spine counter-twist / hip-shoulder lead during turns and lateral cuts.
         float locomotionGate = _speed > 0.35f && IsLocomotionClip(_clip) ? Mathf.Clamp((_speed - 0.35f) / 1.5f, 0f, 1f) : 0f;
-        float turnLead = Mathf.Clamp(_yawRate * 0.055f, -MaxSpineTwistRadians, MaxSpineTwistRadians) * locomotionGate;
-        float cutTwist = Mathf.Clamp(_lateralShare * 0.14f, -0.14f, 0.14f) * locomotionGate;
+        float turnLead = Mathf.Clamp(_yawRate * 0.072f, -MaxSpineTwistRadians, MaxSpineTwistRadians) * locomotionGate;
+        float cutTwist = Mathf.Clamp(_lateralShare * 0.17f, -0.17f, 0.17f) * locomotionGate;
         float targetSpineYaw = Mathf.Clamp(turnLead + cutTwist, -MaxSpineTwistRadians, MaxSpineTwistRadians);
         float targetSpinePitch = 0f;
-        float targetSpineRoll = Mathf.Clamp(-_yawRate * 0.022f, -0.07f, 0.07f) * locomotionGate;
+        float targetSpineRoll = Mathf.Clamp(-_yawRate * 0.030f, -0.10f, 0.10f) * locomotionGate;
+
+        // 1b. Trench push-pull organic struggle during sustained blocking engagements.
+        if (_clip is ContactAnimationPlan.BlockDrive or ContactAnimationPlan.BullRushDrive)
+        {
+            float surgeA = Mathf.Sin(_clockSeconds * 6.8f + _phaseOffset * Mathf.Tau);
+            float surgeB = Mathf.Cos(_clockSeconds * 4.3f + _phaseOffset * Mathf.Tau * 1.9f);
+            targetSpinePitch += Mathf.DegToRad(3.6f) * surgeA;
+            targetSpineYaw += Mathf.DegToRad(5.5f) * surgeB;
+            targetSpineRoll += Mathf.DegToRad(3.2f) * surgeA * surgeB;
+        }
 
         // 2. Optional upper-body focus (handoff pivot/lean or tackle-wrap square-up).
         if (_upperBodyTarget is { } upperTarget && _upperBodyWeight > 0.005f)

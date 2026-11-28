@@ -352,6 +352,7 @@ internal sealed class ExhibitionKickPresentation
         if (_leg is not null)
         {
             _leg.Swing = 0;
+            _leg.Phase = 0;
         }
 
         for (int i = 0; i < _actors.Length; i++)
@@ -505,6 +506,7 @@ internal sealed class ExhibitionKickPresentation
         if (_leg is not null)
         {
             _leg.Swing = swing;
+            _leg.Phase = strikeTime;
         }
 
         // A weight shift and follow-through also read on the capsule fallback.
@@ -932,8 +934,10 @@ internal sealed class ExhibitionKickPresentation
         ContactActor actor = _actors[i];
         actor.UpdatePose(pose, pose, 1);
         actor.UpdateMotion(motion, snap);
+        bool readyStance = !lineStance && i != 0 && motion.Speed < 0.25f && _elapsed < StrikeSeconds;
         actor.ApplyState(new PlayerContactSnapshot(actor.PlayerId, ContactStatus.Open, 1),
-            false, false, null, lineStance && i is >= 2 and < 9, lineStance && i is >= 11 and < 18, motion.Speed);
+            false, false, null, lineStance && i is >= 2 and < 9, lineStance && i is >= 11 and < 18, motion.Speed,
+            preSnapReady: readyStance);
         actor.AdvanceAnimation(delta);
         _poses[i] = pose;
     }
@@ -1100,9 +1104,21 @@ internal readonly struct KickTrajectory
 
 internal sealed partial class ExhibitionKickLeg : SkeletonModifier3D
 {
-    private int _thigh;
-    private int _shin;
+    private int _pelvis;
+    private int _chest;
+    private int _head;
+    private int _thighR;
+    private int _shinR;
+    private int _footR;
+    private int _thighL;
+    private int _shinL;
+    private int _upperArmL;
+    private int _forearmL;
+    private int _upperArmR;
+    private int _forearmR;
+
     public float Swing { get; set; }
+    public float Phase { get; set; }
 
     public static ExhibitionKickLeg? Attach(Node3D actor)
     {
@@ -1111,14 +1127,28 @@ internal sealed partial class ExhibitionKickLeg : SkeletonModifier3D
             return null;
         }
 
-        int thigh = skeleton.FindBone("Thigh.R");
-        int shin = skeleton.FindBone("Shin.R");
-        if (thigh < 0 || shin < 0)
+        int thighR = skeleton.FindBone("Thigh.R");
+        int shinR = skeleton.FindBone("Shin.R");
+        if (thighR < 0 || shinR < 0)
         {
             return null;
         }
 
-        var pose = new ExhibitionKickLeg { _thigh = thigh, _shin = shin };
+        var pose = new ExhibitionKickLeg
+        {
+            _pelvis = skeleton.FindBone("Pelvis"),
+            _chest = skeleton.FindBone("Chest"),
+            _head = skeleton.FindBone("Head"),
+            _thighR = thighR,
+            _shinR = shinR,
+            _footR = skeleton.FindBone("Foot.R"),
+            _thighL = skeleton.FindBone("Thigh.L"),
+            _shinL = skeleton.FindBone("Shin.L"),
+            _upperArmL = skeleton.FindBone("UpperArm.L"),
+            _forearmL = skeleton.FindBone("Forearm.L"),
+            _upperArmR = skeleton.FindBone("UpperArm.R"),
+            _forearmR = skeleton.FindBone("Forearm.R")
+        };
         skeleton.AddChild(pose);
         return pose;
     }
@@ -1126,19 +1156,87 @@ internal sealed partial class ExhibitionKickLeg : SkeletonModifier3D
     public override void _ProcessModificationWithDelta(double delta)
     {
         Skeleton3D skeleton = GetSkeleton();
-        if (Swing <= 0 || skeleton is null)
+        if (Swing <= 0.001f || skeleton is null)
         {
             return;
         }
 
-        Bend(skeleton, _thigh, -1.32f * Swing);
-        Bend(skeleton, _shin, 0.45f * Swing);
+        // Full athletic kick cycle: backswing cocking -> explosive leg whip -> counterbalance follow-through.
+        float p = Mathf.Clamp(Phase > 0.001f ? Phase : Swing * 0.5f, 0f, 1f);
+        float envelope = Mathf.Sin(p * Mathf.Pi);
+        float windup = Mathf.Sin(Mathf.Clamp(p / 0.40f, 0f, 1f) * Mathf.Pi) * (1f - Mathf.SmoothStep(0.32f, 0.46f, p));
+        float follow = Mathf.SmoothStep(0.34f, 0.62f, p) * (1f - Mathf.SmoothStep(0.76f, 1.0f, p));
+
+        // Kicking leg (right): cocks backward with bent knee, then whips high & straight through the ball.
+        float thighRAngle = 0.78f * windup - 1.56f * follow;
+        float shinRAngle = 1.28f * windup + 0.14f * follow;
+        float footRAngle = 0.45f * follow;
+        RotateSkeletonAxis(skeleton, _thighR, Vector3.Right, thighRAngle);
+        RotateSkeletonAxis(skeleton, _shinR, Vector3.Right, shinRAngle);
+        if (_footR >= 0)
+        {
+            RotateSkeletonAxis(skeleton, _footR, Vector3.Right, footRAngle);
+        }
+
+        // Plant leg (left): sinks athletically into the plant and extends slightly through follow-through.
+        if (_thighL >= 0 && _shinL >= 0)
+        {
+            float plantFlex = 0.32f * envelope;
+            RotateSkeletonAxis(skeleton, _thighL, Vector3.Right, -plantFlex);
+            RotateSkeletonAxis(skeleton, _shinL, Vector3.Right, plantFlex * 1.45f);
+        }
+
+        // Pelvis & torso counter-rotation, lean back on follow-through, and lateral bank away from kicking leg.
+        if (_pelvis >= 0)
+        {
+            RotateSkeletonAxis(skeleton, _pelvis, Vector3.Up, -0.28f * windup + 0.38f * follow);
+            RotateSkeletonAxis(skeleton, _pelvis, Vector3.Forward, -0.14f * follow);
+        }
+
+        if (_chest >= 0)
+        {
+            RotateSkeletonAxis(skeleton, _chest, Vector3.Right, 0.14f * windup - 0.26f * follow);
+            RotateSkeletonAxis(skeleton, _chest, Vector3.Up, -0.22f * windup + 0.34f * follow);
+            RotateSkeletonAxis(skeleton, _chest, Vector3.Forward, 0.10f * windup - 0.24f * follow);
+        }
+
+        if (_head >= 0)
+        {
+            // Keep eyes down on the ball through impact, then lift downfield on follow-through.
+            RotateSkeletonAxis(skeleton, _head, Vector3.Right, 0.30f * windup - 0.08f * follow);
+            RotateSkeletonAxis(skeleton, _head, Vector3.Up, 0.24f * windup - 0.30f * follow);
+        }
+
+        // Counterbalance arms: left arm reaches forward/out during plant, sweeps out-and-back on follow-through.
+        if (_upperArmL >= 0 && _forearmL >= 0)
+        {
+            RotateSkeletonAxis(skeleton, _upperArmL, Vector3.Right, -0.75f * windup + 0.45f * follow);
+            RotateSkeletonAxis(skeleton, _upperArmL, Vector3.Forward, 0.42f * windup + 0.82f * follow);
+            RotateSkeletonAxis(skeleton, _forearmL, Vector3.Right, -0.45f * envelope);
+        }
+
+        if (_upperArmR >= 0 && _forearmR >= 0)
+        {
+            RotateSkeletonAxis(skeleton, _upperArmR, Vector3.Right, 0.42f * windup - 0.65f * follow);
+            RotateSkeletonAxis(skeleton, _upperArmR, Vector3.Forward, -0.35f * envelope);
+            RotateSkeletonAxis(skeleton, _forearmR, Vector3.Right, -0.58f * envelope);
+        }
     }
 
-    private static void Bend(Skeleton3D skeleton, int bone, float angle)
+    private static void RotateSkeletonAxis(Skeleton3D skeleton, int bone, Vector3 skeletonAxis, float angle)
     {
-        Vector3 axis = skeleton.GetBoneGlobalPose(bone).Basis.Inverse() * Vector3.Right;
+        if (MathF.Abs(angle) < 0.0005f)
+        {
+            return;
+        }
+
+        Vector3 localAxis = skeleton.GetBoneGlobalPose(bone).Basis.Inverse() * skeletonAxis;
+        if (localAxis.LengthSquared() < 0.00001f)
+        {
+            return;
+        }
+
         skeleton.SetBonePoseRotation(bone,
-            skeleton.GetBonePoseRotation(bone) * new Quaternion(axis.Normalized(), angle));
+            skeleton.GetBonePoseRotation(bone) * new Quaternion(localAxis.Normalized(), angle));
     }
 }

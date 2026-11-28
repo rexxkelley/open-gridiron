@@ -233,14 +233,17 @@ def pole_for(side, target, shoulder):
     sign = 1 if side == "L" else -1
     rise = target.z - shoulder.z
     reach = target.y - shoulder.y
-    tucked = Vector((sign, .15, -.60))
-    backswing = Vector((sign, .70, .10))
-    overhead = Vector((sign, .45, .15))
-    pole = tucked.lerp(backswing, smooth_band(reach, -.06, .18))
-    punch = smooth_band(-reach, .02, .22) * (1 - smooth_band(abs(rise), .13, .40))
-    pole = pole.lerp(Vector((sign, .80, .05)), punch)
-    pole = pole.lerp(Vector((sign, .25, .95)), 1 - smooth_band(target.z, .40, .70))
-    return pole.lerp(overhead, smooth_band(rise, .03, .33))
+    # Keep elbows tucked naturally down and inside during punches, blocks, wraps, and catches.
+    tucked = Vector((sign * .52, .45, -.82))
+    backswing = Vector((sign * .82, .62, -.18))
+    overhead = Vector((sign * .60, .28, -.12))
+    pole = tucked.lerp(backswing, smooth_band(reach, -.04, .20))
+    punch = smooth_band(-reach, .04, .26) * (1 - smooth_band(abs(rise), .16, .42))
+    pole = pole.lerp(Vector((sign * .48, .55, -.78)), punch)
+    # Only flip elbows upward when the torso is prone/low on the ground (target near turf AND shoulder low).
+    prone = (1 - smooth_band(shoulder.z, .55, .92)) * (1 - smooth_band(target.z, .32, .62))
+    pole = pole.lerp(Vector((sign * .30, .25, .92)), prone)
+    return pole.lerp(overhead, smooth_band(rise, .05, .36))
 
 def arm(rig, side, target, bend_history):
     upper = rig.pose.bones[f"UpperArm.{side}"]
@@ -321,45 +324,48 @@ def ground_pose(breath=0.0):
 
 
 def ol_pose(sway=0.0):
-    return pose(pelvis=(.008 + .008 * sway, .020, -.225 + .006 * sway),
-                pelvis_pitch=1, pelvis_yaw=.5 * sway,
-                chest_pitch=21 + 1.5 * sway, chest_bank=1.0 * sway, chest_yaw=2 * sway,
-                head_pitch=-4, head_yaw=-4 + 3 * sway,
-                foot_L=(.260, -.180, 0, -2), foot_R=(-.260, .100, 0, 2),
-                hand_L=(.220 + .008 * sway, -.330, 1.280 + .006 * sway),
-                hand_R=(-.220 + .008 * sway, -.330, 1.280 + .006 * sway))
+    # Wide, deep athletic 2-point offensive line stance: hips sunk, flat back, level eyes across LOS, hands loaded.
+    return pose(pelvis=(.008 + .010 * sway, .035, -.335 + .008 * sway),
+                pelvis_pitch=16, pelvis_yaw=1.2 * sway,
+                chest_pitch=37 + 1.8 * sway, chest_bank=1.4 * sway, chest_yaw=2.5 * sway,
+                head_pitch=2, head_yaw=-2 + 3 * sway,
+                foot_L=(.310, -.200, 0, -3), foot_R=(-.310, .200, 0, 9),
+                hand_L=(.245 + .008 * sway, -.325, .945 + .008 * sway),
+                hand_R=(-.235 + .008 * sway, -.345, .925 + .008 * sway))
 
 
 def dl_pose(sway=0.0):
-    return pose(pelvis=(.004 + .006 * sway, .015, -.305 + .006 * sway),
-                pelvis_pitch=4, pelvis_yaw=.5 * sway,
-                chest_pitch=34 + 2 * sway, chest_bank=-1.0 * sway, chest_yaw=1.5 * sway,
-                head_pitch=-10, head_yaw=2 + 2 * sway,
-                foot_L=(.240, -.200, 0, -2), foot_R=(-.240, .120, 0, 2),
-                hand_L=(.240, -.220, .820 + .008 * sway),
-                hand_R=(-.240, -.180, .800 + .008 * sway))
+    # Authentic explosive 3-point defensive line stance: right hand down near turf, hips coiled, eyes glaring level across LOS.
+    return pose(pelvis=(.015 + .008 * sway, .045, -.465 + .007 * sway),
+                pelvis_pitch=34, pelvis_bank=-3 + 1.0 * sway, pelvis_yaw=-5 + .8 * sway,
+                chest_pitch=60 + 1.6 * sway, chest_bank=-3 + 1.2 * sway, chest_yaw=-6 + 1.5 * sway,
+                head_pitch=6, head_yaw=2 + 2 * sway,
+                foot_L=(.280, -.260, 0, -4), foot_R=(-.280, .290, 0, 18),
+                hand_L=(.275 + .008 * sway, -.260, .640 + .008 * sway),
+                hand_R=(-.205, -.445, .240))
 
 
 def tackle_wrap():
+    # Explosive low pad-level lunge with tucked elbows wrapping tightly around the waist.
     return [
-        (0.0, pose(pelvis=(.010, -.010, -.140), chest_pitch=18, head_pitch=-4,
-                   foot_L=(.200, -.100, 0, 0), foot_R=(-.200, .100, 0, 0),
-                   hand_L=(.140, -.340, 1.300), hand_R=(-.140, -.340, 1.300))),
-        (0.125, pose(pelvis=(.010, -.040, -.180), chest_pitch=25, head_pitch=-6,
-                     foot_L=(.200, -.140, 0, 0), foot_R=(-.200, .140, 0, 0),
-                     hand_L=(.100, -.460, 1.320), hand_R=(-.100, -.460, 1.320))),
-        (0.3125, pose(pelvis=(.010, -.060, -.220), chest_pitch=30, head_pitch=-8,
-                      foot_L=(.200, -.160, 0, 0), foot_R=(-.200, .160, 0, 0),
-                      hand_L=(.070, -.470, 1.290), hand_R=(-.070, -.470, 1.290))),
-        (0.60, pose(pelvis=(.030, -.050, -.240), chest_pitch=32, chest_yaw=4, head_pitch=-6,
-                    foot_L=(.210, -.200, 0, 0), foot_R=(-.210, .180, 0, 0),
-                    hand_L=(.050, -.440, 1.260), hand_R=(-.050, -.440, 1.260))),
-        (0.8125, pose(pelvis=(.030, -.030, -.200), chest_pitch=28, chest_yaw=2, head_pitch=-3,
-                      foot_L=(.210, -.160, 0, 0), foot_R=(-.210, .160, 0, 0),
-                      hand_L=(.060, -.400, 1.250), hand_R=(-.060, -.400, 1.250))),
-        (1.0, pose(pelvis=(.020, -.020, -.170), chest_pitch=24, head_pitch=-2,
-                   foot_L=(.200, -.120, 0, 0), foot_R=(-.200, .120, 0, 0),
-                   hand_L=(.100, -.360, 1.270), hand_R=(-.100, -.360, 1.270))),
+        (0.0, pose(pelvis=(.010, -.015, -.190), pelvis_pitch=8, chest_pitch=24, head_pitch=2,
+                   foot_L=(.230, -.160, 0, -4), foot_R=(-.230, .180, 0, 10),
+                   hand_L=(.240, -.360, 1.110), hand_R=(-.240, -.360, 1.110))),
+        (0.125, pose(pelvis=(.010, -.055, -.255), pelvis_pitch=16, chest_pitch=36, head_pitch=3,
+                     foot_L=(.240, -.220, 0, -4), foot_R=(-.235, .240, .030, 18),
+                     hand_L=(.220, -.520, 1.040), hand_R=(-.220, -.520, 1.040))),
+        (0.3125, pose(pelvis=(.015, -.085, -.285), pelvis_pitch=20, chest_pitch=42, chest_yaw=6, head_pitch=4,
+                      foot_L=(.240, -.250, 0, 0), foot_R=(-.235, .260, .050, 24),
+                      hand_L=(.095, -.510, 1.020), hand_R=(-.095, -.510, 1.020))),
+        (0.60, pose(pelvis=(.028, -.070, -.295), pelvis_pitch=18, chest_pitch=40, chest_yaw=8, head_pitch=4,
+                    foot_L=(.250, -.260, 0, 0), foot_R=(-.240, .220, .040, 18),
+                    hand_L=(.065, -.460, 1.000), hand_R=(-.065, -.460, 1.000))),
+        (0.8125, pose(pelvis=(.024, -.045, -.245), pelvis_pitch=12, chest_pitch=32, chest_yaw=4, head_pitch=3,
+                      foot_L=(.230, -.190, 0, 0), foot_R=(-.230, .180, 0, 8),
+                      hand_L=(.085, -.410, 1.060), hand_R=(-.085, -.410, 1.060))),
+        (1.0, pose(pelvis=(.016, -.025, -.195), pelvis_pitch=6, chest_pitch=24, head_pitch=2,
+                   foot_L=(.215, -.140, 0, 0), foot_R=(-.215, .140, 0, 4),
+                   hand_L=(.120, -.360, 1.120), hand_R=(-.120, -.360, 1.120))),
     ]
 
 
@@ -469,53 +475,59 @@ def wrap_driven_down_right():
 
 
 def stumble():
+    # Authentic off-balance football save: torso jolts low, off-hand reaches toward turf to catch balance,
+    # legs chop underneath to recover stride.
     return [
         (0.0, carry_ready()),
-        (0.119, pose(pelvis=(-.030, .050, -.120), pelvis_bank=-6,
-                     chest_pitch=6, chest_bank=-10, chest_yaw=6,
-                     head_pitch=-8, head_yaw=-8,
-                     foot_L=(.210, -.020, 0, 0), foot_R=(-.210, .160, 0, 0),
-                     hand_L=(.420, -.100, 1.500), hand_R=(-.470, -.155, 1.380))),
-        (0.405, pose(pelvis=(-.060, .100, -.180), pelvis_bank=-8, pelvis_yaw=4,
-                     chest_pitch=10, chest_bank=-5, chest_yaw=10,
-                     head_pitch=6, head_yaw=6,
-                     foot_L=(.240, .060, 0, 0), foot_R=(-.220, .200, .100, 15),
-                     hand_L=(.400, .020, 1.300), hand_R=(-.440, -.015, 1.210))),
-        (0.70, pose(pelvis=(-.020, .040, -.200), pelvis_bank=-3,
-                    chest_pitch=18, chest_bank=-2, chest_yaw=4,
-                    head_pitch=2, head_yaw=2,
-                    foot_L=(.230, .000, 0, 0), foot_R=(-.220, .180, 0, 0),
-                    hand_L=(.320, -.120, 1.150), hand_R=(-.300, -.080, 1.100))),
-        (0.833, pose(pelvis=(.020, .000, -.140), chest_pitch=20, head_pitch=0,
-                     foot_L=(.210, -.100, 0, 0), foot_R=(-.210, .120, 0, 0),
-                     hand_L=(.180, -.260, 1.240), hand_R=(-.180, -.180, 1.180))),
+        (0.119, pose(pelvis=(-.050, .065, -.165), pelvis_bank=-12, pelvis_pitch=8,
+                     chest_pitch=22, chest_bank=-16, chest_yaw=12,
+                     head_pitch=4, head_yaw=-6,
+                     foot_L=(.230, -.060, 0, 0), foot_R=(-.240, .200, .050, 14),
+                     hand_L=(.360, -.280, 1.120), hand_R=(-.215, -.155, 1.110))),
+        (0.405, pose(pelvis=(-.065, .035, -.345), pelvis_bank=-10, pelvis_pitch=24, pelvis_yaw=10,
+                     chest_pitch=48, chest_bank=-14, chest_yaw=16,
+                     head_pitch=16, head_yaw=-4,
+                     foot_L=(.250, -.240, 0, -4), foot_R=(-.240, .260, .140, 24),
+                     hand_L=(.300, -.440, .610), hand_R=(-.215, -.185, .960))),
+        (0.70, pose(pelvis=(-.025, .015, -.255), pelvis_bank=-4, pelvis_pitch=14,
+                    chest_pitch=32, chest_bank=-5, chest_yaw=6,
+                    head_pitch=8, head_yaw=-2,
+                    foot_L=(.235, .020, .110, 12), foot_R=(-.230, -.180, 0, -4),
+                    hand_L=(.280, -.320, .880), hand_R=(-.215, -.150, 1.060))),
+        (0.833, pose(pelvis=(.015, -.005, -.165), pelvis_pitch=4, chest_pitch=22, head_pitch=3,
+                     foot_L=(.215, -.140, 0, -4), foot_R=(-.215, .140, .040, 8),
+                     hand_L=(.200, -.280, 1.180), hand_R=(-.190, -.140, 1.140))),
         (1.0, ready()),
     ]
 
 
 def broken_tackle():
+    # Violent pad-level drop, right-arm high-and-tight ball clamp, explosive left stiff-arm/shrug
+    # clearly forward-and-out through contact, and high-knee power burst.
     return [
         (0.0, carry_ready()),
-        (0.146, pose(pelvis=(.010, .000, -.170), pelvis_yaw=-4,
-                     chest_pitch=20, chest_yaw=-10, head_yaw=6,
-                     foot_L=(.210, -.130, 0, 0), foot_R=(-.210, .120, 0, 0),
-                     hand_L=(.300, -.360, 1.300), hand_R=(-.180, -.100, 1.120))),
-        (0.35, pose(pelvis=(.060, .030, -.160), pelvis_bank=8, pelvis_yaw=-8,
-                    chest_pitch=24, chest_bank=-10, chest_yaw=-4,
-                    head_pitch=-4, head_yaw=10,
-                    foot_L=(.210, -.060, .080, 8), foot_R=(-.220, .160, 0, 0),
-                    hand_L=(.050, -.360, 1.360), hand_R=(-.220, .000, 1.300))),
-        (0.521, pose(pelvis=(-.040, -.040, -.190), pelvis_bank=-4, pelvis_yaw=8,
-                     chest_pitch=18, chest_bank=6, chest_yaw=12,
-                     head_pitch=2, head_yaw=-8,
-                     foot_L=(.230, -.180, 0, 0), foot_R=(-.230, .180, .120, 16),
-                     hand_L=(.380, -.100, 1.400), hand_R=(-.200, -.160, 1.120))),
-        (0.70, pose(pelvis=(.020, -.020, -.160), chest_pitch=20, chest_yaw=4,
-                    head_yaw=-4, foot_L=(.230, -.020, .080, 8), foot_R=(-.210, .200, 0, 0),
-                    hand_L=(.200, -.350, 1.150), hand_R=(-.200, -.100, 1.150))),
-        (0.854, pose(pelvis=(.020, .000, -.160), chest_pitch=18, chest_yaw=-4,
-                     head_yaw=4, foot_L=(.220, -.220, 0, 0), foot_R=(-.220, .160, .100, 10),
-                     hand_L=(.200, -.100, 1.150), hand_R=(-.200, -.300, 1.150))),
+        (0.146, pose(pelvis=(.020, .015, -.245), pelvis_pitch=14, pelvis_yaw=-12, pelvis_bank=6,
+                     chest_pitch=32, chest_yaw=-20, chest_bank=-8, head_pitch=2, head_yaw=2,
+                     foot_L=(.250, -.180, 0, -4), foot_R=(-.250, .190, 0, 10),
+                     hand_L=(.280, -.410, 1.060), hand_R=(-.200, -.175, 1.030))),
+        (0.35, pose(pelvis=(.055, -.005, -.215), pelvis_pitch=12, pelvis_bank=10, pelvis_yaw=-16,
+                    chest_pitch=28, chest_bank=-12, chest_yaw=-26,
+                    head_pitch=1, head_yaw=4,
+                    foot_L=(.240, -.120, .120, 10), foot_R=(-.260, .200, 0, 8),
+                    hand_L=(.380, -.540, 1.180), hand_R=(-.205, -.165, 1.080))),
+        (0.521, pose(pelvis=(-.030, -.045, -.185), pelvis_pitch=8, pelvis_bank=-8, pelvis_yaw=14,
+                     chest_pitch=24, chest_bank=8, chest_yaw=22,
+                     head_pitch=1, head_yaw=-2,
+                     foot_L=(.240, -.260, 0, -8), foot_R=(-.240, .220, .220, 22),
+                     hand_L=(.360, -.500, 1.210), hand_R=(-.210, -.165, 1.110))),
+        (0.70, pose(pelvis=(.015, -.025, -.150), pelvis_pitch=4, chest_pitch=22, chest_yaw=6,
+                    head_pitch=1, head_yaw=0,
+                    foot_L=(.220, .060, .140, 14), foot_R=(-.215, -.240, 0, -10),
+                    hand_L=(.240, -.300, 1.240), hand_R=(-.210, -.130, 1.130))),
+        (0.854, pose(pelvis=(.018, -.010, -.150), chest_pitch=20, chest_yaw=-6,
+                     head_pitch=1, head_yaw=0,
+                     foot_L=(.210, -.240, 0, -8), foot_R=(-.210, .190, .140, 14),
+                     hand_L=(.220, .060, 1.170), hand_R=(-.205, -.130, 1.130))),
         (1.0, carry_ready()),
     ]
 
@@ -614,201 +626,220 @@ def dl_stance():
 
 
 def block_engage():
+    # Explosive inside-hand chest punch from coiled OL stance with elbows tucked tight and hands level at chest height.
     return [
         (0.0, ol_pose(0)),
-        (0.194, pose(pelvis=(.010, .030, -.240), chest_pitch=24, head_pitch=-4,
-                     foot_L=(.260, -.180, 0, 0), foot_R=(-.260, .100, 0, 0),
-                     hand_L=(.180, -.220, 1.220), hand_R=(-.180, -.220, 1.220))),
-        (0.417, pose(pelvis=(.010, -.030, -.260), chest_pitch=26, head_pitch=-5,
-                     foot_L=(.260, -.200, 0, 0), foot_R=(-.260, .120, 0, 0),
-                     hand_L=(.180, -.460, 1.270), hand_R=(-.180, -.460, 1.270))),
-        (0.60, pose(pelvis=(.010, -.040, -.270), chest_pitch=24, head_pitch=-5,
-                    foot_L=(.260, -.210, 0, 0), foot_R=(-.260, .130, 0, 0),
-                    hand_L=(.200, -.440, 1.280), hand_R=(-.200, -.440, 1.280))),
-        (0.806, pose(pelvis=(.010, -.040, -.270), chest_pitch=23, head_pitch=-4,
-                     foot_L=(.260, -.210, 0, 0), foot_R=(-.260, .130, 0, 0),
-                     hand_L=(.200, -.430, 1.270), hand_R=(-.200, -.430, 1.270))),
-        (1.0, pose(pelvis=(.010, -.030, -.255), chest_pitch=22, head_pitch=-3,
-                   foot_L=(.260, -.200, 0, 0), foot_R=(-.260, .120, 0, 0),
-                   hand_L=(.200, -.400, 1.250), hand_R=(-.200, -.400, 1.250))),
+        (0.194, pose(pelvis=(.010, .040, -.320), pelvis_pitch=14, chest_pitch=34, head_pitch=2,
+                     foot_L=(.310, -.210, 0, -2), foot_R=(-.310, .200, 0, 8),
+                     hand_L=(.210, -.260, 1.000), hand_R=(-.210, -.260, 1.000))),
+        (0.417, pose(pelvis=(.010, -.045, -.280), pelvis_pitch=10, chest_pitch=29, head_pitch=1,
+                     foot_L=(.310, -.240, 0, 0), foot_R=(-.300, .180, 0, 8),
+                     hand_L=(.175, -.545, 1.075), hand_R=(-.175, -.545, 1.075))),
+        (0.60, pose(pelvis=(.010, -.055, -.300), pelvis_pitch=12, chest_pitch=31, head_pitch=2,
+                    foot_L=(.310, -.250, 0, 0), foot_R=(-.300, .190, 0, 8),
+                    hand_L=(.185, -.520, 1.055), hand_R=(-.185, -.520, 1.055))),
+        (0.806, pose(pelvis=(.010, -.050, -.305), pelvis_pitch=12, chest_pitch=30, head_pitch=2,
+                     foot_L=(.310, -.245, 0, 0), foot_R=(-.300, .190, 0, 8),
+                     hand_L=(.190, -.510, 1.050), hand_R=(-.190, -.510, 1.050))),
+        (1.0, pose(pelvis=(.010, -.045, -.300), pelvis_pitch=12, chest_pitch=30, head_pitch=2,
+                   foot_L=(.305, -.240, 0, 0), foot_R=(-.300, .185, 0, 8),
+                   hand_L=(.190, -.505, 1.050), hand_R=(-.190, -.505, 1.050))),
     ]
 
 
 def block_drive():
-    start = pose(pelvis=(.010, -.040, -.270), chest_pitch=24, head_pitch=-5,
-                 foot_L=(.260, -.210, 0, 0), foot_R=(-.260, .130, 0, 0),
-                 hand_L=(.200, -.430, 1.270), hand_R=(-.200, -.430, 1.270))
+    # Active low-pad trench leverage battle with alternating choppy anchor steps and chest-level hand punches.
+    start = pose(pelvis=(.010, -.045, -.305), pelvis_pitch=12, pelvis_bank=2, chest_pitch=30, chest_yaw=4,
+                 head_pitch=2, head_yaw=-2,
+                 foot_L=(.310, -.240, 0, 0), foot_R=(-.300, .190, 0, 8),
+                 hand_L=(.185, -.515, 1.050), hand_R=(-.185, -.515, 1.050))
     return [
         (0.0, start),
-        (0.146, pose(pelvis=(.010, .040, -.280), chest_pitch=28, head_pitch=-6,
-                     foot_L=(.260, -.220, 0, 0), foot_R=(-.260, .140, 0, 0),
-                     hand_L=(.200, -.380, 1.260), hand_R=(-.200, -.380, 1.260))),
-        (0.396, pose(pelvis=(.010, -.040, -.250), chest_pitch=22, head_pitch=-4,
-                     foot_L=(.260, -.220, 0, 0), foot_R=(-.250, .080, .100, 8),
-                     hand_L=(.200, -.440, 1.270), hand_R=(-.200, -.440, 1.270))),
-        (0.55, pose(pelvis=(.010, -.060, -.265), chest_pitch=23, head_pitch=-4,
-                    foot_L=(.260, -.220, .080, 6), foot_R=(-.250, -.180, 0, 0),
-                    hand_L=(.200, -.420, 1.270), hand_R=(-.200, -.420, 1.270))),
-        (0.70, pose(pelvis=(.010, -.050, -.255), chest_pitch=22, head_pitch=-4,
-                    foot_L=(.260, -.220, 0, 0), foot_R=(-.250, -.120, .080, 6),
-                    hand_L=(.200, -.430, 1.270), hand_R=(-.200, -.430, 1.270))),
-        (0.812, pose(pelvis=(.010, -.050, -.255), chest_pitch=22, head_pitch=-4,
-                     foot_L=(.260, -.200, 0, 0), foot_R=(-.250, -.160, 0, 0),
-                     hand_L=(.200, -.430, 1.265), hand_R=(-.200, -.430, 1.265))),
+        (0.16, pose(pelvis=(-.020, -.020, -.325), pelvis_pitch=14, pelvis_bank=-4, chest_pitch=34, chest_yaw=-6,
+                    head_pitch=3, head_yaw=2,
+                    foot_L=(.310, -.250, 0, 0), foot_R=(-.300, .200, 0, 10),
+                    hand_L=(.185, -.465, 1.030), hand_R=(-.185, -.465, 1.030))),
+        (0.38, pose(pelvis=(.028, -.065, -.285), pelvis_pitch=10, pelvis_bank=5, chest_pitch=28, chest_yaw=8,
+                    head_pitch=1, head_yaw=-3,
+                    foot_L=(.310, -.250, 0, 0), foot_R=(-.295, .060, .105, 10),
+                    hand_L=(.180, -.535, 1.065), hand_R=(-.180, -.535, 1.065))),
+        (0.56, pose(pelvis=(.020, -.070, -.305), pelvis_pitch=12, pelvis_bank=3, chest_pitch=31, chest_yaw=5,
+                    head_pitch=2, head_yaw=-2,
+                    foot_L=(.310, -.230, .095, 8), foot_R=(-.295, .140, 0, 6),
+                    hand_L=(.185, -.505, 1.050), hand_R=(-.185, -.505, 1.050))),
+        (0.76, pose(pelvis=(-.025, -.055, -.290), pelvis_pitch=11, pelvis_bank=-5, chest_pitch=29, chest_yaw=-7,
+                    head_pitch=1, head_yaw=2,
+                    foot_L=(.310, -.260, 0, 0), foot_R=(-.295, .110, .095, 8),
+                    hand_L=(.185, -.525, 1.060), hand_R=(-.185, -.525, 1.060))),
         (1.0, start),
     ]
 
 
 def bull_rush():
+    # Explosive low-to-high get-off from 3-point DL stance into violent chest-level power drive.
     return [
         (0.0, dl_pose(0)),
-        (0.146, pose(pelvis=(.004, .020, -.360), pelvis_pitch=8,
-                     chest_pitch=42, head_pitch=-14,
-                     foot_L=(.240, -.220, 0, 0), foot_R=(-.240, .140, 0, 0),
-                     hand_L=(.220, -.050, .750), hand_R=(-.220, -.050, .750))),
-        (0.30, pose(pelvis=(.000, -.040, -.280), pelvis_pitch=4,
-                    chest_pitch=32, head_pitch=-10,
-                    foot_L=(.240, -.180, .080, 8), foot_R=(-.240, .120, 0, 0),
-                    hand_L=(.200, -.340, 1.180), hand_R=(-.200, -.340, 1.180))),
-        (0.396, pose(pelvis=(.000, -.060, -.300), pelvis_pitch=2,
-                     chest_pitch=34, head_pitch=-10,
-                     foot_L=(.240, -.200, 0, 0), foot_R=(-.240, .100, 0, 0),
-                     hand_L=(.220, -.420, 1.300), hand_R=(-.220, -.420, 1.300))),
-        (0.55, pose(pelvis=(.000, -.050, -.310), pelvis_pitch=2,
-                    chest_pitch=34, head_pitch=-9,
-                    foot_L=(.240, -.200, 0, 0), foot_R=(-.240, .100, 0, 0),
-                    hand_L=(.220, -.420, 1.320), hand_R=(-.220, -.420, 1.320))),
-        (0.812, pose(pelvis=(.000, -.040, -.290), pelvis_pitch=3,
-                     chest_pitch=32, head_pitch=-8,
-                     foot_L=(.240, -.200, 0, 0), foot_R=(-.240, .080, .080, 6),
-                     hand_L=(.210, -.400, 1.300), hand_R=(-.210, -.400, 1.300))),
-        (1.0, pose(pelvis=(.000, -.040, -.295), pelvis_pitch=3,
-                   chest_pitch=33, head_pitch=-8,
-                   foot_L=(.240, -.200, 0, 0), foot_R=(-.240, .100, 0, 0),
-                   hand_L=(.210, -.410, 1.300), hand_R=(-.210, -.410, 1.300))),
+        (0.146, pose(pelvis=(.008, .010, -.420), pelvis_pitch=28,
+                     chest_pitch=52, head_pitch=6,
+                     foot_L=(.280, -.270, 0, -2), foot_R=(-.280, .280, .030, 22),
+                     hand_L=(.240, -.310, .780), hand_R=(-.245, -.420, .620))),
+        (0.30, pose(pelvis=(.000, -.055, -.350), pelvis_pitch=20,
+                    chest_pitch=43, head_pitch=4,
+                    foot_L=(.280, -.230, .095, 10), foot_R=(-.275, .240, 0, 12),
+                    hand_L=(.200, -.450, .960), hand_R=(-.200, -.450, .960))),
+        (0.396, pose(pelvis=(.000, -.080, -.330), pelvis_pitch=18,
+                     chest_pitch=41, head_pitch=3,
+                     foot_L=(.280, -.260, 0, 0), foot_R=(-.275, .220, 0, 12),
+                     hand_L=(.190, -.540, 1.015), hand_R=(-.190, -.540, 1.015))),
+        (0.60, pose(pelvis=(.000, -.070, -.340), pelvis_pitch=19,
+                    chest_pitch=42, head_pitch=3,
+                    foot_L=(.280, -.260, 0, 0), foot_R=(-.275, .200, .060, 14),
+                    hand_L=(.195, -.530, 1.010), hand_R=(-.195, -.530, 1.010))),
+        (0.812, pose(pelvis=(.000, -.060, -.335), pelvis_pitch=18,
+                     chest_pitch=40, head_pitch=3,
+                     foot_L=(.280, -.250, 0, 0), foot_R=(-.275, .180, .090, 12),
+                     hand_L=(.195, -.520, 1.015), hand_R=(-.195, -.520, 1.015))),
+        (1.0, pose(pelvis=(.000, -.060, -.335), pelvis_pitch=18,
+                   chest_pitch=40, head_pitch=3,
+                   foot_L=(.280, -.250, 0, 0), foot_R=(-.275, .200, 0, 10),
+                   hand_L=(.195, -.520, 1.015), hand_R=(-.195, -.520, 1.015))),
     ]
 
 
 def bull_rush_drive():
-    def drive(shift, lean, left, right):
-        return pose(pelvis=(shift, -.047, -.300), pelvis_pitch=3, chest_pitch=lean,
-                    chest_bank=shift * 100, head_pitch=-9, foot_L=left, foot_R=right,
-                    hand_L=(.218, -.414, 1.305), hand_R=(-.218, -.414, 1.305))
+    def drive(shift, lean, yaw_d, left, right):
+        return pose(pelvis=(shift, -.065, -.335), pelvis_pitch=18, pelvis_bank=shift * 95,
+                    chest_pitch=lean, chest_bank=shift * 110, chest_yaw=yaw_d,
+                    head_pitch=3, head_yaw=-yaw_d * .25, foot_L=left, foot_R=right,
+                    hand_L=(.195, -.525, 1.015), hand_R=(-.195, -.525, 1.015))
 
-    left = (.240, -.200, 0, 0)
-    right = (-.240, .100, 0, 0)
-    start = drive(0, 33, left, right)
+    left = (.280, -.250, 0, 0)
+    right = (-.275, .200, 0, 10)
+    start = drive(0, 40, 0, left, right)
     return [
         (0.0, start),
-        (.25, drive(-.040, 35, (.240, -.118, .080, 8), right)),
-        (.50, drive(.010, 33, left, right)),
-        (.75, drive(.040, 35, left, (-.240, .165, .075, 8))),
+        (.25, drive(-.045, 43, -8, (.280, -.125, .100, 12), right)),
+        (.50, drive(.010, 40, 2, left, right)),
+        (.75, drive(.045, 43, 8, left, (-.275, .080, .095, 12))),
         (1.0, start),
     ]
 
 
 def block_shed():
+    # Authentic defensive line club-swim & shoulder-dip rip shed with eyes locked forward on the runner.
     return [
-        (0.0, pose(pelvis=(.010, -.020, -.240), chest_pitch=25, head_pitch=-5,
-                   foot_L=(.260, -.200, 0, 0), foot_R=(-.260, .120, 0, 0),
-                   hand_L=(.180, -.420, 1.280), hand_R=(-.180, -.420, 1.280))),
-        (0.119, pose(pelvis=(.020, .000, -.260), pelvis_yaw=-4,
-                     chest_pitch=28, chest_yaw=-6, head_pitch=-4,
-                     foot_L=(.260, -.200, 0, 0), foot_R=(-.260, .120, 0, 0),
-                     hand_L=(.100, -.360, 1.320), hand_R=(-.220, -.300, 1.200))),
-        (0.405, pose(pelvis=(.050, -.030, -.240), pelvis_yaw=-8, pelvis_bank=4,
-                     chest_pitch=20, chest_bank=12, chest_yaw=-18,
-                     head_pitch=-2, head_yaw=8,
-                     foot_L=(.260, -.200, 0, 0), foot_R=(-.250, .100, .080, 8),
-                     hand_L=(.420, -.200, 1.580), hand_R=(-.280, -.180, 1.050))),
-        (0.60, pose(pelvis=(.040, .000, -.220), pelvis_yaw=-18, pelvis_bank=2,
-                    chest_pitch=18, chest_bank=8, chest_yaw=-26,
-                    head_pitch=0, head_yaw=14,
-                    foot_L=(.260, -.180, 0, 0), foot_R=(-.240, .160, 0, 0),
-                    hand_L=(.380, .050, 1.450), hand_R=(-.300, -.050, 1.100))),
-        (0.690, pose(pelvis=(.030, -.020, -.200), pelvis_yaw=-22,
-                     chest_pitch=18, chest_yaw=-30, head_yaw=16,
-                     foot_L=(.250, -.160, 0, 0), foot_R=(-.230, .180, .060, 8),
-                     hand_L=(.340, .100, 1.300), hand_R=(-.260, -.100, 1.100))),
-        (1.0, pose(pelvis=(.020, .000, -.180), pelvis_yaw=-4,
-                   chest_pitch=18, chest_yaw=-6, head_yaw=4,
+        (0.0, pose(pelvis=(.010, -.045, -.300), pelvis_pitch=14, chest_pitch=32, head_pitch=2,
+                   foot_L=(.290, -.230, 0, 0), foot_R=(-.290, .180, 0, 8),
+                   hand_L=(.190, -.510, 1.050), hand_R=(-.190, -.510, 1.050))),
+        (0.14, pose(pelvis=(.028, -.020, -.320), pelvis_pitch=16, pelvis_yaw=-10,
+                    chest_pitch=36, chest_yaw=-14, chest_bank=6, head_pitch=3, head_yaw=-2,
+                    foot_L=(.295, -.230, 0, 0), foot_R=(-.290, .190, 0, 8),
+                    hand_L=(.160, -.420, 1.050), hand_R=(-.280, -.450, 1.020))),
+        (0.405, pose(pelvis=(.075, -.055, -.290), pelvis_pitch=16, pelvis_yaw=-20, pelvis_bank=-10,
+                     chest_pitch=30, chest_bank=-18, chest_yaw=-32,
+                     head_pitch=2, head_yaw=-4,
+                     foot_L=(.300, -.210, 0, 0), foot_R=(-.260, .110, .100, 12),
+                     hand_L=(.300, -.440, 1.320), hand_R=(-.340, -.280, .900))),
+        (0.60, pose(pelvis=(.060, -.040, -.260), pelvis_pitch=14, pelvis_yaw=-28, pelvis_bank=-14,
+                    chest_pitch=28, chest_bank=-22, chest_yaw=-42,
+                    head_pitch=2, head_yaw=-4,
+                    foot_L=(.290, -.220, 0, 0), foot_R=(-.240, .180, 0, 8),
+                    hand_L=(.220, -.480, 1.020), hand_R=(-.340, -.100, .940))),
+        (0.74, pose(pelvis=(.035, -.030, -.225), pelvis_pitch=10, pelvis_yaw=-20, pelvis_bank=-6,
+                    chest_pitch=24, chest_bank=-10, chest_yaw=-26,
+                    head_pitch=1, head_yaw=-2,
+                    foot_L=(.250, -.180, 0, 0), foot_R=(-.240, .160, .090, 12),
+                    hand_L=(.240, -.340, 1.080), hand_R=(-.280, -.120, 1.060))),
+        (1.0, pose(pelvis=(.016, -.010, -.180), pelvis_pitch=4, pelvis_yaw=-4,
+                   chest_pitch=20, chest_yaw=-6, head_pitch=1, head_yaw=0,
                    foot_L=(.220, -.140, 0, 0), foot_R=(-.220, .120, 0, 0),
-                   hand_L=(.180, -.240, 1.200), hand_R=(-.180, -.220, 1.180))),
+                   hand_L=(.200, -.260, 1.160), hand_R=(-.200, -.240, 1.150))),
     ]
 
 
 def catch_elevated():
+    # Explosive staggered 1-leg high-point leap with slight body twist and dynamic landing.
     return [
-        (0.0, pose(pelvis=(.010, .000, -.120), chest_pitch=8, head_pitch=-4,
-                   foot_L=(.200, -.080, 0, 0), foot_R=(-.200, .080, 0, 0),
-                   hand_L=(.180, -.300, 1.500), hand_R=(-.180, -.300, 1.500))),
-        (0.130, pose(pelvis=(.010, .020, -.180), chest_pitch=14, head_pitch=2,
-                     foot_L=(.210, -.080, 0, 0), foot_R=(-.210, .080, 0, 0),
-                     hand_L=(.220, -.180, 1.150), hand_R=(-.220, -.180, 1.150))),
-        (0.23, pose(pelvis=(.006, -.020, -.020), chest_pitch=4, head_pitch=-10,
-                    foot_L=(.200, .020, .100, -10), foot_R=(-.200, .020, .100, -10),
-                    hand_L=(.160, -.340, 1.720), hand_R=(-.160, -.340, 1.720))),
-        (0.352, pose(pelvis=(.004, .000, .100), pelvis_pitch=-4,
-                     chest_pitch=-4, head_pitch=-15,
-                     foot_L=(.180, .080, .320, -20), foot_R=(-.180, .080, .320, -20),
-                     hand_L=(.140, -.220, 2.000), hand_R=(-.140, -.220, 2.000))),
-        (0.537, pose(pelvis=(.004, .000, .160), pelvis_pitch=-6,
-                     chest_pitch=-8, head_pitch=-18,
-                     foot_L=(.170, .100, .400, -15), foot_R=(-.170, .100, .400, -15),
-                     hand_L=(.100, -.200, 2.080), hand_R=(-.100, -.200, 2.080))),
-        (0.65, pose(pelvis=(.004, .000, .120), pelvis_pitch=-3,
-                    chest_pitch=-2, head_pitch=-10,
-                    foot_L=(.180, .080, .300, -10), foot_R=(-.180, .080, .300, -10),
-                    hand_L=(.090, -.180, 2.050), hand_R=(-.090, -.180, 2.050))),
-        (0.833, pose(pelvis=(.006, .010, -.220), chest_pitch=16, head_pitch=0,
-                     foot_L=(.210, -.060, 0, 0), foot_R=(-.210, .060, 0, 0),
-                     hand_L=(.100, -.220, 1.350), hand_R=(-.100, -.220, 1.350))),
+        (0.0, pose(pelvis=(.010, .000, -.140), chest_pitch=12, head_pitch=-4,
+                   foot_L=(.210, -.110, 0, 0), foot_R=(-.210, .110, 0, 4),
+                   hand_L=(.180, -.320, 1.480), hand_R=(-.180, -.320, 1.480))),
+        (0.130, pose(pelvis=(.010, .025, -.245), pelvis_pitch=10, chest_pitch=22, head_pitch=-2,
+                     foot_L=(.220, -.140, 0, -4), foot_R=(-.220, .140, 0, 10),
+                     hand_L=(.225, -.280, 1.220), hand_R=(-.225, -.280, 1.220))),
+        (0.24, pose(pelvis=(.006, -.020, -.010), pelvis_yaw=-6, chest_pitch=4, chest_yaw=-10, head_pitch=-10, head_yaw=-2,
+                    foot_L=(.200, .060, .110, 20), foot_R=(-.200, -.140, .280, -14),
+                    hand_L=(.160, -.360, 1.760), hand_R=(-.160, -.360, 1.760))),
+        (0.37, pose(pelvis=(.004, -.015, .145), pelvis_pitch=-4, pelvis_yaw=-10,
+                    chest_pitch=-5, chest_yaw=-16, chest_bank=-4, head_pitch=-14, head_yaw=-4,
+                    foot_L=(.180, .180, .260, 26), foot_R=(-.180, -.160, .460, -18),
+                    hand_L=(.120, -.260, 2.020), hand_R=(-.120, -.260, 2.020))),
+        (0.537, pose(pelvis=(.004, -.010, .195), pelvis_pitch=-6, pelvis_yaw=-12,
+                     chest_pitch=-8, chest_yaw=-18, chest_bank=-5, head_pitch=-15, head_yaw=-4,
+                     foot_L=(.175, .200, .320, 22), foot_R=(-.175, -.140, .500, -14),
+                     hand_L=(.085, -.240, 2.090), hand_R=(-.085, -.240, 2.090))),
+        (0.66, pose(pelvis=(.004, -.005, .125), pelvis_pitch=-2, pelvis_yaw=-8,
+                    chest_pitch=0, chest_yaw=-10, head_pitch=-8, head_yaw=-2,
+                    foot_L=(.190, .120, .220, 12), foot_R=(-.190, -.120, .340, -10),
+                    hand_L=(.080, -.220, 1.980), hand_R=(-.080, -.220, 1.980))),
+        (0.833, pose(pelvis=(.006, .015, -.265), pelvis_pitch=10, chest_pitch=22, head_pitch=2,
+                     foot_L=(.230, -.120, 0, 0), foot_R=(-.230, .120, 0, 0),
+                     hand_L=(.090, -.230, 1.240), hand_R=(-.090, -.230, 1.240))),
         (1.0, ready()),
     ]
 
 
 def pass_breakup():
+    # Explosive angled DB leap with full-extension right-arm rip/swat across the catch point.
     return [
-        (0.0, pose(pelvis=(.010, .000, -.120), chest_pitch=10, head_pitch=-6,
-                   foot_L=(.200, -.060, 0, 0), foot_R=(-.200, .080, 0, 0),
-                   hand_L=(.200, -.240, 1.450), hand_R=(-.200, -.240, 1.450))),
-        (0.146, pose(pelvis=(.010, .060, -.140), chest_pitch=8, head_pitch=-8,
-                     foot_L=(.200, -.040, 0, 0), foot_R=(-.200, .120, .080, 8),
-                     hand_L=(.180, -.200, 1.500), hand_R=(-.180, -.200, 1.500))),
-        (0.354, pose(pelvis=(.010, .000, -.100), chest_pitch=14, head_pitch=-10,
-                     foot_L=(.210, -.080, 0, 0), foot_R=(-.210, .100, 0, 0),
-                     hand_L=(.200, -.180, 1.400), hand_R=(-.240, -.460, 1.700))),
-        (0.45, pose(pelvis=(.006, -.020, .020), chest_pitch=8, chest_yaw=4,
-                    head_pitch=-12, head_yaw=4,
-                    foot_L=(.190, .020, .180, -8), foot_R=(-.190, .040, .180, -8),
-                    hand_L=(.180, -.160, 1.500), hand_R=(-.200, -.440, 1.800))),
-        (0.563, pose(pelvis=(.004, -.020, .050), chest_pitch=6, chest_yaw=10,
-                     head_pitch=-14, head_yaw=8,
-                     foot_L=(.190, .040, .220, -6), foot_R=(-.190, .060, .200, -6),
-                     hand_L=(.160, -.120, 1.420), hand_R=(-.120, -.420, 1.820))),
-        (0.70, pose(pelvis=(.006, .020, -.200), chest_pitch=14, head_pitch=0,
-                    foot_L=(.210, -.060, 0, 0), foot_R=(-.210, .080, 0, 0),
-                    hand_L=(.320, -.100, 1.250), hand_R=(-.300, -.300, 1.400))),
-        (0.812, pose(pelvis=(.008, .030, -.160), chest_pitch=16, head_pitch=0,
-                     foot_L=(.210, -.060, 0, 0), foot_R=(-.210, .080, 0, 0),
-                     hand_L=(.220, -.200, 1.250), hand_R=(-.220, -.220, 1.250))),
+        (0.0, pose(pelvis=(.010, .000, -.160), chest_pitch=14, head_pitch=-4,
+                   foot_L=(.210, -.090, 0, 0), foot_R=(-.210, .110, 0, 4),
+                   hand_L=(.210, -.260, 1.400), hand_R=(-.210, -.260, 1.400))),
+        (0.146, pose(pelvis=(.015, .045, -.230), pelvis_yaw=-10, chest_pitch=16, chest_yaw=-16,
+                     head_pitch=-6, head_yaw=-2,
+                     foot_L=(.215, -.100, 0, 0), foot_R=(-.220, .150, .060, 10),
+                     hand_L=(.310, -.220, 1.260), hand_R=(-.260, -.220, 1.420))),
+        (0.354, pose(pelvis=(.008, -.015, .065), pelvis_yaw=-12, chest_pitch=6, chest_yaw=-20, chest_bank=-6,
+                     head_pitch=-12, head_yaw=-2,
+                     foot_L=(.195, .120, .180, 18), foot_R=(-.195, -.120, .300, -14),
+                     hand_L=(.340, -.060, 1.180), hand_R=(-.280, -.460, 1.840))),
+        (0.45, pose(pelvis=(.004, -.025, .140), pelvis_yaw=4, chest_pitch=4, chest_yaw=8, chest_bank=5,
+                    head_pitch=-12, head_yaw=2,
+                    foot_L=(.190, .160, .260, 18), foot_R=(-.190, -.100, .380, -14),
+                    hand_L=(.300, .100, 1.180), hand_R=(-.120, -.520, 1.920))),
+        (0.563, pose(pelvis=(.002, -.020, .110), pelvis_yaw=14, chest_pitch=10, chest_yaw=28, chest_bank=8,
+                     head_pitch=-8, head_yaw=6,
+                     foot_L=(.195, .120, .200, 10), foot_R=(-.195, -.080, .280, -10),
+                     hand_L=(.280, .140, 1.140), hand_R=(.100, -.460, 1.660))),
+        (0.72, pose(pelvis=(.006, .015, -.245), pelvis_yaw=6, chest_pitch=22, chest_yaw=12, head_pitch=2,
+                    foot_L=(.225, -.100, 0, 0), foot_R=(-.225, .120, 0, 0),
+                    hand_L=(.300, -.080, 1.160), hand_R=(-.140, -.320, 1.240))),
+        (0.84, pose(pelvis=(.008, .020, -.180), chest_pitch=18, chest_yaw=4, head_pitch=2,
+                    foot_L=(.215, -.080, 0, 0), foot_R=(-.215, .100, 0, 0),
+                    hand_L=(.220, -.200, 1.220), hand_R=(-.200, -.220, 1.220))),
         (1.0, ready()),
     ]
 
 
 def carry_protect():
-    start = carry_ready()
+    # Low, violent high-and-tight traffic drive: dropped pads, two hands locked over the ball, eyes level ahead.
+    start = pose(pelvis=(.014, -.015, -.220), pelvis_pitch=12, chest_pitch=31, chest_yaw=-7,
+                 head_pitch=3, head_yaw=0,
+                 foot_L=(.215, -.140, 0, -4), foot_R=(-.215, .150, 0, 8),
+                 hand_L=(.045, -.270, 1.075), hand_R=(-.145, -.190, 1.045))
     return [
         (0.0, start),
-        (0.25, pose(pelvis=(.015, .010, -.135), chest_pitch=21, chest_yaw=-5, head_yaw=3,
-                    foot_L=(.200, -.040, .080, 8), foot_R=(-.200, .120, 0, 0),
-                    hand_L=(.090, -.250, 1.190), hand_R=(-.160, -.140, 1.120))),
-        (0.5, pose(pelvis=(.010, .020, -.170), chest_pitch=24, chest_yaw=-7, head_yaw=5,
-                   foot_L=(.200, -.100, 0, 0), foot_R=(-.200, .110, 0, 0),
-                   hand_L=(.080, -.240, 1.200), hand_R=(-.170, -.120, 1.130))),
-        (0.75, pose(pelvis=(.005, .010, -.135), chest_pitch=21, chest_yaw=-5, head_yaw=3,
-                    foot_L=(.200, -.080, 0, 0), foot_R=(-.200, .040, .080, 8),
-                    hand_L=(.090, -.250, 1.190), hand_R=(-.160, -.140, 1.120))),
+        (0.25, pose(pelvis=(.020, -.015, -.195), pelvis_pitch=10, chest_pitch=29, chest_yaw=-4,
+                    head_pitch=2, head_yaw=0,
+                    foot_L=(.215, -.040, .120, 10), foot_R=(-.215, .180, 0, 6),
+                    hand_L=(.040, -.260, 1.095), hand_R=(-.150, -.180, 1.065))),
+        (0.5, pose(pelvis=(.008, -.020, -.235), pelvis_pitch=14, chest_pitch=34, chest_yaw=-9,
+                   head_pitch=4, head_yaw=0,
+                   foot_L=(.215, -.160, 0, -4), foot_R=(-.215, .140, 0, 8),
+                   hand_L=(.035, -.265, 1.065), hand_R=(-.155, -.185, 1.035))),
+        (0.75, pose(pelvis=(.004, -.015, -.195), pelvis_pitch=10, chest_pitch=29, chest_yaw=-4,
+                    head_pitch=2, head_yaw=0,
+                    foot_L=(.215, -.150, 0, 0), foot_R=(-.215, .020, .120, 10),
+                    hand_L=(.040, -.260, 1.095), hand_R=(-.150, -.180, 1.065))),
         (1.0, start),
     ]
 

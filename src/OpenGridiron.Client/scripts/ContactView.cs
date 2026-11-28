@@ -1374,9 +1374,10 @@ internal sealed class ContactView
             ? motion.Speed
             : PracticeField.Point(PoseFor(_current, id)?.VelocityMetersPerSecond ?? default).Length();
         bool linedUp = _playMode && _current.Tick.Value == 0;
-        actor.ApplyState(contact, protect, isCarrier, engagement,
-            (linedUp && _offensiveLine.Contains(id)) || ContactRoles.IsLineBattleBlocker(_options, id),
-            (linedUp && _defensiveLine.Contains(id)) || ContactRoles.IsLineBattleRusher(_options, id), speed);
+        bool isOl = (linedUp && _offensiveLine.Contains(id)) || ContactRoles.IsLineBattleBlocker(_options, id);
+        bool isDl = (linedUp && _defensiveLine.Contains(id)) || ContactRoles.IsLineBattleRusher(_options, id);
+        actor.ApplyState(contact, protect, isCarrier, engagement, isOl, isDl, speed,
+            preSnapReady: linedUp && !isOl && !isDl);
     }
 
     private bool ContactDebugVisible => _debugMode is ContactDebug.Contact or ContactDebug.All;

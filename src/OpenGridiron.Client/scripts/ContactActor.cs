@@ -498,7 +498,8 @@ internal sealed class ContactActor
     }
 
     public void ApplyState(PlayerContactSnapshot contact, bool protect, bool isCarrier,
-        EngagementSnapshot? engagement, bool lineBattleBlocker, bool lineBattleRusher, float speed)
+        EngagementSnapshot? engagement, bool lineBattleBlocker, bool lineBattleRusher, float speed,
+        bool preSnapReady = false)
     {
         _status = contact.Status;
         _balance = Mathf.Clamp(contact.Balance, 0, 1);
@@ -547,9 +548,9 @@ internal sealed class ContactActor
                         : ContactAnimationPlan.BlockDrive;
                     stateSpeed = active.Leverage switch
                     {
-                        EngagementLeverage.DefenderAdvantage => 1,
-                        EngagementLeverage.Neutral => 0.92f,
-                        _ => 0.85f
+                        EngagementLeverage.DefenderAdvantage => 1.08f,
+                        EngagementLeverage.Neutral => 0.94f,
+                        _ => 0.84f
                     };
                 }
                 else if (active.Blocker == PlayerId)
@@ -557,9 +558,9 @@ internal sealed class ContactActor
                     state = ContactAnimationPlan.BlockDrive;
                     stateSpeed = active.Leverage switch
                     {
-                        EngagementLeverage.BlockerAdvantage => 1,
-                        EngagementLeverage.Neutral => 0.92f,
-                        _ => 0.85f
+                        EngagementLeverage.BlockerAdvantage => 1.08f,
+                        EngagementLeverage.Neutral => 0.94f,
+                        _ => 0.84f
                     };
                 }
             }
@@ -570,6 +571,10 @@ internal sealed class ContactActor
             else if (lineBattleRusher && speed < 1.2f)
             {
                 state = ContactAnimationPlan.DefensiveLineStance;
+            }
+            else if (preSnapReady && speed < 0.35f && _rig?.HasClip("PreSnap") == true)
+            {
+                state = "PreSnap";
             }
 
             _rig?.SetState(state, stateSpeed);
@@ -965,7 +970,8 @@ internal sealed class ContactRig
     private const string PassingPath = "res://assets/m2/player-actions.glb";
     private const string BorrowedLibraryName = "og_borrowed";
     private static readonly string[] TransitionClips = ["Brake", "CutLeft", "CutRight"];
-    private static readonly string[] PassingClips = ["Throw", "CatchRun", "CatchHigh", "CatchLow", "PreSnap"];
+    private static readonly string[] PassingClips =
+        ["Throw", "CatchRun", "CatchHigh", "CatchLow", "PreSnap", "ReceiveSnap", "Dropback"];
     private static readonly string[] RequiredGait = ["Idle", "Walk", "Jog"];
     private static readonly string[] LoopClips =
     [
@@ -1544,7 +1550,8 @@ internal sealed class ContactRig
         {
             _player.Play(animation, blend);
             if (_stancePhaseOffset > 0f && clip is "Idle" or "PreSnap" or
-                ContactAnimationPlan.OffensiveLineStance or ContactAnimationPlan.DefensiveLineStance)
+                ContactAnimationPlan.OffensiveLineStance or ContactAnimationPlan.DefensiveLineStance or
+                ContactAnimationPlan.BlockDrive or ContactAnimationPlan.BullRushDrive)
             {
                 _player.Seek(_stancePhaseOffset * _player.CurrentAnimationLength, update: false);
             }
