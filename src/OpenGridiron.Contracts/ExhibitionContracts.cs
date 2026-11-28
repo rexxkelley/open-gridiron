@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Numerics;
 
 namespace OpenGridiron.Contracts;
 
@@ -70,7 +71,12 @@ public enum ExhibitionCommandKind
 {
     ChooseCoinToss, SelectOffensePlay, SelectDefensePlay, Audible, CallTimeout, Snap,
     AcceptPenalty, DeclinePenalty, AdvancePhase, KickIntent, ChooseTryOption, Rematch,
-    RequestHurryUp, SetDefensiveStrength
+    RequestHurryUp, SetDefensiveStrength,
+    /// <summary>
+    /// Additive #18 intent: the human-controlled offense moves one eligible receiver to a new pre-snap
+    /// alignment. Accepted only before the snap and only once per snap.
+    /// </summary>
+    ManualMotion
 }
 
 /// <summary>One game-level intent for the next exhibition tick. Player input uses CommandEnvelope on the active play.</summary>
@@ -82,6 +88,12 @@ public sealed record ExhibitionCommand(
     /// <summary>Strength call carried only by <see cref="ExhibitionCommandKind.SetDefensiveStrength"/>.</summary>
     public DefensiveStrengthCall? StrengthCall { get; init; }
 
+    /// <summary>Offense-local receiver slot carried only by <see cref="ExhibitionCommandKind.ManualMotion"/>.</summary>
+    public int? MotionSlot { get; init; }
+
+    /// <summary>Play-local destination alignment in meters, carried only by <see cref="ExhibitionCommandKind.ManualMotion"/>.</summary>
+    public Vector2? MotionAlignmentMeters { get; init; }
+
     public bool IsWellFormed() =>
         SchemaVersion == 1 && MatchId.Value > 0 && Sequence > 0 && IntendedTick.Value > 0 &&
         Enum.IsDefined(Team) && Enum.IsDefined(Kind) &&
@@ -90,6 +102,11 @@ public sealed record ExhibitionCommand(
             : Kind == ExhibitionCommandKind.RequestHurryUp
                 ? PlayId is null || ExhibitionValidation.IsId(PlayId)
                 : PlayId is null) &&
+        (Kind == ExhibitionCommandKind.ManualMotion
+            ? MotionSlot is >= 0 and <= 21 && MotionAlignmentMeters is { } motion &&
+              float.IsFinite(motion.X) && float.IsFinite(motion.Y) &&
+              MathF.Abs(motion.X) <= 60 && MathF.Abs(motion.Y) <= 40
+            : MotionSlot is null && MotionAlignmentMeters is null) &&
         (Kind == ExhibitionCommandKind.ChooseCoinToss
             ? TossCall.HasValue && Enum.IsDefined(TossCall.Value) &&
               TossChoice.HasValue && Enum.IsDefined(TossChoice.Value)
@@ -103,7 +120,9 @@ public enum ExhibitionEventKind
     GameStarted, CoinTossResolved, PlaySelected, Snap, PlayRuled, FirstDown, Touchdown, FieldGoalGood, FieldGoalMissed,
     ExtraPointGood, ExtraPointMissed, TwoPointGood, TwoPointFailed, Safety, Touchback, Turnover, TurnoverOnDowns,
     PenaltyFlagged, PenaltyEnforced, PenaltyDeclined, TimeoutCalled, TwoMinuteWarning, QuarterEnded, Halftime,
-    OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff
+    OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff,
+    /// <summary>An accepted #18 manual pre-snap motion committed a new alignment.</summary>
+    ManualMotion
 }
 
 public sealed record ExhibitionEvent(

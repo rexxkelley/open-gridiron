@@ -38,6 +38,7 @@ scrimmage at `x = 0`; the offense attacks `+X` (ADR 019).
 | `assignments` | yes | 1-11 entries; exactly one per slot; defined `AssignmentKind` |
 | `concept` | no | defined `PlayConcept`; defaults to `Standard`. `PlayAction`/`Bootleg` require `kind` `Pass`; `RunPassOption` requires `kind` `Run` |
 | `readTargetSlot` | no | integer in [-1, 21]; defaults to `-1`. When set it must name a slot in the same document. A `RunPassOption` requires an eligible slot with a `PassRoute` assignment |
+| `motion` | no | zero or one `PlayMotion` entries: `slot` (a defined slot), `alignmentMeters` (the destination, same finite bounds as slot alignments) and optional `timing` (`Shift` default, `AtSnap`). The slot must be an eligible receiver, tight end or back; the move must be 0.5-12 m, must finish on the offense's side of the line and, for `AtSnap`, must not move forward |
 
 Assignment members other than `slot` and `kind` are optional and use the `PlayAssignment` defaults:
 `route` defaults to `Slant`, `targetSlot` to `-1`, `zoneCenter` to `(0, 0)` and `depthMeters` to `0`.
@@ -61,8 +62,24 @@ run-pass option:
   or a quarterback pull from committed geometry. The equal-answer tie-break uses the match seed and the read
   slot only.
 
-Motion passes and motion sweeps are intentionally absent: schema v1 has no authored or manual motion timing.
-That work belongs to #18 and must not be faked with alignment offsets that the runtime cannot snap legally.
+### Additive pre-snap motion extension (#18)
+
+`motion` is a third additive schema-v1 member. A document without it keeps its digest and replay identity.
+One authored motion per play moves one eligible receiver, tight end or back from its `slots` alignment to the
+authored destination before the play starts:
+
+- `Shift` (default) is motion-and-set: the player comes set and the play executes from the destination.
+- `AtSnap` is legal motion at the snap: the destination must be lateral or backward of the source alignment,
+  because a receiver moving forward at the snap is a false start.
+
+The runtime commits the authored motion in `PreSnapMotion.CommitAuthoredMotion` before it builds the roster,
+so the initial snapshot, coverage leverage, route start and snap legality all use the motion alignment. The
+`PlayDefinition.Validate` contract checks the slot exists, is eligible and movable, the move is 0.5-12 m, the
+destination is not beyond the line, and an `AtSnap` move has no forward component. A play that authors motion
+rejects the additive manual motion command for the same snap; one motion per snap is the limit.
+
+Motion passes and motion sweeps remain future concept work: the motion only relocates a player before the
+snap. It does not yet bias a route stem, trigger a hot route or hand the ball to the motioned player.
 
 `Load` accepts a generic definition, enforces at most one `Quarterback` and then calls
 `PlayDefinition.Validate` as a defence in depth. `LoadOffense`/`LoadOffenseFile` additionally require exactly
@@ -107,6 +124,7 @@ All fixtures are original content, CC BY 4.0. Digests below were produced by the
 | `content/base/plays/singleback-play-action.offense.json` | `singleback-play-action` | offense | `a9e790e110fa9d839e6cb6f5d5fba89357bfec48be6daf24f2b46257a6b8b2ef` |
 | `content/base/plays/pistol-boot-flood.offense.json` | `pistol-boot-flood` | offense | `d58e2d857e56c2586aec8ead258d718f323afde3bca507b2133023bb7795544c` |
 | `content/base/plays/shotgun-bubble-rpo.offense.json` | `shotgun-bubble-rpo` | offense | `f4bc96583083589364c5d1c41629273fb258194c12e5247109fa438241315fcd` |
+| `content/base/plays/shotgun-jet-motion.offense.json` | `shotgun-jet-motion` | offense | `d0b6c8e51fb0fbedac49a2d177d772f2caca47bfd9435bb3f0f9dba1f279f020` |
 | `content/base/plays/cover1.defense.json` | `cover1` | defense | `ed70554528bb00c1519e6d04c94f4118cb4c557b2697e1f8fdbf38f2d4cb9778` |
 | `content/base/plays/cover2.defense.json` | `cover2` | defense | `474a27b067f7bc1e5bf6ccce5923ad63990ea6428f77a191e25709ca987cb8d3` |
 | `content/base/plays/cover3.defense.json` | `cover3` | defense | `10594e69a2c36982537eae8d382da644cbbbecc3a4be81a573c5b66cde79243d` |
@@ -117,6 +135,9 @@ All fixtures are original content, CC BY 4.0. Digests below were produced by the
   assignment. The RB uses `CheckRelease` with a `Flat` release route.
 - `shotgun-slants`: Slant, Dig, Streak, Curl on the eligible receivers, five `PassProtect` linemen.
 - `shotgun-verticals`: Streak, Post, Corner, Out on the eligible receivers, five `PassProtect` linemen.
+- `shotgun-jet-motion`: the #18 authored-motion fixture. Slot 5 starts as a reduced split receiver at
+  `(-0.6, 9.5)` and shifts to `(-6.2, 3.4)` for a jet drag; the other ten alignments are the standard shotgun
+  five-man protection set.
 - `cover1`: four `Rush`, two linebackers in `ManCover` (RB and TE), three corners in `ManCover` (three
   receivers), two safeties in deep-half `ZoneCover`.
 - `cover2`: four `Rush`, two linebackers underneath, three corners in the flats, two safeties in deep halves.
@@ -172,6 +193,30 @@ Release run `FullyQualifiedName~PlayAction|~Rpo|~Playbook` passed 259/259; the f
 1883/1883; `verify-architecture.ps1` reported 35 checks and 0 failures; `dotnet format --verify-no-changes`
 exited 0.
 
+## S12 pre-snap motion evidence (#18)
+
+`tests/OpenGridiron.Tests/IntelligencePlay/PreSnapMotionTests.cs` covers:
+
+- the authored `shotgun-jet-motion` document loads as exactly one legal `Shift`, and the play drill starts the
+  motioned slot at the destination in both field directions while still snapping a legal formation;
+- an authored `AtSnap` motion is accepted only when the destination is lateral or backward; a forward
+  destination fails contract validation;
+- the loaders reject two motions, an ineligible mover, an offside destination, an overlong move, an undefined
+  slot and an unknown timing;
+- a human exhibition offense may manually motion one eligible receiver before the snap; the committed
+  `ActivePlaySnapshot`, selected call and personnel stay as requested, and the next snap is live from that
+  alignment;
+- wrong-phase, wrong-team, ineligible, forward, overlong, second, post-snap, authored-play and AI-controlled
+  requests are rejected without changing the state hash or the selected call;
+- an audible restarts alignment from the new call without reopening the one-motion-per-snap allowance, while a
+  defensive strength flip re-prepares the same motion destination; twin runs of either command stream produce
+  identical per-tick exhibition state hashes;
+- `PlayOptions` JSON round-trips authored motion, legacy documents gain no `motion` member, and the digest
+  changes with the motion destination and timing.
+
+Executed on this branch: see the handoff report for the exact build, filtered, full-suite and architecture
+outputs.
+
 ## Limitations
 
 - Target slots are definition-local (see the contract note above); cross-file ID uniqueness and offense/defense
@@ -180,6 +225,11 @@ exited 0.
 - The loader validates structure and geometry, not football legality (numbers of linemen, eligible receivers,
   route combinations). Those stay in scenario tests and the play runtime.
 - No script hooks, includes or external references exist by design.
-- No pre-snap or manual motion exists in schema v1. Motion, motion pass and motion sweep concepts remain deferred
-  to #18; tilting an authored alignment would not produce legal motion timing or synchronized assignment art.
+- Motion relocates one eligible receiver before the snap. It does not animate the pre-snap travel path, bias a
+  route, trigger a hot route, hand the ball to the motioned player or support motion passes/sweeps yet.
+- A manual motion request is one additive exhibition command (`ExhibitionCommandKind.ManualMotion`); there is no
+  client control surface for it in this ticket. The client affordance is deferred to the presentation owner.
+- `PlayRoutePreview` anchors a route at the committed snapshot pose, so it already follows the motion
+  destination, but its lateral break mirror still comes from the authored slot side. A cross-formation manual
+  motion therefore needs a small preview follow-up; same-side authored motion is unaffected.
 - The #13 concepts execute the handoff/fake/throw branches, not a full route-adjustment or hot-route system.
