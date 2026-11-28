@@ -35,6 +35,7 @@ internal sealed class PlayView
     private readonly PlayAudio _audio;
     private readonly PlayRoutePreview _routePreview;
     private readonly PlayDefensePreview _defensePreview;
+    private readonly PlayProtectionPreview _protectionPreview;
     private readonly double _stepSeconds;
     private PlayOptions _options;
     private DefensiveStrengthState? _defensiveStrength;
@@ -126,6 +127,7 @@ internal sealed class PlayView
         _audio = new PlayAudio(scene);
         _routePreview = new PlayRoutePreview(scene);
         _defensePreview = new PlayDefensePreview(scene);
+        _protectionPreview = new PlayProtectionPreview(scene);
         _defensiveStrength = DefensiveStrength.Resolve(options);
 
         // Glowing controlled-player ground ring + directional facing chevron.
@@ -471,6 +473,40 @@ internal sealed class PlayView
     internal string DefenseArtCoverageKey => _defensePreview.CoverageKey;
     internal IReadOnlyList<DefenseZoneArt> DefenseArtZones => _defensePreview.Zones;
     internal IReadOnlyList<DefenseManArt> DefenseArtMan => _defensePreview.Man;
+    internal bool OffenseAssignmentArtVisible => _routePreview.Visible;
+    internal IReadOnlyList<OffenseArtRow> OffenseArtRows => _routePreview.Rows;
+    internal int OffenseArtLabelCount => _routePreview.VisibleLabelCount;
+    internal int OffenseArtBranchCount => _routePreview.BranchCount;
+    internal int OffenseArtMotionTraceCount => _routePreview.MotionCount;
+    internal bool ProtectionArtVisible => _protectionPreview.Visible;
+    internal string ProtectionBannerText => _protectionPreview.BannerText;
+    internal string ProtectionMikeLabelText => _protectionPreview.MikeLabelText;
+    internal PlayerId? ProtectionMike => _protectionPreview.Mike;
+    internal int ProtectionBoxTotal => _protectionPreview.BoxTotal;
+    internal int ProtectionBoxLeft => _protectionPreview.BoxLeft;
+    internal int ProtectionBoxRight => _protectionPreview.BoxRight;
+    internal int ProtectionBoxMiddle => _protectionPreview.BoxMiddle;
+    internal int ProtectionProtectors => _protectionPreview.Protectors;
+    internal int ProtectionRunBlockers => _protectionPreview.RunBlockers;
+    internal int ProtectionRunBlockersRunSide => _protectionPreview.RunBlockersRunSide;
+    internal string ProtectionRunSide => _protectionPreview.RunSide;
+    internal string ProtectionFront => _protectionPreview.Front;
+    internal IReadOnlyDictionary<PlayerId, ContactActor> ActorsForCheck => _world.Actors;
+    internal IReadOnlyList<PlayerId> ReceiverBadgePlayers =>
+        [.. _receiverBadges.Select(static badge => badge.Player)];
+
+    internal string ReceiverBadgeText(PlayerId player)
+    {
+        foreach ((PlayerId badgePlayer, Label3D label) in _receiverBadges)
+        {
+            if (badgePlayer == player)
+            {
+                return label.Text;
+            }
+        }
+
+        return string.Empty;
+    }
 
     /// <summary>
     /// Binds the authoritative strength state published with an exhibition play. Practice derives it from
@@ -523,9 +559,11 @@ internal sealed class PlayView
         if (showRoutes)
         {
             _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
+            _protectionPreview.Rebuild(_options, _current, _defensiveStrength, ActorIdentity);
         }
 
         _routePreview.SetVisible(showRoutes);
+        _protectionPreview.SetVisible(showRoutes);
 
         if (showDefense)
         {
@@ -534,6 +572,9 @@ internal sealed class PlayView
 
         _defensePreview.SetVisible(showDefense);
     }
+
+    private ActorRosterIdentity? ActorIdentity(PlayerId player) =>
+        _world.Actors.TryGetValue(player, out ContactActor? actor) ? actor.RosterIdentity : null;
 
     public void OnSnapAudio() => _audio.OnSnap();
 
@@ -603,6 +644,7 @@ internal sealed class PlayView
         {
             _routePreview.SetVisible(false);
             _defensePreview.SetVisible(false);
+            _protectionPreview.SetVisible(false);
         }
     }
 
@@ -660,6 +702,7 @@ internal sealed class PlayView
         _passProfileCue.Visible = false;
         _routePreview.SetVisible(false);
         _defensePreview.SetVisible(false);
+        _protectionPreview.SetVisible(false);
         _lastHudTick = -1;
         _assignmentLabelsDirty = true;
         _filmMeshDirty = true;
@@ -706,6 +749,7 @@ internal sealed class PlayView
         UpdateMotion(_liveMotions, paused: false, snap: false);
         _routePreview.SetVisible(false);
         _defensePreview.SetVisible(false);
+        _protectionPreview.SetVisible(false);
         _assignmentLabelsDirty = true;
         _filmMeshDirty = true;
     }
@@ -1085,17 +1129,23 @@ internal sealed class PlayView
                 badge.Visible = showBadges;
             }
 
+            string binding = PlayControls.ReceiverBadgeLabel(index, gamepadConnected);
+            string labelText = phase == PlayPhase.PreSnap
+                ? PlayOffenseArt.BadgeText(_options, player, binding, ActorIdentity(player),
+                    _frame?.SelectedTarget)
+                : binding;
+            if (badge.Text != labelText)
+            {
+                badge.Text = labelText;
+            }
+
             if (showBadges)
             {
-                string labelText = PlayControls.ReceiverBadgeLabel(index, gamepadConnected);
-                if (badge.Text != labelText)
-                {
-                    badge.Text = labelText;
-                }
-
                 bool isSelected = selected == player;
                 badge.Modulate = isSelected ? (chargingThrow ? styleColor : TargetGold) : new Color("#e8f4ff");
-                badge.FontSize = isSelected ? 44 : 38;
+                badge.FontSize = phase == PlayPhase.PreSnap
+                    ? isSelected ? 34 : 29
+                    : isSelected ? 44 : 38;
             }
         }
 

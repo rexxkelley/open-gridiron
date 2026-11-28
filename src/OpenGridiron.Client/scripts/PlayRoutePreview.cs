@@ -2,48 +2,68 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using NumericsVector3 = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
 
-/// <summary>Scene-owned preview of authored offensive assignments at the practice line of scrimmage.</summary>
+/// <summary>
+/// Scene-owned pre-snap offensive assignment art. Routes and run lanes come from the same committed geometry as
+/// the play; block, protection, motion and branch markers are presentation-only projections from
+/// <see cref="PlayOffenseArt"/>. No defensive row is read and nothing writes simulation state.
+/// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification =
-    "Godot owns the attached node and reference-counts its mesh and materials.")]
+    "Godot owns the attached node and reference-counts its mesh, materials and labels.")]
 internal sealed class PlayRoutePreview
 {
     private const float TurfHeight = 0.045f;
+    private const float GlyphHeight = 0.058f;
+    private const float LabelHeight = 1.32f;
+    private const int MaximumLabels = 16;
     private readonly ImmediateMesh _mesh = new();
-    private readonly MeshInstance3D _node;
+    private readonly Node3D _root;
+    private readonly MeshInstance3D _meshNode;
+    private readonly List<Label3D> _labels = [];
     private readonly Material _primary = MakeMaterial("#ffd36e");
     private readonly Material _route = MakeMaterial("#5ecbff");
     private readonly Material _checkRelease = MakeMaterial("#8fd8ff");
     private readonly Material _run = MakeMaterial("#ffab4c");
     private readonly Material _handoff = MakeMaterial("#c39460");
+    private readonly Material _glyph = MakeMaterial("#d8e6ff");
+    private readonly Material _motion = MakeMaterial("#ffd36e", noDepthTest: true);
     private PlayOptions? _options;
     private MatchSnapshot? _snapshot;
     private PlayerId? _selectedTarget;
     private float _lineOfScrimmageXMeters;
     private int _attackSign;
+    private IReadOnlyList<OffenseArtRow> _rows = [];
+    private int _branchCount;
+    private int _motionCount;
 
     public PlayRoutePreview(Node3D scene)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        _node = new MeshInstance3D
+        _root = new Node3D { Name = "PlayRoutePreview", Visible = false };
+        scene.AddChild(_root);
+        _meshNode = new MeshInstance3D
         {
-            Name = "PlayRoutePreview",
+            Name = "PlayRouteMesh",
             Mesh = _mesh,
-            Visible = false,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
-        scene.AddChild(_node);
+        _root.AddChild(_meshNode);
     }
 
-    public bool Visible => _node.Visible;
+    public bool Visible => _root.Visible;
+    public IReadOnlyList<OffenseArtRow> Rows => _rows;
+    public int BranchCount => _branchCount;
+    public int MotionCount => _motionCount;
+    public int VisibleLabelCount => _root.Visible ? _labels.Count(static label => label.Visible) : 0;
 
     public void SetVisible(bool visible)
     {
-        if (_node.Visible != visible)
+        if (_root.Visible != visible)
         {
-            _node.Visible = visible;
+            _root.Visible = visible;
         }
     }
 
@@ -58,29 +78,83 @@ internal sealed class PlayRoutePreview
         }
 
         _mesh.ClearSurfaces();
+        _rows = PlayOffenseArt.Build(options, snapshot, selectedTarget);
+        _branchCount = _rows.Count(static row => row.Branch);
+        _motionCount = _rows.Count(static row => PlayOffenseArt.IsMotionRow(row));
+
+        PlayRouteGeometry.Frame frame = PlayRouteGeometry.For(options);
         PlayDefinition offense = options.Offense;
+        int usedLabels = 0;
         if (offense.Kind == PlayKind.Run)
         {
-            DrawRun(options, offense, snapshot);
+            usedLabels = DrawRun(options, offense, snapshot, usedLabels);
         }
         else
         {
-            foreach (PlayAssignment assignment in offense.Assignments)
+            foreach (OffenseArtRow row in _rows)
             {
-                if (assignment.Slot == 0 || assignment.Kind is not (AssignmentKind.PassRoute or AssignmentKind.CheckRelease) ||
-                    PlayRouteGeometry.FindSlot(offense, assignment.Slot) is not { } slot)
+                if (row.Slot == 0 || row.Kind is not (AssignmentKind.PassRoute or AssignmentKind.CheckRelease) ||
+                    PlayRouteGeometry.FindSlot(offense, row.Slot) is not { } slot)
                 {
                     continue;
                 }
 
-                bool primary = selectedTarget == new PlayerId(slot.Slot + 1);
-                bool checkRelease = assignment.Kind == AssignmentKind.CheckRelease;
-                DrawRoute(options, slot, assignment, snapshot,
-                    primary ? _primary : checkRelease ? _checkRelease : _route,
-                    primary ? 0.13f : checkRelease ? 0.08f : 0.09f);
+                PlayAssignment? assignment = offense.Assignments.FirstOrDefault(
+                    candidate => candidate.Slot == row.Slot);
+                if (assignment is null)
+                {
+                    continue;
+                }
+
+                Vector3[] path = PlayRouteGeometry.RouteWorldPoints(options, slot, assignment, snapshot);
+                if (path.Length < 2)
+                {
+                    continue;
+                }
+
+                Material material = row.Family switch
+                {
+                    OffenseArtFamily.Primary => _primary,
+                    OffenseArtFamily.Checkdown => _checkRelease,
+                    _ => _route
+                };
+                float width = row.Family switch
+                {
+                    OffenseArtFamily.Primary => 0.13f,
+                    OffenseArtFamily.Checkdown => 0.08f,
+                    _ => 0.09f
+                };
+                DrawRoute(path, material, width);
+                DrawRouteMarker(path[^1], row.Family);
+                if (row.Branch && row.Kind == AssignmentKind.PassRoute)
+                {
+                    DrawBranchMarker(path);
+                }
             }
         }
 
+        foreach (OffenseArtRow row in _rows)
+        {
+            switch (row.Kind)
+            {
+                case AssignmentKind.PassProtect:
+                    DrawProtectionGlyph(PracticeField.Point(row.AnchorMeters), frame);
+                    break;
+                case AssignmentKind.RunBlock:
+                    DrawRunBlockGlyph(PracticeField.Point(row.AnchorMeters), frame);
+                    break;
+            }
+
+            if (PlayOffenseArt.IsMotionRow(row))
+            {
+                DrawMotionTrace(row);
+                usedLabels = AddLabel(usedLabels, FormattableString.Invariant($"⇢ MOTION P{row.Player.Value}"),
+                    Midpoint(PracticeField.Point(row.AuthoredMeters), PracticeField.Point(row.AnchorMeters)),
+                    new Color("#ffd36e"));
+            }
+        }
+
+        HideUnusedLabels(usedLabels);
         _options = options;
         _snapshot = snapshot;
         _selectedTarget = selectedTarget;
@@ -88,30 +162,12 @@ internal sealed class PlayRoutePreview
         _attackSign = options.AttackSign;
     }
 
-    private void DrawRoute(PlayOptions options, PlaySlot slot, PlayAssignment assignment, MatchSnapshot? snapshot,
-        Material material, float width)
-    {
-        Vector3[] path = PlayRouteGeometry.RouteWorldPoints(options, slot, assignment, snapshot);
-        if (path.Length == 0)
-        {
-            return;
-        }
-
-        Span<Vector3> lifted = stackalloc Vector3[path.Length];
-        for (int index = 0; index < path.Length; index++)
-        {
-            lifted[index] = path[index] + Vector3.Up * TurfHeight;
-        }
-
-        DrawRibbon(lifted, width, material);
-    }
-
-    private void DrawRun(PlayOptions options, PlayDefinition offense, MatchSnapshot? snapshot)
+    private int DrawRun(PlayOptions options, PlayDefinition offense, MatchSnapshot? snapshot, int usedLabels)
     {
         if (!PlayRouteGeometry.TryRunPreview(options, offense, snapshot, out Vector3 start, out Vector3 landmark,
                 out Vector3 end, out Vector3? handoffStart, out Vector3? handoffEnd))
         {
-            return;
+            return usedLabels;
         }
 
         start += Vector3.Up * TurfHeight;
@@ -123,16 +179,38 @@ internal sealed class PlayRoutePreview
             lineEnd += Vector3.Up * TurfHeight;
             if (lineStart.DistanceSquaredTo(lineEnd) > 0.0001f)
             {
-                DrawRibbon(stackalloc Vector3[] { lineStart, lineEnd }, 0.065f, _handoff, arrow: false);
+                DrawRibbon([lineStart, lineEnd], 0.065f, _handoff, arrow: false);
             }
         }
 
-        Span<Vector3> lane = stackalloc Vector3[] { start, landmark, end };
-        DrawRibbon(start.DistanceSquaredTo(landmark) > 0.0001f ? lane : lane[1..], 0.14f, _run);
+        Vector3[] lane = [start, landmark, end];
+        Vector3[] path = start.DistanceSquaredTo(landmark) > 0.0001f ? lane : [landmark, end];
+        if (path.Length >= 2)
+        {
+            DrawRibbon(path, 0.14f, _run);
+        }
+
+        return AddLabel(usedLabels, "▶ RUN", end, new Color("#ffab4c"));
+    }
+
+    private void DrawRoute(Vector3[] path, Material material, float width)
+    {
+        var lifted = new Vector3[path.Length];
+        for (int index = 0; index < path.Length; index++)
+        {
+            lifted[index] = path[index] + Vector3.Up * TurfHeight;
+        }
+
+        DrawRibbon(lifted, width, material);
     }
 
     private void DrawRibbon(ReadOnlySpan<Vector3> path, float width, Material material, bool arrow = true)
     {
+        if (path.Length < 2)
+        {
+            return;
+        }
+
         float halfWidth = width * 0.5f;
         Vector3 finalSegment = path[^1] - path[^2];
         Vector3 tip = path[^1];
@@ -161,12 +239,184 @@ internal sealed class PlayRoutePreview
         }
     }
 
+    private void DrawRouteMarker(Vector3 endpoint, OffenseArtFamily family)
+    {
+        Vector3 center = endpoint + Vector3.Up * (TurfHeight + 0.012f);
+        switch (family)
+        {
+            case OffenseArtFamily.Primary:
+                _mesh.SurfaceBegin(Mesh.PrimitiveType.Triangles, _primary);
+                _mesh.SurfaceAddVertex(center + new Vector3(0f, 0f, -0.30f));
+                _mesh.SurfaceAddVertex(center + new Vector3(0.22f, 0f, 0f));
+                _mesh.SurfaceAddVertex(center + new Vector3(0f, 0f, 0.30f));
+                _mesh.SurfaceAddVertex(center + new Vector3(0f, 0f, -0.30f));
+                _mesh.SurfaceAddVertex(center + new Vector3(0f, 0f, 0.30f));
+                _mesh.SurfaceAddVertex(center + new Vector3(-0.22f, 0f, 0f));
+                _mesh.SurfaceEnd();
+                break;
+            case OffenseArtFamily.Secondary:
+                DrawGroundRing(center, 0.23f, _route);
+                break;
+            case OffenseArtFamily.Checkdown:
+                _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _checkRelease);
+                AddLine(center + new Vector3(0f, 0f, -0.34f), center + new Vector3(0f, 0f, -0.16f));
+                AddLine(center + new Vector3(0f, 0f, -0.16f), center + new Vector3(0.25f, 0f, 0.05f));
+                AddLine(center + new Vector3(0f, 0f, -0.16f), center + new Vector3(-0.25f, 0f, 0.05f));
+                _mesh.SurfaceEnd();
+                break;
+        }
+    }
+
+    private void DrawBranchMarker(Vector3[] path)
+    {
+        int index = -1;
+        float bestTurn = 0f;
+        for (int candidate = 1; candidate < path.Length - 1; candidate++)
+        {
+            Vector3 incoming = (path[candidate] - path[candidate - 1]).Normalized();
+            Vector3 outgoing = (path[candidate + 1] - path[candidate]).Normalized();
+            float turn = 1f - incoming.Dot(outgoing);
+            if (turn > bestTurn)
+            {
+                bestTurn = turn;
+                index = candidate;
+            }
+        }
+
+        if (index < 0 || bestTurn < 0.08f)
+        {
+            return;
+        }
+
+        Vector3 center = path[index] + Vector3.Up * (TurfHeight + 0.014f);
+        Vector3 forward = (path[index + 1] - path[index]).Normalized();
+        Vector3 side = forward.Cross(Vector3.Up).Normalized();
+        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _glyph);
+        AddLine(center - forward * 0.10f, center + forward * 0.14f + side * 0.18f);
+        AddLine(center - forward * 0.10f, center + forward * 0.14f - side * 0.18f);
+        _mesh.SurfaceEnd();
+    }
+
+    private void DrawProtectionGlyph(Vector3 anchor, PlayRouteGeometry.Frame frame)
+    {
+        Vector3 forward = Direction(frame, new NumericsVector3(1f, 0f, 0f));
+        Vector3 lateral = Direction(frame, new NumericsVector3(0f, 1f, 0f));
+        Vector3 basePoint = anchor + Vector3.Up * GlyphHeight;
+        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _glyph);
+        AddLine(basePoint + lateral * 0.22f, basePoint + lateral * 0.22f + forward * 0.30f);
+        AddLine(basePoint + lateral * 0.22f + forward * 0.30f,
+            basePoint - lateral * 0.22f + forward * 0.30f);
+        AddLine(basePoint - lateral * 0.22f + forward * 0.30f, basePoint - lateral * 0.22f);
+        _mesh.SurfaceEnd();
+    }
+
+    private void DrawRunBlockGlyph(Vector3 anchor, PlayRouteGeometry.Frame frame)
+    {
+        Vector3 forward = Direction(frame, new NumericsVector3(1f, 0f, 0f));
+        Vector3 lateral = Direction(frame, new NumericsVector3(0f, 1f, 0f));
+        Vector3 basePoint = anchor + Vector3.Up * GlyphHeight;
+        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _glyph);
+        AddLine(basePoint + lateral * 0.22f, basePoint + forward * 0.32f);
+        AddLine(basePoint + forward * 0.32f, basePoint - lateral * 0.22f);
+        _mesh.SurfaceEnd();
+    }
+
+    private void DrawMotionTrace(in OffenseArtRow row)
+    {
+        Vector3 from = PracticeField.Point(row.AuthoredMeters) + Vector3.Up * (GlyphHeight + 0.004f);
+        Vector3 to = PracticeField.Point(row.AnchorMeters) + Vector3.Up * (GlyphHeight + 0.004f);
+        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _motion);
+        for (int dash = 0; dash < 4; dash++)
+        {
+            float start = dash / 4f;
+            float end = (dash + 0.58f) / 4f;
+            AddLine(from.Lerp(to, start), from.Lerp(to, end));
+        }
+
+        Vector3 cross = from + Vector3.Up * 0.006f;
+        AddLine(cross + new Vector3(-0.16f, 0f, -0.16f), cross + new Vector3(0.16f, 0f, 0.16f));
+        AddLine(cross + new Vector3(-0.16f, 0f, 0.16f), cross + new Vector3(0.16f, 0f, -0.16f));
+        _mesh.SurfaceEnd();
+    }
+
+    private void DrawGroundRing(Vector3 center, float radius, Material material)
+    {
+        const int segments = 12;
+        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, material);
+        for (int index = 0; index < segments; index++)
+        {
+            float from = Mathf.Tau * index / segments;
+            float to = Mathf.Tau * (index + 1) / segments;
+            AddLine(center + new Vector3(Mathf.Cos(from), 0f, Mathf.Sin(from)) * radius,
+                center + new Vector3(Mathf.Cos(to), 0f, Mathf.Sin(to)) * radius);
+        }
+
+        _mesh.SurfaceEnd();
+    }
+
+    private int AddLabel(int index, string text, Vector3 position, Color color)
+    {
+        Label3D label = LabelAt(index);
+        label.Text = text;
+        label.Position = position + Vector3.Up * LabelHeight;
+        label.FontSize = 30;
+        label.PixelSize = 0.0125f;
+        label.Modulate = color;
+        label.Visible = true;
+        return index + 1;
+    }
+
+    private void HideUnusedLabels(int used)
+    {
+        for (int index = used; index < _labels.Count; index++)
+        {
+            _labels[index].Visible = false;
+        }
+    }
+
+    private Label3D LabelAt(int index)
+    {
+        while (_labels.Count <= index && _labels.Count < MaximumLabels)
+        {
+            var label = new Label3D
+            {
+                Name = $"OffenseArtLabel{_labels.Count}",
+                Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                NoDepthTest = true,
+                OutlineSize = 8,
+                OutlineModulate = new Color(0.035f, 0.06f, 0.09f, 0.96f),
+                Visible = false
+            };
+            _root.AddChild(label);
+            _labels.Add(label);
+        }
+
+        if (index < _labels.Count)
+        {
+            return _labels[index];
+        }
+
+        return _labels[^1];
+    }
+
+    private void AddLine(Vector3 from, Vector3 to)
+    {
+        _mesh.SurfaceAddVertex(from);
+        _mesh.SurfaceAddVertex(to);
+    }
+
+    private static Vector3 Direction(PlayRouteGeometry.Frame frame, NumericsVector3 offset) =>
+        PracticeField.Point(frame.Offset(offset));
+
+    private static Vector3 Midpoint(Vector3 from, Vector3 to) => (from + to) * 0.5f;
+
     private static Vector3 Side(Vector3 segment) => segment.Cross(Vector3.Up).Normalized();
 
-    private static StandardMaterial3D MakeMaterial(string color) => new StandardMaterial3D
+    private static StandardMaterial3D MakeMaterial(string color, bool noDepthTest = false) => new()
     {
         AlbedoColor = new Color(color),
         CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        NoDepthTest = noDepthTest
     };
 }
