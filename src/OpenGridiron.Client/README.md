@@ -378,6 +378,11 @@ Run the seeded authority scenarios with
 `dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~BatchFiveDefenseScenarios --logger "console;verbosity=detailed"`.
 Exact 11v11 play recordings use backend `m4-play-v7`. Record fresh tapes for this backend.
 `--exhibition-check` exercises a live broken tackle with retained possession and a paired finish at the whistle.
+Phase-specific special teams are selected in the play caller: a kicked try opens a two-card PAT
+defense menu (`field-goal-block` / `field-goal-safe`) before the offense kick meter, and fourth
+down opens a Punt / Field Goal / Go For It decision instead of the old pre-snap Punt and FG
+buttons. Kickoff and punt return variants, fakes and trick plays are not executed by the
+authority yet, so the menus intentionally omit them; issue #37 is therefore only partially met.
 The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
 exchange, catch and carrier checks.
 
