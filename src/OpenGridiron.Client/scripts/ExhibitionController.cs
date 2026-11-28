@@ -77,6 +77,7 @@ public sealed partial class ExhibitionController : Node3D
     private PlayOptions? _activePlayOptions;
     private IReadOnlyDictionary<PlayerId, PlayVisual> _visuals = new Dictionary<PlayerId, PlayVisual>();
     private readonly FieldScrimmageMarkers _scrimmageMarkers;
+    private DefensiveStrengthCue? _strengthCue;
     private Dictionary<PlayerId, ActorRosterIdentity> _activeRosterIdentities = [];
     private Dictionary<PlayerId, ContactActor> _activePlayActors = [];
     private TeamSide? _viewOffenseSide;
@@ -164,6 +165,7 @@ public sealed partial class ExhibitionController : Node3D
         _playCaller.SetInsightSource(new StatsRecorderInsightSource(_bundle.Stats), _bundle.HomeTeam, _bundle.AwayTeam);
         _kickMeter = new ExhibitionKickMeter();
         _scrimmageMarkers = new FieldScrimmageMarkers(this, FieldDimensions.Reference);
+        _strengthCue = new DefensiveStrengthCue(this);
         AddChild(_hud);
         AddChild(_playCaller);
         AddChild(_kickMeter);
@@ -428,7 +430,8 @@ public sealed partial class ExhibitionController : Node3D
         CoinTossCall? tossCall = null,
         CoinTossChoice? tossChoice = null,
         KickIntent? kick = null,
-        TryOption? tryOption = null)
+        TryOption? tryOption = null,
+        DefensiveStrengthCall? strengthCall = null)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         long nextSeq = checked(_gameCommandSeq[(int)team] + 1);
@@ -443,7 +446,10 @@ public sealed partial class ExhibitionController : Node3D
             TossCall: tossCall,
             TossChoice: tossChoice,
             Kick: kick,
-            Try: tryOption);
+            Try: tryOption)
+        {
+            StrengthCall = strengthCall
+        };
 
         if (_bundle.Match.Submit(team, command))
         {
@@ -818,6 +824,7 @@ public sealed partial class ExhibitionController : Node3D
         _hud.UpdateScoreboard(snap, _bundle.HomeTeam, _bundle.AwayTeam);
         _hud.UpdateMatchStats(snap, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam);
         _scrimmageMarkers.Update(snap);
+        _strengthCue?.Sync(snap, ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human);
         if (snap.Phase is not (ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall) &&
             !IsPresentingKick)
         {
@@ -2033,6 +2040,15 @@ public sealed partial class ExhibitionController : Node3D
     {
         if (!@event.IsPressed() || @event.IsEcho())
         {
+            return;
+        }
+
+        if (DefensiveStrengthCue.IsFlipInput(@event) && snap.DefensiveStrength is { Eligible: true } strength &&
+            ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
+        {
+            TrySubmitGameCommand(OtherTeam(snap.Possession), ExhibitionCommandKind.SetDefensiveStrength,
+                strengthCall: DefensiveStrengthCue.NextCall(strength));
+            GetViewport().SetInputAsHandled();
             return;
         }
 

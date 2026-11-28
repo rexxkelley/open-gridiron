@@ -65,6 +65,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     private DownDistanceState _down;
     private string? _offenseId;
     private string? _defenseId;
+    private DefensiveStrengthCall _strengthCall;
+    private DefensiveStrengthState? _defensiveStrength;
     private TryOption _tryOption;
     private MatchRunner? _runner;
     private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
@@ -339,7 +341,9 @@ public sealed partial class ExhibitionMatch : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_advancing || _queued is not null || !command.IsWellFormed() || command.Team != authenticatedTeam ||
                 command.MatchId != _matchId || command.IntendedTick.Value != _tick + 1 ||
-                command.Sequence <= _sequences[(int)command.Team] || !Allows(command))
+                command.Sequence <= _sequences[(int)command.Team] ||
+                (command.StrengthCall is not null && command.Kind != ExhibitionCommandKind.SetDefensiveStrength) ||
+                !Allows(command))
             {
                 return false;
             }
@@ -476,6 +480,8 @@ public sealed partial class ExhibitionMatch : IDisposable
                 _down.IsTryAttempt && (_specialTeams is not null || command.Try == TryOption.TwoPoint),
             ExhibitionCommandKind.Rematch => _phase == ExhibitionPhase.Final && _matchId.Value < int.MaxValue,
             ExhibitionCommandKind.RequestHurryUp => offense && CanAdmitHurryUpRequest(command.PlayId),
+            ExhibitionCommandKind.SetDefensiveStrength => !offense && _phase == ExhibitionPhase.PreSnap &&
+                _runner is not null && command.StrengthCall is { } call && Enum.IsDefined(call) && call != _strengthCall,
             _ => false
         };
     }
@@ -500,6 +506,11 @@ public sealed partial class ExhibitionMatch : IDisposable
                 SelectPlay(command.PlayId!, true);
                 break;
             case ExhibitionCommandKind.CallTimeout: CallTimeout(command.Team); break;
+            case ExhibitionCommandKind.SetDefensiveStrength:
+                // A pre-snap strength override re-aligns the defense like an audible rebuilds the offense.
+                _strengthCall = command.StrengthCall!.Value;
+                PreparePlay();
+                break;
             case ExhibitionCommandKind.Snap:
                 if (_down.IsKickoff)
                 {
@@ -724,6 +735,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         else
         {
             _defenseId = id;
+            _strengthCall = DefensiveStrengthCall.Auto;
         }
 
         Emit(ExhibitionEventKind.PlaySelected, offense ? _possession : ScrimmageSpots.Other(_possession), id);
@@ -826,8 +838,12 @@ public sealed partial class ExhibitionMatch : IDisposable
         var options = new PlayOptions(offensePlay, defensePlay, Seed: _playsRandom.Next(),
             ScriptedQuarterback: Control(_possession) == ControlMode.Ai,
             AbilityOverrides: overrides, LineOfScrimmageXMeters: los,
-            AttackSign: _down.AttackSign, FullField: true);
+            AttackSign: _down.AttackSign, FullField: true)
+        {
+            DefensiveStrengthCall = _strengthCall
+        };
         _runner = PlayDrill.Create(options, new MatchId(checked(++_playIdentity)));
+        _defensiveStrength = DefensiveStrength.Resolve(options);
         _playHash = _runner.ComputeStateHash();
         _preSnapTick = _tick;
         _phase = ExhibitionPhase.PreSnap;
@@ -1092,6 +1108,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _pendingFlags = [];
         _playHash = null;
         _historyHash = null;
+        _defensiveStrength = null;
     }
 
     private ControlMode Control(TeamSide team) => team == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
@@ -1109,7 +1126,8 @@ public sealed partial class ExhibitionMatch : IDisposable
             LastKick = _lastKick,
             HurryUpActive = _hurryUpActive,
             AcceleratedClockRunoffTicks = _lastAcceleratedClockRunoffTicks,
-            KickLive = _liveKickPlay?.Snapshot
+            KickLive = _liveKickPlay?.Snapshot,
+            DefensiveStrength = _defensiveStrength
         };
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -1138,6 +1156,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             _lastScrimmageDefenseId,
             _lastScrimmagePossession,
             _lastAcceleratedClockRunoffTicks,
+            _strengthCall,
             HurryUpOffensePlayers = _hurryUpOffenseLineup.IsDefaultOrEmpty
                 ? Array.Empty<int>()
                 : _hurryUpOffenseLineup.Select(static p => p.PlayerId.Value).ToArray(),

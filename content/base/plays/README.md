@@ -35,6 +35,17 @@ The dive and iso use interior handoff lanes. Power, counter and sweep use differ
 
 Schema v1 has three legacy `shell` values. Split Field, Quarters and Prevent omit `shell` and derive individual deep lanes from their authored zone landmarks. The midpoint between neighboring deep landmarks separates their lanes. Defenders hold depth and match vertical threats within their own lane. Palms Look uses the existing two-high flat and half reads. Full Palms route exchanges, receiver choice-route branches, puller choreography and a pitched toss require additional mechanics. In the current exhibition caller, a missing legacy shell falls back to a Man badge. The data names identify the calls accurately.
 
+### Strength alignment
+
+Defensive calls are authored against an offense whose strength is to its left, play-frame `+Y` (ADR-019). Before each play the simulation reads the offensive alignment and calls strength with these ordered rules:
+
+1. More receivers to one side of the ball. Tight ends, wings and detached backs count. Backs deeper than 2 m inside the box do not.
+2. More tight ends to one side.
+3. An offset fullback.
+4. Otherwise the set is balanced and resolves to `+Y`, so the authored alignment is used.
+
+The defense can submit a `Flip` call that sets the strength to the other side. If the applied strength is `−Y`, an eligible call is reflected. Front, zone and contain alignments and landmarks negate their lateral offset. Man defenders keep their target and depth and line up over that receiver. If one would crowd another defender, it steps deeper. Calls without coverage assignments, such as field-goal block and the return units, are never reflected. Author new defenses against a `+Y` strength. See `DefensiveStrength` in `src/OpenGridiron.Simulation/Intelligence/`.
+
 ## Reproduce
 
 ```powershell

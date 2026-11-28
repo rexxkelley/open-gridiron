@@ -355,7 +355,7 @@ defend against the scripted QB. Tab before the snap to choose a defender and pre
 
 Run the seeded authority scenarios with
 `dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~BatchFiveDefenseScenarios --logger "console;verbosity=detailed"`.
-Exact 11v11 play recordings use backend `m4-play-v6`. Record fresh tapes for this backend.
+Exact 11v11 play recordings use backend `m4-play-v7`. Record fresh tapes for this backend.
 `--exhibition-check` exercises a live broken tackle with retained possession and a paired finish at the whistle.
 The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
 exchange, catch and carrier checks.

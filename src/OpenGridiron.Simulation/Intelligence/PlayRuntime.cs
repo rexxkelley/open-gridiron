@@ -64,7 +64,7 @@ internal sealed class PlayRuntime
         _physicals = resolved.Physicals;
         _intelligence = resolved.Intelligence;
         _effectiveShell = resolved.EffectiveShell;
-        _deepZoneLanes = ResolveDeepZoneLanes(_options.Defense);
+        _deepZoneLanes = ResolveDeepZoneLanes(DefensiveStrength.AlignDefense(_options, out _));
         _assignmentRows = new PlayerAssignmentSnapshot[roster.Length];
         _routeCursorsScratch = new int[roster.Length];
         _diagnosticsScratch = new PlayerDecisionDiagnostic[roster.Length];
