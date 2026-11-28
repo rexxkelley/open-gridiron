@@ -54,6 +54,7 @@ internal sealed class ContactActor
     private bool _downed;
     private bool _finishingTackle;
     private bool _pairedFinish;
+    private bool _physicsTackle;
     private Vector3 _impactDirection;
     private float _impactSpeed;
     private float _impactAge = 1f;
@@ -265,6 +266,7 @@ internal sealed class ContactActor
     public string? LastStartedClip => _rig?.LastStartedClip;
     internal Transform3D ContactVisualTransform => _contactPivot.Transform;
     public bool InPairedFinish => _pairedFinish;
+    public bool InPhysicsTackle => _physicsTackle;
     public IReadOnlyCollection<string> Clips => _rig?.Clips ?? Array.Empty<string>();
     public IReadOnlyCollection<string> UnboundClips => _rig?.UnboundClips ?? Array.Empty<string>();
     public bool Selected => _selected;
@@ -480,6 +482,7 @@ internal sealed class ContactActor
         _downed = false;
         _finishingTackle = false;
         _pairedFinish = false;
+        _physicsTackle = false;
         _impactAge = 1f;
         _capsuleFall = 0f;
         _contactPivot.Transform = Transform3D.Identity;
@@ -510,13 +513,13 @@ internal sealed class ContactActor
 
         if (downed)
         {
-            if (!_downed)
+            if (!_downed && !_physicsTackle)
             {
                 _downed = true;
                 _rig?.PlayOneShot(ContactAnimationPlan.FallForward, 0, 0.08f);
             }
 
-            if (!_pairedFinish)
+            if (!_pairedFinish && !_physicsTackle)
             {
                 _rig?.SetState(ContactAnimationPlan.Grounded);
             }
@@ -652,6 +655,87 @@ internal sealed class ContactActor
         _rig?.SamplePairedFinish(seconds);
     }
 
+    public TackleBodyPose CaptureLiveRagdollPose()
+    {
+        if (_rig?.Ragdoll is { } ragdoll)
+        {
+            return ragdoll.CaptureLivePose();
+        }
+
+        // Synthetic athletic standing pose for capsule-only fallback so physics still tumbles & slides cleanly.
+        Transform3D xform = _root.GlobalTransform;
+        float h = _height;
+        Vector3 p(float x, float y, float z) => xform * new Vector3(x, y * (h / 1.914f), z);
+        return new TackleBodyPose(
+            pelvis: p(0f, 0.98f, 0f),
+            hipL: p(0.125f, 0.98f, 0f),
+            hipR: p(-0.125f, 0.98f, 0f),
+            chest: p(0f, 1.56f, 0.04f),
+            shoulderL: p(0.25f, 1.48f, 0.02f),
+            shoulderR: p(-0.25f, 1.48f, 0.02f),
+            head: p(0f, 1.77f, 0.05f),
+            kneeL: p(0.14f, 0.55f, 0.04f),
+            kneeR: p(-0.14f, 0.55f, -0.02f),
+            ankleL: p(0.15f, 0.11f, -0.01f),
+            ankleR: p(-0.15f, 0.11f, -0.05f),
+            toeL: p(0.15f, 0.055f, 0.16f),
+            toeR: p(-0.15f, 0.055f, 0.12f),
+            elbowL: p(0.35f, 1.22f, 0.04f),
+            elbowR: p(-0.35f, 1.22f, 0.04f),
+            wristL: p(0.24f, 1.15f, 0.22f),
+            wristR: p(-0.24f, 1.15f, 0.22f),
+            torsoForward: xform.Basis.Z.Normalized());
+    }
+
+    public void StartPhysicsTackle(bool defender, bool leftTuck)
+    {
+        _physicsTackle = true;
+        _pairedFinish = true;
+        _downed = !defender;
+        _finishingTackle = defender;
+        _impactAge = 1f;
+        _rig?.SetWrappingSustain(false);
+        _rig?.SetState(null);
+        if (_rig?.Hands is { } hands)
+        {
+            hands.LeftTuck = leftTuck;
+            hands.InPhysicsTackle = true;
+            hands.SetContact(null, ContactGrip.None);
+        }
+
+        _rig?.StartPhysicsTackle();
+    }
+
+    public void ApplyPhysicsTacklePose(in TackleBodyPose pose, Vector3 horizontalTravel)
+    {
+        _contactPivot.Position = _root.Basis.Inverse() * horizontalTravel;
+        _contactPivot.Rotation = Vector3.Zero;
+        _rig?.ApplyPhysicsTacklePose(pose);
+
+        // Drive capsule fallback smoothly from the simulated pelvis & spine orientation.
+        Vector3 up = (pose.Chest - pose.Pelvis);
+        if (up.LengthSquared() > 0.001f)
+        {
+            Vector3 localUp = (_root.Basis.Inverse() * up).Normalized();
+            Vector3 localFwd = (_root.Basis.Inverse() * pose.TorsoForward).Normalized();
+            Vector3 localX = localUp.Cross(localFwd);
+            if (localX.LengthSquared() < 0.001f)
+            {
+                localX = Vector3.Right;
+            }
+            else
+            {
+                localX = localX.Normalized();
+            }
+
+            Vector3 orthoFwd = localX.Cross(localUp).Normalized();
+            var capsuleBasis = new Basis(localX, localUp, orthoFwd).Orthonormalized();
+            Vector3 localPelvis = _contactPivot.GlobalTransform.AffineInverse() * pose.Pelvis;
+            Vector3 centerOffset = new(0f, _height * 0.50f, 0f);
+            _capsule.Transform = new Transform3D(capsuleBasis, localPelvis - capsuleBasis * centerOffset);
+        }
+    }
+
     public void ApplyContactImpulse(Vector3 direction, float speed)
     {
         if (direction.LengthSquared() < 0.001f)
@@ -751,7 +835,7 @@ internal sealed class ContactActor
         }
 
         float target = falling ? 1f : 0f;
-        if (_capsuleFall != target)
+        if (!_physicsTackle && _capsuleFall != target)
         {
             _capsuleFall = Mathf.MoveToward(_capsuleFall, target, dt * 2.7f);
             float angle = Mathf.DegToRad(82f) * Mathf.SmoothStep(0f, 1f, _capsuleFall);
@@ -939,11 +1023,13 @@ internal sealed class ContactRig
         BodyPolish = BodyPolishModifier.Attach(model, player, playerId);
         _locomotion = new LocomotionPlayback(model, player, clips, playerId);
         Hands = PlayerHands.Attach(model, player);
+        Ragdoll = TackleRagdollModifier.Attach(model);
         Source = source;
     }
 
     public PlayerHands? Hands { get; }
     public BodyPolishModifier? BodyPolish { get; }
+    public TackleRagdollModifier? Ragdoll { get; }
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
     public string Source { get; }
     public string? Playing => _playing;
@@ -1207,6 +1293,7 @@ internal sealed class ContactRig
         _locomotion.ResetMotion();
         Hands?.ResetAlignment();
         BodyPolish?.Reset();
+        Ragdoll?.Deactivate();
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
@@ -1223,6 +1310,26 @@ internal sealed class ContactRig
     }
 
     public void SetVisualYawTarget(float radians) => _locomotion.SetVisualYawTarget(radians);
+
+    public void StartPhysicsTackle()
+    {
+        _player.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
+        _locomotion.ClearMotion();
+        BodyPolish?.ClearFocus();
+        _oneShot = null;
+        _oneShotExitSeconds = null;
+        _oneShotHoldRemainingSeconds = 0;
+        _stateClip = null;
+    }
+
+    public void ApplyPhysicsTacklePose(in TackleBodyPose pose)
+    {
+        if (Ragdoll is { } ragdoll)
+        {
+            ragdoll.SetRagdollPose(pose);
+            ragdoll.ApplyPoseNow();
+        }
+    }
 
     public void StartPairedFinish(string clip)
     {
@@ -1361,6 +1468,11 @@ internal sealed class ContactRig
         if (snap)
         {
             Reset();
+        }
+
+        if (Ragdoll is { IsRagdollActive: true })
+        {
+            return;
         }
 
         if (_oneShot is not null)

@@ -38,6 +38,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     public Skeleton3D Skeleton => _skeleton;
     public bool LeftTuck { get; set; }
+    public bool InPhysicsTackle { get; set; }
 
     public static PlayerHands? Attach(Node3D model, AnimationPlayer player)
     {
@@ -158,6 +159,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     public void ResetAlignment()
     {
         LeftTuck = false;
+        InPhysicsTackle = false;
         _ballGrip = BallGrip.None;
         _ballTarget = null;
         _partner = null;
@@ -199,6 +201,25 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     public Transform3D HeldBallPose()
     {
         Vector3 position = Palm(right: !LeftTuck);
+        if (InPhysicsTackle)
+        {
+            Transform3D foreWorld = _skeleton.GlobalTransform * _skeleton.GetBoneGlobalPose(LeftTuck ? _left.End : _right.End);
+            Transform3D chestWorld = _skeleton.GlobalTransform * _skeleton.GetBoneGlobalPose(_chest);
+            Vector3 foreAxis = foreWorld.Basis.Y.LengthSquared() > 0.01f
+                ? foreWorld.Basis.Y.Normalized()
+                : chestWorld.Basis.Z.Normalized();
+            Vector3 inward = (chestWorld.Origin - position).Normalized();
+            position += inward * 0.055f;
+            Vector3 refUp = Mathf.Abs(foreAxis.Dot(Vector3.Up)) > 0.94f ? chestWorld.Basis.X.Normalized() : Vector3.Up;
+            Vector3 sideVec = refUp.Cross(foreAxis).Normalized();
+            if (sideVec.LengthSquared() < 0.0001f)
+            {
+                sideVec = chestWorld.Basis.X.Normalized();
+            }
+
+            return new Transform3D(new Basis(sideVec, foreAxis.Cross(sideVec), foreAxis).Orthonormalized(), position);
+        }
+
         Vector3 axis = _actor.GlobalBasis.Z.Normalized();
         if (_handoffIsGiver && _handoffWeight > 0.01f)
         {
@@ -240,7 +261,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     public override void _ProcessModificationWithDelta(double delta)
     {
-        if (!IsVisibleInTree())
+        if (!IsVisibleInTree() || InPhysicsTackle)
         {
             return;
         }

@@ -707,7 +707,9 @@ public sealed partial class ExhibitionController : Node3D
 
         if (presentTransitions && commit.Before.Phase == ExhibitionPhase.LivePlay && after.Phase == ExhibitionPhase.DeadBall)
         {
-            _finishSeconds = 1.1f;
+            bool tackled = commit.Play?.SimulationEvents.Any(static ev =>
+                ev.Kind is SimulationEventKind.CarrierDowned or SimulationEventKind.QuarterbackSacked) == true;
+            _finishSeconds = tackled ? 1.55f : 1.1f;
             _pendingGather = true;
         }
 

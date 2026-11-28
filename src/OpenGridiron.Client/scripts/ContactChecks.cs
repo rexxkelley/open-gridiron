@@ -37,6 +37,7 @@ internal static class ContactChecks
         CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
         CheckImpactMotion(riggedActor);
         CheckPairedPoseSampling(riggedActor);
+        CheckActivePhysicsTackle(riggedActor, view.Actors.Values.Skip(1).First());
 
         Transcript? presentation = null;
         int terminal = 0;
@@ -86,6 +87,76 @@ internal static class ContactChecks
 
         actor.Reset();
         GD.Print("OPENGRIDIRON_PAIRED_TACKLE_POSES_OK roles=3");
+    }
+
+    private static void CheckActivePhysicsTackle(ContactActor runner, ContactActor defender)
+    {
+        Transform3D runnerOrig = runner.Root.Transform;
+        Transform3D defenderOrig = defender.Root.Transform;
+
+        (string Name, Vector3 DefPos, NumVector3 DefVel, NumVector3 RunVel, TackleImpactKind Expected)[] scenarios =
+        [
+            ("ChaseDive", new Vector3(-0.78f, 0f, 0.14f), new NumVector3(7.9f, -0.3f, 0f), new NumVector3(7.2f, 0f, 0f),
+                TackleImpactKind.ChaseDive),
+            ("FormWrap", new Vector3(0.82f, 0f, 0.05f), new NumVector3(-5.8f, 0f, 0f), new NumVector3(6.4f, 0f, 0f),
+                TackleImpactKind.FormWrap),
+            ("SideAngle", new Vector3(0.10f, 0f, -0.82f), new NumVector3(1.5f, -6.5f, 0f), new NumVector3(6.8f, 0f, 0f),
+                TackleImpactKind.SideAngle)
+        ];
+
+        Skeleton3D runSkel = runner.Hands!.Skeleton;
+        Skeleton3D defSkel = defender.Hands!.Skeleton;
+        int runPelvis = runSkel.FindBone("Pelvis");
+        int defPelvis = defSkel.FindBone("Pelvis");
+
+        foreach (var sc in scenarios)
+        {
+            runner.Reset();
+            defender.Reset();
+            runner.Root.Transform = new Transform3D(Basis.Identity, Vector3.Zero);
+            defender.Root.Transform = new Transform3D(Basis.Identity, sc.DefPos);
+
+            var runHit = new PlayerSnapshot(new EntityId(1), runner.PlayerId, new TeamId(1),
+                NumVector3.Zero, sc.RunVel, 0f);
+            var defHit = new PlayerSnapshot(new EntityId(2), defender.PlayerId, new TeamId(2),
+                new NumVector3(sc.DefPos.X, -sc.DefPos.Z, 0f), sc.DefVel, 0f);
+
+            var tackle = new TackleFollowThrough(defender, runner, defHit, runHit, defHit, runHit);
+            Require(tackle.ImpactKind == sc.Expected,
+                $"Expected {sc.Expected} for {sc.Name}, got {tackle.ImpactKind}.");
+            float startRunHipY = runSkel.ToGlobal(runSkel.GetBoneGlobalPose(runPelvis).Origin).Y;
+            float startDefHipY = defSkel.ToGlobal(defSkel.GetBoneGlobalPose(defPelvis).Origin).Y;
+
+            for (int f = 0; f < 75; f++)
+            {
+                tackle.Advance(1f / 60f);
+            }
+
+            float endRunHipY = runSkel.ToGlobal(runSkel.GetBoneGlobalPose(runPelvis).Origin).Y;
+            float endDefHipY = defSkel.ToGlobal(defSkel.GetBoneGlobalPose(defPelvis).Origin).Y;
+            float runSlide = tackle.RunnerTravel.Length();
+            float clearance = tackle.MinimumBodyClearanceMeters();
+
+            Require(runner.Root.Position == Vector3.Zero && defender.Root.Position == sc.DefPos,
+                $"{sc.Name}: authoritative roots must remain stationary.");
+            Require(startRunHipY - endRunHipY > 0.45f && startDefHipY - endDefHipY > 0.25f,
+                $"{sc.Name}: both bodies must drop onto the turf or opponent (run {startRunHipY:F2}->{endRunHipY:F2}, def {startDefHipY:F2}->{endDefHipY:F2}).");
+            Require(endRunHipY >= 0.08f && endDefHipY >= 0.08f,
+                $"{sc.Name}: pelvis must stay above turf (run {endRunHipY:F2}, def {endDefHipY:F2}).");
+            float minSlide = sc.Expected == TackleImpactKind.FormWrap ? 0.30f : 1.15f;
+            Require(runSlide > minSlide && runSlide < 4.2f,
+                $"{sc.Name}: sprint tackle must carry realistic turf momentum without skating (got {runSlide:F2}m).");
+            Require(clearance > -0.06f,
+                $"{sc.Name}: defender and runner torsos/helmets must not heavily interpenetrate (clearance={clearance:F3}m).");
+            GD.Print(FormattableString.Invariant(
+                $"OPENGRIDIRON_PHYSICS_TACKLE_SCENARIO kind={sc.Name} slide_m={runSlide:F2} run_hip_y={endRunHipY:F2} def_hip_y={endDefHipY:F2} clearance_m={clearance:F3}"));
+        }
+
+        runner.Root.Transform = runnerOrig;
+        defender.Root.Transform = defenderOrig;
+        runner.Reset();
+        defender.Reset();
+        GD.Print("OPENGRIDIRON_PHYSICS_TACKLE_OK scenarios=3");
     }
 
     private static void CheckImpactMotion(ContactActor actor)
@@ -765,9 +836,10 @@ internal static class ContactChecks
                 if (simulationEvent.Kind == SimulationEventKind.CarrierDowned &&
                     view.Actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? downed))
                 {
-                    Require(downed.PlayingClip is ContactAnimationPlan.FallForward or ContactAnimationPlan.Grounded or
-                        ContactAnimationPlan.WrapDrivenDown or ContactAnimationPlan.WrapDrivenDownRight,
-                        "A committed CarrierDowned selects the paired carrier pose or the unpaired fall.");
+                    Require(downed.InPhysicsTackle || downed.PlayingClip is ContactAnimationPlan.FallForward or
+                        ContactAnimationPlan.Grounded or ContactAnimationPlan.WrapDrivenDown or
+                        ContactAnimationPlan.WrapDrivenDownRight,
+                        "A committed CarrierDowned enters the active physics tackle or grounded fall.");
                 }
             }
 
@@ -809,11 +881,18 @@ internal static class ContactChecks
                     break;
                 case SimulationEventKind.CarrierDowned:
                 case SimulationEventKind.QuarterbackSacked:
+                    Require(view.Actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? downedActor) &&
+                        downedActor.InPhysicsTackle,
+                        $"Downed carrier P{simulationEvent.PlayerId.Value} must enter active physics tackle.");
+                    expected.Remove(simulationEvent.PlayerId);
                     if (step.Snapshot.Contact?.Diagnostics is
                         { LastTackleOutcome: TackleOutcome.Completed or TackleOutcome.Assisted,
                           LastTackler: { } finisher } && finisher != simulationEvent.PlayerId)
                     {
-                        expected[finisher] = ContactAnimationPlan.WrapDriveFinish;
+                        Require(view.Actors.TryGetValue(finisher, out ContactActor? finishActor) &&
+                            finishActor.InPhysicsTackle,
+                            $"Finishing tackler P{finisher.Value} must enter active physics tackle.");
+                        expected.Remove(finisher);
                     }
 
                     break;

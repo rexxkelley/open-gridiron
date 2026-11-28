@@ -37,6 +37,7 @@ internal sealed class ContactView
     private readonly Material _targetMaterial = PracticeField.Material(new Color("#ed8df5"));
     private readonly Label3D _tackleHint;
     private readonly PassingBallVisual _ball;
+    private readonly TackleTurfSpray _turfSpray;
     private readonly Vector2 _halfExtents;
     private readonly bool _manageHud;
     private readonly bool _playMode;
@@ -168,6 +169,7 @@ internal sealed class ContactView
         }
 
         _ball = new PassingBallVisual(scene);
+        _turfSpray = new TackleTurfSpray(scene);
         _overlay = new MeshInstance3D { Name = "ContactDebug", Mesh = _lines, Visible = false };
         scene.AddChild(_overlay);
         _tackleHint = new Label3D
@@ -258,6 +260,7 @@ internal sealed class ContactView
         _overlay.Visible = false;
         _tackleHint.Visible = false;
         _ball.Reset();
+        _turfSpray.Reset();
         foreach (ContactActor actor in _actors.Values)
         {
             actor.Reset();
@@ -493,6 +496,7 @@ internal sealed class ContactView
         if (!paused)
         {
             _tackleFinish?.Advance(elapsed);
+            _turfSpray.Advance(elapsed);
             if (_handoffFollowThrough is { } follow)
             {
                 float remaining = follow.RemainingSeconds - elapsed;
@@ -775,26 +779,7 @@ internal sealed class ContactView
                 break;
             case SimulationEventKind.CarrierDowned:
             case SimulationEventKind.QuarterbackSacked:
-                if (_confirmedTackle is { } downedPair && downedPair.Carrier == simulationEvent.PlayerId &&
-                    ActorFor(downedPair.Tackler) is { } finishingTackler &&
-                    ActorFor(downedPair.Carrier) is { } downedRunner &&
-                    PoseFor(_current, downedPair.Tackler) is { } hitDefender &&
-                    PoseFor(_current, downedPair.Carrier) is { } hitRunner)
-                {
-                    _tackleFinish ??= new TackleFollowThrough(finishingTackler, downedRunner, hitDefender, hitRunner,
-                        PoseFor(_previous, downedPair.Tackler) ?? hitDefender,
-                        PoseFor(_previous, downedPair.Carrier) ?? hitRunner);
-                    if (snapshot.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Assisted &&
-                        _previous.Contact?.Diagnostics?.LastTackler is { } lead && lead != downedPair.Tackler &&
-                        ContactStatusFor(lead) == ContactStatus.Wrapping)
-                    {
-                        ActorFor(lead)?.PlayTackleFinish();
-                    }
-                }
-                else
-                {
-                    ActorFor(simulationEvent.PlayerId)?.PlayTakedownFall();
-                }
+                StartPhysicsTackleFinish(simulationEvent.PlayerId, snapshot);
 
                 float closingSpeed = snapshot.Contact?.Diagnostics?.LastClosingSpeedMetersPerSecond ?? 0;
                 if (simulationEvent.Kind == SimulationEventKind.QuarterbackSacked)
@@ -981,6 +966,81 @@ internal sealed class ContactView
         return index >= 0 ? _contacts[index].Status : ContactStatus.Open;
     }
 
+    private void StartPhysicsTackleFinish(PlayerId carrierId, MatchSnapshot snapshot)
+    {
+        if (_tackleFinish is not null || ActorFor(carrierId) is not { } downedRunner ||
+            PoseFor(_current, carrierId) is not { } hitRunner)
+        {
+            ActorFor(carrierId)?.PlayTakedownFall();
+            return;
+        }
+
+        PlayerId? primaryTacklerId = _confirmedTackle is { } pair && pair.Carrier == carrierId
+            ? pair.Tackler
+            : snapshot.Contact?.Diagnostics?.LastTackler is { } diagTackler && diagTackler != carrierId
+                ? diagTackler
+                : null;
+
+        // If diagnostics didn't name a tackler, find the closest opposing wrapping/contacting defender within 1.8m.
+        if (primaryTacklerId is null)
+        {
+            float bestDistSq = 1.8f * 1.8f;
+            for (int i = 0; i < _current.Players.Count; i++)
+            {
+                PlayerSnapshot candidate = _current.Players[i];
+                if (candidate.PlayerId == carrierId || candidate.TeamId == hitRunner.TeamId)
+                {
+                    continue;
+                }
+
+                float dx = candidate.PositionMeters.X - hitRunner.PositionMeters.X;
+                float dy = candidate.PositionMeters.Y - hitRunner.PositionMeters.Y;
+                float dSq = dx * dx + dy * dy;
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    primaryTacklerId = candidate.PlayerId;
+                }
+            }
+        }
+
+        ContactActor? primaryActor = primaryTacklerId is { } tid ? ActorFor(tid) : null;
+        PlayerSnapshot? hitDefender = primaryTacklerId is { } tid2 ? PoseFor(_current, tid2) : null;
+        PlayerSnapshot? incomingDefender = primaryTacklerId is { } tid3
+            ? PoseFor(_previous, tid3) ?? hitDefender
+            : null;
+        PlayerSnapshot incomingRunner = PoseFor(_previous, carrierId) ?? hitRunner;
+
+        // Gather any assisting/nearby tacklers (gang tackles!) so all colliding bodies participate physically.
+        List<(ContactActor Actor, PlayerSnapshot Hit, PlayerSnapshot Incoming)>? extras = null;
+        for (int i = 0; i < _current.Players.Count; i++)
+        {
+            PlayerSnapshot candidate = _current.Players[i];
+            if (candidate.PlayerId == carrierId || candidate.PlayerId == primaryTacklerId ||
+                candidate.TeamId == hitRunner.TeamId)
+            {
+                continue;
+            }
+
+            float dx = candidate.PositionMeters.X - hitRunner.PositionMeters.X;
+            float dy = candidate.PositionMeters.Y - hitRunner.PositionMeters.Y;
+            bool wrapping = ContactStatusFor(candidate.PlayerId) == ContactStatus.Wrapping;
+            if ((wrapping || dx * dx + dy * dy < 1.35f * 1.35f) && ActorFor(candidate.PlayerId) is { } extraActor)
+            {
+                extras ??= new List<(ContactActor, PlayerSnapshot, PlayerSnapshot)>(2);
+                extras.Add((extraActor, candidate, PoseFor(_previous, candidate.PlayerId) ?? candidate));
+                if (extras.Count >= 2)
+                {
+                    break;
+                }
+            }
+        }
+
+        _tackleFinish = new TackleFollowThrough(
+            primaryActor, downedRunner, hitDefender, hitRunner, incomingDefender, incomingRunner, extras,
+            onTurfImpact: _turfSpray.EmitBurst);
+    }
+
     private void ApplyTackleImpulse(PlayerId tackler, PlayerId carrier, bool broken)
     {
         if (PoseFor(_current, tackler) is not { } defender || PoseFor(_current, carrier) is not { } runner)
@@ -1131,6 +1191,12 @@ internal sealed class ContactView
             }
 
             PlayerHands? hands = actor.Hands;
+            if (actor.InPhysicsTackle)
+            {
+                hands?.SetContact(null, ContactGrip.None);
+                continue;
+            }
+
             if (actor.InPairedFinish)
             {
                 if (_tackleFinish is { } finish && finish.Defender == actor)

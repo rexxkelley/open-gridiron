@@ -256,21 +256,14 @@ internal static class ExhibitionChecks
                     Dictionary<PlayerId, ContactActor> actors = ContactActor.FindInScene(world);
                     ContactActor defender = actors[tackler];
                     ContactActor carrier = actors[downed.Player];
-                    Require(carrier.PlayingClip is ContactAnimationPlan.WrapDrivenDown or
-                        ContactAnimationPlan.WrapDrivenDownRight &&
-                        defender.PlayingClip == ContactAnimationPlan.WrapDriveFinish,
-                        "The tackle participants start their distinct poses on the whistle tick.");
+                    Require(carrier.InPhysicsTackle && defender.InPhysicsTackle,
+                        "The tackle participants must enter the active physics tackle simulation on the whistle tick.");
                     aiController.PresentActivePlay(0);
                     Vector3 defenderRoot = defender.Root.Position;
                     Vector3 carrierRoot = carrier.Root.Position;
-                    for (int frame = 0; frame < 6; frame++)
-                    {
-                        aiController.PresentActivePlay(1.0 / 60.0);
-                    }
-
-                    float driveDefenderHips = HipHeight(defender);
-                    float driveCarrierHips = HipHeight(carrier);
-                    for (int frame = 6; frame < 45; frame++)
+                    float initialDefenderHips = HipHeight(defender);
+                    float initialCarrierHips = HipHeight(carrier);
+                    for (int frame = 0; frame < 60; frame++)
                     {
                         aiController.PresentActivePlay(1.0 / 60.0);
                     }
@@ -278,10 +271,10 @@ internal static class ExhibitionChecks
                     Require(defender.ContactVisualTransform != Transform3D.Identity &&
                         carrier.ContactVisualTransform != Transform3D.Identity &&
                         defender.Root.Position == defenderRoot && carrier.Root.Position == carrierRoot,
-                        "The contact-driven visual finish keeps both authoritative roots stationary.");
-                    Require(HipHeight(defender) < driveDefenderHips - 0.22f &&
-                        HipHeight(carrier) < driveCarrierHips - 0.24f,
-                        "Both rigs lower from planted drive into the final contact pose.");
+                        "The physics-driven tackle keeps both authoritative roots stationary while carrying momentum.");
+                    Require(HipHeight(defender) < initialDefenderHips - 0.30f &&
+                        HipHeight(carrier) < initialCarrierHips - 0.30f,
+                        "Both articulated rigs drop cleanly from contact onto the turf.");
                     sawTackleFinish = true;
                 }
 
