@@ -87,7 +87,9 @@ internal sealed class DefensiveStrengthCue
 
     public static string Text(DefensiveStrengthState state, bool humanDefense)
     {
-        string head = state.Call == DefensiveStrengthCall.Flip ? "STRONG · FLIPPED" : "STRONG";
+        // Announce when the automatic read moved the defense off its authored side, not only the side itself.
+        string head = state.Call == DefensiveStrengthCall.Flip ? "STRONG · FLIPPED"
+            : state.Mirrored ? "STRONG · SHIFTED" : "STRONG";
         string reason = state.Call == DefensiveStrengthCall.Flip
             ? $"read {ReasonText(state.Reason).ToLowerInvariant()}, set away"
             : ReasonText(state.Reason).ToLowerInvariant();
