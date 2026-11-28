@@ -142,10 +142,11 @@ public sealed class AcceleratedClockTests
         Assert.Equal(enabled15PreSnap.After.AcceleratedClockRunoffTicks, delta15);
         Assert.Equal(5 * Hz, delta15 - delta20);
 
-        // Audible in PreSnap must NOT apply accelerated clock a second time!
+        // Audible in PreSnap must NOT apply accelerated clock a second time. The formation-aware rule admits a
+        // same-formation quick call; the former 22-personnel victory formation cannot audible to 11 personnel.
         int clockBeforeAudible = enabled20.Match.Snapshot.GameClock.RemainingTicks;
         ExhibitionCommit audible = enabled20.Submit(enabled20.Match.Snapshot.Possession,
-            ExhibitionCommandKind.Audible, RulesFixture.Offense.Id);
+            ExhibitionCommandKind.Audible, "kneel-check");
         Assert.DoesNotContain(audible.Events, static e => e.Kind == ExhibitionEventKind.AcceleratedClockRunoff);
         Assert.Equal(clockBeforeAudible - 1, audible.After.GameClock.RemainingTicks);
     }
@@ -310,6 +311,7 @@ public sealed class AcceleratedClockTests
             PlayDefinition offense = RulesFixture.Offense;
             PlayDefinition defense = RulesFixture.Defense;
             PlayDefinition kneel = RulesFixture.Kneel;
+            PlayDefinition kneelCheck = kneel with { Id = "kneel-check" };
             PlayDefinition spike = offense with { Id = "qb-spike" };
 
             Progression = new BoundaryProgression(quarter);
@@ -318,7 +320,7 @@ public sealed class AcceleratedClockTests
             {
                 AcceleratedClockFloorSeconds = floorSeconds
             };
-            Match = new ExhibitionMatch(config, [offense, kneel, spike], [defense],
+            Match = new ExhibitionMatch(config, [offense, kneel, kneelCheck, spike], [defense],
                 progression: Progression, specialTeams: new FixedKickoff());
             Match.AdvanceOneTick();
             Submit(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss);

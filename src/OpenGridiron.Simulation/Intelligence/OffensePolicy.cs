@@ -345,6 +345,7 @@ internal static partial class OffensePolicy
         int tick,
         int blockTarget,
         bool isDoubleTeamHelp,
+        ProtectionSlide slide,
         out PlayerDecisionDiagnostic diagnostic)
     {
         PlayerSnapshot player = RequirePlayer(previous, playerSlot + 1);
@@ -365,7 +366,7 @@ internal static partial class OffensePolicy
         {
             PlayIntent block = PlanAssignedBlock(
                 offense, assignment.Kind, slot, previous, position, anchor, blockTarget, tick,
-                isDoubleTeamHelp, out DecisionReason blockReason, out Vector2 blockAim);
+                isDoubleTeamHelp, slide, out DecisionReason blockReason, out Vector2 blockAim);
             diagnostic = new PlayerDecisionDiagnostic(
                 player.PlayerId, blockReason, blockTarget > 0 ? new PlayerId(blockTarget) : null, blockAim);
             return block;
@@ -378,7 +379,7 @@ internal static partial class OffensePolicy
             {
                 PlayIntent pickup = PlanAssignedBlock(
                     offense, AssignmentKind.CheckRelease, slot, previous, position, anchor, blockTarget, tick,
-                    isDoubleTeamHelp, out DecisionReason pickupReason, out Vector2 pickupAim);
+                    isDoubleTeamHelp, slide, out DecisionReason pickupReason, out Vector2 pickupAim);
                 diagnostic = new PlayerDecisionDiagnostic(
                     player.PlayerId, pickupReason, new PlayerId(blockTarget), pickupAim);
                 return pickup;

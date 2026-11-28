@@ -24,14 +24,15 @@ internal static partial class OffensePolicy
     /// double-team/help on the highest-threat rusher, plus RB blitz pickup when an unblocked rusher threatens).
     /// </summary>
     public static void AssignBlocks(PlayDefinition offense, MatchSnapshot previous, Span<int> targets) =>
-        AssignBlocks(offense, previous, targets, Span<bool>.Empty, Span<DecisionReason>.Empty);
+        AssignBlocks(offense, previous, targets, Span<bool>.Empty, Span<DecisionReason>.Empty, ProtectionSlide.None);
 
     internal static void AssignBlocks(
         PlayDefinition offense,
         MatchSnapshot previous,
         Span<int> targets,
         Span<bool> isDoubleTeamHelp,
-        Span<DecisionReason> reasons)
+        Span<DecisionReason> reasons,
+        ProtectionSlide slide = ProtectionSlide.None)
     {
         targets.Clear();
         if (!isDoubleTeamHelp.IsEmpty)
@@ -120,8 +121,16 @@ internal static partial class OffensePolicy
                             ? -0.65f
                             : slotDef.Role is PositionRole.Center or PositionRole.Guard && MathF.Abs(opponent.Y) <= 2.2f
                                 ? -0.45f : 0f;
+                        float slideBias = slide switch
+                        {
+                            ProtectionSlide.Left => -0.60f * (opponent.Y - anchor.Y),
+                            ProtectionSlide.Right => 0.60f * (opponent.Y - anchor.Y),
+                            ProtectionSlide.Center => 0.35f * MathF.Abs(opponent.Y - anchor.Y),
+                            _ => 0f
+                        };
                         costs[slot * OpponentCount + defender] =
-                            distance + 0.55f * laneOffset + 0.30f * pressureDistance - MathF.Max(0f, closing) * 0.25f + roleBias;
+                            distance + 0.55f * laneOffset + 0.30f * pressureDistance - MathF.Max(0f, closing) * 0.25f +
+                            roleBias + slideBias;
                     }
                 }
                 else
@@ -413,6 +422,7 @@ internal static partial class OffensePolicy
         int targetId,
         int tick,
         bool isDoubleTeamHelp,
+        ProtectionSlide slide,
         out DecisionReason reason,
         out Vector2 aimPoint)
     {
@@ -431,8 +441,18 @@ internal static partial class OffensePolicy
 
         PlayerSnapshot? defender = targetId > 0 ? FindPlayer(previous, targetId) : null;
 
-        // Parabolic pocket set depth by OL position (creates authentic half-moon pocket!)
+        // Parabolic pocket set depth by OL position (creates authentic half-moon pocket!) adjusted for the slide.
         Vector2 pocketLandmark = PocketSetLandmark(slotDef, anchor);
+        if (protection)
+        {
+            pocketLandmark = slide switch
+            {
+                ProtectionSlide.Left => pocketLandmark with { Y = pocketLandmark.Y + 0.35f },
+                ProtectionSlide.Right => pocketLandmark with { Y = pocketLandmark.Y - 0.35f },
+                ProtectionSlide.Center => pocketLandmark with { Y = pocketLandmark.Y * 0.80f },
+                _ => pocketLandmark
+            };
+        }
 
         // On QB Draw, OL sells a brief pass set for DrawPassSetTicks before driving
         if (!isPassBlock && isQbDraw && tick < DrawPassSetTicks &&

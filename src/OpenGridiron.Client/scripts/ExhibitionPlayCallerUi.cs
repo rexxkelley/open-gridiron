@@ -64,10 +64,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Label _preSnapTitle;
     private readonly Label _preSnapConditionLabel;
     private readonly HBoxContainer _audibleRow;
+    private readonly HBoxContainer _adjustmentRow;
     private readonly Button _preSnapTimeoutButton;
     private readonly Button _preSnapSnapButton;
     private Button? _preSnapStrengthButton;
     private Button? _preSnapDefenderButton;
+    private readonly Dictionary<string, Button> _audibleButtonsByPlay = new(StringComparer.Ordinal);
+    private readonly List<Button> _hotRouteButtons = [];
+    private readonly Dictionary<ProtectionSlide, Button> _slideButtons = [];
 
     private readonly Dictionary<string, Button> _cardButtonsByKey = new(StringComparer.Ordinal);
     private readonly List<PlayCallerCardItem> _currentCards = [];
@@ -449,9 +453,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AnchorRight = 0.5f,
             AnchorTop = 1f,
             AnchorBottom = 1f,
-            OffsetLeft = -420,
-            OffsetRight = 420,
-            OffsetTop = -84,
+            OffsetLeft = -460,
+            OffsetRight = 460,
+            OffsetTop = -128,
             OffsetBottom = -14,
             Visible = false
         };
@@ -490,6 +494,15 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _audibleRow.AddThemeConstantOverride("separation", 6);
         preRow.AddChild(_audibleRow);
 
+        _adjustmentRow = new HBoxContainer
+        {
+            Name = "PreSnapAdjustmentRow",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            Visible = false
+        };
+        _adjustmentRow.AddThemeConstantOverride("separation", 6);
+        preVbox.AddChild(_adjustmentRow);
+
         _preSnapTimeoutButton = ExhibitionMenuUi.CreateMenuButton("TO (T)");
         _preSnapTimeoutButton.CustomMinimumSize = new Vector2(82, 32);
         _preSnapTimeoutButton.Pressed += () =>
@@ -516,6 +529,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action<string>? OffensePlaySelected;
     public event Action<string>? DefensePlaySelected;
     public event Action<string>? AudibleRequested;
+    public event Action<HotRouteState>? HotRouteRequested;
+    public event Action<ProtectionSlide>? ProtectionSlideRequested;
     public event Action<KickKind>? SpecialTeamsKickRequested;
     public event Action<TryOption>? TryOptionSelected;
     public event Action? GoForItRequested;
@@ -756,7 +771,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         bool humanOffense,
         TeamDefinition callingTeam,
         IReadOnlyDictionary<string, PlayDefinition> offenseBook,
-        TeamConditionSummary? condition = null)
+        TeamConditionSummary? condition = null,
+        IReadOnlyList<string>? audiblePlayIds = null,
+        IReadOnlyList<HotRouteState>? hotRouteOptions = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(callingTeam);
@@ -775,12 +792,30 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         _preSnapStrengthButton = null;
         _preSnapDefenderButton = null;
+        _audibleButtonsByPlay.Clear();
+        _hotRouteButtons.Clear();
+        _slideButtons.Clear();
         ClearChildren(_audibleRow);
+        ClearChildren(_adjustmentRow);
+        _adjustmentRow.Visible = false;
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
         {
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {FormatPlayLabel(snapshot.SelectedOffensePlayId)} · Hold Z / LT: Play Art";
-            string[] quickAudibles = ["shotgun-slants", "shotgun-inside-zone", "shotgun-verticals", "qb-spike"];
-            foreach (string playId in quickAudibles)
+            string adjustment = snapshot.ProtectionSlide switch
+            {
+                ProtectionSlide.Left => " · SLIDE L",
+                ProtectionSlide.Right => " · SLIDE R",
+                ProtectionSlide.Center => " · SLIDE C",
+                _ => string.Empty
+            };
+            if (snapshot.HotRoute is { } hotRoute)
+            {
+                adjustment += FormattableString.Invariant($" · HOT P{hotRoute.Slot + 1} {hotRoute.Route}");
+            }
+
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {FormatPlayLabel(snapshot.SelectedOffensePlayId)}" +
+                $"{adjustment} · Hold Z / LT: Play Art";
+            IEnumerable<string> quickAudibles = audiblePlayIds ?? [];
+            foreach (string playId in quickAudibles.Take(4))
             {
                 if (!offenseBook.ContainsKey(playId) ||
                     string.Equals(playId, snapshot.SelectedOffensePlayId, StringComparison.Ordinal))
@@ -790,6 +825,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
                 string captured = playId;
                 Button btn = ExhibitionMenuUi.CreateMenuButton("Audible: " + ShortPlayName(playId));
+                btn.Name = "PreSnapAudible" + playId;
                 btn.CustomMinimumSize = new Vector2(0, 32);
                 btn.AddThemeFontSizeOverride("font_size", 12);
                 btn.Pressed += () =>
@@ -800,7 +836,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     }
                 };
                 _audibleRow.AddChild(btn);
+                _audibleButtonsByPlay[playId] = btn;
             }
+
+            bool passProtection = snapshot.SelectedOffensePlayId is { } calledId &&
+                offenseBook.TryGetValue(calledId, out PlayDefinition? called) &&
+                called.Kind == PlayKind.Pass &&
+                called.Assignments.Any(static assignment => assignment.Kind == AssignmentKind.PassProtect);
+            AddPreSnapAdjustmentControls(snapshot, hotRouteOptions, passProtection);
         }
         else
         {
@@ -847,6 +890,61 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapSnapButton.Visible = humanOffense;
     }
 
+    private void AddPreSnapAdjustmentControls(
+        ExhibitionSnapshot snapshot, IReadOnlyList<HotRouteState>? hotRouteOptions, bool passProtection)
+    {
+        if (snapshot.HotRoute is null && hotRouteOptions is { Count: > 0 })
+        {
+            foreach (HotRouteState option in hotRouteOptions.Take(4))
+            {
+                Button btn = ExhibitionMenuUi.CreateMenuButton(
+                    FormattableString.Invariant($"Hot P{option.Slot + 1} {option.Route}"));
+                btn.Name = FormattableString.Invariant($"PreSnapHotRoute{option.Slot}");
+                btn.CustomMinimumSize = new Vector2(0, 30);
+                btn.AddThemeFontSizeOverride("font_size", 11);
+                HotRouteState captured = option;
+                btn.Pressed += () =>
+                {
+                    if (!_isSuspendedForPause)
+                    {
+                        HotRouteRequested?.Invoke(captured);
+                    }
+                };
+                _adjustmentRow.AddChild(btn);
+                _hotRouteButtons.Add(btn);
+            }
+        }
+
+        if (passProtection && snapshot.ProtectionSlide == ProtectionSlide.None)
+        {
+            foreach (ProtectionSlide slide in new[] { ProtectionSlide.Left, ProtectionSlide.Right, ProtectionSlide.Center })
+            {
+                string label = slide switch
+                {
+                    ProtectionSlide.Left => "Slide L",
+                    ProtectionSlide.Right => "Slide R",
+                    _ => "Slide C"
+                };
+                Button btn = ExhibitionMenuUi.CreateMenuButton(label);
+                btn.Name = "PreSnapSlide" + slide;
+                btn.CustomMinimumSize = new Vector2(0, 30);
+                btn.AddThemeFontSizeOverride("font_size", 11);
+                ProtectionSlide captured = slide;
+                btn.Pressed += () =>
+                {
+                    if (!_isSuspendedForPause)
+                    {
+                        ProtectionSlideRequested?.Invoke(captured);
+                    }
+                };
+                _adjustmentRow.AddChild(btn);
+                _slideButtons[slide] = btn;
+            }
+        }
+
+        _adjustmentRow.Visible = _adjustmentRow.GetChildCount() > 0;
+    }
+
     public void HideAll()
     {
         _callerPanel.Visible = false;
@@ -866,6 +964,26 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal bool ActivateStrengthControlForCheck() => PressPreSnapControlForCheck(_preSnapStrengthButton);
 
     internal bool ActivateDefenderSwitchControlForCheck() => PressPreSnapControlForCheck(_preSnapDefenderButton);
+
+    internal bool HasAudibleControlForCheck(string playId) =>
+        _audibleButtonsByPlay.TryGetValue(playId, out Button? button) && button.IsVisibleInTree();
+
+    internal bool ActivateAudibleControlForCheck(string playId) =>
+        _audibleButtonsByPlay.TryGetValue(playId, out Button? button) && PressPreSnapControlForCheck(button);
+
+    internal bool HasHotRouteControlForCheck => _hotRouteButtons.Any(static button => button.IsVisibleInTree());
+
+    internal string HotRouteControlTextForCheck =>
+        _hotRouteButtons.FirstOrDefault(static button => button.IsVisibleInTree())?.Text ?? string.Empty;
+
+    internal bool ActivateHotRouteControlForCheck() =>
+        PressPreSnapControlForCheck(_hotRouteButtons.FirstOrDefault(static button => button.IsVisibleInTree()));
+
+    internal bool HasProtectionSlideControlForCheck(ProtectionSlide slide) =>
+        _slideButtons.TryGetValue(slide, out Button? button) && button.IsVisibleInTree();
+
+    internal bool ActivateProtectionSlideControlForCheck(ProtectionSlide slide) =>
+        _slideButtons.TryGetValue(slide, out Button? button) && PressPreSnapControlForCheck(button);
 
     private bool PressPreSnapControlForCheck(Button? button)
     {

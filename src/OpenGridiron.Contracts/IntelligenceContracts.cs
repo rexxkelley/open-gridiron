@@ -146,6 +146,43 @@ public sealed record PlayDefinition(
         return this with { SerializedReadTargetSlot = readTargetSlot >= 0 ? readTargetSlot : null };
     }
 
+    /// <summary>
+    /// Returns this definition with one existing pass-route assignment replaced by <paramref name="route"/> at
+    /// <paramref name="depthMeters"/>. Additive pre-snap hot-route helper; the caller still owns legality checks.
+    /// </summary>
+    public PlayDefinition WithRoute(int slot, RouteKind route, float depthMeters)
+    {
+        if (!Enum.IsDefined(route))
+        {
+            throw new ArgumentOutOfRangeException(nameof(route));
+        }
+
+        if (!float.IsFinite(depthMeters) || depthMeters is < -5 or > 40)
+        {
+            throw new ArgumentOutOfRangeException(nameof(depthMeters));
+        }
+
+        ArgumentNullException.ThrowIfNull(Assignments);
+        var replacements = Assignments.ToArray();
+        for (int index = 0; index < replacements.Length; index++)
+        {
+            if (replacements[index].Slot != slot)
+            {
+                continue;
+            }
+
+            if (replacements[index].Kind != AssignmentKind.PassRoute)
+            {
+                throw new ArgumentException("Hot routes may only replace a pass-route assignment.", nameof(slot));
+            }
+
+            replacements[index] = replacements[index] with { Route = route, DepthMeters = depthMeters };
+            return this with { Assignments = replacements };
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(slot), "The play has no assignment for that slot.");
+    }
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Slots);
@@ -532,6 +569,14 @@ public sealed record PlayOptions(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DefenderAlignmentOverride? DefenderAlignmentOverride { get; init; }
 
+    /// <summary>
+    /// Offense's pre-snap protection slide. Additive: omitted at its default <see cref="ProtectionSlide.None"/> so
+    /// existing drill options, content digests and play hashes keep their serialized shape.
+    /// </summary>
+    [JsonPropertyName("protectionSlide")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ProtectionSlide ProtectionSlide { get; init; }
+
     [JsonIgnore]
     public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1;
 
@@ -559,6 +604,13 @@ public sealed record PlayOptions(
         if (!Enum.IsDefined(Shell))
         {
             throw new ArgumentOutOfRangeException(nameof(Shell));
+        }
+
+        if (ProtectionSlide is not (OpenGridiron.Contracts.ProtectionSlide.None or
+            OpenGridiron.Contracts.ProtectionSlide.Left or OpenGridiron.Contracts.ProtectionSlide.Right or
+            OpenGridiron.Contracts.ProtectionSlide.Center))
+        {
+            throw new ArgumentOutOfRangeException(nameof(ProtectionSlide));
         }
 
         if (AttackSign is not (1 or -1) || !float.IsFinite(LineOfScrimmageXMeters) ||

@@ -62,6 +62,7 @@ internal static class PlayAssignmentArtChecks
         checks += CheckHiddenAssignments(slants, base43);
         checks += CheckStrengthFlip(slants, dimePressure);
         checks += CheckMotionStrength(slants, verticals, dimePressure);
+        checks += CheckProtectionSlide(slants, dimePressure);
         checks += CheckProductionView(host, slants, verticals, levels, outsideZone, base43, dimePressure);
         GD.Print(FormattableString.Invariant(
             $"OPENGRIDIRON_ASSIGNMENT_ART_OK checks={checks} balanced_box=7 overload_box=9 directions=2 fronts=2 branches=release+break"));
@@ -160,6 +161,40 @@ internal static class PlayAssignmentArtChecks
             zoneFlipRead.BoxRight == zoneAutoRead.BoxLeft &&
             zoneFlipRead.BoxTotal == zoneAutoRead.BoxTotal,
             "A mirrored all-zone front must swap the box counts by run side.");
+        return 1;
+    }
+
+    private static int CheckProtectionSlide(PlayDefinition offense, PlayDefinition defense)
+    {
+        PlayOptions baseline = CreateOptions(offense, defense, attackSign: 1, DefensiveStrengthCall.Auto);
+        using MatchRunner baselineRunner = PlayDrill.Create(baseline);
+        ProtectionRead noSlide = PlayProtectionArt.Read(
+            baseline, baselineRunner.Snapshot, DefensiveStrength.Resolve(baseline));
+        Require(!noSlide.Banner.Contains("SLIDE", StringComparison.Ordinal),
+            "An unadjusted protection call must not publish a slide tag.");
+
+        PlayOptions left = baseline with { ProtectionSlide = ProtectionSlide.Left };
+        using MatchRunner leftRunner = PlayDrill.Create(left);
+        ProtectionRead leftRead = PlayProtectionArt.Read(left, leftRunner.Snapshot, DefensiveStrength.Resolve(left));
+        Require(leftRead.Banner.Contains("SLIDE L", StringComparison.Ordinal),
+            $"A left slide must appear in the protection read, got '{leftRead.Banner}'.");
+        Require(leftRead.Protectors == noSlide.Protectors && leftRead.BoxTotal == noSlide.BoxTotal &&
+            leftRead.Mike == noSlide.Mike,
+            "A protection slide must not change the protector or box counts.");
+
+        PlayOptions right = baseline with { ProtectionSlide = ProtectionSlide.Right };
+        using MatchRunner rightRunner = PlayDrill.Create(right);
+        ProtectionRead rightRead = PlayProtectionArt.Read(right, rightRunner.Snapshot, DefensiveStrength.Resolve(right));
+        Require(rightRead.Banner.Contains("SLIDE R", StringComparison.Ordinal) &&
+            !rightRead.Banner.Contains("SLIDE L", StringComparison.Ordinal),
+            $"A right slide must publish only its own direction, got '{rightRead.Banner}'.");
+
+        PlayOptions center = baseline with { ProtectionSlide = ProtectionSlide.Center };
+        using MatchRunner centerRunner = PlayDrill.Create(center);
+        ProtectionRead centerRead = PlayProtectionArt.Read(
+            center, centerRunner.Snapshot, DefensiveStrength.Resolve(center));
+        Require(centerRead.Banner.Contains("SLIDE C", StringComparison.Ordinal),
+            $"A center slide must appear in the protection read, got '{centerRead.Banner}'.");
         return 1;
     }
 

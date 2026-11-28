@@ -23,6 +23,10 @@ public sealed partial class ExhibitionMatch : IDisposable
     private const int AiKneelSnapPlayClockTicks = 2 * TickRateHz;
     /// <summary>Snap-to-knee interval after which a secured victory-formation kneel is dead by rule.</summary>
     private const int KneelDownTicks = TickRateHz / 2;
+    private static readonly string[] QuickAudiblePreference =
+    [
+        "shotgun-slants", "shotgun-inside-zone", "shotgun-outside-zone", "two-minute-out", "shotgun-verticals"
+    ];
     private static readonly JsonSerializerOptions HashOptions = new() { IncludeFields = true };
 
     private readonly object _gate = new();
@@ -75,6 +79,11 @@ public sealed partial class ExhibitionMatch : IDisposable
     private bool _repositionUsedThisSnap;
     private DefensiveStrengthCall _strengthCall;
     private DefensiveStrengthState? _defensiveStrength;
+    private ProtectionSlide _protectionSlide;
+    private bool _protectionSlideUsed;
+    private HotRouteState? _hotRoute;
+    private bool _hotRouteUsed;
+    private PlayDefinition? _preparedOffensePlay;
     private TryOption _tryOption;
     private MatchRunner? _runner;
     private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
@@ -338,12 +347,89 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
     }
 
+    /// <summary>Returns the compatible offense audibles for the prepared formation, preferred quick calls first.</summary>
+    public ImmutableArray<string> GetAudibleOffensePlayIds()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_phase != ExhibitionPhase.PreSnap || _offenseId is null ||
+                !_offense.TryGetValue(_offenseId, out PlayDefinition? current))
+            {
+                return [];
+            }
+
+            current = _preparedOffensePlay ?? current;
+            var builder = ImmutableArray.CreateBuilder<string>();
+            foreach (string preferred in QuickAudiblePreference)
+            {
+                if (_offense.TryGetValue(preferred, out PlayDefinition? candidate) &&
+                    AreOffensePlaysFormationCompatible(current, candidate))
+                {
+                    builder.Add(preferred);
+                }
+            }
+
+            foreach (string id in _offenseIds)
+            {
+                if (!builder.Contains(id, StringComparer.Ordinal) &&
+                    AreOffensePlaysFormationCompatible(current, _offense[id]))
+                {
+                    builder.Add(id);
+                }
+            }
+
+            return builder.ToImmutable();
+        }
+    }
+
+    /// <summary>Returns the legal hot-route options for one eligible receiver on the prepared play.</summary>
+    public ImmutableArray<HotRouteState> GetHotRouteOptions()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_phase != ExhibitionPhase.PreSnap || _runner is null || _offenseId is null || _hotRouteUsed ||
+                !_offense.TryGetValue(_offenseId, out PlayDefinition? current))
+            {
+                return [];
+            }
+
+            return HotRouteRules.Options(_preparedOffensePlay ?? current);
+        }
+    }
+
     /// <summary>True when <paramref name="candidate"/> can be called in no-huddle without offensive substitutions.</summary>
     public static bool AreOffensePlaysPersonnelCompatible(PlayDefinition existing, PlayDefinition candidate)
     {
         ArgumentNullException.ThrowIfNull(existing);
         ArgumentNullException.ThrowIfNull(candidate);
         return HasSamePersonnel(existing, candidate) || IsUniversalClockPlay(candidate.Id);
+    }
+
+    /// <summary>
+    /// True when an audible to <paramref name="candidate"/> keeps the current formation and personnel: the same
+    /// shotgun/under-center family, the same role count and the same role in every slot. This prevents a quick call
+    /// from silently substituting a different personnel grouping or flipping a blocker into a receiver.
+    /// </summary>
+    public static bool AreOffensePlaysFormationCompatible(PlayDefinition existing, PlayDefinition candidate)
+    {
+        ArgumentNullException.ThrowIfNull(existing);
+        ArgumentNullException.ThrowIfNull(candidate);
+        if (existing.Shotgun != candidate.Shotgun || existing.Slots.Count != candidate.Slots.Count ||
+            !HasSamePersonnel(existing, candidate))
+        {
+            return false;
+        }
+
+        var candidateRoles = new Dictionary<int, PositionRole>(candidate.Slots.Count);
+        foreach (PlaySlot slot in candidate.Slots)
+        {
+            candidateRoles[slot.Slot] = slot.Role;
+        }
+
+        return existing.Slots.All(slot =>
+            candidateRoles.TryGetValue(slot.Slot, out PositionRole role) && role == slot.Role);
     }
 
     /// <summary>True when <paramref name="candidate"/> can be checked to in no-huddle without defensive substitutions.</summary>
@@ -487,9 +573,10 @@ public sealed partial class ExhibitionMatch : IDisposable
             ExhibitionCommandKind.SelectOffensePlay => offense && CanSelectScrimmage() && _offense.ContainsKey(command.PlayId!),
             ExhibitionCommandKind.SelectDefensePlay => !offense && CanSelectDefense(command.PlayId!),
             ExhibitionCommandKind.Audible => offense && _phase == ExhibitionPhase.PreSnap &&
-                _runner is not null && _offense.ContainsKey(command.PlayId!) &&
-                (!_hurryUpActive || (_offenseId is not null &&
-                    AreOffensePlaysPersonnelCompatible(_offense[_offenseId], _offense[command.PlayId!]))),
+                _runner is not null && _offenseId is not null && _offense.ContainsKey(_offenseId) &&
+                _offense.ContainsKey(command.PlayId!) &&
+                AreOffensePlaysFormationCompatible(_preparedOffensePlay ?? _offense[_offenseId],
+                    _offense[command.PlayId!]),
             ExhibitionCommandKind.CallTimeout => _phase is ExhibitionPhase.BetweenPlays or
                 ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
                 !_down.IsKickoff && !_down.IsTryAttempt && Timeouts(command.Team) > 0,
@@ -510,6 +597,8 @@ public sealed partial class ExhibitionMatch : IDisposable
                 _offenseId is not null && _offense.TryGetValue(_offenseId, out PlayDefinition? calledPlay) &&
                 PreSnapMotion.TryValidate(calledPlay,
                     new PlayMotion(motionSlot, motionAlignment, MotionTiming.AtSnap), out _),
+            ExhibitionCommandKind.HotRoute => offense && CanAdjustHotRoute(command),
+            ExhibitionCommandKind.ProtectionSlide => offense && CanAdjustProtectionSlide(command),
             ExhibitionCommandKind.RepositionDefender => !offense && _phase == ExhibitionPhase.PreSnap &&
                 Control(command.Team) == ControlMode.Human && _runner is not null && !_repositionUsedThisSnap &&
                 command.DefenderPlayerId is { } defenderId &&
@@ -521,6 +610,32 @@ public sealed partial class ExhibitionMatch : IDisposable
                     _down.AttackSign, out _),
             _ => false
         };
+    }
+
+    private bool CanAdjustHotRoute(ExhibitionCommand command)
+    {
+        if (_phase != ExhibitionPhase.PreSnap || _runner is null || _offenseId is null || _hotRouteUsed ||
+            command.HotRouteSlot is not int slot || command.HotRouteRoute is not RouteKind route)
+        {
+            return false;
+        }
+
+        PlayDefinition offense = _preparedOffensePlay ?? _offense[_offenseId];
+        return HotRouteRules.TryCreate(offense, slot, route, out _, out _);
+    }
+
+    private bool CanAdjustProtectionSlide(ExhibitionCommand command)
+    {
+        if (_phase != ExhibitionPhase.PreSnap || _runner is null || _offenseId is null || _protectionSlideUsed ||
+            command.ProtectionSlide is not { } slide || slide == ProtectionSlide.None ||
+            !_offense.TryGetValue(_offenseId, out PlayDefinition? offense))
+        {
+            return false;
+        }
+
+        offense = _preparedOffensePlay ?? offense;
+        return offense.Kind == PlayKind.Pass &&
+            offense.Assignments.Any(static assignment => assignment.Kind == AssignmentKind.PassProtect);
     }
 
     private bool CanSelectScrimmage() => _phase == ExhibitionPhase.PlaySelection &&
@@ -554,6 +669,30 @@ public sealed partial class ExhibitionMatch : IDisposable
             case ExhibitionCommandKind.SelectDefensePlay: SelectPlay(command.PlayId!, false); break;
             case ExhibitionCommandKind.Audible:
                 SelectPlay(command.PlayId!, true);
+                break;
+            case ExhibitionCommandKind.HotRoute:
+                {
+                    int slot = command.HotRouteSlot!.Value;
+                    RouteKind route = command.HotRouteRoute!.Value;
+                    if (HotRouteRules.TryCreate(_preparedOffensePlay ?? _offense[_offenseId!], slot, route,
+                        out HotRouteState hotRoute, out _))
+                    {
+                        _hotRoute = hotRoute;
+                        _hotRouteUsed = true;
+                        PreparePlay();
+                        Emit(ExhibitionEventKind.HotRouteChanged, _possession,
+                            string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                                $"slot {slot} {route} depth {hotRoute.DepthMeters:R}"));
+                    }
+
+                    break;
+                }
+
+            case ExhibitionCommandKind.ProtectionSlide:
+                _protectionSlide = command.ProtectionSlide!.Value;
+                _protectionSlideUsed = true;
+                PreparePlay();
+                Emit(ExhibitionEventKind.ProtectionSlideChanged, _possession, _protectionSlide.ToString());
                 break;
             case ExhibitionCommandKind.CallTimeout: CallTimeout(command.Team); break;
             case ExhibitionCommandKind.SetDefensiveStrength:
@@ -802,6 +941,24 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         if (offense)
         {
+            if (_phase == ExhibitionPhase.PreSnap)
+            {
+                // An audible supersedes adjustments the new call cannot carry.
+                PlayDefinition next = _offense[id];
+                if (_hotRoute is { } hotRoute &&
+                    !HotRouteRules.TryCreate(next, hotRoute.Slot, hotRoute.Route, out _, out _))
+                {
+                    _hotRoute = null;
+                }
+
+                if (_protectionSlide != ProtectionSlide.None &&
+                    (next.Kind != PlayKind.Pass ||
+                     !next.Assignments.Any(static assignment => assignment.Kind == AssignmentKind.PassProtect)))
+                {
+                    _protectionSlide = ProtectionSlide.None;
+                }
+            }
+
             _offenseId = id;
             // A new call drops the previous alignment; the one-motion-per-snap allowance is not reopened.
             _manualMotion = null;
@@ -815,7 +972,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         Emit(ExhibitionEventKind.PlaySelected, offense ? _possession : ScrimmageSpots.Other(_possession), id);
         if (_offenseId is not null && _defenseId is not null)
         {
-            PreparePlay();
+            PreparePlay(newSnap: _phase != ExhibitionPhase.PreSnap);
         }
     }
 
@@ -830,8 +987,16 @@ public sealed partial class ExhibitionMatch : IDisposable
         return _manualMotion is { } manualMotion ? PreSnapMotion.Apply(offense, manualMotion) : offense;
     }
 
-    private void PreparePlay()
+    private void PreparePlay(bool newSnap = false)
     {
+        if (newSnap)
+        {
+            _protectionSlide = ProtectionSlide.None;
+            _protectionSlideUsed = false;
+            _hotRoute = null;
+            _hotRouteUsed = false;
+        }
+
         // #23: a reposition is a one-shot adjustment to this rebuild. Any later rebuild starts the defense from its
         // called alignment, so the override never survives an audible, motion, strength call or new defensive call.
         DefenderAlignmentOverride? reposition = _defenderReposition;
@@ -879,7 +1044,10 @@ public sealed partial class ExhibitionMatch : IDisposable
 
         ClearPlay();
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        PlayDefinition offensePlay = CalledOffense();
+        // Manual motion is committed first; hot routes compose on that motion alignment. Admission already
+        // validated the route against the prepared formation, so an accepted adjustment is never silently dropped.
+        PlayDefinition offensePlay = ApplyHotRoute(CalledOffense());
+        _preparedOffensePlay = offensePlay;
         PlayDefinition defensePlay = _defense[_defenseId!];
         IReadOnlyList<SlotAbilityOverride>? overrides = null;
         _activeOffenseLineup = [];
@@ -930,6 +1098,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             AttackSign: _down.AttackSign, FullField: true)
         {
             DefensiveStrengthCall = _strengthCall,
+            ProtectionSlide = _protectionSlide,
             DefenderAlignmentOverride = reposition
         };
         _runner = PlayDrill.Create(options, new MatchId(checked(++_playIdentity)));
@@ -938,6 +1107,16 @@ public sealed partial class ExhibitionMatch : IDisposable
         _preSnapTick = _tick;
         ApplyHomeFieldPressureCadence();
         _phase = ExhibitionPhase.PreSnap;
+    }
+
+    /// <summary>Applies the already-admitted hot-route replacement to the prepared offense definition.</summary>
+    private PlayDefinition ApplyHotRoute(PlayDefinition offense)
+    {
+        return _hotRoute is { } hotRoute &&
+            offense.Assignments.Any(assignment =>
+                assignment.Slot == hotRoute.Slot && assignment.Kind == AssignmentKind.PassRoute)
+            ? offense.WithRoute(hotRoute.Slot, hotRoute.Route, hotRoute.DepthMeters)
+            : offense;
     }
 
     /// <summary>
@@ -1240,6 +1419,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _playHash = null;
         _historyHash = null;
         _defensiveStrength = null;
+        _preparedOffensePlay = null;
     }
 
     private ControlMode Control(TeamSide team) => team == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
@@ -1258,7 +1438,9 @@ public sealed partial class ExhibitionMatch : IDisposable
             HurryUpActive = _hurryUpActive,
             AcceleratedClockRunoffTicks = _lastAcceleratedClockRunoffTicks,
             KickLive = _liveKickPlay?.Snapshot,
-            DefensiveStrength = _defensiveStrength
+            DefensiveStrength = _defensiveStrength,
+            ProtectionSlide = _protectionSlide,
+            HotRoute = _hotRoute
         };
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {

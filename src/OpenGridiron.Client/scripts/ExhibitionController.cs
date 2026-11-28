@@ -206,6 +206,8 @@ public sealed partial class ExhibitionController : Node3D
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
     internal int VisibleReceiverBadgeCountForCheck => _playView?.VisibleReceiverBadgeCount ?? 0;
+    internal string ProtectionBannerForCheck => _playView?.ProtectionBannerText ?? string.Empty;
+    internal PlayOptions? ActivePlayOptionsForCheck => _activePlayOptions;
     internal ForwardPassState ForwardPassStateForCheck => _activePlayOptions is not null && _currentPlaySnapshot is not null
         ? ForwardPassEligibility.Evaluate(_activePlayOptions, _currentPlaySnapshot)
         : default;
@@ -447,7 +449,10 @@ public sealed partial class ExhibitionController : Node3D
         CoinTossChoice? tossChoice = null,
         KickIntent? kick = null,
         TryOption? tryOption = null,
-        DefensiveStrengthCall? strengthCall = null)
+        DefensiveStrengthCall? strengthCall = null,
+        int? hotRouteSlot = null,
+        RouteKind? hotRouteRoute = null,
+        ProtectionSlide? protectionSlide = null)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         long nextSeq = checked(_gameCommandSeq[(int)team] + 1);
@@ -464,7 +469,10 @@ public sealed partial class ExhibitionController : Node3D
             Kick: kick,
             Try: tryOption)
         {
-            StrengthCall = strengthCall
+            StrengthCall = strengthCall,
+            HotRouteSlot = hotRouteSlot,
+            HotRouteRoute = hotRouteRoute,
+            ProtectionSlide = protectionSlide
         };
 
         if (_bundle.Match.Submit(team, command))
@@ -550,6 +558,30 @@ public sealed partial class ExhibitionController : Node3D
             {
                 _hud.ShowBanner("AUDIBLE!", playId.Replace('-', ' ').ToUpperInvariant(),
                     new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
+            }
+        };
+
+        _playCaller.HotRouteRequested += option =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.HotRoute,
+                hotRouteSlot: option.Slot, hotRouteRoute: option.Route))
+            {
+                _hud.ShowBanner("HOT ROUTE!", FormattableString.Invariant($"P{option.Slot + 1} {option.Route}"),
+                    new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
+                FinishHuddleBreak();
+            }
+        };
+
+        _playCaller.ProtectionSlideRequested += slide =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if (TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.ProtectionSlide,
+                protectionSlide: slide))
+            {
+                _hud.ShowBanner("PROTECTION SLIDE", slide.ToString().ToUpperInvariant(),
+                    new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
+                FinishHuddleBreak();
             }
         };
 
@@ -905,7 +937,8 @@ public sealed partial class ExhibitionController : Node3D
             $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|" +
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
-            $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}");
+            $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}|" +
+            $"{snap.ProtectionSlide}|{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
             return;
@@ -1070,7 +1103,9 @@ public sealed partial class ExhibitionController : Node3D
                     {
                         TeamSide caller = humanOffense ? snap.Possession : OtherTeam(snap.Possession);
                         _playCaller.ShowPreSnapBar(snap, humanOffense, TeamFor(caller),
-                            _bundle.Match.OffensePlaybook, _bundle.Match.GetTeamCondition(caller));
+                            _bundle.Match.OffensePlaybook, _bundle.Match.GetTeamCondition(caller),
+                            audiblePlayIds: humanOffense ? _bundle.Match.GetAudibleOffensePlayIds() : null,
+                            hotRouteOptions: humanOffense ? _bundle.Match.GetHotRouteOptions() : null);
                     }
                     else
                     {
@@ -1791,6 +1826,12 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        if (snap.HotRoute is { } hotRoute &&
+            offensePlay.Assignments.Any(a => a.Slot == hotRoute.Slot && a.Kind == AssignmentKind.PassRoute))
+        {
+            offensePlay = offensePlay.WithRoute(hotRoute.Slot, hotRoute.Route, hotRoute.DepthMeters);
+        }
+
         float losWorldX = ExhibitionHuddleTransition.LineX(snap.DownDistance);
         var options = new PlayOptions(
             offensePlay,
@@ -1800,7 +1841,10 @@ public sealed partial class ExhibitionController : Node3D
             ScriptedQuarterback: ControlOf(snap.Possession) == ControlMode.Ai,
             LineOfScrimmageXMeters: losWorldX,
             AttackSign: snap.DownDistance.AttackSign,
-            FullField: true);
+            FullField: true)
+        {
+            ProtectionSlide = snap.ProtectionSlide
+        };
 
         _activePlayOptions = options;
         _visuals = PlayVisuals.Build(options);
