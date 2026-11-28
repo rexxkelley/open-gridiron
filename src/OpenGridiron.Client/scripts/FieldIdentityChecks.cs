@@ -332,6 +332,7 @@ internal static class FieldIdentityChecks
             // Step through kickoff via presenting path to verify live kickoff cues too!
             bool sawLiveKickoffFrame = false;
             bool sawFieldedKickoffCue = false;
+            bool sawKickTackle = false;
             for (int tick = 0; tick < 2000; tick++)
             {
                 if (offController.IsPresentingKickForCheck)
@@ -352,6 +353,14 @@ internal static class FieldIdentityChecks
                                 Require(offController.ActivePlayActorsForCheck.TryGetValue(carrierPose.PlayerId, out ContactActor? carrierActor) &&
                                     carrierActor.CarrierRingVisible,
                                     "Live kickoff returner must show ball-carrier ring on possession.");
+                                if (live.Players.Contact?.Diagnostics is
+                                    { LastTackler: { } tackler, LastTackleOutcome: TackleOutcome.Completed })
+                                {
+                                    Require(carrierActor!.InPhysicsTackle &&
+                                        offController.ActivePlayActorsForCheck[tackler].InPhysicsTackle,
+                                        "A kick return tackle must animate both committed contact participants.");
+                                    sawKickTackle = true;
+                                }
                             }
                         }
                     }
@@ -374,8 +383,8 @@ internal static class FieldIdentityChecks
                 offController.AdvanceOneTickPresentingForCheck();
             }
 
-            Require(sawLiveKickoffFrame && sawFieldedKickoffCue,
-                "Live kickoff presentation check must observe flight and fielded return cues.");
+            Require(sawLiveKickoffFrame && sawFieldedKickoffCue && sawKickTackle,
+                "Live kickoff presentation check must observe flight, possession and the paired tackle finish.");
 
             if (offController.Match.Snapshot.Possession != TeamSide.Away)
             {

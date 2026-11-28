@@ -35,10 +35,22 @@ public sealed class FullGameLifecycleTests
         bool sawWarningFlag = false;
         int? thirdQuarterHomeTimeouts = null;
         bool sawSecondHalfKickoff = false;
+        bool submittedShortKick = false;
         var quarters = new HashSet<int>();
         var possessions = new HashSet<TeamSide>();
         for (int tick = 0; tick < MaximumTicks && match.Snapshot.Phase != ExhibitionPhase.Final; tick++)
         {
+            ExhibitionSnapshot before = match.Snapshot;
+            if (!submittedShortKick && before.DownDistance.IsKickoff && before.KickingTeam is { } kicking &&
+                before.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
+            {
+                // Exercise enforcement even when the coach's normal kicks all reach the landing zone.
+                Assert.True(match.Submit(kicking, new ExhibitionCommand(1, before.MatchId, 1,
+                    new SimulationTick(before.GameTick.Value + 1), kicking, ExhibitionCommandKind.KickIntent,
+                    Kick: new KickIntent(KickKind.Kickoff, 0.45f, 0, 0.55f))));
+                submittedShortKick = true;
+            }
+
             ExhibitionCommit commit = match.AdvanceOneTick();
             ExhibitionSnapshot after = commit.After;
             Assert.InRange(after.DownDistance.Down, 1, 4);
@@ -191,10 +203,12 @@ public sealed class FullGameLifecycleTests
         TeamSide offense = match.Snapshot.Possession;
         TeamSide defense = Other(offense);
         Assert.True(match.Submit(offense, Command(match.Snapshot, offense, 1, ExhibitionCommandKind.SelectOffensePlay)
-            with { PlayId = RulesFixture.Offense.Id }));
+            with
+        { PlayId = RulesFixture.Offense.Id }));
         match.AdvanceOneTick();
         Assert.True(match.Submit(defense, Command(match.Snapshot, defense, 2, ExhibitionCommandKind.SelectDefensePlay)
-            with { PlayId = RulesFixture.Defense.Id }));
+            with
+        { PlayId = RulesFixture.Defense.Id }));
         match.AdvanceOneTick();
         Assert.True(match.Submit(offense, Command(match.Snapshot, offense, 2, ExhibitionCommandKind.Snap)));
         match.AdvanceOneTick();
@@ -307,16 +321,20 @@ public sealed class FullGameLifecycleTests
         TeamSide defense = Other(offense);
         string beforeRejected = match.Snapshot.StateHash;
         Assert.False(match.Submit(defense, Command(match.Snapshot, defense, 2,
-            ExhibitionCommandKind.SelectOffensePlay) with { PlayId = RulesFixture.Offense.Id }));
+            ExhibitionCommandKind.SelectOffensePlay) with
+        { PlayId = RulesFixture.Offense.Id }));
         Assert.False(match.Submit(offense, Command(match.Snapshot, offense, 1, ExhibitionCommandKind.Snap)));
         Assert.False(match.Submit(offense, Command(match.Snapshot, offense, 0,
-            ExhibitionCommandKind.SelectOffensePlay) with { PlayId = RulesFixture.Offense.Id }));
+            ExhibitionCommandKind.SelectOffensePlay) with
+        { PlayId = RulesFixture.Offense.Id }));
         Assert.Equal(beforeRejected, match.Snapshot.StateHash);
         Assert.True(match.Submit(offense, Command(match.Snapshot, offense, 2,
-            ExhibitionCommandKind.SelectOffensePlay) with { PlayId = RulesFixture.Offense.Id }));
+            ExhibitionCommandKind.SelectOffensePlay) with
+        { PlayId = RulesFixture.Offense.Id }));
         match.AdvanceOneTick();
         Assert.True(match.Submit(defense, Command(match.Snapshot, defense, 2,
-            ExhibitionCommandKind.SelectDefensePlay) with { PlayId = RulesFixture.Defense.Id }));
+            ExhibitionCommandKind.SelectDefensePlay) with
+        { PlayId = RulesFixture.Defense.Id }));
         AdvanceTo(match, static snapshot => snapshot.Phase == ExhibitionPhase.PreSnap);
         Assert.False(match.Submit(defense, Command(match.Snapshot, defense, 3, ExhibitionCommandKind.Snap)));
         Assert.True(match.Submit(offense, Command(match.Snapshot, offense, 3, ExhibitionCommandKind.Snap)));

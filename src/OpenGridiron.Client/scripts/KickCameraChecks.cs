@@ -361,26 +361,31 @@ internal static class KickCameraChecks
         try
         {
             bool sawKickoffResolve = false;
+            bool sawPuntResolve = false;
             bool sawPlaceKickResolve = false;
-            for (int tick = 0; tick < 20000 && !(sawKickoffResolve && sawPlaceKickResolve); tick++)
+            for (int tick = 0; tick < 20000 && !(sawKickoffResolve && sawPuntResolve && sawPlaceKickResolve); tick++)
             {
                 ExhibitionCommit commit = controller.AdvanceOneTickPresentingForCheck();
-                if (commit.After.KickLive is { ElapsedTicks: 0 } && commit.After.DownDistance.IsKickoff)
+                if (commit.After.KickLive is { ElapsedTicks: 0 })
                 {
-                    Require(controller.IsPresentingKickForCheck, "Live kickoff presentation must start on release.");
+                    KickKind kind = commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt;
+                    Require(controller.IsPresentingKickForCheck, $"Live {kind} presentation must start on setup.");
                     for (int frame = 0; frame < 1600 && controller.IsPresentingKickForCheck; frame++)
                     {
                         controller.StepKickPresentationForCheck(StepDt);
+                        ExhibitionKickPresentation liveView = controller.KickPresentationForCheck!;
+                        Require(!liveView.Playing || liveView.Live, $"Live {kind} must not fall back to scripted playback.");
                     }
 
                     ExhibitionSnapshot after = controller.Match.Snapshot;
-                    Require(!controller.IsPresentingKickForCheck && after.LastKick?.Kind == KickKind.Kickoff,
-                        "Live kickoff playback must hand off at the committed outcome.");
+                    Require(!controller.IsPresentingKickForCheck && after.LastKick?.Kind == kind,
+                        $"Live {kind} playback must hand off at the committed outcome.");
                     Require(controller.OverviewCameraForCheck.Current,
-                        "Overview camera must become current when the live kickoff finishes.");
+                        $"Overview camera must become current when the live {kind} finishes.");
                     RequireCameraOrientation(controller.OverviewCameraForCheck.GlobalTransform.Basis,
-                        after.DownDistance.AttackSign, "PostLiveKickoffNextCamera");
-                    sawKickoffResolve = true;
+                        after.DownDistance.AttackSign, $"PostLive{kind}NextCamera");
+                    sawKickoffResolve |= kind == KickKind.Kickoff;
+                    sawPuntResolve |= kind == KickKind.Punt;
                     continue;
                 }
 
@@ -455,6 +460,7 @@ internal static class KickCameraChecks
             }
 
             Require(sawKickoffResolve, "AI verification match must resolve at least one kickoff.");
+            Require(sawPuntResolve, "AI verification match must resolve at least one live punt.");
             Require(sawPlaceKickResolve, "AI verification match must resolve at least one FG/PAT.");
         }
         finally
@@ -510,6 +516,8 @@ internal static class KickCameraChecks
                 for (int i = 0; i < 1600 && controller.IsPresentingKickForCheck; i++)
                 {
                     controller.StepKickPresentationForCheck(StepDt);
+                    Require(!view.Playing || view.Live,
+                        "A committed live kickoff must never restart the scripted kick presentation after the whistle.");
                     if ((controller.Match.Snapshot.KickLive ?? view.LastLiveSnapshotForCheck) is not { } live)
                     {
                         break;

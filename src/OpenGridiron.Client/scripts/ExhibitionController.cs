@@ -686,7 +686,8 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        if (presentTransitions && _previousLiveKick is not null)
+        bool finishedLiveKick = presentTransitions && _previousLiveKick is not null;
+        if (finishedLiveKick)
         {
             FinishLiveKickPresentation(commit);
         }
@@ -704,7 +705,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        if (presentTransitions && commit.Play?.Kick is { } kick &&
+        if (presentTransitions && !finishedLiveKick && commit.Play?.Kick is { } kick &&
             (kick.Kind != KickKind.Kickoff || commit.Before.Phase != ExhibitionPhase.PenaltyEnforcement))
         {
             StartKickPresentation(commit, kick);
@@ -1422,6 +1423,7 @@ public sealed partial class ExhibitionController : Node3D
         _playWorldRoot?.Show();
         _playView?.SetPaused(_paused);
         _tickAccumulator = 0;
+        InitializeNextCameraAfterKick(commit.After);
     }
 
     private void HandleLiveKickInput(InputEvent @event, ExhibitionSnapshot snap, KickLiveSnapshot live)
