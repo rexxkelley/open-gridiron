@@ -324,7 +324,15 @@ internal static class ExhibitionChecks
 
     private static float HipHeight(ContactActor actor)
     {
-        Skeleton3D skeleton = actor.Hands!.Skeleton;
+        if (actor.Hands is not { } hands)
+        {
+            throw new InvalidOperationException(
+                "The tackle presentation check needs the articulated player rig, but the actor fell back to capsules. " +
+                "The GLB assets are imported into the gitignored .godot/ cache: run " +
+                "`Godot --headless --path src/OpenGridiron.Client --import` once (e.g. in a fresh worktree) and rerun.");
+        }
+
+        Skeleton3D skeleton = hands.Skeleton;
         return skeleton.ToGlobal(skeleton.GetBoneGlobalPose(skeleton.FindBone("Pelvis")).Origin).Y - actor.Root.Position.Y;
     }
 
