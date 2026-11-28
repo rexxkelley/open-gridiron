@@ -17,7 +17,8 @@ namespace OpenGridiron.Client;
 /// PAT defense and fourth-down special-teams menus), Issue #55 (pause menu exclusive layering,
 /// input blocking, and exact focus restoration across offense, defense, special teams, and pre-snap),
 /// Issue #9 (situational suggestions, football rationale and gamepad activation),
-/// and Issues #22/#23 (validated defensive strength and pre-snap defender selection controls).
+/// Issues #22/#23 (validated defensive strength and pre-snap defender selection controls),
+/// and Issue #11 (personnel packages, persistent favorites, authoritative play flip and timeout access).
 /// Wired into <c>--exhibition-check</c>.
 /// </summary>
 internal static class PlayCallerChecks
@@ -25,6 +26,7 @@ internal static class PlayCallerChecks
     public static void Run(Node3D host)
     {
         ArgumentNullException.ThrowIfNull(host);
+        ExhibitionPlayCallerUi.ResetSharedPreferencesForCheck();
 
         TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
         var config = new ExhibitionConfig(
@@ -44,10 +46,11 @@ internal static class PlayCallerChecks
         {
             VerifyPlaybookCatalogAndDiagrams(controller);
             VerifySituationalSuggestions(host, controller);
-            VerifyOffenseAndDefenseCategoryBrowsing(controller);
+            VerifyOffenseAndDefenseCategoryBrowsing(host, controller);
             VerifyPhaseSpecificSpecialTeams(host, controller);
             VerifyPauseExclusivityAndFocusRestore(host, controller, catalog);
             VerifyDefensePreSnapAdjustmentControls(host, catalog);
+            VerifyOffenseFlipAndTimeout(host, catalog);
         }
         finally
         {
@@ -55,7 +58,7 @@ internal static class PlayCallerChecks
             controller.QueueFree();
         }
 
-        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK offense=26 defense=14 diagrams=procedural pauseExclusivity=verified suggestions=situation-aware gamepad=verified defensePreSnap=verified");
+        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK offense=26 defense=14 diagrams=procedural pauseExclusivity=verified suggestions=situation-aware gamepad=verified defensePreSnap=verified packages=grouped favorites=persistent flip=mirrored timeout=authoritative");
     }
 
     private static void VerifyPlaybookCatalogAndDiagrams(ExhibitionController controller)
@@ -413,7 +416,7 @@ internal static class PlayCallerChecks
         }
     }
 
-    private static void VerifyOffenseAndDefenseCategoryBrowsing(ExhibitionController controller)
+    private static void VerifyOffenseAndDefenseCategoryBrowsing(Node3D host, ExhibitionController controller)
     {
         AdvanceToFirstScrimmagePlaySelection(controller);
 
@@ -427,8 +430,8 @@ internal static class PlayCallerChecks
         // 1. Offense category tabs, keyboard (Q/E, Z/C, F) & gamepad (LB/RB, Y) browsing.
         Require(caller.IsPlayCallerVisible && caller.AreCategoryTabsVisible,
             "Offense play caller must show visible category tabs.");
-        Require(caller.VisibleCategoryLabels.Count == 5,
-            $"Offense must display all 5 categories, found {caller.VisibleCategoryLabels.Count}.");
+        Require(caller.VisibleCategoryLabels.Count == 6,
+            $"Offense must display all 6 categories, found {caller.VisibleCategoryLabels.Count}.");
         Require(caller.ActiveCategory == PlayCallerCategory.Suggestions && caller.VisibleCards.Count > 0,
             "Offense must start on Suggestions with situational calls.");
         Require(caller.InspectorDiagramModel is not null && caller.FocusedCard is not null,
@@ -472,11 +475,51 @@ internal static class PlayCallerChecks
                 caller.VisibleCards.Any(static c => c.KickKind == KickKind.Punt),
             "Offense Concept > Special Teams must list Field Goal and Punt.");
 
-        // Favorite toggle via keyboard F on Pass play, verify Favorites tab contains it.
+        // #11: personnel packages are an additive grouping. The package tab keeps every legal call in the
+        // grouping regardless of formation/concept, and the other tabs still expose the full playbook.
+        caller.SelectCategoryForCheck(PlayCallerCategory.Package);
+        Require(caller.VisibleSubFilterLabels.Contains("11", StringComparer.Ordinal),
+            $"Package tab must list the 11-personnel grouping, got [{string.Join(", ", caller.VisibleSubFilterLabels)}].");
+        caller.SelectSubFilterForCheck("11");
+        Require(caller.VisibleCards.Count >= 5, "11 personnel must contain multiple legal calls.");
+        Require(caller.VisibleCards.All(static card => card.Play is not null &&
+                PlayCallerCatalog.PersonnelPackageCode(card.Play, isOffense: true) == "11"),
+            "Every 11-personnel card must carry the 11 package code.");
+        Require(caller.VisibleCards.Any(static card => card.Key == "shotgun-slants"),
+            "The 11-personnel package must include shotgun-slants.");
+        RequireAllLegal(snap, caller.VisibleCards, "Package");
+        caller.SelectCategoryForCheck(PlayCallerCategory.Formation);
+        caller.SelectSubFilterForCheck("Shotgun");
+        Require(caller.VisibleCards.Count >= 5,
+            "Formation > Shotgun must still list the full Shotgun group after the package view.");
+        caller.SelectCategoryForCheck(PlayCallerCategory.PlayType);
         caller.SelectSubFilterForCheck("Pass");
+
+        // Favorite toggle via keyboard F on Pass play, verify Favorites tab contains it.
         Require(caller.FocusCardByKeyForCheck("shotgun-slants"), "shotgun-slants must be present in Pass filter.");
         caller.HandleInputForCheck(KeyPress(Key.F));
         Require(caller.Catalog.IsFavorite(isOffense: true, "shotgun-slants"), "Key F must favorite focused offense play.");
+
+        // #11: a rebuilt caller (new controller/menu return) resolves favorites from the shared session store.
+        var rebuiltCaller = new ExhibitionPlayCallerUi();
+        host.AddChild(rebuiltCaller);
+        try
+        {
+            rebuiltCaller.ShowPlaySelection(snap, offenseTeam, isOffense: true, offDef,
+                controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false);
+            Require(rebuiltCaller.Catalog.IsFavorite(isOffense: true, "shotgun-slants"),
+                "A rebuilt caller must reopen with the offense favorite saved.");
+            Require(!rebuiltCaller.Catalog.IsFavorite(isOffense: false, "shotgun-slants"),
+                "Offense favorites must not leak into the defense side.");
+            rebuiltCaller.SelectCategoryForCheck(PlayCallerCategory.Favorites);
+            Require(rebuiltCaller.VisibleCards.Count == 1 && rebuiltCaller.VisibleCards[0].Key == "shotgun-slants",
+                "A rebuilt caller's Favorites tab must show the saved favorite.");
+        }
+        finally
+        {
+            host.RemoveChild(rebuiltCaller);
+            rebuiltCaller.QueueFree();
+        }
 
         caller.HandleInputForCheck(KeyPress(Key.E)); // Concept -> Favorites
         Require(caller.ActiveCategory == PlayCallerCategory.Favorites, "Key E must advance to Favorites.");
@@ -509,8 +552,8 @@ internal static class PlayCallerChecks
         // 2. Defense category tabs, sub-filters, gamepad navigation, favorites, and diagram verification!
         Require(caller.IsPlayCallerVisible && caller.AreCategoryTabsVisible,
             "Defense play caller MUST show visible category tabs (fixes #7 defense footer mismatch).");
-        Require(caller.VisibleCategoryLabels.Count == 5,
-            $"Defense must display all 5 categories, found {caller.VisibleCategoryLabels.Count}.");
+        Require(caller.VisibleCategoryLabels.Count == 6,
+            $"Defense must display all 6 categories, found {caller.VisibleCategoryLabels.Count}.");
 
         // Switch Defense to Formation via gamepad RB and filter by Dime via LT/RT analog trigger!
         caller.HandleInputForCheck(JoyPress(JoyButton.RightShoulder));
@@ -1004,6 +1047,197 @@ internal static class PlayCallerChecks
 
         throw new InvalidOperationException("Failed to advance exhibition match to scrimmage PlaySelection.");
     }
+
+    private static void VerifyOffenseFlipAndTimeout(Node3D host, TeamCatalog catalog)
+    {
+        var config = new ExhibitionConfig(
+            HomeTeamId: catalog.Teams[1].Id,
+            AwayTeamId: catalog.Teams[0].Id,
+            HomeControl: ControlMode.Human,
+            AwayControl: ControlMode.Human,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 2026,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: false);
+
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            AdvanceToHumanOffensePreSnap(controller);
+            ExhibitionPlayCallerUi caller = controller.PlayCaller;
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            Require(snap.Phase == ExhibitionPhase.PreSnap && !snap.DownDistance.IsKickoff &&
+                    snap.SelectedOffensePlayId == "shotgun-slants",
+                "Flip check must reach a human-offense PreSnap on shotgun-slants.");
+            Require(controller.IsHumanOffenseForCheck, "Flip check must have human offense control.");
+            Require(caller.IsPreSnapBarVisible, "PreSnap must show the caller bar.");
+            Require(caller.HasFlipControlForCheck, "PreSnap must expose an enabled flip control.");
+            Require(caller.FlipControlTextForCheck == "FLIP (R/R3)",
+                $"Flip control must advertise R/R3, got '{caller.FlipControlTextForCheck}'.");
+            Require(PlayFlipControls.IsFlipInput(KeyPress(Key.R)) &&
+                    PlayFlipControls.IsFlipInput(JoyPress(JoyButton.RightStick)) &&
+                    !PlayFlipControls.IsFlipInput(KeyPress(Key.C)),
+                "The flip shortcut must recognize R and R3 only.");
+            Require(caller.IsPreSnapTimeoutControlVisibleForCheck,
+                "Timeout control must be visible before the snap with timeouts remaining.");
+            Require(ExhibitionTimeouts.IsAvailable(snap, snap.Possession),
+                "Caller timeout visibility must match authoritative timeout availability.");
+
+            PlayDefinition authored = controller.Match.OffensePlaybook["shotgun-slants"];
+            PlayDefinition expected = PlayFlip.Apply(authored);
+            int flipRequests = 0;
+            Action flipSpy = () => flipRequests++;
+            caller.FlipRequested += flipSpy;
+            try
+            {
+                Require(caller.ActivateFlipControlForCheck(), "Flip control must activate before the snap.");
+                Require(flipRequests == 1, $"Flip control must request exactly one flip, got {flipRequests}.");
+                controller.AdvanceOneAuthoritativeTick();
+                snap = controller.Match.Snapshot;
+                Require(snap.Phase == ExhibitionPhase.PreSnap && snap.OffenseFlip is not null,
+                    "Accepted flip must publish the committed mirrored definition before the snap.");
+                Require(snap.SelectedOffensePlayId == "shotgun-slants",
+                    "A flip must not change the selected play id.");
+                Require(snap.OffenseFlip!.CommittedPlay.Slots.Select(static s => (s.Slot, s.AlignmentMeters))
+                        .SequenceEqual(expected.Slots.Select(static s => (s.Slot, s.AlignmentMeters))),
+                    "Published flip slots must equal the deterministic mirror.");
+                Require(caller.FlipControlTextForCheck == "FLIPPED" && !caller.HasFlipControlForCheck,
+                    "After one flip the control must be disabled and read FLIPPED.");
+                Require(caller.PreSnapTitleForCheck.Contains("FLIPPED", StringComparison.Ordinal),
+                    $"PreSnap title must announce the flip, got '{caller.PreSnapTitleForCheck}'.");
+
+                PlayOptions options = controller.ActivePlayOptionsForCheck ??
+                    throw new InvalidOperationException("Active play options must be bound after the flip.");
+                Require(options.Offense.Slots.Select(static s => (s.Slot, s.AlignmentMeters))
+                        .SequenceEqual(expected.Slots.Select(static s => (s.Slot, s.AlignmentMeters))),
+                    "Caller/play-view options must use the committed flipped definition.");
+                IReadOnlyList<OffenseArtRow> art = PlayOffenseArt.Build(options, snap.ActivePlaySnapshot, null);
+                Require(art.Count == expected.Slots.Count, "Play art must draw every committed slot.");
+                foreach (OffenseArtRow row in art)
+                {
+                    PlaySlot slot = expected.Slots[row.Slot];
+                    Require(MathF.Abs(row.AuthoredMeters.Y - snap.DownDistance.AttackSign * slot.AlignmentMeters.Y) < 0.01f,
+                        $"Art slot {row.Slot} authored Y must match the flipped definition.");
+                    Require(MathF.Abs(row.AuthoredMeters.X - (ExhibitionHuddleTransition.LineX(snap.DownDistance) +
+                        snap.DownDistance.AttackSign * slot.AlignmentMeters.X)) < 0.01f,
+                        $"Art slot {row.Slot} authored X must match the flipped definition.");
+                }
+
+                MatchSnapshot active = snap.ActivePlaySnapshot!;
+                IntelligenceSnapshot projection = active.Intelligence!;
+                PlayAssignment[] assignments = [.. expected.Assignments.OrderBy(static a => a.Slot)];
+                for (int i = 0; i < assignments.Length; i++)
+                {
+                    Require(projection.Players[i].Kind == assignments[i].Kind &&
+                            projection.Players[i].Route == assignments[i].Route &&
+                            projection.Players[i].TargetSlot == assignments[i].TargetSlot,
+                        $"Executed assignment {i} must match the mirrored committed play.");
+                }
+
+                caller.HandleInputForCheck(KeyPress(Key.R));
+                controller.AdvanceOneAuthoritativeTick();
+                Require(flipRequests == 1, "A second R/R3 press must not request another flip.");
+                Require(controller.Match.Snapshot.OffenseFlip is not null,
+                    "A rejected second flip must leave the committed flip in place.");
+            }
+            finally
+            {
+                caller.FlipRequested -= flipSpy;
+            }
+
+            var timeoutCaller = new ExhibitionPlayCallerUi();
+            host.AddChild(timeoutCaller);
+            try
+            {
+                timeoutCaller.ShowPlaySelection(
+                    CreateSituationSnapshot(controller, quarter: 2, remainingSeconds: 300, down: 1, yardsToGain: 10f,
+                        ownYards: 25f, homeScore: 0, awayScore: 0, possession: TeamSide.Home, homeTimeouts: 0),
+                    TeamSide.Home, isOffense: true,
+                    controller.HomeTeam, controller.Match.OffensePlaybook, controller.Match.DefensePlaybook,
+                    showTryChoice: false);
+                Require(!timeoutCaller.IsTimeoutControlVisibleForCheck,
+                    "No-timeout state must hide the caller timeout control.");
+
+                timeoutCaller.ShowFourthDownDecision(
+                    CreateSituationSnapshot(controller, quarter: 4, remainingSeconds: 40, down: 4, yardsToGain: 8f,
+                        ownYards: 62f, homeScore: 20, awayScore: 24, possession: TeamSide.Home),
+                    TeamSide.Home, controller.HomeTeam, fieldGoalAvailable: true);
+                Require(timeoutCaller.IsTimeoutControlVisibleForCheck,
+                    "A fourth-down PlaySelection timeout must remain accessible to the caller.");
+
+                timeoutCaller.ShowPlaySelection(
+                    CreateSituationSnapshot(controller, quarter: 2, remainingSeconds: 300, down: 1, yardsToGain: 2f,
+                        ownYards: 98f, homeScore: 14, awayScore: 14, possession: TeamSide.Home, isTry: true),
+                    TeamSide.Home, isOffense: true,
+                    controller.HomeTeam, controller.Match.OffensePlaybook, controller.Match.DefensePlaybook,
+                    showTryChoice: true);
+                Require(!timeoutCaller.IsTimeoutControlVisibleForCheck,
+                    "A try must hide the caller timeout control.");
+            }
+            finally
+            {
+                host.RemoveChild(timeoutCaller);
+                timeoutCaller.QueueFree();
+            }
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    private static void AdvanceToHumanOffensePreSnap(ExhibitionController controller)
+    {
+        StepUntil(controller, static s => s.Phase == ExhibitionPhase.CoinToss, 20, "CoinToss");
+        Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+            tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "ChooseCoinToss must succeed.");
+
+        for (int i = 0; i < 3000; i++)
+        {
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            if (snap.Phase == ExhibitionPhase.PreSnap && !snap.DownDistance.IsKickoff &&
+                snap.SelectedOffensePlayId is not null && snap.SelectedDefensePlayId is not null)
+            {
+                return;
+            }
+
+            if (snap.Phase == ExhibitionPhase.PenaltyEnforcement && !snap.PendingPenalties.IsDefaultOrEmpty)
+            {
+                TeamSide deciding = snap.PendingPenalties[0].OffendingTeam == TeamSide.Home
+                    ? TeamSide.Away : TeamSide.Home;
+                controller.TrySubmitGameCommand(deciding, ExhibitionCommandKind.AcceptPenalty);
+            }
+            else if (snap.DownDistance.IsKickoff &&
+                     snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
+            {
+                TeamSide kicking = snap.KickingTeam ?? snap.Possession;
+                controller.TrySubmitGameCommand(kicking, ExhibitionCommandKind.KickIntent,
+                    kick: ExhibitionKickMeter.BuildIntent(KickKind.Kickoff, 0.94f, 0f, 0f));
+            }
+            else if (!snap.DownDistance.IsKickoff && snap.Phase == ExhibitionPhase.PlaySelection)
+            {
+                if (snap.SelectedOffensePlayId is null)
+                {
+                    controller.TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.SelectOffensePlay,
+                        playId: "shotgun-slants");
+                }
+                else if (snap.SelectedDefensePlayId is null)
+                {
+                    controller.TrySubmitGameCommand(snap.Possession == TeamSide.Home ? TeamSide.Away : TeamSide.Home,
+                        ExhibitionCommandKind.SelectDefensePlay, playId: "cover2");
+                }
+            }
+
+            controller.AdvanceOneAuthoritativeTick();
+        }
+
+        throw new InvalidOperationException(
+            $"Failed to reach a human-offense PreSnap (phase={controller.Match.Snapshot.Phase}, " +
+            $"possession={controller.Match.Snapshot.Possession}).");
+    }
+
 
     private static IReadOnlyList<PlayCallerCardItem> BuildSuggestions(
         PlayCallerCatalog catalog,

@@ -71,6 +71,9 @@ public sealed partial class ExhibitionMatch : IDisposable
     private string? _defenseId;
     private PlayMotion? _manualMotion;
     private bool _motionUsedThisSnap;
+    private bool _offenseFlipped;
+    private bool _flipUsedForSelectedPlay;
+    private PlayDefinition? _preparedOffensePlay;
     private DefensiveStrengthCall _strengthCall;
     private DefensiveStrengthState? _defensiveStrength;
     private TryOption _tryOption;
@@ -488,9 +491,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 _runner is not null && _offense.ContainsKey(command.PlayId!) &&
                 (!_hurryUpActive || (_offenseId is not null &&
                     AreOffensePlaysPersonnelCompatible(_offense[_offenseId], _offense[command.PlayId!]))),
-            ExhibitionCommandKind.CallTimeout => _phase is ExhibitionPhase.BetweenPlays or
-                ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
-                !_down.IsKickoff && !_down.IsTryAttempt && Timeouts(command.Team) > 0,
+            ExhibitionCommandKind.CallTimeout => ExhibitionTimeouts.IsAvailable(_phase, _down, _score, command.Team),
             ExhibitionCommandKind.Snap => _phase == ExhibitionPhase.PreSnap &&
                 (offense && _runner is not null || command.Team == _kickingTeam && _down.IsKickoff && _specialTeams is null),
             ExhibitionCommandKind.AcceptPenalty or ExhibitionCommandKind.DeclinePenalty =>
@@ -505,12 +506,25 @@ public sealed partial class ExhibitionMatch : IDisposable
             ExhibitionCommandKind.ManualMotion => offense && _phase == ExhibitionPhase.PreSnap &&
                 Control(_possession) == ControlMode.Human && _runner is not null && !_motionUsedThisSnap &&
                 command.MotionSlot is { } motionSlot && command.MotionAlignmentMeters is { } motionAlignment &&
-                _offenseId is not null && _offense.TryGetValue(_offenseId, out PlayDefinition? calledPlay) &&
-                PreSnapMotion.TryValidate(calledPlay,
+                _offenseId is not null && _offense.ContainsKey(_offenseId) &&
+                PreSnapMotion.TryValidate(PreparedOffense(_offenseId),
                     new PlayMotion(motionSlot, motionAlignment, MotionTiming.AtSnap), out _),
+            ExhibitionCommandKind.FlipOffensePlay => offense && CanFlipOffensePlay(),
             _ => false
         };
     }
+
+    /// <summary>
+    /// A flip is a one-time human-offense adjustment to the current call. It is legal in play selection once the
+    /// offense has chosen, or at any pre-snap moment before the snap, and only when the mirrored definition is a
+    /// legal formation.
+    /// </summary>
+    private bool CanFlipOffensePlay() =>
+        Control(_possession) == ControlMode.Human && !_flipUsedForSelectedPlay && !_down.IsKickoff && !_down.IsTryAttempt &&
+        (_phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) &&
+        (_phase != ExhibitionPhase.PreSnap || _runner is not null) &&
+        _offenseId is { } selectedId && _offense.ContainsKey(selectedId) &&
+        PlayFlip.TryApply(_offense[selectedId], out _, out _);
 
     private bool CanSelectScrimmage() => _phase == ExhibitionPhase.PlaySelection &&
         !_down.IsKickoff && (!_down.IsTryAttempt || _tryOption == TryOption.TwoPoint);
@@ -560,6 +574,27 @@ public sealed partial class ExhibitionMatch : IDisposable
                     string.Create(System.Globalization.CultureInfo.InvariantCulture,
                         $"slot={command.MotionSlot.Value};x={command.MotionAlignmentMeters.Value.X:R};y={command.MotionAlignmentMeters.Value.Y:R}"));
                 PreparePlay();
+                break;
+            case ExhibitionCommandKind.FlipOffensePlay:
+                // Admission validated the call and the mirrored formation. Mirror any manual pre-snap destination
+                // with the play so the committed alignment stays a legal mirror of the current call.
+                _offenseFlipped = true;
+                _flipUsedForSelectedPlay = true;
+                _preparedOffensePlay = null;
+                if (_manualMotion is { } manualMotion)
+                {
+                    _manualMotion = manualMotion with
+                    {
+                        AlignmentMeters = new Vector2(manualMotion.AlignmentMeters.X, -manualMotion.AlignmentMeters.Y)
+                    };
+                }
+
+                Emit(ExhibitionEventKind.PlayFlipped, _possession, _offenseId);
+                if (_runner is not null)
+                {
+                    PreparePlay();
+                }
+
                 break;
             case ExhibitionCommandKind.Snap:
                 if (_down.IsKickoff)
@@ -783,6 +818,9 @@ public sealed partial class ExhibitionMatch : IDisposable
             _offenseId = id;
             // A new call drops the previous alignment; the one-motion-per-snap allowance is not reopened.
             _manualMotion = null;
+            _offenseFlipped = false;
+            _flipUsedForSelectedPlay = false;
+            _preparedOffensePlay = null;
         }
         else
         {
@@ -796,6 +834,23 @@ public sealed partial class ExhibitionMatch : IDisposable
             PreparePlay();
         }
     }
+
+    /// <summary>
+    /// The exact offense definition the prepared play executes from: authored call, accepted lateral flip and any
+    /// accepted manual motion. The raw playbook entry is never mutated, so rebuilding cannot apply a flip twice.
+    /// </summary>
+    private PlayDefinition CommittedOffensePlay(string id)
+    {
+        PlayDefinition offense = _offenseFlipped ? PlayFlip.Apply(_offense[id]) : _offense[id];
+        return _manualMotion is { } manualMotion ? PreSnapMotion.Apply(offense, manualMotion) : offense;
+    }
+
+    /// <summary>
+    /// Cached committed definition for the current prepared play or pending selection. Publishing and live rules
+    /// read this on every tick, so the mirror and motion validation must not run in the tick hot path.
+    /// </summary>
+    private PlayDefinition PreparedOffense(string id) =>
+        _preparedOffensePlay ??= CommittedOffensePlay(id);
 
     private void PreparePlay()
     {
@@ -842,14 +897,8 @@ public sealed partial class ExhibitionMatch : IDisposable
 
         ClearPlay();
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        PlayDefinition offensePlay = _offense[_offenseId!];
-        if (_manualMotion is { } manualMotion)
-        {
-            // A pre-snap rebuild (motion, audible or defensive strength flip) always commits the same motion
-            // destination, so the prepared alignment is deterministic for the accepted command stream.
-            offensePlay = PreSnapMotion.Apply(offensePlay, manualMotion);
-        }
-
+        PlayDefinition offensePlay = CommittedOffensePlay(_offenseId!);
+        _preparedOffensePlay = offensePlay;
         PlayDefinition defensePlay = _defense[_defenseId!];
         IReadOnlyList<SlotAbilityOverride>? overrides = null;
         _activeOffenseLineup = [];
@@ -979,7 +1028,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         MatchSnapshot alignment = _runner!.Snapshot;
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        _pendingFlags = AlignmentValidator.Inspect(alignment, _offense[_offenseId!], los, _down.AttackSign,
+        _pendingFlags = AlignmentValidator.Inspect(alignment, PreparedOffense(_offenseId!), los, _down.AttackSign,
             _possession, new SimulationTick(_tick));
         foreach (PenaltyFlag flag in _pendingFlags)
         {
@@ -1022,7 +1071,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
 
         ImmutableArray<PenaltyFlag> live = PenaltyDetector.InspectLivePlay(_history, _simulationEvents,
-            _offense[_offenseId!], _down, _possession, _playTickOffset);
+            PreparedOffense(_offenseId!), _down, _possession, _playTickOffset);
         SetPendingRuling(PlayOfficiating.Rule(_history, _simulationEvents, _config.Ruleset,
             _down, _possession, _gameClock, _pendingFlags.AddRange(live)), _pendingFlags.Length);
     }
@@ -1099,8 +1148,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
 
         if (_offenseId is { } calledOffenseId &&
-            _offense.TryGetValue(calledOffenseId, out PlayDefinition? calledOffense) &&
-            OffenseCoordination.IsKneelPlay(calledOffense) &&
+            _offense.ContainsKey(calledOffenseId) &&
+            OffenseCoordination.IsKneelPlay(PreparedOffense(calledOffenseId)) &&
             current.Tick.Value >= KneelDownTicks &&
             current.Passing?.Ball is { Phase: BallPhase.Possessed, Owner: { } holder } &&
             holder == PlayDrill.QuarterbackId &&
@@ -1207,6 +1256,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _playHash = null;
         _historyHash = null;
         _defensiveStrength = null;
+        _preparedOffensePlay = null;
     }
 
     private ControlMode Control(TeamSide team) => team == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
@@ -1225,7 +1275,10 @@ public sealed partial class ExhibitionMatch : IDisposable
             HurryUpActive = _hurryUpActive,
             AcceleratedClockRunoffTicks = _lastAcceleratedClockRunoffTicks,
             KickLive = _liveKickPlay?.Snapshot,
-            DefensiveStrength = _defensiveStrength
+            DefensiveStrength = _defensiveStrength,
+            OffenseFlip = _offenseFlipped && _offenseId is { } flippedId && _offense.ContainsKey(flippedId)
+                ? new OffensePlayFlipState(flippedId, PreparedOffense(flippedId))
+                : null
         };
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {

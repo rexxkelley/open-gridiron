@@ -76,7 +76,13 @@ public enum ExhibitionCommandKind
     /// Additive #18 intent: the human-controlled offense moves one eligible receiver to a new pre-snap
     /// alignment. Accepted only before the snap and only once per snap.
     /// </summary>
-    ManualMotion
+    ManualMotion,
+
+    /// <summary>
+    /// Additive #11 intent: the human-controlled offense mirrors the selected play across the play-frame
+    /// lateral axis. Accepted at most once per call, before the snap.
+    /// </summary>
+    FlipOffensePlay
 }
 
 /// <summary>One game-level intent for the next exhibition tick. Player input uses CommandEnvelope on the active play.</summary>
@@ -122,12 +128,20 @@ public enum ExhibitionEventKind
     PenaltyFlagged, PenaltyEnforced, PenaltyDeclined, TimeoutCalled, TwoMinuteWarning, QuarterEnded, Halftime,
     OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff,
     /// <summary>An accepted #18 manual pre-snap motion committed a new alignment.</summary>
-    ManualMotion
+    ManualMotion,
+    /// <summary>An accepted #11 offense flip committed the mirrored play definition.</summary>
+    PlayFlipped
 }
 
 public sealed record ExhibitionEvent(
     SimulationTick Tick, int Ordinal, ExhibitionEventKind Kind, TeamSide? Team = null, string? Detail = null,
     PlayRuling? Ruling = null, PenaltyFlag? Penalty = null);
+
+/// <summary>
+/// Committed lateral mirror of the selected offensive play. <see cref="CommittedPlay"/> is the exact definition
+/// the authority builds its execution plan from, so presentation art and executed assignments cannot disagree.
+/// </summary>
+public sealed record OffensePlayFlipState(string PlayId, PlayDefinition CommittedPlay);
 
 /// <summary>Committed exhibition state. ActivePlaySnapshot contains authoritative world coordinates and play-local IDs.</summary>
 public sealed record ExhibitionSnapshot(
@@ -144,6 +158,14 @@ public sealed record ExhibitionSnapshot(
 
     /// <summary>Authoritative strength alignment of the prepared scrimmage play; null when no play is aligned.</summary>
     public DefensiveStrengthState? DefensiveStrength { get; init; }
+
+    /// <summary>
+    /// Committed play mirror when the human offense has accepted a flip for the current call. Null otherwise, so
+    /// snapshots without a flip serialize and hash exactly as before.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public OffensePlayFlipState? OffenseFlip { get; init; }
 }
 
 internal static class ExhibitionValidation

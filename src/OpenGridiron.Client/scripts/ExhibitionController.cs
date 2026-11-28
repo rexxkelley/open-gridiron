@@ -189,6 +189,7 @@ public sealed partial class ExhibitionController : Node3D
     public ExhibitionKickMeter KickMeter => _kickMeter;
 
     internal bool IsHumanOffenseForCheck => ControlOf(_bundle.Match.Snapshot.Possession) == ControlMode.Human;
+    internal PlayOptions? ActivePlayOptionsForCheck => _activePlayOptions;
     internal PlayerId ControlledDefenderForCheck => _controlledDefender;
     internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
@@ -627,6 +628,16 @@ public sealed partial class ExhibitionController : Node3D
             }
         };
 
+        _playCaller.FlipRequested += () =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            if ((snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) &&
+                ControlOf(snap.Possession) == ControlMode.Human)
+            {
+                TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.FlipOffensePlay);
+            }
+        };
+
         _kickMeter.KickSubmitted += intent =>
         {
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
@@ -892,7 +903,8 @@ public sealed partial class ExhibitionController : Node3D
             $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|" +
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
-            $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}");
+            $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}|" +
+            $"{snap.OffenseFlip?.PlayId}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
             return;
@@ -967,7 +979,7 @@ public sealed partial class ExhibitionController : Node3D
                 {
                     TeamSide offTeam = snap.Possession;
                     _playCaller.ShowPlaySelection(snap, offTeam, isOffense: true, TeamFor(offTeam),
-                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: true,
+                        CommittedOffenseBook(snap), _bundle.Match.DefensePlaybook, showTryChoice: true,
                         _bundle.Match.GetTeamCondition(offTeam),
                         play => _bundle.Match.PreviewLineup(offTeam, play, isOffense: true),
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
@@ -1005,7 +1017,7 @@ public sealed partial class ExhibitionController : Node3D
                 {
                     TeamSide offTeam = snap.Possession;
                     _playCaller.ShowPlaySelection(snap, offTeam, isOffense: true, TeamFor(offTeam),
-                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: false,
+                        CommittedOffenseBook(snap), _bundle.Match.DefensePlaybook, showTryChoice: false,
                         _bundle.Match.GetTeamCondition(offTeam),
                         play => _bundle.Match.PreviewLineup(offTeam, play, isOffense: true),
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
@@ -1015,7 +1027,7 @@ public sealed partial class ExhibitionController : Node3D
                 {
                     TeamSide defense = OtherTeam(snap.Possession);
                     _playCaller.ShowPlaySelection(snap, defense, isOffense: false, TeamFor(defense),
-                        _bundle.Match.OffensePlaybook, _bundle.Match.DefensePlaybook, showTryChoice: false,
+                        CommittedOffenseBook(snap), _bundle.Match.DefensePlaybook, showTryChoice: false,
                         _bundle.Match.GetTeamCondition(defense),
                         play => _bundle.Match.PreviewLineup(defense, play, isOffense: false),
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
@@ -1054,7 +1066,7 @@ public sealed partial class ExhibitionController : Node3D
                     {
                         TeamSide caller = humanOffense ? snap.Possession : OtherTeam(snap.Possession);
                         _playCaller.ShowPreSnapBar(snap, humanOffense, TeamFor(caller),
-                            _bundle.Match.OffensePlaybook, _bundle.Match.GetTeamCondition(caller));
+                            CommittedOffenseBook(snap), _bundle.Match.GetTeamCondition(caller));
                     }
                     else
                     {
@@ -1754,14 +1766,40 @@ public sealed partial class ExhibitionController : Node3D
         PresentActivePlay(0);
     }
 
+    /// <summary>
+    /// Playbook view for the caller: the authored book with the committed flipped definition substituted for the
+    /// active play. Other plays stay authored, so browsing and audible lists are unchanged.
+    /// </summary>
+    private IReadOnlyDictionary<string, PlayDefinition> CommittedOffenseBook(ExhibitionSnapshot snap)
+    {
+        IReadOnlyDictionary<string, PlayDefinition> authored = _bundle.Match.OffensePlaybook;
+        if (snap.OffenseFlip is not { } flip || !authored.ContainsKey(flip.PlayId))
+        {
+            return authored;
+        }
+
+        var committed = new Dictionary<string, PlayDefinition>(authored, StringComparer.Ordinal)
+        {
+            [flip.PlayId] = flip.CommittedPlay
+        };
+        return committed;
+    }
+
     private void EnsurePlayViewBound(ExhibitionSnapshot snap, MatchSnapshot activeSnap)
     {
         if (snap.SelectedOffensePlayId is null || snap.SelectedDefensePlayId is null ||
-            !_bundle.Match.OffensePlaybook.TryGetValue(snap.SelectedOffensePlayId, out PlayDefinition? offensePlay) ||
+            !_bundle.Match.OffensePlaybook.TryGetValue(snap.SelectedOffensePlayId, out PlayDefinition? authoredOffense) ||
             !_bundle.Match.DefensePlaybook.TryGetValue(snap.SelectedDefensePlayId, out PlayDefinition? defensePlay))
         {
             return;
         }
+
+        // A committed flip publishes the exact mirrored definition the authority is executing; never re-derive art
+        // from the authored playbook when the two could disagree.
+        PlayDefinition offensePlay = snap.OffenseFlip is { } flip &&
+            string.Equals(flip.PlayId, snap.SelectedOffensePlayId, StringComparison.Ordinal)
+                ? flip.CommittedPlay
+                : authoredOffense;
 
         if (_boundPlayIdentity == activeSnap.MatchId.Value && _viewOffenseSide == snap.Possession && _playView is not null)
         {

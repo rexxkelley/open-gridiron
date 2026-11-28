@@ -18,6 +18,16 @@ snap. Documents without motion serialize and hash exactly as before. The manual 
 destination is part of the re-prepared play identity and the exhibition state hash, so twin runs with the same
 command stream compare equal.
 
+### Offensive play mirror (#11)
+
+An accepted `FlipOffensePlay` command commits a mirrored `PlayDefinition` before the snap. The authority always
+mirrors the raw authored playbook entry, then applies any accepted manual motion, so rebuilding an audible, strength
+flip or pre-snap command stream cannot double-mirror. The committed definition is published as
+`ExhibitionSnapshot.OffenseFlip.CommittedPlay` and participates in the exhibition state hash through the snapshot.
+Only the lateral component of slot alignments, assignment landmarks and authored motion changes; identities,
+eligibility, assignment kinds, routes, targets and depths do not. A late, duplicate, malformed, defensive or AI
+flip is rejected before the queued command is applied, leaving the selected play and committed alignment unchanged.
+
 ## Alternatives and consequences
 
 The offline M2 tape reconstructs the passing drill from a versioned scenario and resolved attributes. Each tick records applied external input and compares its committed state hash and ordered events. Internal receiver movement is recomputed deterministically. The M0 and M1 checkpoint formats remain supported. [M2 replay commands](../cli.md#m2-headless-passing).

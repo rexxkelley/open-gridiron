@@ -15,7 +15,8 @@ public enum PlayCallerCategory
     Formation,
     PlayType,
     Favorites,
-    Recent
+    Recent,
+    Package
 }
 
 /// <summary>Distinguishes scrimmage plays from special-teams actions inside the play-caller grid.</summary>
@@ -104,34 +105,23 @@ public sealed class PlayCallerCatalog
         AllFilter, "Zone", "Man", "Match", "Blitz", "Prevent"
     ];
 
-    private readonly HashSet<string> _offenseFavorites = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _defenseFavorites = new(StringComparer.Ordinal);
+    private readonly PlayCallerPreferences _preferences;
     private readonly List<string> _offenseRecent = [];
     private readonly List<string> _defenseRecent = [];
 
-    public IReadOnlyCollection<string> OffenseFavorites => _offenseFavorites;
-    public IReadOnlyCollection<string> DefenseFavorites => _defenseFavorites;
+    public PlayCallerCatalog(PlayCallerPreferences? preferences = null)
+    {
+        _preferences = preferences ?? PlayCallerPreferences.Shared;
+    }
+
+    public IReadOnlyCollection<string> OffenseFavorites => _preferences.OffenseFavorites;
+    public IReadOnlyCollection<string> DefenseFavorites => _preferences.DefenseFavorites;
     public IReadOnlyList<string> OffenseRecent => _offenseRecent;
     public IReadOnlyList<string> DefenseRecent => _defenseRecent;
 
-    public bool IsFavorite(bool isOffense, string playId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(playId);
-        return (isOffense ? _offenseFavorites : _defenseFavorites).Contains(playId);
-    }
+    public bool IsFavorite(bool isOffense, string playId) => _preferences.IsFavorite(isOffense, playId);
 
-    public bool ToggleFavorite(bool isOffense, string playId)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(playId);
-        HashSet<string> set = isOffense ? _offenseFavorites : _defenseFavorites;
-        if (set.Remove(playId))
-        {
-            return false;
-        }
-
-        set.Add(playId);
-        return true;
-    }
+    public bool ToggleFavorite(bool isOffense, string playId) => _preferences.ToggleFavorite(isOffense, playId);
 
     public void RecordRecent(bool isOffense, string playId)
     {
@@ -203,8 +193,36 @@ public sealed class PlayCallerCatalog
             return filters;
         }
 
+        if (category == PlayCallerCategory.Package)
+        {
+            var packages = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (PlayDefinition play in playbook.Values)
+            {
+                packages.Add(PersonnelPackageCode(play, isOffense));
+            }
+
+            var filters = new List<string>(packages.Count + 1) { AllFilter };
+            filters.AddRange(packages);
+            return filters;
+        }
+
         return Array.Empty<string>();
     }
+
+    /// <summary>Offense uses the conventional backs-then-tight-ends code; defense uses its DL-LB-DB label.</summary>
+    internal static string PersonnelPackageCode(PlayDefinition play, bool isOffense)
+    {
+        ArgumentNullException.ThrowIfNull(play);
+        return isOffense
+            ? PersonnelGrouping.FromPlay(play).Code
+            : ClassifyDefense(play).PersonnelLabel;
+    }
+
+    /// <summary>Readable package pill text, for example "11 Personnel" or "4-3-5".</summary>
+    internal static string PersonnelPackageLabel(string packageCode, bool isOffense) =>
+        isOffense && !string.Equals(packageCode, AllFilter, StringComparison.Ordinal)
+            ? string.Create(CultureInfo.InvariantCulture, $"{packageCode} Personnel")
+            : packageCode;
 
     public IReadOnlyList<PlayCallerCardItem> BuildCards(
         ExhibitionSnapshot snapshot,
@@ -229,6 +247,7 @@ public sealed class PlayCallerCatalog
             PlayCallerCategory.PlayType => BuildConceptCards(snapshot, isOffense, activeFilter, playbook, includeSpecialTeams),
             PlayCallerCategory.Favorites => BuildFavoritesCards(isOffense, playbook),
             PlayCallerCategory.Recent => BuildRecentCards(isOffense, playbook),
+            PlayCallerCategory.Package => BuildPackageCards(snapshot, isOffense, activeFilter, playbook),
             _ => BuildFormationCards(isOffense, AllFilter, playbook)
         };
     }
@@ -250,6 +269,7 @@ public sealed class PlayCallerCatalog
         PlayCallerCategory.Recent => countHint > 0
             ? string.Create(CultureInfo.InvariantCulture, $"Recent ({countHint})")
             : "Recent",
+        PlayCallerCategory.Package => "Packages",
         _ => category.ToString()
     };
 
@@ -773,6 +793,36 @@ public sealed class PlayCallerCatalog
         return results;
     }
 
+    /// <summary>
+    /// Personnel-package view. The active package groups every legal scrimmage call that uses it, regardless of
+    /// formation or concept, so switching packages never removes a play from the other tabs. Cards pass the same
+    /// phase/down legality predicate as suggestions, so the tab cannot offer a call the committed phase rejects.
+    /// </summary>
+    private static List<PlayCallerCardItem> BuildPackageCards(
+        ExhibitionSnapshot snapshot, bool isOffense, string filter,
+        IReadOnlyDictionary<string, PlayDefinition> playbook)
+    {
+        var results = new List<PlayCallerCardItem>();
+        foreach (PlayDefinition play in playbook.Values.OrderBy(static p => p.Id, StringComparer.Ordinal))
+        {
+            string code = PersonnelPackageCode(play, isOffense);
+            if (!string.Equals(filter, AllFilter, StringComparison.Ordinal) &&
+                !string.Equals(code, filter, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            PlayCallerCardItem card = ToPlayCard(play, Classify(play, isOffense),
+                coachReason: string.Create(CultureInfo.InvariantCulture, $"PACKAGE · {PersonnelPackageLabel(code, isOffense)}"));
+            if (IsSuggestionLegal(snapshot, card))
+            {
+                results.Add(card);
+            }
+        }
+
+        return results;
+    }
+
     private static List<PlayCallerCardItem> BuildConceptCards(
         ExhibitionSnapshot snapshot,
         bool isOffense,
@@ -833,7 +883,7 @@ public sealed class PlayCallerCatalog
     private List<PlayCallerCardItem> BuildFavoritesCards(
         bool isOffense, IReadOnlyDictionary<string, PlayDefinition> playbook)
     {
-        HashSet<string> favorites = isOffense ? _offenseFavorites : _defenseFavorites;
+        IReadOnlyCollection<string> favorites = isOffense ? _preferences.OffenseFavorites : _preferences.DefenseFavorites;
         var results = new List<PlayCallerCardItem>();
         foreach (string playId in favorites.OrderBy(static id => id, StringComparer.Ordinal))
         {
