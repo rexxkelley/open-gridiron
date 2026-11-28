@@ -650,7 +650,7 @@ public partial class PlayPractice : Node3D
     }
 
     private PlayerId? OffensiveCarrier => _current.Passing?.Ball is
-        { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner } &&
+    { Phase: BallPhase.Possessed or BallPhase.Preparing, Owner: { } owner } &&
         owner.Value <= _options.Offense.Slots.Count ? owner : null;
 
     private MoveIntent ReadMovement() => PracticeInput.Read(_view.CameraBasis, locomotion: true, _feel);

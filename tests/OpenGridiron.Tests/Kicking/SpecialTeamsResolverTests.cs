@@ -68,7 +68,8 @@ public sealed class SpecialTeamsResolverTests(ITestOutputHelper output)
             });
         var reference = new SpecialTeamsResolver(KickFixture.Rules);
         KickResolutionContext place = KickFixture.Context(new KickIntent(KickKind.ExtraPoint, 0.8f, 0, 0.79f), 85)
-            with { KickingTeam = TeamSide.Away };
+            with
+        { KickingTeam = TeamSide.Away };
         KickResolutionContext punt = KickFixture.Context(new KickIntent(KickKind.Punt, 0.95f, 0, 1f), 34);
 
         Assert.True(resolver.Resolve(place).LaunchSpeedMetersPerSecond > reference.Resolve(place).LaunchSpeedMetersPerSecond);

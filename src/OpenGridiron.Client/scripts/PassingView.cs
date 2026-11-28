@@ -271,7 +271,8 @@ internal sealed class PassingView
                     PassStyle.Lob => new Color("#7be3ff"),
                     PassStyle.Bullet => new Color("#ff6f61"),
                     _ => new Color("#ffd36e")
-                }) with { A = 0.90f };
+                }) with
+                { A = 0.90f };
                 _catchPointMarker.Visible = true;
                 return;
             }
