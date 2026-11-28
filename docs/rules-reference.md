@@ -21,6 +21,7 @@ identity. [2025 NFL Official Playing Rules](https://media.nfl.com/content/dam/co
 | Field goals and kicked tries | The holder kneels seven yards behind the line and the kick is struck about 1.3 s after the snap. Rushers who get a hand on the ball block it. A blocked field goal stays live: the defense may advance it, and otherwise the ball goes to the defense where it died. An unsuccessful field goal that the defense does not touch beyond the line goes to the defense at the spot of the kick, or at its own 20 when the kick was made from inside the 20, even when the ball ends in or beyond the end zone. Once the defense fields a short miss in the field of play, the ball is live and is spotted where the return ends. A kicked try ends when it is good, missed or blocked. Defensive try returns of a kick are outside this slice. | Rule 11 |
 | Overtime | One 10-minute regular-season period by default, two timeouts per side, each side generally gets a possession opportunity if time permits, and a tie is possible at expiration. The baseline can end the game on a score after both initial possessions or after sudden death begins. | Rule 16 |
 | Victory kneel | The authored `qb-kneel` formation keeps the line and upbacks in protection with a deep recovery back. The quarterback takes no forward step: the ball is dead half a second after the snap and spotted where his knee touches, never ahead of the previous spot. The clock keeps running for a normal kneel; on fourth down the play is a turnover on downs with the clock stopped until the new possession snaps. | Rules 7 and 8 |
+| Pre-snap motion | One eligible receiver, tight end or back moves to a new alignment before the snap, either authored (`motion`) or manually commanded by the human offense (`ManualMotion`). The move is 0.5-12 m, never finishes beyond the line and, for motion at the snap, has no forward component; the play starts from the committed destination. One motion per snap: the authority rejects a second request, a request after the snap, an ineligible or non-human mover, and an illegal direction or distance without changing the call. An audible starts the new call from its own alignment but does not reopen the allowance; a defensive strength flip re-prepares the same destination deterministically. Formation legality (seven on the line, eligible ends) is still adjudicated at the snap by the existing checker. | Rules 7 and 8 |
 
 ### Observable fouls
 
@@ -47,7 +48,7 @@ official score and possession.
 | Area | Current limit |
 |---|---|
 | Field positioning and boundary evidence | Carrier centers and swept crossings approximate the ball plane and inbounds footing. Hash-mark lateral respotting, sideline toe-drag catches, pylon reach and momentum exceptions are deferred. Forward progress uses the committed contact sequence. |
-| Play interaction | Pregame and pre-snap motion are limited to selection, audibles and administration. The snap starts the existing 11v11 runtime with the QB holding the ball. A 25-second cap supplies a deterministic dead ball if no physical ending occurs. |
+| Play interaction | Pregame and pre-snap administration is limited to selection, audibles, defensive strength and one manual motion per snap. The motioned travel path is not animated and motion does not bias routes, trigger hot routes or hand off to the motioned player. The snap starts the existing 11v11 runtime with the QB holding the ball. A 25-second cap supplies a deterministic dead ball if no physical ending occurs. |
 | Special teams | M6-04 owns live kicks, setup-zone alignment, returns and blocked-kick continuation. Without a resolver, kickoffs are awarded as fly touchbacks and the default try is a scrimmage attempt. Safety kicks currently use the ordinary kickoff path. The 40-yard enforcement models the accepted standard placement. Kickoff delay, re-kicks, alternate administration choices, drop kicks and fair-catch kicks are deferred. |
 | Player conduct | Detection for defensive holding, intentional grounding, roughing the passer, illegal blindside blocks and other personal fouls is deferred. Penalty vocabulary can represent defensive holding and intentional grounding if a later detector supplies evidence. |
 | Pass and fumble exceptions | Jersey-number reporting, late fumble advancement restrictions, ineligible-player-downfield nuances, complex impetus, offensive pass interference and specialized catch/recovery exceptions are deferred. |
@@ -75,6 +76,12 @@ official score and possession.
 - Full-field play options supply `LineOfScrimmageXMeters` and `AttackSign`.
   Use `FullField: true` at midfield when attacking +X. Existing practice
   defaults retain their content digest, practice policy and replay hash.
+- `ExhibitionCommandKind.ManualMotion` is the additive #18 pre-snap command.
+  It carries `MotionSlot` and `MotionAlignmentMeters` only; `IsWellFormed`
+  rejects those fields on every other command. `Submit` admits it only for the
+  human-controlled offense during PreSnap with a prepared runner, and the
+  authority re-prepares the play from the committed destination. Client input
+  for this command is deferred to the presentation owner.
 - The executable acceptance fixture is
   `dotnet test OpenGridiron.sln -c Release --filter FullyQualifiedName~Exhibition`.
   It includes a complete two-minute-quarter regulation game replay, overtime

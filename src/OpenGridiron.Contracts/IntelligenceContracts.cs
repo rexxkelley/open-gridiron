@@ -47,6 +47,41 @@ public sealed record PlaySlot(
 }
 
 /// <summary>
+/// When a pre-snap motion reaches its new alignment. <see cref="Shift"/> is a motion-and-set: the player
+/// comes set before the snap. <see cref="AtSnap"/> is legal motion at the snap: the player may still be
+/// moving laterally or backward when the ball is snapped.
+/// </summary>
+public enum MotionTiming { Shift, AtSnap }
+
+/// <summary>
+/// One authored pre-snap motion: an eligible receiver leaves its <see cref="PlaySlot.AlignmentMeters"/> and
+/// takes <paramref name="AlignmentMeters"/> before the snap. The play then starts from the motion alignment.
+/// Authored motion is additive schema-v1 content; a document without it is unchanged.
+/// </summary>
+public sealed record PlayMotion(int Slot, Vector2 AlignmentMeters, MotionTiming Timing = MotionTiming.Shift)
+{
+    /// <summary>Shortest legal motion so a request cannot be a no-op.</summary>
+    public const float MinimumDisplacementMeters = 0.5f;
+
+    /// <summary>Longest legal motion so a request cannot teleport a receiver across the formation.</summary>
+    public const float MaximumDisplacementMeters = 12f;
+
+    /// <summary>Receivers, tight ends and backs may motion; the quarterback and interior linemen may not.</summary>
+    public static bool IsMovableRole(PositionRole role) =>
+        role is PositionRole.Receiver or PositionRole.TightEnd or PositionRole.RunningBack or PositionRole.Fullback;
+
+    internal void Validate()
+    {
+        if (Slot is < 0 or > 21 || !Enum.IsDefined(Timing) ||
+            !float.IsFinite(AlignmentMeters.X) || !float.IsFinite(AlignmentMeters.Y) ||
+            MathF.Abs(AlignmentMeters.X) > 60 || MathF.Abs(AlignmentMeters.Y) > 40)
+        {
+            throw new ArgumentException("A pre-snap motion needs a bounded slot, defined timing and finite alignment.");
+        }
+    }
+}
+
+/// <summary>
 /// One assignment. Route uses the M2 <see cref="RouteKind"/> vocabulary; TargetSlot names the opposing player for
 /// man coverage and blocking; ZoneCenter anchors zone drops. Unused fields stay default and are validated by kind.
 /// </summary>
@@ -75,14 +110,15 @@ public sealed record PlayAssignment(
 /// <summary>
 /// Versioned play definition: eleven offense or defense slots aligned from the line of scrimmage. Offense and
 /// defense definitions join at play creation; the authority validates uniqueness and legal participation.
-/// <see cref="Concept"/> and <see cref="ReadTargetSlot"/> are additive schema-v1 members; both default to the
-/// legacy behavior so existing documents, digests and replay hashes are unchanged.
+/// <see cref="Concept"/>, <see cref="ReadTargetSlot"/> and <see cref="Motion"/> are additive schema-v1 members;
+/// all default to the legacy behavior so existing documents, digests and replay hashes are unchanged.
 /// </summary>
 public sealed record PlayDefinition(
     string Id, int SchemaVersion, string Name, bool Shotgun,
     IReadOnlyList<PlaySlot> Slots, IReadOnlyList<PlayAssignment> Assignments,
     PlayKind Kind = PlayKind.Pass, CoverageShell? Shell = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PlayConcept Concept = PlayConcept.Standard)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] PlayConcept Concept = PlayConcept.Standard,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<PlayMotion>? Motion = null)
 {
     public const int CurrentSchemaVersion = 1;
 
@@ -179,6 +215,8 @@ public sealed record PlayDefinition(
             throw new ArgumentException("The read target slot must be -1 or a slot defined by this play.");
         }
 
+        ValidateMotion(seen);
+
         if (Concept == PlayConcept.RunPassOption)
         {
             PlaySlot? readSlot = Slots.FirstOrDefault(slot => slot.Slot == ReadTargetSlot);
@@ -189,6 +227,55 @@ public sealed record PlayDefinition(
                 throw new ArgumentException(
                     "A run-pass option needs an eligible receiver with a pass route as its read target.");
             }
+        }
+    }
+
+    /// <summary>
+    /// Authored motion moves one eligible receiver to a legal pre-snap alignment. A shift may move the player
+    /// anywhere on its side of the line; motion at the snap may only move laterally or backward, because a
+    /// player moving forward at the snap is a false start. Both stay inside the bounded motion distance.
+    /// </summary>
+    private void ValidateMotion(HashSet<int> knownSlots)
+    {
+        if (Motion is null)
+        {
+            return;
+        }
+
+        if (Motion.Count != 1)
+        {
+            throw new ArgumentException("A play may author at most one pre-snap motion.");
+        }
+
+        PlayMotion motion = Motion[0] ?? throw new ArgumentException("A pre-snap motion cannot be null.");
+        motion.Validate();
+        if (!knownSlots.Contains(motion.Slot))
+        {
+            throw new ArgumentException("A pre-snap motion must reference a slot defined by this play.");
+        }
+
+        PlaySlot source = Slots.First(slot => slot.Slot == motion.Slot);
+        if (!source.Eligible || !PlayMotion.IsMovableRole(source.Role))
+        {
+            throw new ArgumentException("A pre-snap motion must move an eligible receiver.");
+        }
+
+        float distanceSquared = Vector2.DistanceSquared(source.AlignmentMeters, motion.AlignmentMeters);
+        if (distanceSquared < PlayMotion.MinimumDisplacementMeters * PlayMotion.MinimumDisplacementMeters ||
+            distanceSquared > PlayMotion.MaximumDisplacementMeters * PlayMotion.MaximumDisplacementMeters)
+        {
+            throw new ArgumentException("A pre-snap motion must move within the bounded motion distance.");
+        }
+
+        if (motion.AlignmentMeters.X > 0f)
+        {
+            throw new ArgumentException("A pre-snap motion cannot finish beyond the line of scrimmage.");
+        }
+
+        if (motion.Timing == MotionTiming.AtSnap &&
+            motion.AlignmentMeters.X > source.AlignmentMeters.X)
+        {
+            throw new ArgumentException("A motion at the snap cannot move forward.");
         }
     }
 }
@@ -428,6 +515,11 @@ public sealed record PlayOptions(
         ArgumentNullException.ThrowIfNull(Defense);
         Offense.Validate();
         Defense.Validate();
+        if (Defense.Motion is not null)
+        {
+            throw new ArgumentException("Authored pre-snap motion belongs to the offense only.");
+        }
+
         if (!Enum.IsDefined(Shell))
         {
             throw new ArgumentOutOfRangeException(nameof(Shell));

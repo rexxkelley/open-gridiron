@@ -16,11 +16,29 @@ a run-pass option is a run. An RPO names an eligible receiver with a `PassRoute`
 | `shotgun-bubble-rpo` | Shotgun, 11 | Run-pass option | Inside-zone give against a light box, bubble throw when the conflict defender widens, or a quarterback pull when both answers are covered. The equal-answer tie-break is seeded. |
 
 All three concepts execute through the existing authoritative run, fake, handoff and forward-pass timing. They
-read only committed geometry; none reads the defensive playbook or coverage metadata. There is no pre-snap motion:
-authored or manual motion, motion passes and motion sweeps are deferred with #18 because schema v1 has no motion
-timing and adding it would be a contract change. The situational caller also discounts long-developing pass
-concepts (`MaxRouteDepthMeters >= 18`) in the two-minute drill, so adding play-action and boot does not displace
-the sideline-out package.
+read only committed geometry; none reads the defensive playbook or coverage metadata. The situational caller
+also discounts long-developing pass concepts (`MaxRouteDepthMeters >= 18`) in the two-minute drill, so adding
+play-action and boot does not displace the sideline-out package.
+
+## Pre-snap motion
+
+Schema v1 gained a third optional, additive member in #18: `motion`. One entry moves one eligible receiver,
+tight end or back from its `slots` alignment to the authored destination before the play starts. The play then
+executes from the motion-and-set alignment: initial pose, coverage leverage, route start and snap legality all
+use the destination. `timing` is `Shift` (default, motion-and-set) or `AtSnap`; an `AtSnap` destination must be
+lateral or backward because forward movement at the snap is a false start. The move is bounded to 0.5-12 m and
+may never finish beyond the line of scrimmage. Documents without `motion` keep their digest and replay identity.
+
+- `shotgun-jet-motion` shifts slot 5 from a reduced split `(-0.6, 9.5)` to a jet alignment `(-6.2, 3.4)` and
+  runs a drag from there.
+
+The exhibition authority also accepts one additive `ExhibitionCommandKind.ManualMotion` per snap for the
+human-controlled offense: the offense names an eligible slot and a play-local destination during PreSnap. The
+same contract rules apply (apart from `AtSnap` timing being implied), and the request is rejected when the
+phase, team, human control, eligibility, direction, distance, authored motion or the one-per-snap limit does
+not hold. A defensive strength flip re-prepares the same destination; an audible starts the new call from its
+own authored alignment without reopening the allowance. The client control surface for manual motion is
+deferred; the authority command and tests are the shipped slice.
 
 ## Scrimmage inventory
 
@@ -33,7 +51,7 @@ At `e4730c9`, the 14 offensive calls were shotgun slants, levels, mesh, vertical
 | Singleback | 12 | Dive, Curl Flat, Post Corner |
 | I, Strong I, Weak I | 21 | Iso, Power, Toss Look, Counter |
 | Pistol | 11 | Sweep, Flood |
-| Shotgun | 11 | RB Screen |
+| Shotgun | 11 | RB Screen, Jet Motion |
 | Goal line | 22 | QB Sneak |
 | Empty | Five receivers | Choice |
 
@@ -71,6 +89,8 @@ The defense can submit a `Flip` call that sets the strength to the other side. I
 ```powershell
 dotnet test OpenGridiron.sln -c Release --filter 'FullyQualifiedName~ExpandedPlaybook'
 dotnet test OpenGridiron.sln -c Release --filter 'FullyQualifiedName~PlayAction|FullyQualifiedName~Rpo'
+dotnet test OpenGridiron.sln -c Release --filter 'FullyQualifiedName~Motion'
+dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense shotgun-jet-motion --defense cover3 --seed 18
 dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense pistol-sweep --defense base-43-cover2 --seed 42
 dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense empty-choice --defense dime-cross-pressure --seed 42
 dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense shotgun-bubble-rpo --defense cover1 --seed 42
