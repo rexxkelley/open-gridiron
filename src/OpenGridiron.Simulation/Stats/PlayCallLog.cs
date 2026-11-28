@@ -2,6 +2,7 @@
 
 using System.Collections.Immutable;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
 
 namespace OpenGridiron.Simulation.Stats;
 

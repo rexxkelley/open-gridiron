@@ -327,7 +327,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorDiagram = new PlayDiagramControl
         {
             Name = "InspectorDiagram",
-            CustomMinimumSize = new Vector2(256, 134),
+            CustomMinimumSize = new Vector2(256, 104),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         inspBox.AddChild(_inspectorDiagram);
@@ -1496,7 +1496,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         var diagram = new PlayDiagramControl
         {
             Name = name + "Diagram",
-            CustomMinimumSize = new Vector2(168, 60)
+            CustomMinimumSize = new Vector2(156, 46)
         };
         column.AddChild(diagram);
         var label = new Label
@@ -1504,7 +1504,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Name = name + "Label",
             Text = string.Empty,
             HorizontalAlignment = HorizontalAlignment.Center,
-            CustomMinimumSize = new Vector2(168, 0),
+            CustomMinimumSize = new Vector2(156, 0),
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
         label.AddThemeFontSizeOverride("font_size", 10);

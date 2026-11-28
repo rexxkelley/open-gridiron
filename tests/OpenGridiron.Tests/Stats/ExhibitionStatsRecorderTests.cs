@@ -516,6 +516,92 @@ public sealed class ExhibitionStatsRecorderTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public void PlayCallLogCountsFirstAndRepeatedUseNullifiedDownsAndKicks()
+    {
+        var recorder = new ExhibitionStatsRecorder();
+        Assert.Null(recorder.GetLastExecutedCall());
+        Assert.Empty(recorder.GetPlayCallUsage(TeamSide.Home, offense: true));
+
+        var holding = new PenaltyFlag(new SimulationTick(1), PenaltyKind.FalseStart, TeamSide.Home,
+            new PlayerId(9), 10, false, false, true, PenaltyEnforcementSpot.PreviousSpot, 0, "Holding");
+
+        // First use: a 12-yard completion.
+        recorder.Record(Called(BuildCommit(TeamSide.Home, Down(1, 25),
+            Ruling(PlayOutcomeKind.CompletedPass, yards: 12, firstDown: true, completion: true),
+            [Fact(SimulationEventKind.PassReleased, 1), Fact(SimulationEventKind.CatchCompleted, 3),
+                Fact(SimulationEventKind.CarrierDowned, 3)],
+            target: new PlayerId(3), lastTackler: new PlayerId(15), ballOwner: new PlayerId(3), playNumber: 1),
+            "shotgun-slants", "cover3"));
+        PlayCallUsage first = Assert.Single(recorder.GetPlayCallUsage(TeamSide.Home, offense: true));
+        Assert.Equal(new PlayCallUsage("shotgun-slants", 1, 1, 0, 12f), first);
+        Assert.Equal(12f, first.AverageYards);
+
+        // Repeated use nullified by an accepted penalty after the snap: a call, but no official play or yards.
+        recorder.Record(Called(BuildCommit(TeamSide.Home, Down(1, 37),
+            Ruling(PlayOutcomeKind.NoPlay, completion: true, penalties: [holding]),
+            [Fact(SimulationEventKind.PassReleased, 1), Fact(SimulationEventKind.CatchCompleted, 3)],
+            gameEvents: [PenaltyEvent(ExhibitionEventKind.PenaltyEnforced, "Accept", holding)],
+            target: new PlayerId(3), playNumber: 2), "shotgun-slants", "cover3"));
+        ExecutedPlayCall nullified = recorder.GetLastExecutedCall()!;
+        Assert.True(nullified.NoPlay);
+        Assert.False(nullified.OfficialScrimmagePlay);
+        Assert.Equal("shotgun-slants", nullified.OffensePlayId);
+
+        // A dead-ball foul before the snap ran neither call: no usage and the previous matchup is unchanged.
+        ExhibitionCommit preSnap = Called(BuildCommit(TeamSide.Home, Down(1, 27),
+            Ruling(PlayOutcomeKind.NoPlay, penalties: [holding]), [],
+            gameEvents: [PenaltyEvent(ExhibitionEventKind.PenaltyEnforced, "Accept", holding)], playNumber: 3),
+            "shotgun-slants", "cover3");
+        recorder.Record(preSnap with { Play = preSnap.Play! with { History = [] } });
+        Assert.Same(nullified, recorder.GetLastExecutedCall());
+
+        // Third use: a 4-yard run.
+        recorder.Record(Called(BuildCommit(TeamSide.Home, Down(1, 27),
+            Ruling(PlayOutcomeKind.Run, yards: 4),
+            [Fact(SimulationEventKind.HandoffCompleted, 2), Fact(SimulationEventKind.CarrierDowned, 2)],
+            lastTackler: new PlayerId(13), ballOwner: new PlayerId(2), playNumber: 4), "shotgun-slants", "cover3"));
+        PlayCallUsage repeated = Assert.Single(recorder.GetPlayCallUsage(TeamSide.Home, offense: true));
+        Assert.Equal(new PlayCallUsage("shotgun-slants", 3, 2, 1, 16f), repeated);
+        Assert.Equal(8f, repeated.AverageYards);
+        Assert.Equal(new PlayCallUsage("cover3", 3, 2, 1, 16f),
+            Assert.Single(recorder.GetPlayCallUsage(TeamSide.Away, offense: false)));
+
+        // Field goal and onside kick update the previous matchup with the kick, never with stale scrimmage IDs.
+        recorder.Record(Called(BuildCommit(TeamSide.Home, Down(4, 70),
+            Ruling(PlayOutcomeKind.Kick, scoring: ScoringKind.FieldGoal, scoringTeam: TeamSide.Home, points: 3),
+            [], kick: Kick(KickKind.FieldGoal, KickResultKind.Good, finalSpot: WorldX(100, 1)), playNumber: 5),
+            "shotgun-slants", "cover3"));
+        ExecutedPlayCall fieldGoal = recorder.GetLastExecutedCall()!;
+        Assert.Equal(KickKind.FieldGoal, fieldGoal.Kick);
+        Assert.Null(fieldGoal.OffensePlayId);
+        Assert.Null(fieldGoal.DefensePlayId);
+
+        recorder.Record(BuildCommit(TeamSide.Away, Down(1, 35, kickoff: true),
+            Ruling(PlayOutcomeKind.Kick), [],
+            kick: Kick(KickKind.OnsideKick, KickResultKind.Returned, finalSpot: WorldX(45, -1)),
+            kickingTeam: TeamSide.Home, playNumber: 6));
+        Assert.Equal(KickKind.OnsideKick, recorder.GetLastExecutedCall()!.Kick);
+
+        // Kicks never count as call usage, and usage reconciles with the box score.
+        ExhibitionBoxScore box = recorder.BuildBoxScore();
+        Assert.Equal(2, box.Home.Plays);
+        Assert.Equal(16f, box.Home.TotalYards);
+        PlayCallUsage final = Assert.Single(recorder.GetPlayCallUsage(TeamSide.Home, offense: true));
+        Assert.Equal(box.Home.Plays, final.OfficialPlays);
+        Assert.Equal(box.Home.TotalYards, final.TotalYards);
+
+        recorder.Reset();
+        Assert.Null(recorder.GetLastExecutedCall());
+        Assert.Empty(recorder.GetPlayCallUsage(TeamSide.Home, offense: true));
+    }
+
+    private static ExhibitionCommit Called(ExhibitionCommit commit, string offensePlayId, string defensePlayId) =>
+        commit with
+        {
+            Before = commit.Before with { SelectedOffensePlayId = offensePlayId, SelectedDefensePlayId = defensePlayId }
+        };
+
     private static PlayerGameStats Player(ExhibitionBoxScore box, TeamSide team, int player) =>
         Assert.Single(box.Players, stats => stats.Team == team && stats.Player.Value == player);
 

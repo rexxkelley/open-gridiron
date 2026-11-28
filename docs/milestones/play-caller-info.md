@@ -5,7 +5,7 @@ This note covers [formation details and play usage #8](https://github.com/rexxke
 ## What the caller shows
 
 - **Formation pills** show the playbook count for each group, for example `Shotgun (9)`. The filter key stays the group name, so existing navigation and checks are unchanged.
-- **Inspector usage** for the focused play shows calls this game, official yards per play (gained on offense, allowed on defense) and nullified downs. It also shows formation-group usage and up to three key players with current stamina and condition band. On offense the key players are ball carriers, then the QB, then route runners by depth. On defense they are rushing second-level defenders, then man defenders. These come from `PlayCallerPublicInfo.KeyPlayers` on the same lineup preview the condition line uses.
+- **Inspector usage** for the focused play shows calls this game, official yards per play (gained on offense, allowed on defense) and nullified downs. It also shows formation-group usage (calls and share of this side's calls) and up to three key players with current stamina and condition band. On offense the key players are ball carriers, then the QB, then route runners by depth, then other skill players. On defense they are rushing second-level defenders, then man defenders. These come from `PlayCallerPublicInfo.KeyPlayers` on the same lineup preview the condition line uses.
 - **Defensive pre-call line.** Before the defense calls, it sees `PlayCallerPublicInfo.ForDefense`. This gives the personnel grouping on the field (for example `11 PERSONNEL · 1 RB · 1 TE · 3 WR`), the kickoff or try phase, or "offense in huddle". The projection has no string members, so it can't carry a play ID, name or formation label. Two calls with the same personnel produce identical output.
 - **Last play strip** shows both executed calls with diagrams, the down and distance, and the official result. Kicks show the kicking and return units. The calls come from `ExhibitionStatsRecorder.GetLastExecutedCall()`.
 
@@ -29,6 +29,8 @@ Totals reconcile by construction. For each team, offensive `OfficialPlays` and `
 ```bash
 dotnet test tests/OpenGridiron.Tests -c Release --filter 'FullyQualifiedName~PlayCallLogTests|FullyQualifiedName~ExhibitionStatsRecorderTests'
 ```
+
+Run `Godot --path src/OpenGridiron.Client -- --exhibition-capture <dir>` to render `04b_play_caller_last_play.png` (the caller after an audibled scrimmage down) and `04c_defense_caller_personnel.png` (the defensive caller with only personnel shown).
 
 The headless `--exhibition-check` run includes the `PlayCallerChecks` additions: pill counts, offense inspector usage, and defensive personnel without leakage.
 

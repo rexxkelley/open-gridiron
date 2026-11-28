@@ -29,7 +29,8 @@ public sealed class StatsRecorderInsightSource(ExhibitionStatsRecorder stats) : 
 }
 
 /// <summary>Aggregate usage of one formation group for one team and side.</summary>
-public sealed record FormationUsage(string FormationGroup, int PlaysInBook, int Calls, int OfficialPlays, float TotalYards)
+public sealed record FormationUsage(
+    string FormationGroup, int PlaysInBook, int Calls, int OfficialPlays, float TotalYards, float ShareOfCalls)
 {
     public float AverageYards => OfficialPlays > 0 ? TotalYards / OfficialPlays : 0f;
 }
@@ -95,10 +96,13 @@ public static class PlayCallerInsights
                 }
             }
 
-            result.Add(new FormationUsage(group, plays, calls, official, yards));
+            result.Add(new FormationUsage(group, plays, calls, official, yards, 0f));
         }
 
-        return result;
+        int totalCalls = result.Sum(static f => f.Calls);
+        return totalCalls == 0
+            ? result
+            : [.. result.Select(f => f with { ShareOfCalls = (float)f.Calls / totalCalls })];
     }
 
     /// <summary>Filter pill text: the formation group with its play count (the "All" pill is unchanged).</summary>
@@ -139,7 +143,7 @@ public static class PlayCallerInsights
                 $" · {formation.AverageYards:0.0} yds/play {(isOffense ? "gained" : "allowed")}")
             : string.Empty;
         return string.Create(CultureInfo.InvariantCulture,
-            $"{formation.FormationGroup}: {formation.PlaysInBook} plays in book · {formation.Calls} called{avg}");
+            $"{formation.FormationGroup}: {formation.PlaysInBook} {(formation.PlaysInBook == 1 ? "play" : "plays")} in book · {formation.Calls} called ({formation.ShareOfCalls * 100f:0}% of calls){avg}");
     }
 
     /// <summary>Defensive pre-call line built only from <see cref="DefensiveCallPublicInfo"/>.</summary>
@@ -205,11 +209,12 @@ public static class PlayCallerInsights
         TeamDefinition defenseTeam = call.Offense == TeamSide.Home ? away : home;
         string header = string.Create(CultureInfo.InvariantCulture,
             $"LAST PLAY · {offenseTeam.Abbreviation} {FormatSituation(call.StartingSituation)}");
+        string summary = Humanize(call.Summary);
         string result = call.NoPlay
-            ? "NO PLAY (penalty) · " + call.Summary
+            ? "NO PLAY (penalty) · " + summary
             : call.OfficialScrimmagePlay
-                ? string.Create(CultureInfo.InvariantCulture, $"{call.OffensiveYards:+0;-0;0} yds · {call.Summary}")
-                : call.Summary;
+                ? string.Create(CultureInfo.InvariantCulture, $"{call.OffensiveYards:+0;-0;0} yds · {summary}")
+                : summary;
 
         if (call.Kick is { } kick)
         {
@@ -237,6 +242,29 @@ public static class PlayCallerInsights
 
         return new ExecutedSideView($"{team.Abbreviation} —", "Call unavailable",
             PlayDiagramModel.BuildSpecialTeams(KickKind.FieldGoal));
+    }
+
+    /// <summary>Spaces out compact ruling tokens such as "Touchback35" so they read as words.</summary>
+    internal static string Humanize(string summary)
+    {
+        if (string.IsNullOrEmpty(summary) || summary.Contains(' ', StringComparison.Ordinal))
+        {
+            return summary;
+        }
+
+        var text = new System.Text.StringBuilder(summary.Length + 8);
+        for (int i = 0; i < summary.Length; i++)
+        {
+            char c = summary[i];
+            if (i > 0 && (char.IsUpper(c) || char.IsDigit(c) && !char.IsDigit(summary[i - 1])))
+            {
+                text.Append(' ');
+            }
+
+            text.Append(c);
+        }
+
+        return text.ToString();
     }
 
     private static string FormatSituation(DownDistanceState down)

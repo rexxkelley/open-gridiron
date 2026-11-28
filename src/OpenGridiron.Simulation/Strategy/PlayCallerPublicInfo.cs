@@ -94,7 +94,7 @@ public static class PlayCallerPublicInfo
 
     /// <summary>
     /// Picks up to <paramref name="max"/> players whose condition matters most for the previewed call. Offense:
-    /// ball carriers, then the quarterback, then route runners by depth. Defense: rushers, then man defenders,
+    /// ball carriers, then the quarterback, then route runners by depth, then other skill players. Defense: rushers, then man defenders,
     /// then everyone else. Ties keep ascending slot order.
     /// </summary>
     public static ImmutableArray<KeyPlayerCondition> KeyPlayers(
@@ -134,6 +134,12 @@ public static class PlayCallerPublicInfo
                 {
                     rank = 2;
                     depth = route.DepthMeters;
+                }
+                else if (slot.Eligible || slot.Role is PositionRole.RunningBack or PositionRole.Fullback or
+                         PositionRole.TightEnd or PositionRole.Receiver)
+                {
+                    // Lead blockers and decoys still matter on a run; linemen never fill a key slot.
+                    rank = 3;
                 }
                 else
                 {

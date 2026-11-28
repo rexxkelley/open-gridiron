@@ -178,6 +178,44 @@ public sealed class PlayCallLogTests
         Assert.Null(kickoff.Personnel);
     }
 
+    [Theory]
+    [InlineData("goal-line-power")]
+    [InlineData("qb-kneel")]
+    [InlineData("shotgun-slants")]
+    public void DefensivePublicInfoCoversGoalLineKneelAndOrdinaryPersonnel(string offenseCall)
+    {
+        using var scenario = new HumanOffenseScenario();
+        IReadOnlyDictionary<string, PlayDefinition> book = scenario.Match.OffensePlaybook;
+        PlayDefinition call = book[offenseCall];
+        ExhibitionSnapshot snapshot = scenario.Match.Snapshot with { SelectedOffensePlayId = offenseCall };
+
+        DefensiveCallPublicInfo info = PlayCallerPublicInfo.ForDefense(snapshot, book);
+        Assert.Equal(DefensiveCallContext.PersonnelOnField, info.Context);
+        Assert.Equal(PersonnelGrouping.FromPlay(call), info.Personnel);
+        Assert.DoesNotContain(offenseCall, info.ToString(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(call.Name, info.ToString(), StringComparison.OrdinalIgnoreCase);
+
+        // On a try, the defense knows the phase and personnel; on a kickoff (including onside) only the phase.
+        DefensiveCallPublicInfo tryInfo = PlayCallerPublicInfo.ForDefense(
+            snapshot with { DownDistance = snapshot.DownDistance with { IsTryAttempt = true } }, book);
+        Assert.Equal(DefensiveCallContext.TryAttempt, tryInfo.Context);
+        Assert.Equal(info.Personnel, tryInfo.Personnel);
+        DefensiveCallPublicInfo kickoff = PlayCallerPublicInfo.ForDefense(
+            snapshot with { DownDistance = snapshot.DownDistance with { IsKickoff = true } }, book);
+        Assert.Equal(new DefensiveCallPublicInfo(DefensiveCallContext.Kickoff, null), kickoff);
+    }
+
+    [Fact]
+    public void GoalLinePersonnelDiffersFromOrdinaryPersonnel()
+    {
+        using var scenario = new HumanOffenseScenario();
+        PersonnelGrouping ordinary = PersonnelGrouping.FromPlay(scenario.Match.OffensePlaybook["shotgun-slants"]);
+        PersonnelGrouping goalLine = PersonnelGrouping.FromPlay(scenario.Match.OffensePlaybook["goal-line-power"]);
+        Assert.Equal("11", ordinary.Code);
+        Assert.NotEqual(ordinary, goalLine);
+        Assert.True(goalLine.Receivers < ordinary.Receivers);
+    }
+
     [Fact]
     public void KeyPlayersRankBallCarrierFirstAndReportCondition()
     {
@@ -194,7 +232,7 @@ public sealed class PlayCallLogTests
         Assert.Contains(key, static k => k.Role == PositionRole.Quarterback);
         Assert.Equal(key.Length, key.Select(static k => k.Slot).Distinct().Count());
         Assert.All(key, static k => Assert.InRange(k.Stamina, 0f, 1f));
-        Assert.Equal(key, PlayCallerPublicInfo.KeyPlayers(lineup, scenario.Match.GetTeamCondition(offense)));
+        Assert.True(key.SequenceEqual(PlayCallerPublicInfo.KeyPlayers(lineup, scenario.Match.GetTeamCondition(offense))));
 
         PlayDefinition defense = scenario.Match.DefensePlaybook.Values.First(static p =>
             p.Assignments.Any(static a => a.Kind == AssignmentKind.Rush));
