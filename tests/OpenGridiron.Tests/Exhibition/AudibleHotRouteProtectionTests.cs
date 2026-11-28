@@ -186,6 +186,80 @@ public sealed class AudibleHotRouteProtectionTests
     }
 
     [Fact]
+    public void DefenderRepositionComposesWithMotionHotRouteAndSlideDeterministically()
+    {
+        static ImmutableArray<string> Run()
+        {
+            using var fixture = new Fixture();
+            TeamSide offense = fixture.Match.Snapshot.Possession;
+            TeamSide defense = ScrimmageScenarios.Other(offense);
+            fixture.EnterPreSnap("shotgun-slants", "cover1-blitz");
+            var hashes = ImmutableArray.CreateBuilder<string>();
+
+            int playClock = fixture.Match.Snapshot.PlayClock.RemainingTicks;
+            fixture.Submit(offense, ExhibitionCommandKind.ManualMotion, motionSlot: 3,
+                motionAlignment: new Vector2(-1f, 10f));
+            Assert.InRange(playClock - fixture.Match.Snapshot.PlayClock.RemainingTicks, 0, 1);
+            hashes.Add(fixture.Match.Snapshot.StateHash);
+
+            playClock = fixture.Match.Snapshot.PlayClock.RemainingTicks;
+            fixture.Submit(offense, ExhibitionCommandKind.HotRoute, hotRouteSlot: 2,
+                hotRouteRoute: RouteKind.Post);
+            Assert.InRange(playClock - fixture.Match.Snapshot.PlayClock.RemainingTicks, 0, 1);
+            hashes.Add(fixture.Match.Snapshot.StateHash);
+
+            playClock = fixture.Match.Snapshot.PlayClock.RemainingTicks;
+            fixture.Submit(offense, ExhibitionCommandKind.ProtectionSlide,
+                protectionSlide: ProtectionSlide.Left);
+            Assert.InRange(playClock - fixture.Match.Snapshot.PlayClock.RemainingTicks, 0, 1);
+            hashes.Add(fixture.Match.Snapshot.StateHash);
+
+            playClock = fixture.Match.Snapshot.PlayClock.RemainingTicks;
+            fixture.Submit(defense, ExhibitionCommandKind.RepositionDefender, defenderPlayerId: 16,
+                defenderAlignment: new Vector2(5.2f, -4f));
+            Assert.InRange(playClock - fixture.Match.Snapshot.PlayClock.RemainingTicks, 0, 1);
+            ExhibitionSnapshot composed = fixture.Match.Snapshot;
+            hashes.Add(composed.StateHash);
+
+            Assert.Equal(new HotRouteState(2, RouteKind.Post, 18f), composed.HotRoute);
+            Assert.Equal(ProtectionSlide.Left, composed.ProtectionSlide);
+            Vector2 receiver = PlayLocalAlignment(composed, new PlayerId(4));
+            Assert.Equal(-1f, receiver.X, 3);
+            Assert.Equal(10f, receiver.Y, 3);
+            Vector2 defender = PlayLocalAlignment(composed, new PlayerId(16));
+            Assert.Equal(5.2f, defender.X, 3);
+            Assert.Equal(-4f, defender.Y, 3);
+
+            fixture.Submit(offense, ExhibitionCommandKind.Snap);
+            for (int tick = 0; tick < 30 && fixture.Match.Snapshot.Phase == ExhibitionPhase.LivePlay; tick++)
+            {
+                hashes.Add(fixture.Match.Snapshot.StateHash);
+                fixture.Match.AdvanceOneTick();
+            }
+
+            return hashes.ToImmutable();
+        }
+
+        ImmutableArray<string> first = Run();
+        ImmutableArray<string> second = Run();
+        Assert.Equal(first.Length, second.Length);
+        for (int i = 0; i < first.Length; i++)
+        {
+            Assert.True(string.Equals(first[i], second[i], StringComparison.Ordinal),
+                $"Composed pre-snap twin diverged at index {i}: '{first[i]}' vs '{second[i]}'.");
+        }
+    }
+
+    private static Vector2 PlayLocalAlignment(ExhibitionSnapshot snapshot, PlayerId player)
+    {
+        PlayerSnapshot pose = snapshot.ActivePlaySnapshot!.Players.Single(candidate => candidate.PlayerId == player);
+        float los = ScrimmageSpots.WorldX(snapshot.DownDistance.LineOfScrimmageYardsFromOwnGoal,
+            snapshot.DownDistance.AttackSign);
+        return new Vector2((pose.PositionMeters.X - los) * snapshot.DownDistance.AttackSign,
+            pose.PositionMeters.Y * snapshot.DownDistance.AttackSign);
+    }
+
+    [Fact]
     public void SeededTwinRunsWithHotRouteAndSlideCommitIdenticalHashes()
     {
         static ImmutableArray<string> Run()
@@ -298,7 +372,11 @@ public sealed class AudibleHotRouteProtectionTests
             CoinTossChoice? tossChoice = null,
             int? hotRouteSlot = null,
             RouteKind? hotRouteRoute = null,
-            ProtectionSlide? protectionSlide = null)
+            ProtectionSlide? protectionSlide = null,
+            int? motionSlot = null,
+            Vector2? motionAlignment = null,
+            int? defenderPlayerId = null,
+            Vector2? defenderAlignment = null)
         {
             ExhibitionSnapshot snap = Match.Snapshot;
             long sequence = _sequences[(int)team] + 1;
@@ -310,7 +388,11 @@ public sealed class AudibleHotRouteProtectionTests
             {
                 HotRouteSlot = hotRouteSlot,
                 HotRouteRoute = hotRouteRoute,
-                ProtectionSlide = protectionSlide
+                ProtectionSlide = protectionSlide,
+                MotionSlot = motionSlot,
+                MotionAlignmentMeters = motionAlignment,
+                DefenderPlayerId = defenderPlayerId,
+                DefenderAlignmentMeters = defenderAlignment
             };
             if (!Match.Submit(team, command))
             {
@@ -329,9 +411,14 @@ public sealed class AudibleHotRouteProtectionTests
             CoinTossChoice? tossChoice = null,
             int? hotRouteSlot = null,
             RouteKind? hotRouteRoute = null,
-            ProtectionSlide? protectionSlide = null)
+            ProtectionSlide? protectionSlide = null,
+            int? motionSlot = null,
+            Vector2? motionAlignment = null,
+            int? defenderPlayerId = null,
+            Vector2? defenderAlignment = null)
         {
-            Assert.True(TrySubmit(team, kind, playId, kick, tossChoice, hotRouteSlot, hotRouteRoute, protectionSlide),
+            Assert.True(TrySubmit(team, kind, playId, kick, tossChoice, hotRouteSlot, hotRouteRoute, protectionSlide,
+                    motionSlot, motionAlignment, defenderPlayerId, defenderAlignment),
                 $"{kind} was rejected in {Match.Snapshot.Phase}.");
             return Match.AdvanceOneTick();
         }

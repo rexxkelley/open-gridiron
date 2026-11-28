@@ -78,6 +78,11 @@ public enum ExhibitionCommandKind
     /// alignment. Accepted only before the snap and only once per snap.
     /// </summary>
     ManualMotion,
+    /// <summary>
+    /// Additive #23 intent: the human-controlled defense moves one listed defender to a new pre-snap
+    /// alignment. Accepted only before the snap, only for the defense, and only once per snap.
+    /// </summary>
+    RepositionDefender,
     HotRoute, ProtectionSlide
 }
 
@@ -102,6 +107,18 @@ public sealed record ExhibitionCommand(
     /// <summary>Play-local destination alignment in meters, carried only by <see cref="ExhibitionCommandKind.ManualMotion"/>.</summary>
     public Vector2? MotionAlignmentMeters { get; init; }
 
+    /// <summary>
+    /// Play-local defensive player identity (the defensive roster starts after the offensive slots), carried only by
+    /// <see cref="ExhibitionCommandKind.RepositionDefender"/>.
+    /// </summary>
+    public int? DefenderPlayerId { get; init; }
+
+    /// <summary>
+    /// Play-local destination alignment in meters, carried only by
+    /// <see cref="ExhibitionCommandKind.RepositionDefender"/>.
+    /// </summary>
+    public Vector2? DefenderAlignmentMeters { get; init; }
+
     /// <summary>Receiver slot carried only by <see cref="ExhibitionCommandKind.HotRoute"/>.</summary>
     public int? HotRouteSlot { get; init; }
 
@@ -124,6 +141,11 @@ public sealed record ExhibitionCommand(
               float.IsFinite(motion.X) && float.IsFinite(motion.Y) &&
               MathF.Abs(motion.X) <= 60 && MathF.Abs(motion.Y) <= 40
             : MotionSlot is null && MotionAlignmentMeters is null) &&
+        (Kind == ExhibitionCommandKind.RepositionDefender
+            ? DefenderPlayerId is >= 1 and <= 22 && DefenderAlignmentMeters is { } alignment &&
+              float.IsFinite(alignment.X) && float.IsFinite(alignment.Y) &&
+              MathF.Abs(alignment.X) <= 60 && MathF.Abs(alignment.Y) <= 40
+            : DefenderPlayerId is null && DefenderAlignmentMeters is null) &&
         (Kind == ExhibitionCommandKind.ChooseCoinToss
             ? TossCall.HasValue && Enum.IsDefined(TossCall.Value) &&
               TossChoice.HasValue && Enum.IsDefined(TossChoice.Value)
@@ -145,7 +167,9 @@ public enum ExhibitionEventKind
     PenaltyFlagged, PenaltyEnforced, PenaltyDeclined, TimeoutCalled, TwoMinuteWarning, QuarterEnded, Halftime,
     OvertimeStarted, GameFinal, HurryUpStarted, AcceleratedClockRunoff,
     /// <summary>An accepted #18 manual pre-snap motion committed a new alignment.</summary>
-    ManualMotion, HotRouteChanged, ProtectionSlideChanged
+    ManualMotion,
+    /// <summary>An accepted #23 defensive reposition committed a new pre-snap alignment.</summary>
+    RepositionDefender, HotRouteChanged, ProtectionSlideChanged
 }
 
 public sealed record ExhibitionEvent(

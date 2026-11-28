@@ -75,6 +75,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     private string? _defenseId;
     private PlayMotion? _manualMotion;
     private bool _motionUsedThisSnap;
+    private DefenderAlignmentOverride? _defenderReposition;
+    private bool _repositionUsedThisSnap;
     private DefensiveStrengthCall _strengthCall;
     private DefensiveStrengthState? _defensiveStrength;
     private ProtectionSlide _protectionSlide;
@@ -597,6 +599,15 @@ public sealed partial class ExhibitionMatch : IDisposable
                     new PlayMotion(motionSlot, motionAlignment, MotionTiming.AtSnap), out _),
             ExhibitionCommandKind.HotRoute => offense && CanAdjustHotRoute(command),
             ExhibitionCommandKind.ProtectionSlide => offense && CanAdjustProtectionSlide(command),
+            ExhibitionCommandKind.RepositionDefender => !offense && _phase == ExhibitionPhase.PreSnap &&
+                Control(command.Team) == ControlMode.Human && _runner is not null && !_repositionUsedThisSnap &&
+                command.DefenderPlayerId is { } defenderId &&
+                command.DefenderAlignmentMeters is { } defenderAlignment &&
+                _offenseId is not null && _defenseId is not null &&
+                PreSnapReposition.TryValidate(CalledOffense(), _defense[_defenseId], _strengthCall,
+                    defenderId, defenderAlignment,
+                    ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign),
+                    _down.AttackSign, out _),
             _ => false
         };
     }
@@ -698,6 +709,17 @@ public sealed partial class ExhibitionMatch : IDisposable
                 Emit(ExhibitionEventKind.ManualMotion, _possession,
                     string.Create(System.Globalization.CultureInfo.InvariantCulture,
                         $"slot={command.MotionSlot.Value};x={command.MotionAlignmentMeters.Value.X:R};y={command.MotionAlignmentMeters.Value.Y:R}"));
+                PreparePlay();
+                break;
+            case ExhibitionCommandKind.RepositionDefender:
+                // Admission validated the request against the strength-aligned defense. The rebuild commits the
+                // one-shot alignment; the override never mutates assignments or the offense.
+                _defenderReposition = new DefenderAlignmentOverride(command.DefenderPlayerId!.Value,
+                    command.DefenderAlignmentMeters!.Value);
+                _repositionUsedThisSnap = true;
+                Emit(ExhibitionEventKind.RepositionDefender, command.Team,
+                    string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                        $"player={command.DefenderPlayerId.Value};x={command.DefenderAlignmentMeters.Value.X:R};y={command.DefenderAlignmentMeters.Value.Y:R}"));
                 PreparePlay();
                 break;
             case ExhibitionCommandKind.Snap:
@@ -954,6 +976,17 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
     }
 
+    /// <summary>
+    /// The currently called offense with any accepted manual motion committed. Admission validation and the play
+    /// rebuild both use this definition so a requested defensive alignment is validated against the exact offense the
+    /// snap will face.
+    /// </summary>
+    private PlayDefinition CalledOffense()
+    {
+        PlayDefinition offense = _offense[_offenseId!];
+        return _manualMotion is { } manualMotion ? PreSnapMotion.Apply(offense, manualMotion) : offense;
+    }
+
     private void PreparePlay(bool newSnap = false)
     {
         if (newSnap)
@@ -964,6 +997,10 @@ public sealed partial class ExhibitionMatch : IDisposable
             _hotRouteUsed = false;
         }
 
+        // #23: a reposition is a one-shot adjustment to this rebuild. Any later rebuild starts the defense from its
+        // called alignment, so the override never survives an audible, motion, strength call or new defensive call.
+        DefenderAlignmentOverride? reposition = _defenderReposition;
+        _defenderReposition = null;
         bool enteringFromHuddle = _phase == ExhibitionPhase.PlaySelection && !_hurryUpActive;
         if (enteringFromHuddle && _config.AcceleratedClockFloorSeconds is int floorSeconds)
         {
@@ -1007,17 +1044,9 @@ public sealed partial class ExhibitionMatch : IDisposable
 
         ClearPlay();
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        PlayDefinition offensePlay = _offense[_offenseId!];
-        if (_manualMotion is { } manualMotion)
-        {
-            // A pre-snap rebuild (motion, audible or defensive strength flip) always commits the same motion
-            // destination, so the prepared alignment is deterministic for the accepted command stream.
-            offensePlay = PreSnapMotion.Apply(offensePlay, manualMotion);
-        }
-
-        // Hot routes compose on the committed motion alignment; admission already validated the route against
-        // the prepared formation, so the accepted adjustment is never silently dropped on a rebuild.
-        offensePlay = ApplyHotRoute(offensePlay);
+        // Manual motion is committed first; hot routes compose on that motion alignment. Admission already
+        // validated the route against the prepared formation, so an accepted adjustment is never silently dropped.
+        PlayDefinition offensePlay = ApplyHotRoute(CalledOffense());
         _preparedOffensePlay = offensePlay;
         PlayDefinition defensePlay = _defense[_defenseId!];
         IReadOnlyList<SlotAbilityOverride>? overrides = null;
@@ -1069,7 +1098,8 @@ public sealed partial class ExhibitionMatch : IDisposable
             AttackSign: _down.AttackSign, FullField: true)
         {
             DefensiveStrengthCall = _strengthCall,
-            ProtectionSlide = _protectionSlide
+            ProtectionSlide = _protectionSlide,
+            DefenderAlignmentOverride = reposition
         };
         _runner = PlayDrill.Create(options, new MatchId(checked(++_playIdentity)));
         _defensiveStrength = DefensiveStrength.Resolve(options);
@@ -1173,6 +1203,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         _phase = ExhibitionPhase.LivePlay;
         _manualMotion = null;
         _motionUsedThisSnap = false;
+        _defenderReposition = null;
+        _repositionUsedThisSnap = false;
         _gameClock = _gameClock with { Running = !_down.IsTryAttempt && _gameClock.RemainingTicks > 0 };
         _playClock = _playClock with { Running = false };
         Emit(ExhibitionEventKind.Snap, _possession);

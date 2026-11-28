@@ -217,6 +217,27 @@ exited 0.
 Executed on this branch: see the handoff report for the exact build, filtered, full-suite and architecture
 outputs.
 
+## S13 defender reposition evidence (#23)
+
+`tests/OpenGridiron.Tests/IntelligencePlay/PreSnapRepositionTests.cs` covers:
+
+- a prepared play drill starts one selected defender at the exact post-strength target in both field directions,
+  including a mirrored front, while the snap checker still sees a legal formation;
+- a legal human-defense exhibition request commits only that defender, leaves every other pose, personnel list and
+  assignment row unchanged, and snaps without an offside flag;
+- wrong-phase, wrong-team, AI-controlled, offensive-player, offside/neutral-zone, out-of-bounds, overlong,
+  no-op, malformed, second-shift and post-snap requests are rejected without changing the state hash, lineup or
+  pose set;
+- the one-per-snap allowance resets for the next snap;
+- an audible or defensive strength flip consumes the one-shot adjustment and restores the called alignment while
+  keeping the allowance spent; twin runs of either command stream produce identical per-tick state hashes;
+- `PlayOptions` JSON round-trips the override, legacy documents gain no member, and the content digest changes
+  only when the override is present.
+
+The rule is explicit: a reposition is a one-shot adjustment to the rebuild that commits it. Any later rebuild
+starts the defense from its called alignment. A client control surface is deferred to the presentation owner to
+avoid conflicting with the in-flight controller/play-caller work; the authority and headless evidence are complete.
+
 ## Limitations
 
 - Target slots are definition-local (see the contract note above); cross-file ID uniqueness and offense/defense

@@ -501,6 +501,24 @@ public sealed record IntelligenceSnapshot(
     }
 }
 
+/// <summary>
+/// One post-strength, pre-snap defensive alignment override (#23). A play-local defensive player takes a new
+/// play-frame alignment before the snap. It changes alignment only: assignments, man targets, zone landmarks and
+/// depths stay authored, and the offense is never moved.
+/// </summary>
+public sealed record DefenderAlignmentOverride(int PlayerId, Vector2 AlignmentMeters)
+{
+    internal void Validate()
+    {
+        if (PlayerId is < 1 or > 22 || !float.IsFinite(AlignmentMeters.X) ||
+            !float.IsFinite(AlignmentMeters.Y) || MathF.Abs(AlignmentMeters.X) > 60 ||
+            MathF.Abs(AlignmentMeters.Y) > 40)
+        {
+            throw new ArgumentException("A defender alignment override needs a bounded player identity and finite alignment.");
+        }
+    }
+}
+
 /// <summary>Play practice options: one offensive definition against one defensive definition.</summary>
 public sealed record PlayOptions(
     PlayDefinition Offense, PlayDefinition Defense, CoverageShell Shell = CoverageShell.Man,
@@ -544,6 +562,14 @@ public sealed record PlayOptions(
     public DefensiveStrengthCall DefensiveStrengthCall { get; init; }
 
     /// <summary>
+    /// Optional single-defender pre-snap alignment override (#23), applied to the defensive definition after
+    /// strength alignment and before the play is built. Null leaves the called alignment unchanged.
+    /// </summary>
+    [JsonPropertyName("defenderAlignmentOverride")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DefenderAlignmentOverride? DefenderAlignmentOverride { get; init; }
+
+    /// <summary>
     /// Offense's pre-snap protection slide. Additive: omitted at its default <see cref="ProtectionSlide.None"/> so
     /// existing drill options, content digests and play hashes keep their serialized shape.
     /// </summary>
@@ -563,6 +589,16 @@ public sealed record PlayOptions(
         if (Defense.Motion is not null)
         {
             throw new ArgumentException("Authored pre-snap motion belongs to the offense only.");
+        }
+
+        if (DefenderAlignmentOverride is { } reposition)
+        {
+            reposition.Validate();
+            if (reposition.PlayerId <= Offense.Slots.Count ||
+                reposition.PlayerId > Offense.Slots.Count + Defense.Slots.Count)
+            {
+                throw new ArgumentException("A defender alignment override must reference a listed defensive player.");
+            }
         }
 
         if (!Enum.IsDefined(Shell))

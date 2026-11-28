@@ -22,6 +22,7 @@ identity. [2025 NFL Official Playing Rules](https://media.nfl.com/content/dam/co
 | Overtime | One 10-minute regular-season period by default, two timeouts per side, each side generally gets a possession opportunity if time permits, and a tie is possible at expiration. The baseline can end the game on a score after both initial possessions or after sudden death begins. | Rule 16 |
 | Victory kneel | The authored `qb-kneel` formation keeps the line and upbacks in protection with a deep recovery back. The quarterback takes no forward step: the ball is dead half a second after the snap and spotted where his knee touches, never ahead of the previous spot. The clock keeps running for a normal kneel; on fourth down the play is a turnover on downs with the clock stopped until the new possession snaps. | Rules 7 and 8 |
 | Pre-snap motion | One eligible receiver, tight end or back moves to a new alignment before the snap, either authored (`motion`) or manually commanded by the human offense (`ManualMotion`). The move is 0.5-12 m, never finishes beyond the line and, for motion at the snap, has no forward component; the play starts from the committed destination. One motion per snap: the authority rejects a second request, a request after the snap, an ineligible or non-human mover, and an illegal direction or distance without changing the call. An audible starts the new call from its own alignment but does not reopen the allowance; a defensive strength flip re-prepares the same destination deterministically. Formation legality (seven on the line, eligible ends) is still adjudicated at the snap by the existing checker. | Rules 7 and 8 |
+| Defensive reposition | The human defense may move one listed defensive lineman, linebacker or defensive back once before the snap (`RepositionDefender`). The target is a play-frame point 0.5-12 m from the strength-aligned spot, inside the field, outside the neutral zone and clear of every offensive alignment; the selected identity must be a defensive player. An accepted adjustment commits the exact target before the snap so coverage leverage and the snap checker use it. One adjustment per snap: the authority rejects a second request, a request after the snap, an offensive player, the wrong team or an AI defense, and illegal geometry without changing state or personnel. A reposition is a one-shot adjustment consumed by its rebuild: an audible, motion, strength call or new defensive or offensive call restores that defender to the called alignment and does not reopen the allowance. | Rules 5, 7 and 8 |
 
 ### Observable fouls
 
@@ -48,7 +49,7 @@ official score and possession.
 | Area | Current limit |
 |---|---|
 | Field positioning and boundary evidence | Carrier centers and swept crossings approximate the ball plane and inbounds footing. Hash-mark lateral respotting, sideline toe-drag catches, pylon reach and momentum exceptions are deferred. Forward progress uses the committed contact sequence. |
-| Play interaction | Pregame and pre-snap administration is limited to selection, audibles, defensive strength and one manual motion per snap. The motioned travel path is not animated and motion does not bias routes, trigger hot routes or hand off to the motioned player. The snap starts the existing 11v11 runtime with the QB holding the ball. A 25-second cap supplies a deterministic dead ball if no physical ending occurs. |
+| Play interaction | Pregame and pre-snap administration is limited to selection, audibles, defensive strength, one manual motion and one defensive reposition per snap. The motioned or repositioned travel path is not animated and does not bias routes, trigger hot routes or hand off to the moved player. The snap starts the existing 11v11 runtime with the QB holding the ball. A 25-second cap supplies a deterministic dead ball if no physical ending occurs. |
 | Special teams | M6-04 owns live kicks, setup-zone alignment, returns and blocked-kick continuation. Declared onside kicks are live with hands-team alignment, a seeded low bounce and the ten-yard restraining line: the first clean recovery fixes possession once, an early kicking touch awards the receiving team the spot, and an onside recovery is not returned. The exhibition admits an onside declaration only while the kicking team is trailing; surprise onside declarations are deferred policy. Without a resolver, kickoffs are awarded as fly touchbacks and the default try is a scrimmage attempt. Safety kicks currently use the ordinary kickoff path. The 40-yard enforcement models the accepted standard placement. Kickoff delay, re-kicks, alternate administration choices, drop kicks and fair-catch kicks are deferred. |
 | Player conduct | Detection for defensive holding, intentional grounding, roughing the passer, illegal blindside blocks and other personal fouls is deferred. Penalty vocabulary can represent defensive holding and intentional grounding if a later detector supplies evidence. |
 | Pass and fumble exceptions | Jersey-number reporting, late fumble advancement restrictions, ineligible-player-downfield nuances, complex impetus, offensive pass interference and specialized catch/recovery exceptions are deferred. |
@@ -82,6 +83,16 @@ official score and possession.
   human-controlled offense during PreSnap with a prepared runner, and the
   authority re-prepares the play from the committed destination. Client input
   for this command is deferred to the presentation owner.
+- `ExhibitionCommandKind.RepositionDefender` is the additive #23 pre-snap
+  command. It carries `DefenderPlayerId` and `DefenderAlignmentMeters` only;
+  `IsWellFormed` rejects those fields on every other command. `Submit` admits it
+  only for the human-controlled defense during PreSnap with a prepared runner.
+  The request must resolve to a listed defensive player, commit 0.5-12 m from
+  the strength-aligned spot, stay inside the field and outside the neutral zone,
+  and keep clear of every offensive alignment. The authority rebuilds once from
+  the exact target; a later audible, motion or strength call starts the defense
+  from its called alignment, and the one-per-snap allowance stays spent.
+  Client movement input for this command is deferred to the presentation owner.
 - The executable acceptance fixture is
   `dotnet test OpenGridiron.sln -c Release --filter FullyQualifiedName~Exhibition`.
   It includes a complete two-minute-quarter regulation game replay, overtime
