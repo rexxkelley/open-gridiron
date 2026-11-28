@@ -448,6 +448,34 @@ authority yet, so the menus intentionally omit them; issue #37 is therefore only
 The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
 exchange, catch and carrier checks.
 
+#### Situational suggestions manual scenario (Issue #9)
+
+Launch a short game with a fixed seed and the human controlling the away team:
+
+```powershell
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --path src/OpenGridiron.Client -- --exhibition --seed 42 --home-control ai --away-control human
+```
+
+1. Choose to receive, open the offensive Suggestions tab, and confirm the first card names the
+   current situation (for example `3RD & 1 · QB SNEAK`). The inspector repeats the `★` rationale.
+   Move focus with the D-pad/arrows and press A to call the focused suggestion immediately.
+2. Run on first down and throw a short pass on second down to force a fourth down. The fourth-down
+   menu shows Punt / Field Goal / Go For It with a `COACH PICK` on the recommended card and a
+   distance/field-position explanation in the inspector. Choose Go For It and confirm the
+   Suggestions grid contains only scrimmage conversion plays, never another punt or field goal.
+3. Reach the two-minute warning of the second quarter with a lead. The Suggestions grid leads with
+   a run whose inspector reads `Q2 ... · RUN OUT THE HALF`.
+4. Take a lead into the fourth quarter with under five minutes left. The offense Suggestions grid
+   leads with a run labelled `Q4 ... · +N · BURN CLOCK`; on defense the grid leads with
+   `cover4-prevent` labelled `Q4 ... · +N · PREVENT DEEP`.
+5. After a fourth-quarter touchdown, the try menu marks the chart pick (for example
+   `COACH PICK · Q4 2:00 · -2 · GO FOR TWO`); press A to select the focused conversion.
+6. Re-run `--exhibition-check` for the deterministic version: it asserts these situations and
+   rationale strings, filters every suggestion with `IsSuggestionLegal`, verifies the authority
+   accepts a suggested scrimmage play and rejects a direct punt intent in PlaySelection, and
+   verifies gamepad A activates the focused suggestion.
+
 `--play --practice-check` runs three consecutive plays through the real authority with the default
 pools. It selects a pass concept on play zero, cycles the pre-snap offense to a run concept for play
 one, and returns to the rotating default for play two. It verifies each rep ends or reaches the
