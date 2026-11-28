@@ -99,6 +99,16 @@ public static class PlaybookLoader
             Append(canonical, "kind=" + definition.Kind);
         }
 
+        if (definition.Concept != PlayConcept.Standard)
+        {
+            Append(canonical, "concept=" + definition.Concept);
+        }
+
+        if (definition.ReadTargetSlot >= 0)
+        {
+            Append(canonical, FormattableString.Invariant($"readTarget={definition.ReadTargetSlot}"));
+        }
+
         if (definition.Shell.HasValue)
         {
             Append(canonical, "shell=" + definition.Shell.Value);
@@ -164,7 +174,7 @@ public static class PlaybookLoader
         EnsureMembers(
             root,
             DocumentLocation,
-            ["id", "schemaVersion", "name", "shotgun", "kind", "shell", "slots", "assignments"]);
+            ["id", "schemaVersion", "name", "shotgun", "kind", "shell", "concept", "readTargetSlot", "slots", "assignments"]);
 
         string id = ReadString(RequiredMember(root, "id", DocumentLocation), DocumentLocation + ".id");
         ValidateId(id);
@@ -200,12 +210,60 @@ public static class PlaybookLoader
             shell = ReadEnum<CoverageShell>(shellElement, DocumentLocation + ".shell");
         }
 
+        PlayConcept concept = PlayConcept.Standard;
+        if (root.TryGetProperty("concept", out JsonElement conceptElement))
+        {
+            concept = ReadEnum<PlayConcept>(conceptElement, DocumentLocation + ".concept");
+        }
+
+        int readTargetSlot = -1;
+        if (root.TryGetProperty("readTargetSlot", out JsonElement readTargetElement))
+        {
+            readTargetSlot = ReadInt32(readTargetElement, DocumentLocation + ".readTargetSlot");
+            if (readTargetSlot is < -1 or > 21)
+            {
+                throw Error(
+                    $"Playbook: '{DocumentLocation}.readTargetSlot' must be between -1 and 21; found {readTargetSlot}.");
+            }
+        }
+
+        if (concept == PlayConcept.PlayAction && kind != PlayKind.Pass ||
+            concept == PlayConcept.Bootleg && kind != PlayKind.Pass ||
+            concept == PlayConcept.RunPassOption && kind != PlayKind.Run)
+        {
+            throw Error(
+                $"Playbook: concept '{concept}' requires the {PlayConceptKind(concept)} play kind.");
+        }
+
         List<PlaySlot> slots = ParseSlots(
             RequiredMember(root, "slots", DocumentLocation), out HashSet<int> slotIndices);
         List<PlayAssignment> assignments = ParseAssignments(
             RequiredMember(root, "assignments", DocumentLocation), slotIndices);
 
-        return new PlayDefinition(
+        if (readTargetSlot >= 0 && !slotIndices.Contains(readTargetSlot))
+        {
+            throw Error(
+                $"Playbook: '{DocumentLocation}.readTargetSlot' target slot {readTargetSlot} is not defined by any slot.");
+        }
+
+        if (concept == PlayConcept.RunPassOption && readTargetSlot < 1)
+        {
+            throw LiteralError("Playbook: a run-pass option requires a receiver read target slot.");
+        }
+
+        if (concept == PlayConcept.RunPassOption)
+        {
+            PlaySlot? readSlot = slots.Find(slot => slot.Slot == readTargetSlot);
+            if (readSlot is not { Eligible: true } ||
+                !assignments.Any(assignment =>
+                    assignment.Slot == readTargetSlot && assignment.Kind == AssignmentKind.PassRoute))
+            {
+                throw Error(
+                    $"Playbook: '{DocumentLocation}.readTargetSlot' must name an eligible receiver with a PassRoute assignment.");
+            }
+        }
+
+        PlayDefinition definition = new(
             id,
             schemaVersion,
             name,
@@ -213,8 +271,13 @@ public static class PlaybookLoader
             Array.AsReadOnly(slots.ToArray()),
             Array.AsReadOnly(assignments.ToArray()),
             kind,
-            shell);
+            shell,
+            concept);
+        return definition.WithReadTargetSlot(readTargetSlot);
     }
+
+    private static PlayKind PlayConceptKind(PlayConcept concept) =>
+        concept == PlayConcept.RunPassOption ? PlayKind.Run : PlayKind.Pass;
 
     private static List<PlaySlot> ParseSlots(JsonElement element, out HashSet<int> slotIndices)
     {
