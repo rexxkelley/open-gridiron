@@ -392,6 +392,35 @@ unbound defender is rejected, presents the final result through the production v
 `OPENGRIDIRON_PRACTICE_SESSION_OK plays=3 ended=<n> selection=<offense pool count>`; `selection` is the
 number of offense plays offered by the pre-snap selection (5 with the default pool).
 
+## Home-field pressure cue (Issue #24)
+
+The exhibition HUD shows an original, text-only **ROAD CROWD · SILENT COUNT** cue on the top right
+during a pressured visiting pre-snap. It is computed from the committed `ExhibitionSnapshot` by the
+same `HomeFieldPressureEvaluator` the authority uses; it never reads audio and never changes a play.
+The cue is hidden for a home possession, a neutral-site game, a kickoff, a try, a calm first-half
+possession and every non-pre-snap phase.
+
+The authoritative effect is a single fixed **silent-count play-clock cost** charged when the visiting
+offense enters `PreSnap`. The cost is bounded by heat:
+
+| Context | Heat | Play-clock cost |
+|---|---|---|
+| Visiting offense, Q3 or later, blowout, early down | 1 | 0.1 s |
+| Plus a one-score game (8 points or fewer) or a third/fourth down | 2 | 0.2 s |
+| Plus a third/fourth down of 7+ yards, capped at maximum heat | 3 | 0.4 s |
+
+No random stream is used. The cost is applied once per scrimmage pre-snap, is part of the committed
+snapshot and state hash, and is not re-charged by an audible or a defensive strength flip. It applies
+to the visiting offense only; a home offense and a neutral-site game pay nothing. Audio is
+presentation only: the simulation outcome and the cue are identical with audio disabled.
+
+Players can respond by breaking the huddle earlier, spending the visible play clock deliberately,
+using no-huddle or a timeout to reset communication, and avoiding third-and-long. There is no
+difficulty slider and no hidden penalty beyond the displayed fixed cost. `--exhibition-check` prints
+`OPENGRIDIRON_HOME_FIELD_PRESSURE_CHECK_OK road=True home=False neutral=False calm=False cadence=0.4s
+audio=off` after checking the road cue, the home/neutral absence and the calm-road absence through the
+real HUD in a headless, audio-disabled process.
+
 ## M2 passing drill
 
 Build and import before launching. The passing drill uses the frozen
