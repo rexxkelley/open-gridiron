@@ -256,6 +256,45 @@ tick by tick, presents a transcript through the production film view, and prints
 `OPENGRIDIRON_PLAY_CHECK_OK shells=3 plays=3 assignments=22 passes=<n>`, exiting nonzero on failure.
 The play overlay adds no authority and no visual outcome computation.
 
+### Pre-snap defensive play art
+
+While the human controls the defense, holding `Z`/LT (or leaving the pre-snap art setting on) shows the
+called coverage instead of the opponent's routes. The diagram is built only from committed
+`IntelligenceSnapshot` rows plus the aligned authoritative defense, so it changes on a strength flip or
+a new pre-snap call and disappears on the snap:
+
+- translucent turf bands name and bound every `ZoneCover` responsibility (`DEEP 1/2 L`, `DEEP 1/3 C`,
+  `DEEP 1/4 RC`, `FLAT R`, `HOOK MID`, `ROBBER`, and so on), with the committed depth in metres. The
+  landmark and depth come from the aligned authoritative defense; the band edges are presentation
+  partitioning around those landmarks, never rule inputs;
+- a line and `MAN WR P5`-style label connect each `ManCover` defender to its committed target;
+- arrows show each `Rush` path to the quarterback and each `Contain` edge;
+- a banner publishes the executed family/structure (`COVER 2 · 2 DEEP · 5 UNDER`,
+  `QUARTERS`, `COVER 1 · BLITZ`), rush count and a coverage key (#1 vertical/#2 flat for Cover 2,
+  #2 vertical/crossers for Cover 3, #2 in-out for quarters, trail-man/depth help for man).
+
+The art is hidden while the human is on offense, so the AI defense's assignments are not revealed.
+`--play --play-check` includes the defensive-art checks: Cover 2, Cover 3, quarters, Cover 1 and two
+blitz calls are built from real snapshots for both attack directions and both strength calls, compared
+row-for-row with the committed assignments, then the production `PlayView` verifies side ownership and
+immediate cleanup at the snap.
+
+Manual verification (practice):
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --play --defense cover2 --shell cover2 --seed 7
+```
+
+Press `Tab`/D-pad Up until the HUD shows `Defense P…`; the defensive art replaces the offensive routes.
+Hold `Z`/LT to pull the camera back and read the zone names/extents, man lines and rush arrows. Press
+`Enter`/A to snap; all play art must disappear on the first live frame. Repeat with `cover3`,
+`dime-quarters`, `cover1` and `cover1-blitz` using `{`/`}` to cycle the defense. In exhibition, when the
+human-controlled team is on defense, `Y`/left-stick click flips the strength call before the snap and the
+zone art must mirror with the defenders while the banner keeps the same coverage family.
+
 ## M5 play-selection practice session
 
 A normal launch or `--play` opens an 11v11 practice session. Each play joins one offense fixture and one defense fixture

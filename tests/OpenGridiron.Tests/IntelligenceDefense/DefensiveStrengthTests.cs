@@ -155,6 +155,41 @@ public sealed class DefensiveStrengthTests
             PlayDrill.Create(auto with { DefensiveStrengthCall = (DefensiveStrengthCall)9 }));
     }
 
+    [Fact]
+    public void AlignedDefenseIsTheExactReflectedDefinitionTheRunExecutes()
+    {
+        PlayDefinition offense = PlayScenario.LoadOffense("qb-spike");
+        PlayDefinition cover2 = PlayScenario.LoadDefense("cover2");
+        var auto = new PlayOptions(offense, cover2, CoverageShell.Cover2, 42);
+
+        Assert.Same(cover2, DefensiveStrength.AlignedDefense(auto));
+
+        var flip = auto with { DefensiveStrengthCall = DefensiveStrengthCall.Flip };
+        DefensiveStrengthState state = DefensiveStrength.Resolve(flip);
+        Assert.True(state.Mirrored);
+        PlayDefinition aligned = DefensiveStrength.AlignedDefense(flip);
+        Assert.Equal(cover2.Id, aligned.Id);
+        Assert.Equal(cover2.Slots.Count, aligned.Slots.Count);
+        Assert.Equal(cover2.Assignments.Count, aligned.Assignments.Count);
+
+        for (int index = 0; index < cover2.Slots.Count; index++)
+        {
+            Assert.Equal(-cover2.Slots[index].AlignmentMeters.Y, aligned.Slots[index].AlignmentMeters.Y, Tolerance);
+        }
+
+        // Assignment kinds, man targets and depths never change; only the zone landmark mirrors across the ball.
+        for (int index = 0; index < cover2.Assignments.Count; index++)
+        {
+            PlayAssignment authored = cover2.Assignments[index];
+            PlayAssignment reflected = aligned.Assignments[index];
+            Assert.Equal(authored.Slot, reflected.Slot);
+            Assert.Equal(authored.Kind, reflected.Kind);
+            Assert.Equal(authored.TargetSlot, reflected.TargetSlot);
+            Assert.Equal(authored.DepthMeters, reflected.DepthMeters);
+            Assert.Equal(-authored.ZoneCenter.Y, reflected.ZoneCenter.Y, Tolerance);
+        }
+    }
+
     [Theory]
     [InlineData("field-goal-block")]
     [InlineData("punt-return")]

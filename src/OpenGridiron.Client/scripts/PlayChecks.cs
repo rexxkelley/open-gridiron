@@ -57,6 +57,7 @@ internal static class PlayChecks
         CheckReceiverPromptsAndPassEligibility(view, setup);
         CheckView(practice, view);
         CheckShotgunSnapVisual(view, setup);
+        PlayDefenseArtChecks.Run(view, setup);
         return passes;
     }
 
