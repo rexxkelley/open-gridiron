@@ -65,10 +65,13 @@ public static class ExhibitionFactory
         KickerAttributes awayPunter = DepthChartResolver.SelectPunterPlayer(awayTeam).Kicker!;
 
         var progression = new ExhibitionGameProgression(config.Ruleset, ExhibitionMatch.TickRateHz);
+        PlayDefinition placeKickBlock = SpecialTeamsPlaybooks.Load(playsDir)
+            .Single(static play => play.Id == "field-goal-block");
         var specialTeams = new SpecialTeamsResolver(
             config.Ruleset,
             team => team == TeamSide.Home ? homeKicker : awayKicker,
-            team => team == TeamSide.Home ? homePunter : awayPunter);
+            team => team == TeamSide.Home ? homePunter : awayPunter,
+            placeKickBlock);
         var stats = new ExhibitionStatsRecorder();
 
         ISituationalAiCoach? effectiveCoach = coach;

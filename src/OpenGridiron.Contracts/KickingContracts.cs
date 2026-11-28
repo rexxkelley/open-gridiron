@@ -44,7 +44,7 @@ public sealed record KickOutcomeSnapshot(
     float HangTimeSeconds, Vector3 LandingSpotMeters, float? GoalpostCrossingYMeters, float? GoalpostCrossingZMeters,
     KickResultKind ResultKind, float ReturnYards, float FinalSpotXMeters);
 
-/// <summary>Live phase of a kickoff or punt. Pre-snap alignment stays in the normal presentation phase.</summary>
+/// <summary>Live phase of a kick. Pre-snap alignment stays in the normal presentation phase.</summary>
 public enum KickLivePhase
 {
     Setup,
@@ -78,10 +78,13 @@ public sealed record KickLiveSnapshot(
     EntityId? ControlledPlayer = null,
     KickOutcomeSnapshot? Outcome = null)
 {
+    /// <summary>The kick being played live. Null from producers that predate field-goal and try kicks.</summary>
+    public KickKind? Kind { get; init; }
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Players);
-        if (!Ball.IsFinite() || ElapsedTicks < 0)
+        if (!Ball.IsFinite() || ElapsedTicks < 0 || Kind is { } kind && !Enum.IsDefined(kind))
         {
             throw new ArgumentException("The live kick snapshot has invalid ball or elapsed state.", nameof(Ball));
         }

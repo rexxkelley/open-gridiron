@@ -14,14 +14,19 @@ public sealed class SpecialTeamsResolver : ISpecialTeamsResolver
 
     public SpecialTeamsResolver(
         RulesetDefinition ruleset, Func<TeamSide, KickerAttributes>? kickerLookup = null,
-        Func<TeamSide, KickerAttributes>? punterLookup = null)
+        Func<TeamSide, KickerAttributes>? punterLookup = null, PlayDefinition? placeKickBlockPlay = null)
     {
         ArgumentNullException.ThrowIfNull(ruleset);
         ruleset.Validate();
+        placeKickBlockPlay?.Validate();
         _ruleset = ruleset;
         _kickerLookup = kickerLookup;
         _punterLookup = punterLookup;
+        PlaceKickBlockPlay = placeKickBlockPlay;
     }
+
+    /// <summary>The field-goal and extra-point block alignment and assignments the live kick executes.</summary>
+    internal PlayDefinition? PlaceKickBlockPlay { get; }
 
     public KickOutcomeSnapshot Resolve(KickResolutionContext context) => Resolve(context, null);
 
