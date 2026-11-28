@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Collections.Immutable;
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Stats;
+using OpenGridiron.Simulation.Strategy;
 using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Client;
@@ -43,6 +46,17 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Label _inspectorConditionLabel;
     private readonly Label _inspectorSummary;
     private readonly Button _inspectorFavoriteButton;
+    private readonly Label _inspectorUsageLabel;
+
+    // Previous-down matchup strip and the defense's legal pre-call information (#8, #10)
+    private readonly PanelContainer _matchupPanel;
+    private readonly Label _matchupHeader;
+    private readonly Label _matchupResult;
+    private readonly PlayDiagramControl _matchupOffenseDiagram;
+    private readonly PlayDiagramControl _matchupDefenseDiagram;
+    private readonly Label _matchupOffenseLabel;
+    private readonly Label _matchupDefenseLabel;
+    private readonly Label _opponentInfoLabel;
 
     // Compact pre-snap audible & snap bar
     private readonly PanelContainer _preSnapPanel;
@@ -77,6 +91,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private TeamConditionSummary? _teamCondition;
     private Func<PlayDefinition, DepthChartResolution?>? _lineupPreview;
     private string _statsSummary = string.Empty;
+    private IPlayCallerInsightSource? _insightSource;
+    private TeamDefinition? _homeTeam;
+    private TeamDefinition? _awayTeam;
+    private PreviousMatchupView? _previousMatchup;
     private PlayCallerCardItem? _focusedCard;
     private bool _leftTriggerHeld;
     private bool _rightTriggerHeld;
@@ -107,7 +125,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AnchorBottom = 1f,
             OffsetLeft = -530,
             OffsetRight = 530,
-            OffsetTop = -450,
+            OffsetTop = -556,
             OffsetBottom = -12,
             Visible = false
         };
@@ -179,6 +197,54 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _conditionLabel.AddThemeFontSizeOverride("font_size", 11);
         _conditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
         infoRow.AddChild(_conditionLabel);
+
+        _opponentInfoLabel = new Label
+        {
+            Name = "CallerOpponentInfoLabel",
+            Text = string.Empty,
+            Visible = false,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        _opponentInfoLabel.AddThemeFontSizeOverride("font_size", 12);
+        _opponentInfoLabel.AddThemeColorOverride("font_color", new Color("#ffb86b"));
+        vbox.AddChild(_opponentInfoLabel);
+
+        // Previous down: both executed calls side by side with the official result (read-only).
+        _matchupPanel = new PanelContainer { Name = "PreviousMatchupStrip", Visible = false };
+        var matchupStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#2d4759"));
+        matchupStyle.BgColor = new Color("#101d28f0");
+        matchupStyle.ContentMarginLeft = 8;
+        matchupStyle.ContentMarginRight = 8;
+        matchupStyle.ContentMarginTop = 4;
+        matchupStyle.ContentMarginBottom = 4;
+        _matchupPanel.AddThemeStyleboxOverride("panel", matchupStyle);
+        vbox.AddChild(_matchupPanel);
+
+        var matchupRow = new HBoxContainer();
+        matchupRow.AddThemeConstantOverride("separation", 10);
+        _matchupPanel.AddChild(matchupRow);
+
+        var matchupText = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        matchupText.AddThemeConstantOverride("separation", 2);
+        matchupRow.AddChild(matchupText);
+
+        _matchupHeader = new Label { Name = "PreviousMatchupHeader", Text = string.Empty };
+        _matchupHeader.AddThemeFontSizeOverride("font_size", 12);
+        _matchupHeader.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        matchupText.AddChild(_matchupHeader);
+
+        _matchupResult = new Label
+        {
+            Name = "PreviousMatchupResult",
+            Text = string.Empty,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        _matchupResult.AddThemeFontSizeOverride("font_size", 11);
+        _matchupResult.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        matchupText.AddChild(_matchupResult);
+
+        (_matchupOffenseDiagram, _matchupOffenseLabel) = AddMatchupSide(matchupRow, "PreviousOffense");
+        (_matchupDefenseDiagram, _matchupDefenseLabel) = AddMatchupSide(matchupRow, "PreviousDefense");
 
         // Top-level Category Tabs row (visible on BOTH offense and defense)
         _tabsRow = new HBoxContainer { Name = "CategoryTabsRow" };
@@ -261,7 +327,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorDiagram = new PlayDiagramControl
         {
             Name = "InspectorDiagram",
-            CustomMinimumSize = new Vector2(256, 134),
+            CustomMinimumSize = new Vector2(256, 104),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         inspBox.AddChild(_inspectorDiagram);
@@ -321,6 +387,17 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorConditionLabel.AddThemeFontSizeOverride("font_size", 11);
         _inspectorConditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
         inspBox.AddChild(_inspectorConditionLabel);
+
+        _inspectorUsageLabel = new Label
+        {
+            Name = "InspectorUsageLabel",
+            Text = string.Empty,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            Visible = false
+        };
+        _inspectorUsageLabel.AddThemeFontSizeOverride("font_size", 11);
+        _inspectorUsageLabel.AddThemeColorOverride("font_color", new Color("#b9d7ff"));
+        inspBox.AddChild(_inspectorUsageLabel);
 
         _inspectorSummary = new Label
         {
@@ -456,6 +533,25 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal string StatsSummaryText => _statsSummaryLabel.Text;
     internal string InspectorConditionText => _inspectorConditionLabel.Text;
     internal string PreSnapConditionText => _preSnapConditionLabel.Text;
+    internal string InspectorUsageText => _inspectorUsageLabel.Text;
+    internal string OpponentInfoText => _opponentInfoLabel.Visible ? _opponentInfoLabel.Text : string.Empty;
+    internal bool IsPreviousMatchupVisible => _matchupPanel.Visible;
+    internal PreviousMatchupView? PreviousMatchup => _previousMatchup;
+    internal PlayDiagramModel? PreviousOffenseDiagramModel => _matchupOffenseDiagram.Model;
+    internal PlayDiagramModel? PreviousDefenseDiagramModel => _matchupDefenseDiagram.Model;
+
+    /// <summary>
+    /// Connects committed play-call stats for usage, formation totals and the previous-down matchup. The caller
+    /// only reads the source; without one those sections stay hidden.
+    /// </summary>
+    public void SetInsightSource(IPlayCallerInsightSource? source, TeamDefinition home, TeamDefinition away)
+    {
+        ArgumentNullException.ThrowIfNull(home);
+        ArgumentNullException.ThrowIfNull(away);
+        _insightSource = source;
+        _homeTeam = home;
+        _awayTeam = away;
+    }
 
     /// <summary>
     /// Suspends visual display and all input/focus handling while the Pause Menu is active,
@@ -520,6 +616,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             : $"{team.Abbreviation} · {(isOffense ? "OFFENSE PLAY CALLER" : "DEFENSE PLAY CALLER")}";
         _situationLabel.Text = FormatSituation(snapshot);
         ApplyCallerInfoStrip();
+        ApplyMatchupAndOpponentInfo();
 
         int timeouts = callingTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
         _timeoutButton.Visible = !snapshot.DownDistance.IsKickoff && !snapshot.DownDistance.IsTryAttempt && timeouts > 0;
@@ -558,6 +655,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _situationLabel.Text = FormatSituation(snapshot);
         _timeoutButton.Visible = false;
         ApplyCallerInfoStrip();
+        ApplyMatchupAndOpponentInfo();
 
         RebuildTabsAndGrid();
     }
@@ -1020,7 +1118,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                         string captured = filter;
                         _visibleSubFilterLabels.Add(filter);
                         bool selected = string.Equals(filter, activeFilter, StringComparison.Ordinal);
-                        Button pill = ExhibitionMenuUi.CreateMenuButton(filter, primary: selected);
+                        string pillText = ActiveCategory == PlayCallerCategory.Formation
+                            ? PlayCallerInsights.FormationPillLabel(filter,
+                                PlayCallerInsights.CountPlaysInFormation(playbook, _showingOffense, filter))
+                            : filter;
+                        Button pill = ExhibitionMenuUi.CreateMenuButton(pillText, primary: selected);
                         pill.CustomMinimumSize = new Vector2(0, 24);
                         pill.AddThemeFontSizeOverride("font_size", 11);
                         pill.FocusMode = Control.FocusModeEnum.None;
@@ -1290,6 +1392,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _inspectorConditionLabel.Visible = false;
             _inspectorConditionLabel.Text = string.Empty;
             _inspectorSummary.Text = string.Empty;
+            _inspectorUsageLabel.Visible = false;
+            _inspectorUsageLabel.Text = string.Empty;
             _inspectorFavoriteButton.Visible = false;
             return;
         }
@@ -1305,6 +1409,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorCoachReason.Visible = !string.IsNullOrWhiteSpace(item.CoachReason);
         _inspectorCoachReason.Text = item.CoachReason is { Length: > 0 } ? $"★ {item.CoachReason}" : string.Empty;
         UpdateInspectorCondition(item);
+        UpdateInspectorUsage(item);
         _inspectorSummary.Text = item.DetailSummary;
 
         bool canFavorite = item.Play is not null;
@@ -1381,6 +1486,107 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
 
         return (new Color("#1d3b52"), new Color("#4ebaff"));
+    }
+
+    private static (PlayDiagramControl Diagram, Label Label) AddMatchupSide(HBoxContainer row, string name)
+    {
+        var column = new VBoxContainer { Name = name };
+        column.AddThemeConstantOverride("separation", 1);
+        row.AddChild(column);
+        var diagram = new PlayDiagramControl
+        {
+            Name = name + "Diagram",
+            CustomMinimumSize = new Vector2(156, 46)
+        };
+        column.AddChild(diagram);
+        var label = new Label
+        {
+            Name = name + "Label",
+            Text = string.Empty,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            CustomMinimumSize = new Vector2(156, 0),
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        label.AddThemeFontSizeOverride("font_size", 10);
+        label.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        column.AddChild(label);
+        return (diagram, label);
+    }
+
+    private void ApplyMatchupAndOpponentInfo()
+    {
+        // The defense sees only public pre-call information; the projection carries no play identity.
+        if (!_showingOffense && _snapshot is not null && _offenseBook is not null)
+        {
+            DefensiveCallPublicInfo info = PlayCallerPublicInfo.ForDefense(_snapshot, _offenseBook);
+            _opponentInfoLabel.Text = PlayCallerInsights.FormatDefensivePublicInfo(info);
+            _opponentInfoLabel.Visible = true;
+        }
+        else
+        {
+            _opponentInfoLabel.Text = string.Empty;
+            _opponentInfoLabel.Visible = false;
+        }
+
+        _previousMatchup = null;
+        if (_insightSource is not null && _homeTeam is not null && _awayTeam is not null &&
+            _offenseBook is not null && _defenseBook is not null)
+        {
+            _previousMatchup = PlayCallerInsights.BuildPreviousMatchup(
+                _insightSource.GetLastExecutedCall(), _offenseBook, _defenseBook, _homeTeam, _awayTeam);
+        }
+
+        if (_previousMatchup is not { } view)
+        {
+            _matchupPanel.Visible = false;
+            _matchupOffenseDiagram.SetModel(null, new Color("#4ebaff"));
+            _matchupDefenseDiagram.SetModel(null, new Color("#4ebaff"));
+            return;
+        }
+
+        _matchupPanel.Visible = true;
+        _matchupHeader.Text = view.Header;
+        _matchupResult.Text = view.Result;
+        _matchupOffenseDiagram.SetModel(view.Offense.Diagram, new Color("#58bfff"));
+        _matchupDefenseDiagram.SetModel(view.Defense.Diagram, new Color("#ff6b81"));
+        _matchupOffenseLabel.Text = view.Offense.Title;
+        _matchupOffenseLabel.TooltipText = view.Offense.Detail;
+        _matchupDefenseLabel.Text = view.Defense.Title;
+        _matchupDefenseLabel.TooltipText = view.Defense.Detail;
+    }
+
+    private void UpdateInspectorUsage(PlayCallerCardItem item)
+    {
+        var lines = new List<string>(3);
+        if (item.Play is { } play && item.Metadata is { } meta && _insightSource is not null)
+        {
+            ImmutableArray<PlayCallUsage> usage = _insightSource.GetPlayCallUsage(_callingTeam, _showingOffense);
+            PlayCallUsage? callUsage = usage.FirstOrDefault(u => string.Equals(u.PlayId, play.Id, StringComparison.Ordinal));
+            lines.Add("Usage: " + PlayCallerInsights.FormatCallUsage(callUsage, _showingOffense));
+            IReadOnlyDictionary<string, PlayDefinition>? book = _showingOffense ? _offenseBook : _defenseBook;
+            if (book is not null)
+            {
+                FormationUsage? formation = PlayCallerInsights.SummarizeFormations(book, _showingOffense, usage)
+                    .FirstOrDefault(f => string.Equals(f.FormationGroup, meta.FormationGroup, StringComparison.Ordinal));
+                string formationLine = PlayCallerInsights.FormatFormationUsage(formation, _showingOffense);
+                if (formationLine.Length > 0)
+                {
+                    lines.Add(formationLine);
+                }
+            }
+        }
+
+        if (item.Play is { } keyPlay && _lineupPreview?.Invoke(keyPlay) is { } resolved)
+        {
+            string key = PlayCallerInsights.FormatKeyPlayers(PlayCallerPublicInfo.KeyPlayers(resolved, _teamCondition));
+            if (key.Length > 0)
+            {
+                lines.Add(key);
+            }
+        }
+
+        _inspectorUsageLabel.Text = string.Join("\n", lines);
+        _inspectorUsageLabel.Visible = lines.Count > 0;
     }
 
     private void ApplyCallerInfoStrip()

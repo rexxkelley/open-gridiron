@@ -347,6 +347,47 @@ public sealed partial class MainMenuRouter : Node3D
             await WaitFramesAsync(4);
             SaveViewportPng(Path.Combine(outputDir, "05_live_scrimmage.png"));
 
+            // #8/#10: after a snapped (audibled) scrimmage down, the next caller shows both executed calls.
+            bool audibled = false;
+            for (int i = 0; i < 8000; i++)
+            {
+                ExhibitionSnapshot snap = _exhibition.Match.Snapshot;
+                bool awayOffense = snap.Possession == TeamSide.Away && !snap.DownDistance.IsKickoff;
+                if (snap.Phase == ExhibitionPhase.PlaySelection && awayOffense &&
+                    _exhibition.Stats.GetLastExecutedCall() is { Kick: null })
+                {
+                    break;
+                }
+
+                if (snap.Phase == ExhibitionPhase.PlaySelection && awayOffense && snap.SelectedOffensePlayId is null)
+                {
+                    _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.SelectOffensePlay,
+                        playId: "shotgun-slants");
+                }
+                else if (snap.Phase == ExhibitionPhase.PreSnap && awayOffense && !audibled)
+                {
+                    _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.Audible,
+                        playId: "shotgun-inside-zone");
+                    audibled = true;
+                }
+                else if (snap.Phase == ExhibitionPhase.PlaySelection && snap.Possession == TeamSide.Home &&
+                         !snap.DownDistance.IsKickoff && snap.SelectedDefensePlayId is null)
+                {
+                    _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.SelectDefensePlay,
+                        playId: "cover2");
+                }
+                else if (snap.Phase == ExhibitionPhase.PreSnap && awayOffense)
+                {
+                    _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.Snap);
+                }
+
+                _exhibition.AdvanceOneAuthoritativeTick();
+            }
+
+            _exhibition.PlayCaller.SelectCategoryForCheck(PlayCallerCategory.Formation);
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "04b_play_caller_last_play.png"));
+
             // Display Kick Meter overlay over the live stadium for visual inspection.
             _exhibition.KickMeter.Open(KickKind.FieldGoal, "42 YD FIELD GOAL",
                 new Color(_exhibition.AwayTeam.PrimaryColorHex));
@@ -354,6 +395,55 @@ public sealed partial class MainMenuRouter : Node3D
             await WaitFramesAsync(4);
             SaveViewportPng(Path.Combine(outputDir, "06_kick_meter.png"));
             _exhibition.KickMeter.Close();
+
+            // #10: a human defense sees only the offense's personnel before calling.
+            var defenseConfig = new ExhibitionConfig(
+                HomeTeamId: catalog.Teams[1].Id,
+                AwayTeamId: catalog.Teams[0].Id,
+                HomeControl: ControlMode.Human,
+                AwayControl: ControlMode.Ai,
+                Ruleset: RulesetCatalog.Pro2025,
+                Seed: 42,
+                QuarterLengthSeconds: 120,
+                OvertimeEnabled: false);
+            StartExhibition(defenseConfig, _feel);
+            _exhibition!.SetProcess(false);
+            for (int i = 0; i < 6000; i++)
+            {
+                ExhibitionSnapshot snap = _exhibition.Match.Snapshot;
+                if (snap.DownDistance.IsKickoff && snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
+                    snap.KickingTeam == TeamSide.Home)
+                {
+                    KickIntent kick = ExhibitionKickMeter.BuildIntent(KickKind.Kickoff, 0.94f, 0f, 0f);
+                    _exhibition.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.KickIntent, kick: kick);
+                }
+                else if (snap.Phase == ExhibitionPhase.PlaySelection && !snap.DownDistance.IsKickoff)
+                {
+                    if (snap.Possession == TeamSide.Away && snap.SelectedOffensePlayId is not null)
+                    {
+                        break;
+                    }
+
+                    if (snap.Possession == TeamSide.Home && snap.SelectedOffensePlayId is null)
+                    {
+                        _exhibition.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.SelectOffensePlay,
+                            playId: "shotgun-inside-zone");
+                    }
+                    else if (snap.Possession == TeamSide.Home)
+                    {
+                        _exhibition.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.Snap);
+                    }
+                }
+                else if (snap.Phase == ExhibitionPhase.PreSnap && snap.Possession == TeamSide.Home)
+                {
+                    _exhibition.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.Snap);
+                }
+
+                _exhibition.AdvanceOneAuthoritativeTick();
+            }
+
+            await WaitFramesAsync(4);
+            SaveViewportPng(Path.Combine(outputDir, "04c_defense_caller_personnel.png"));
 
             // Run a short AI-vs-AI match to Final and capture the Postgame Box Score modal.
             var aiConfig = new ExhibitionConfig(
