@@ -435,6 +435,7 @@ internal static class ExhibitionChecks
         PlayCallerChecks.Run(host);
         ConditionAndStatsChecks.Run(host, snapshot);
         LiveKickChecks.Run(host);
+        PlayAssignmentArtChecks.Run(host);
     }
 
     private static void Require(bool condition, string message)

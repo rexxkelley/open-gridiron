@@ -11,6 +11,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --play --play-check
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
+& $godot --headless --path src/OpenGridiron.Client -- --exhibition-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
 ```
@@ -294,6 +295,46 @@ Hold `Z`/LT to pull the camera back and read the zone names/extents, man lines a
 `dime-quarters`, `cover1` and `cover1-blitz` using `{`/`}` to cycle the defense. In exhibition, when the
 human-controlled team is on defense, `Y`/left-stick click flips the strength call before the snap and the
 zone art must mirror with the defenders while the banner keeps the same coverage family.
+
+### Pre-snap offensive assignments and protection read
+
+While the human controls the offense, the same pre-snap art toggle (`Z`/LT, or the menu's pre-snap art
+setting) adds the committed offensive assignments and a protection/run-box banner. Every row comes from the
+committed `PlayOptions` and the committed poses; receiver identity comes from the existing exhibition roster
+identity and the active device determines the `1–5` or `A/B/X/Y/RB` binding:
+
+- the selected receiver route carries a filled-diamond `TGT` marker; other routes use an open-ring `SEC`
+  marker and check-release uses a release-fork `CHK` marker, with small branch forks at route breaks;
+- pass protectors draw a bracket glyph and publish `PRO <n>`; run blockers draw a wedge glyph and publish
+  `RUN BLK <n>` with the run-side/back-side split;
+- a dashed `MOTION Pn` trace connects the authored alignment to a shifted committed pose; the route then
+  starts from the shifted pose;
+- the Mike/count banner reads `MIKE P17 · LB · PRO 5` and `BOX 7 · L 3 R 3 M 1 · STRONG L` for a balanced
+  4-3, and `RUN LEFT · RUN BLK 9 (6/3)` with `BOX 7 · RUN 4 · BACK 3` for the dime front. Box sides, Mike
+  and the applied strength all follow the committed strength alignment; a pre-snap shift that changes
+  strength re-resolves them. No defensive assignment, coverage or pressure row is read.
+
+Manual scenario (repeatable, practice):
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --play --offense shotgun-verticals --defense base-43-cover2 --seed 7
+```
+
+Hold `Z`/LT before the snap. Expect `MIKE P17 · LB · PRO 5`, `BOX 7 · L 3 R 3 M 1`, five `PRO` brackets,
+receiver badges such as `1 · #11 … · WR` over the eligible receivers, and `TGT STREAK` on the selected
+receiver. Press `]` to cycle to the next offense selection; the route tags, branch ticks and badges must
+follow the new committed play. Practice has no team roster, so the badge identity falls back to `P3 · WR`;
+exhibition supplies the jersey and name. Press `Enter`/A; both overlays and the pre-snap receiver assignment
+lines must disappear on the first live frame, leaving only the compact throw binding. For the run read use
+`--offense shotgun-outside-zone --defense dime-cross-pressure`: expect `RUN LEFT · RUN BLK 9 (6/3)`,
+`BOX 7 · RUN 4 · BACK 3` and nine `BLK` wedges. For the overloaded front use `--defense goal-line-bear`: expect
+`BOX 9 · L 3 R 3 M 3`. In exhibition, the pre-snap audible bar rebuilds the same committed options, so
+the art changes with the audible exactly as it does with a practice selection change. The headless
+`--exhibition-check` covers the attack-direction flip, the audible, a committed motion shift, balanced and
+overloaded fronts and assignment-independent protection reads.
 
 ## M5 play-selection practice session
 
