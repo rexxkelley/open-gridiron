@@ -433,13 +433,15 @@ live actor. The client submits typed commands through `MatchRunner.Submit` and a
 
 #### Exhibition pre-snap defense controls
 
-When the human controls the defense, the exhibition pre-snap bar offers the timeout and two adjustments
-besides waiting for the snap:
+When the human controls the defense, the exhibition pre-snap bar offers the timeout, the strength and
+defender adjustments, and the #23 step controls besides waiting for the snap:
 
 | Action | Control | Authority |
 |---|---|---|
 | Flip the strength call | `Strength: Flip` / `Strength: Auto` button, or `Y` / L3 | Validated `SetDefensiveStrength` for the human defense in `PreSnap`; the authority re-aligns the prepared play. |
 | Select the next defender | `Defender: Next` button, or `Tab` / D-pad up | Client-side control selection over the authoritative defensive roster; no simulation state is written. |
+| Nudge the selected defender | Arrow keys or a right-stick flick (`↑` press, `↓` drop, `←`/`→` lateral), or the `Step ↑/↓/←/→` buttons | The pending target is presentation-only until committed; the authority validates the destination. |
+| Commit the nudge | `Enter` / A while a target is pending, or the `Commit` button | One validated `RepositionDefender` command with the selected play-local `PlayerId` and play-frame alignment. |
 
 The strength button names the call the next press submits and refreshes from the committed
 `ExhibitionSnapshot.DefensiveStrength`. The controller resolves the human defense with
@@ -447,12 +449,59 @@ The strength button names the call the next press submits and refreshes from the
 authoritative roster, so the control works for either home or away defense. The chosen defender
 carries into the snap.
 
-The #23 repositioning half is not implemented. Moving or re-aligning an individually selected defender
-before the snap requires a new authority-owned alignment/ownership override contract (including
-offside and eligibility rules); that contract is not approved and does not exist on this base. The
-client therefore only selects among existing defenders and does not submit a reposition or movement
-command before the snap. Normal pre-snap player movement remains unavailable, and no alignment
-override is implied by the selection control.
+The #23 step control reads the selected defender's committed play-frame alignment from
+`ExhibitionSnapshot.ActivePlaySnapshot`. Each arrow press or right-stick flick moves a pending target
+by one metre without writing state; `Enter`/A (or `Commit`) submits the existing validated
+`RepositionDefender` command with `DefenderPlayerId` and `DefenderAlignmentMeters`. `Enter`/A still
+snaps normally when no step is pending, so offensive and defensive pre-snap inputs are unchanged.
+The pre-snap hint shows the committed alignment, the pending destination or the refusal reason.
+
+- A refused step (neutral zone, offensive clearance, field bounds, 0.5–12 m displacement, wrong phase
+  or a second shift) leaves the committed alignment and state hash untouched, clears the pending
+  target and reports the reason in the hint and banner. The authority remains final; the client's
+  validation mirror only explains the refusal.
+- The pending target resets when the selected defender changes, when the prepared play is rebuilt
+  (audible, motion, strength call, hot route, protection slide or new call) and at the snap.
+- The one-shot rule is authoritative: after an accepted step the hint reports `STEP USED THIS SNAP`
+  until the snap. A later audible, motion, strength call or new call returns the defender to the
+  called alignment and the client reads that committed alignment; it never reopens the step or
+  displays the abandoned override as if it survived.
+
+Repeatable manual scenario:
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --exhibition --seed 42
+```
+
+1. At the coin toss choose `Kick` (or wait for a defensive series). On the first defensive
+   `PreSnap`, confirm the pre-snap bar reads
+   `STEP DEFENDER · P… · … m deep, … m lateral · Arrows/R-Stick nudge · Enter/A commit`, alongside
+   `Defender: Next` and the strength button.
+2. Press `Tab` or D-pad up. The hint's player id follows the newly selected defender and any pending
+   target is cleared.
+3. Press `→` (or flick the right stick right). The hint changes to `STEP PENDING` with the one-metre
+   destination. Press `Enter`/A. The banner reads `DEFENDER STEPPED`, the committed defender is one
+   metre wider, and the hint reads `STEP USED THIS SNAP`. Press `Enter`/A again with no pending
+   target to confirm the normal snap still works.
+4. On a fresh pre-snap, press `↑` repeatedly until the pending depth reaches the neutral zone and
+   press `Enter`. The banner reads `REPOSITION REFUSED · A defender cannot align in or beyond the
+   neutral zone.`; the defender's committed alignment is unchanged. A target within 0.9 m of an
+   offensive player reports the same kind of refusal.
+5. Step a defender, then press `Y`/L3 to flip the strength call. The committed defenders re-align to
+   the new called strength and the hint remains `STEP USED THIS SNAP`; the abandoned step is not
+   shown. Wait for the snap and the next pre-snap bar returns to `STEP DEFENDER`.
+6. Repeat step 3 with the right stick and A to confirm the gamepad path reaches the same command.
+
+`--exhibition-check` runs the production input handlers headless and prints
+`OPENGRIDIRON_REPOSITION_KEYBOARD_OK`, `OPENGRIDIRON_REPOSITION_OFFSIDE_OK`,
+`OPENGRIDIRON_REPOSITION_GAMEPAD_OK` and
+`OPENGRIDIRON_EXHIBITION_REPOSITION_OK keyboard=committed gamepad=committed offside=refused reset=defender,play,snap`.
+It verifies a selected defender, a committed keyboard nudge, a refused offside step with an unchanged
+hash and alignment, the one-shot second-shift refusal, the strength-rebuild reset back to the called
+alignment, the snap reset and the gamepad stick/A path.
 
 #### Defensive reps
 
