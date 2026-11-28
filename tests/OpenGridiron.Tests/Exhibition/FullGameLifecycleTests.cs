@@ -413,7 +413,7 @@ public sealed class FullGameLifecycleTests
         };
         var config = new ExhibitionConfig("home", "away", ControlMode.Ai, ControlMode.Ai,
             rules, Seed: 78, QuarterLengthSeconds: 120, OvertimeEnabled: true);
-        PlayDefinition kneel = RulesFixture.Offense with { Id = "qb-kneel" };
+        PlayDefinition kneel = RulesFixture.Kneel;
         var coach = new ScriptedCoach("qb-kneel", "cover3");
         using var match = new ExhibitionMatch(config, [kneel], [RulesFixture.Defense],
             progression: new RegulationExpiryOvertimeProgression(), coach: coach);

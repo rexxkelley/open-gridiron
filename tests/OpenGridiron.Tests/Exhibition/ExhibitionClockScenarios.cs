@@ -43,7 +43,7 @@ public sealed class ExhibitionClockScenarios
         AssertClock(ruling, ExhibitionPhase.BetweenPlays, whistle.After.GameClock.RemainingTicks, running: false);
         AssertEvents(ruling, ExhibitionEventKind.PlayRuled);
         Assert.Equal(PlayOutcomeKind.Run, ruling.Play!.Ruling.OutcomeKind);
-        Assert.Equal(45, ruling.Play.History[^1].Tick.Value);
+        Assert.Equal(30, ruling.Play.History[^1].Tick.Value);
         Assert.Equal(25, ruling.After.PlayClock.ResetSeconds);
         Assert.True(ruling.Play.Ruling.ClockRestartsOnSnap);
         Assert.True(snap.After.GameTick.Value < warning.Tick.Value && warning.Tick.Value < ruling.After.GameTick.Value);
@@ -411,13 +411,13 @@ public sealed class ExhibitionClockScenarios
         {
             PlayDefinition offense = RulesFixture.Offense;
             PlayDefinition defense = RulesFixture.Defense;
-            PlayDefinition kneel = offense with { Id = "qb-kneel" };
+            PlayDefinition kneel = RulesFixture.Kneel;
             if (illegalKneel)
             {
-                // A copy of the clock play with both wide receivers off the line is an illegal formation.
+                // Pull both eligible tight ends into the backfield; only five players remain on the line.
                 kneel = kneel with
                 {
-                    Slots = [.. offense.Slots.Select(slot => slot.Slot is 2 or 3
+                    Slots = [.. kneel.Slots.Select(slot => slot.Role == PositionRole.TightEnd
                         ? slot with { AlignmentMeters = slot.AlignmentMeters with { X = -0.8f } } : slot)]
                 };
             }
