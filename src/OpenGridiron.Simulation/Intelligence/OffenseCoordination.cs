@@ -20,6 +20,15 @@ internal static class OffenseCoordination
     private const float HeavyPressureMeters = 1.75f;
     private const float CriticalSackTrapMeters = 1.50f;
     private const float ThrowingLaneHalfWidthMeters = 1.35f;
+    private const int PlayActionShotgunSellTicks = 10;
+    private const int PlayActionUnderCenterSellTicks = 20;
+    private const int BootlegSellTicks = 10;
+    private const int BootlegReadTick = 52;
+    private const int BootlegKeepTick = 112;
+    private const int RunPassOptionReadTick = 18;
+    private const float RunPassOptionThrowThreshold = 1.10f;
+    private const float RunPassOptionGiveThreshold = 0.90f;
+    private const float RunPassOptionKeepFallbackMeters = 2.4f;
 
     /// <summary>True when the offensive play designates the running back (slot 1) as the primary runner.</summary>
     internal static bool IsRunningBackHandoffPlay(PlayDefinition offense)
@@ -77,6 +86,35 @@ internal static class OffenseCoordination
         PlayerSnapshot qb = RequirePlayer(previous, 1);
         Vector2 qbPos = Planar(qb);
         Vector2 qbVel = PlanarVel(qb);
+
+        // Authored play-action, bootleg and run-pass option concepts layer on the base run/pass kind.
+        // Each concept reads only committed geometry and the offensive play definition.
+        if (offense.Kind == PlayKind.Run && offense.Concept == PlayConcept.RunPassOption)
+        {
+            PlayIntent runPassOption = PlanRunPassOption(
+                offense, previous, qb, tick, seed, qbProfile, physicals, routeCursors, scrambleCommitted,
+                out decision, out diagnostic);
+            nextScrambleCommitted = scrambleCommitted || decision == DecisionTrace.Carry;
+            return runPassOption;
+        }
+
+        if (offense.Kind == PlayKind.Pass && offense.Concept == PlayConcept.Bootleg)
+        {
+            PlayIntent bootleg = PlanBootleg(
+                offense, previous, qb, tick, qbProfile, physicals, routeCursors, scrambleCommitted,
+                out decision, out diagnostic);
+            nextScrambleCommitted = scrambleCommitted || decision == DecisionTrace.Carry;
+            return bootleg;
+        }
+
+        if (offense.Kind == PlayKind.Pass && offense.Concept == PlayConcept.PlayAction &&
+            tick < PlayActionSellTicks(offense))
+        {
+            decision = DecisionTrace.Read;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.PlayActionFake, null, qbPos);
+            return new PlayIntent(QuarterbackExchangeMove(offense, qbPos), default, default);
+        }
 
         // 1. Designed Run Plays: QB Kneel, RB Handoff, QB Draw or QB Sweep
         if (offense.Kind == PlayKind.Run)
@@ -538,6 +576,349 @@ internal static class OffenseCoordination
         decision = DecisionTrace.Carry;
         diagnostic = new PlayerDecisionDiagnostic(qb.PlayerId, reason, null, aim);
         return new PlayIntent(move, default, default);
+    }
+
+    private static int PlayActionSellTicks(PlayDefinition offense) =>
+        offense.Shotgun ? PlayActionShotgunSellTicks : PlayActionUnderCenterSellTicks;
+
+    /// <summary>
+    /// Run-pass option: the quarterback meshes with the back, reads the conflict defender, and commits to a
+    /// handoff, a pull-and-run or a throw to the authored read target. The branch is a deterministic function of
+    /// committed geometry and the match seed, never of defensive assignment metadata.
+    /// </summary>
+    private static PlayIntent PlanRunPassOption(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        int tick,
+        ulong seed,
+        PlayerIntelligenceProfile qbProfile,
+        PlayerPhysicalProperties[] physicals,
+        int[] routeCursors,
+        bool keepCommitted,
+        out DecisionTrace decision,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        Vector2 qbPos = Planar(qb);
+        PlayerSnapshot? back = FindPlayer(previous, 2);
+        Vector2 lane = OffensePolicy.GetRunLane(offense);
+        Vector2 meshAim = back is null ? qbPos : Planar(back);
+
+        if (keepCommitted)
+        {
+            return PlanRunPassOptionKeep(
+                offense, previous, qb, qbPos, lane, qbProfile, 0f, 0f, out decision, out diagnostic);
+        }
+
+        if (tick < RunPassOptionReadTick || back is null)
+        {
+            decision = DecisionTrace.Read;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.RunPassOptionRead, back?.PlayerId, meshAim);
+            return new PlayIntent(QuarterbackExchangeMove(offense, qbPos), default, default);
+        }
+
+        bool crossedLine = qbPos.X >= -0.35f;
+        float throwScore = float.NegativeInfinity;
+        PlayerSnapshot? readReceiver = null;
+        PlayAssignment? readAssignment = null;
+        PassStyle throwStyle = PassStyle.Touch;
+        float readSeparation = 0f;
+        int readSlot = ResolveReadTargetSlot(offense);
+        if (!crossedLine && readSlot >= 1)
+        {
+            PlaySlot? readDefinition = FindSlot(offense, readSlot);
+            readAssignment = FindAssignment(offense, readSlot);
+            readReceiver = FindPlayer(previous, readSlot + 1);
+            if (readDefinition is { Eligible: true } && readAssignment is { Kind: AssignmentKind.PassRoute } &&
+                readReceiver is not null)
+            {
+                throwScore = EvaluateThrowingWindow(
+                    previous, qb, readReceiver, readDefinition, readAssignment, physicals[readSlot],
+                    routeCursors[readSlot], qbProfile, 0, urgentPressure: false,
+                    out readSeparation, out throwStyle, out _);
+            }
+        }
+
+        float runScore = RunPassOptionRunScore(previous, qb, lane);
+        bool throwOpen = throwScore >= RunPassOptionThrowThreshold;
+        bool giveOpen = runScore >= RunPassOptionGiveThreshold;
+        if (!throwOpen && !giveOpen)
+        {
+            return PlanRunPassOptionKeep(
+                offense, previous, qb, qbPos, lane, qbProfile, runScore, readSeparation,
+                out decision, out diagnostic);
+        }
+
+        bool chooseThrow = throwOpen &&
+            (!giveOpen || ((seed ^ (ulong)(readSlot * 17)) & 1UL) == 0UL);
+        if (chooseThrow && readReceiver is not null)
+        {
+            decision = DecisionTrace.Throw;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.ProgressionOpen, readReceiver.PlayerId, Planar(readReceiver),
+                throwScore, 0f, readSeparation);
+            return new PlayIntent(
+                default, default, new BallIntent(BallActionKind.Pass, readReceiver.PlayerId, throwStyle));
+        }
+
+        if (giveOpen && back is not null && tick <= ExchangeEnd(offense))
+        {
+            Vector2 backPos = Planar(back);
+            MoveIntent exchange = QuarterbackExchangeMove(offense, qbPos);
+            decision = DecisionTrace.Handoff;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.HandoffMesh, back.PlayerId, backPos, runScore,
+                Vector2.Distance(qbPos, backPos), 0f);
+            return IsExchangeOpen(offense, tick) &&
+                Vector2.Distance(qbPos, backPos) <= HandoffReachMeters
+                ? new PlayIntent(exchange, default, BallIntent.Handoff(back.PlayerId))
+                : new PlayIntent(exchange, default, default);
+        }
+
+        return PlanRunPassOptionKeep(
+            offense, previous, qb, qbPos, lane, qbProfile, runScore, readSeparation,
+            out decision, out diagnostic);
+    }
+
+    private static PlayIntent PlanRunPassOptionKeep(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        Vector2 qbPos,
+        Vector2 lane,
+        PlayerIntelligenceProfile qbProfile,
+        float runScore,
+        float readSeparation,
+        out DecisionTrace decision,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        float keepSide = lane.Y >= 0f ? -1f : 1f;
+        Vector2 keepTarget = new(qbPos.X + 9.5f, qbPos.Y + keepSide * 3.4f);
+        MoveIntent keepMove = PlanBallCarrier(
+            offense, previous, qb, keepTarget, qbProfile, out _, out Vector2 keepAim);
+        decision = DecisionTrace.Carry;
+        diagnostic = new PlayerDecisionDiagnostic(
+            qb.PlayerId, DecisionReason.RunPassOptionRead, null, keepAim,
+            runScore, 0f, readSeparation);
+        return new PlayIntent(keepMove, default, default);
+    }
+
+    /// <summary>
+    /// Bootleg: sell the fake handoff, roll away from the back, work the boot-side flood in shallow-to-deep
+    /// order, and keep the ball only when the read window never opens.
+    /// </summary>
+    internal static PlayIntent PlanBootleg(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        int tick,
+        PlayerIntelligenceProfile qbProfile,
+        PlayerPhysicalProperties[] physicals,
+        int[] routeCursors,
+        bool keepCommitted,
+        out DecisionTrace decision,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        Vector2 qbPos = Planar(qb);
+        float bootSide = BootSide(offense);
+        Vector2 start = FindSlot(offense, 0)!.AlignmentMeters;
+        Vector2 landmark = new(start.X - 0.55f, start.Y + bootSide * 7.2f);
+        if (keepCommitted)
+        {
+            return PlanBootlegKeep(offense, previous, qb, qbPos, bootSide, qbProfile,
+                out decision, out diagnostic);
+        }
+
+        if (tick < BootlegSellTicks)
+        {
+            decision = DecisionTrace.Read;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.BootlegFake, null, qbPos);
+            return new PlayIntent(QuarterbackExchangeMove(offense, qbPos), default, default);
+        }
+
+        Vector2 rollDelta = landmark - qbPos;
+        if (rollDelta.Length() > 0.6f && qbPos.X < 0.2f)
+        {
+            Vector2 direction = Vector2.Normalize(rollDelta);
+            decision = DecisionTrace.Read;
+            diagnostic = new PlayerDecisionDiagnostic(
+                qb.PlayerId, DecisionReason.BootlegFake, null, landmark);
+            return new PlayIntent(
+                new MoveIntent(Axis(direction.X * 0.55f), Axis(direction.Y * 0.85f),
+                    Sprint: false, KeepFacing: true), default, default);
+        }
+
+        if (tick >= BootlegReadTick)
+        {
+            PlayerSnapshot? target = FindBestBootTarget(
+                offense, previous, qb, bootSide, qbProfile, physicals, routeCursors,
+                out PlayAssignment? assignment, out float score, out PassStyle style, out float separation);
+            if (target is not null)
+            {
+                decision = DecisionTrace.Throw;
+                int readDepth = assignment is null ? 0 : (int)assignment.DepthMeters;
+                diagnostic = new PlayerDecisionDiagnostic(
+                    qb.PlayerId,
+                    readDepth <= 6 ? DecisionReason.CheckReleaseFlat : DecisionReason.ProgressionOpen,
+                    target.PlayerId, Planar(target), score, 0f, separation);
+                return new PlayIntent(
+                    default, default, new BallIntent(BallActionKind.Pass, target.PlayerId, style));
+            }
+        }
+
+        if (tick >= BootlegKeepTick && qbPos.X < 0.3f)
+        {
+            return PlanBootlegKeep(offense, previous, qb, qbPos, bootSide, qbProfile,
+                out decision, out diagnostic);
+        }
+
+        decision = DecisionTrace.Read;
+        diagnostic = new PlayerDecisionDiagnostic(
+            qb.PlayerId, DecisionReason.BootlegFake, null, landmark);
+        return new PlayIntent(
+            new MoveIntent(0.05f, Axis(bootSide * 0.2f), Sprint: false, KeepFacing: true), default, default);
+    }
+
+    private static PlayIntent PlanBootlegKeep(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        Vector2 qbPos,
+        float bootSide,
+        PlayerIntelligenceProfile qbProfile,
+        out DecisionTrace decision,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        Vector2 keepTarget = new(qbPos.X + 11f, qbPos.Y + bootSide * 3.2f);
+        MoveIntent keep = PlanBallCarrier(
+            offense, previous, qb, keepTarget, qbProfile, out _, out Vector2 keepAim);
+        decision = DecisionTrace.Carry;
+        diagnostic = new PlayerDecisionDiagnostic(
+            qb.PlayerId, DecisionReason.BootKeep, null, keepAim);
+        return new PlayIntent(keep, default, default);
+    }
+
+    private static PlayerSnapshot? FindBestBootTarget(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        PlayerSnapshot qb,
+        float bootSide,
+        PlayerIntelligenceProfile qbProfile,
+        PlayerPhysicalProperties[] physicals,
+        int[] routeCursors,
+        out PlayAssignment? bestAssignment,
+        out float bestScore,
+        out PassStyle bestStyle,
+        out float bestSeparation)
+    {
+        bestAssignment = null;
+        bestScore = float.NegativeInfinity;
+        bestStyle = PassStyle.Touch;
+        bestSeparation = 0f;
+        PlayerSnapshot? best = null;
+        foreach (PlayAssignment assignment in offense.Assignments)
+        {
+            if (assignment.Kind != AssignmentKind.PassRoute || assignment.Slot == 0)
+            {
+                continue;
+            }
+
+            PlaySlot? slot = FindSlot(offense, assignment.Slot);
+            if (slot is null || !slot.Eligible ||
+                (MathF.Abs(slot.AlignmentMeters.Y) > 3f &&
+                 MathF.Sign(slot.AlignmentMeters.Y) != bootSide))
+            {
+                continue;
+            }
+
+            PlayerSnapshot? receiver = FindPlayer(previous, assignment.Slot + 1);
+            if (receiver is null)
+            {
+                continue;
+            }
+
+            // Flood progressions read shallow to deep; the depth tier only adjusts the small progression
+            // preference, while the throwing-window score still decides the open receiver.
+            float depth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
+            int readOrder = depth <= 6f ? 0 : depth <= 12f ? 1 : 2;
+            float score = EvaluateThrowingWindow(
+                previous, qb, receiver, slot, assignment, physicals[assignment.Slot],
+                routeCursors[assignment.Slot], qbProfile, readOrder, urgentPressure: false,
+                out float separation, out PassStyle style, out _);
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = receiver;
+                bestAssignment = assignment;
+                bestStyle = style;
+                bestSeparation = separation;
+            }
+        }
+
+        return bestScore >= RunPassOptionThrowThreshold ? best : null;
+    }
+
+    private static float RunPassOptionRunScore(
+        MatchSnapshot previous, PlayerSnapshot qb, Vector2 lane)
+    {
+        Vector2 probe = new(MathF.Max(lane.X, 1.4f), lane.Y);
+        float nearest = 100f;
+        int defenders = 0;
+        int blockers = 0;
+        foreach (PlayerSnapshot player in previous.Players)
+        {
+            if (player.PlayerId == qb.PlayerId)
+            {
+                continue;
+            }
+
+            Vector2 position = Planar(player);
+            if (player.TeamId != qb.TeamId)
+            {
+                if (position.X > 1.2f)
+                {
+                    nearest = MathF.Min(nearest, Vector2.Distance(position, probe));
+                }
+
+                if (position.X is > -2f and < 5f && MathF.Abs(position.Y - lane.Y) < 2.8f)
+                {
+                    defenders++;
+                }
+            }
+            else if (position.X is > -1.5f and < 3.5f && MathF.Abs(position.Y - lane.Y) < 2.8f)
+            {
+                blockers++;
+            }
+        }
+
+        return (nearest - 2.2f) * 0.60f + blockers * 0.45f - defenders * 0.30f;
+    }
+
+    private static int ResolveReadTargetSlot(PlayDefinition offense)
+    {
+        if (offense.ReadTargetSlot >= 1)
+        {
+            return offense.ReadTargetSlot;
+        }
+
+        foreach (PlayAssignment assignment in offense.Assignments)
+        {
+            if (assignment.Slot >= 1 && assignment.Kind == AssignmentKind.PassRoute &&
+                FindSlot(offense, assignment.Slot) is { Eligible: true })
+            {
+                return assignment.Slot;
+            }
+        }
+
+        return -1;
+    }
+
+    private static float BootSide(PlayDefinition offense)
+    {
+        float backY = FindSlot(offense, 1)?.AlignmentMeters.Y ?? 0f;
+        return backY > 0.5f ? -1f : backY < -0.5f ? 1f : -1f;
     }
 
     private static void ComputeConceptTiming(

@@ -22,6 +22,9 @@ public sealed class PlaybookDigestTests
     private const string Cover3File = "cover3.defense.json";
     private const string Cover1BlitzFile = "cover1-blitz.defense.json";
     private const string Cover3BlitzFile = "cover3-blitz.defense.json";
+    private const string PlayActionFile = "singleback-play-action.offense.json";
+    private const string BootFile = "pistol-boot-flood.offense.json";
+    private const string RpoFile = "shotgun-bubble-rpo.offense.json";
 
     public static TheoryData<string> AllFixtures =>
     [
@@ -33,6 +36,9 @@ public sealed class PlaybookDigestTests
         SweepFile,
         InsideZoneFile,
         OutsideZoneFile,
+        PlayActionFile,
+        BootFile,
+        RpoFile,
         Cover1File,
         Cover2File,
         Cover3File,
@@ -49,6 +55,9 @@ public sealed class PlaybookDigestTests
     [InlineData(SweepFile, "9f0865a193b8623a2c3fab63a514009326956a7bf3def8ab079cee8a1cce9950")]
     [InlineData(InsideZoneFile, "a64cf4d5357e10d8f074dbeb4f2bdd33cafe49f22898470233526a8e65870818")]
     [InlineData(OutsideZoneFile, "ad81b801f6731030571c29861029ea76c32df291a2ca57383b36b71725147019")]
+    [InlineData(PlayActionFile, "a9e790e110fa9d839e6cb6f5d5fba89357bfec48be6daf24f2b46257a6b8b2ef")]
+    [InlineData(BootFile, "d58e2d857e56c2586aec8ead258d718f323afde3bca507b2133023bb7795544c")]
+    [InlineData(RpoFile, "f4bc96583083589364c5d1c41629273fb258194c12e5247109fa438241315fcd")]
     [InlineData(Cover1File, "ed70554528bb00c1519e6d04c94f4118cb4c557b2697e1f8fdbf38f2d4cb9778")]
     [InlineData(Cover2File, "474a27b067f7bc1e5bf6ccce5923ad63990ea6428f77a191e25709ca987cb8d3")]
     [InlineData(Cover3File, "10594e69a2c36982537eae8d382da644cbbbecc3a4be81a573c5b66cde79243d")]
@@ -182,6 +191,26 @@ public sealed class PlaybookDigestTests
         string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(Cover3File));
         string mutated = PlaybookTestSupport.Mutate(
             Cover3File, static document => document["shell"] = "Man");
+
+        Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
+    }
+
+    [Fact]
+    public void ConceptChange_ChangesDigest()
+    {
+        string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(PlayActionFile));
+        string mutated = PlaybookTestSupport.Mutate(
+            PlayActionFile, static document => document.Remove("concept"));
+
+        Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
+    }
+
+    [Fact]
+    public void ReadTargetChange_ChangesDigest()
+    {
+        string baseline = PlaybookTestSupport.Digest(PlaybookTestSupport.Load(RpoFile));
+        string mutated = PlaybookTestSupport.Mutate(
+            RpoFile, static document => document["readTargetSlot"] = 2);
 
         Assert.NotEqual(baseline, PlaybookTestSupport.Digest(PlaybookTestSupport.LoadText(mutated)));
     }
