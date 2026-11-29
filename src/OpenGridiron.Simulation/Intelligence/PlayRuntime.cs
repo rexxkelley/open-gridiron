@@ -40,6 +40,7 @@ internal sealed class PlayRuntime
     private readonly PlayAssignment[] _rosterAssignments;
     private readonly PlayerPhysicalProperties[] _physicals;
     private readonly PlayerIntelligenceProfile[] _intelligence;
+    private readonly CatchAttributes[] _catches;
     private readonly Vector2[] _initialOffenseAlignments;
     private readonly CoverageShell _effectiveShell;
     private readonly (float MinY, float MaxY)?[]? _deepZoneLanes;
@@ -63,6 +64,7 @@ internal sealed class PlayRuntime
         _rosterAssignments = resolved.Assignments;
         _physicals = resolved.Physicals;
         _intelligence = resolved.Intelligence;
+        _catches = resolved.Catches;
         _effectiveShell = resolved.EffectiveShell;
         _deepZoneLanes = ResolveDeepZoneLanes(DefensiveStrength.AlignDefense(_options, out _));
         _assignmentRows = new PlayerAssignmentSnapshot[roster.Length];
@@ -331,7 +333,7 @@ internal sealed class PlayRuntime
                     _options.Offense, previous, (int)tick.Value, _options.Seed,
                     _intelligence[slot], _physicals, _routeCursorsScratch, scrambleCommitted,
                     out decision, out PlayerDecisionDiagnostic qbDiag, out scrambleCommitted,
-                    fullField: _frame.HasValue);
+                    fullField: _frame.HasValue, catches: _catches);
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (plan.Ball.Kind is BallActionKind.Pass or BallActionKind.Handoff)

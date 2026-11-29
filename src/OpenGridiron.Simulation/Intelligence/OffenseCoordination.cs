@@ -102,7 +102,8 @@ internal static class OffenseCoordination
         out DecisionTrace decision,
         out PlayerDecisionDiagnostic diagnostic,
         out bool nextScrambleCommitted,
-        bool fullField = false)
+        bool fullField = false,
+        CatchAttributes[]? catches = null)
     {
         nextScrambleCommitted = scrambleCommitted;
         PlayerSnapshot qb = RequirePlayer(previous, 1);
@@ -216,9 +217,18 @@ internal static class OffenseCoordination
         int elapsedReadTicks = Math.Max(0, tick - firstReadTick);
         int unlockedReads = urgentPressure ? 4 : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, 4);
 
+        // Post-snap safety read: with no deep safety the ball must come out now, so every
+        // read is live at once; otherwise the shell shows where the coverage is thin.
+        SafetyRead safeties = ReadSafeties(previous, qb);
+        if (safeties == SafetyRead.Zero)
+        {
+            unlockedReads = 4;
+        }
+
         Span<int> progressionSlots = stackalloc int[5];
         int primaryCount = BuildProgressionOrder(offense, seed, progressionSlots);
         int evaluateCount = Math.Min(primaryCount, unlockedReads);
+        float meanQuality = MeanReceiverQuality(catches, progressionSlots[..primaryCount]);
 
         float riskAdjust = (qbProfile.RiskTolerance - 0.5f) * 0.55f;
         float lateRelax = Math.Clamp((elapsedReadTicks - 24) / 48f, 0f, 0.55f);
@@ -229,6 +239,7 @@ internal static class OffenseCoordination
         PlayerSnapshot? bestTarget = null;
         PlayAssignment? bestAssignment = null;
         float bestScore = float.NegativeInfinity;
+        float bestRank = float.NegativeInfinity;
         float bestSeparation = 0f;
         PassStyle bestStyle = PassStyle.Touch;
         DecisionReason bestReason = DecisionReason.ProgressionOpen;
@@ -263,8 +274,13 @@ internal static class OffenseCoordination
                 previous, qb, receiver, slotDef, assignment, physicals[slotIndex], routeCursors[slotIndex],
                 qbProfile, readIdx, urgentPressure, out float separation, out PassStyle style, out bool anticipation);
 
-            if (score > bestScore && score >= minWindowScore)
+            // The window decides whether a throw is safe; the coverage read and the trust in a receiver only decide
+            // which open receiver to choose, so neither ever puts a ball into a window the quarterback would refuse.
+            float rank = score + qbProfile.Awareness * ShellReadBonus(safeties, assignment, slotDef) +
+                ReceiverTrust(catches, slotIndex, meanQuality);
+            if (rank > bestRank && score >= minWindowScore)
             {
+                bestRank = rank;
                 bestScore = score;
                 bestTarget = receiver;
                 bestAssignment = assignment;
@@ -1233,6 +1249,88 @@ internal static class OffenseCoordination
             laneRisk * awarenessLaneFactor -
             distancePenalty;
     }
+
+    /// <summary>
+    /// The quarterback's post-snap read of the safeties from committed positions: no defender deep (zero), a
+    /// defender deep in the middle of the field (middle closed) or deep defenders only outside it (middle open).
+    /// </summary>
+    internal static SafetyRead ReadSafeties(MatchSnapshot previous, PlayerSnapshot qb)
+    {
+        bool deep = false;
+        foreach (PlayerSnapshot player in previous.Players)
+        {
+            if (player.TeamId == qb.TeamId || player.PositionMeters.X < 11f)
+            {
+                continue;
+            }
+
+            if (player.PositionMeters.X >= 12f && MathF.Abs(player.PositionMeters.Y) <= 6.5f)
+            {
+                return SafetyRead.MiddleClosed;
+            }
+
+            deep = true;
+        }
+
+        return deep ? SafetyRead.MiddleOpen : SafetyRead.Zero;
+    }
+
+    /// <summary>
+    /// How well a route attacks the shell the quarterback has read: hot throws against zero, the middle of the
+    /// field and the smash corner against two-high, and isolated outside routes against a single-high safety.
+    /// </summary>
+    internal static float ShellReadBonus(SafetyRead safeties, PlayAssignment assignment, PlaySlot slot)
+    {
+        float depth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
+        bool inside = MathF.Abs(slot.AlignmentMeters.Y) <= 10f;
+        return safeties switch
+        {
+            SafetyRead.Zero => assignment.Route is RouteKind.Slant or RouteKind.Drag or RouteKind.Flat or
+                RouteKind.Curl or RouteKind.Out && depth <= 8f ? 0.35f
+                : assignment.Route == RouteKind.Streak && !inside ? 0.15f : 0f,
+            SafetyRead.MiddleOpen => (assignment.Route is RouteKind.Post or RouteKind.Dig && depth >= 10f) ||
+                (assignment.Route == RouteKind.Streak && inside && depth >= 15f) ? 0.3f
+                : assignment.Route == RouteKind.Corner && depth >= 10f ? 0.2f : 0f,
+            _ => assignment.Route is RouteKind.Streak or RouteKind.Corner or RouteKind.Out && !inside && depth >= 9f ? 0.25f
+                : assignment.Route == RouteKind.Dig && depth >= 10f ? 0.15f
+                : assignment.Route == RouteKind.Post && inside ? -0.1f : 0f
+        };
+    }
+
+    /// <summary>Hands and tracking of a receiver, the measure a quarterback trusts.</summary>
+    private static float ReceiverQuality(CatchAttributes catchSkill) => catchSkill.Hands + 0.5f * catchSkill.Tracking;
+
+    private static float MeanReceiverQuality(CatchAttributes[]? catches, ReadOnlySpan<int> slots)
+    {
+        if (catches is null || slots.IsEmpty)
+        {
+            return 0f;
+        }
+
+        float sum = 0f;
+        int count = 0;
+        foreach (int slot in slots)
+        {
+            if ((uint)slot < (uint)catches.Length)
+            {
+                sum += ReceiverQuality(catches[slot]);
+                count++;
+            }
+        }
+
+        return count == 0 ? 0f : sum / count;
+    }
+
+    /// <summary>
+    /// Leans toward the surer hands among this play's receivers. Centered on the play's own average, so it moves
+    /// targets between receivers without making the quarterback throw more or less overall.
+    /// </summary>
+    private static float ReceiverTrust(CatchAttributes[]? catches, int slot, float meanQuality) =>
+        catches is not null && (uint)slot < (uint)catches.Length
+            ? Math.Clamp(1.6f * (ReceiverQuality(catches[slot]) - meanQuality), -0.2f, 0.2f)
+            : 0f;
+
+    internal enum SafetyRead { Zero, MiddleOpen, MiddleClosed }
 
     private static PlayerSnapshot? FindBestCheckdown(
         PlayDefinition offense,

@@ -266,6 +266,17 @@ dotnet run --project src/OpenGridiron.Cli -c Release -- passing-verify $tape
 
 The M2 replay reconstructs tick zero from the drill settings. `record` and `verify` still handle the M0 and M1 recording format. [M2 contract](milestones/M2-passing-contract.md).
 
+## M6 exhibition AI difficulty
+
+`exhibition`, `exhibition-batch` and `exhibition-replay` accept `--difficulty rookie|pro|all-pro|legend` for both computer-controlled teams. `--home-difficulty` and `--away-difficulty` override one side. The default is `pro`, the reference level, and a run without these options produces the same hashes as `--difficulty pro`. Result lines include `difficulty=<home>/<away>`. `exhibition-batch` also prints `EXHIBITION_BATCH_SIDES` with home and away wins and points per game, so a side-by-side ladder reads directly from the output.
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- exhibition --home ironworks-forge --away cascadia-timber --seed 42 --difficulty all-pro
+dotnet run --project src/OpenGridiron.Cli -c Release -- exhibition-batch --games 64 --seed-start 6000 --quarter-seconds 300 --parallel 10 --coach situational --home-difficulty legend --away-difficulty rookie
+```
+
+[Difficulty levels, coaching knowledge and measured ladder](milestones/M6-ai-difficulty-and-concepts.md).
+
 ## Limitations and integration needs
 
 - The scenario can use the seeded drill or an installed authored roster. Formation changes and other football actions are future work.

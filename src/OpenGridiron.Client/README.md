@@ -378,6 +378,12 @@ scrimmage catalog. Exhibition includes **RPO**, **Misdirection**, **Blitz**, and
 Concept. For an RPO, use the usual handoff input to give the ball, the receiver input to throw, or
 quarterback movement to keep it. [Call list and design notes](../../docs/milestones/M6-playbook-expansion.md)
 
+The exhibition setup screen has a **Difficulty** button that cycles Rookie, Pro, All-Pro and Legend. The
+level applies only to the team the computer controls. It changes how well that coach reads coverages, plays
+to roster matchups and adjusts to the game, and it shifts that team's decision and technique ratings. Speed,
+strength, size and other physical ratings never change. Pro is the default, and a configuration without a
+difficulty plays exactly like Pro. [Difficulty design and measurements](../../docs/milestones/M6-ai-difficulty-and-concepts.md)
+
 Play `n` uses `offense[n % count]`, `defense[n % count]`, seed `base + n` and the coverage shell
 declared by the defensive play, with a fixture-ID fallback (`cover1` → Man, `cover2` → Cover2, `cover3` → Cover3).
 `--seed`, `--plays-root`, `--offense-pool`, `--defense-pool` and `--plays` match the CLI's intent.

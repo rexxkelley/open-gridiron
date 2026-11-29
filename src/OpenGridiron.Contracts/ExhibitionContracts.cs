@@ -18,6 +18,14 @@ public enum TryOption { ExtraPoint, TwoPoint }
 /// </summary>
 public enum ReturnVariant { Middle, Left, Right, FairCatch }
 
+/// <summary>
+/// Difficulty of a computer-controlled team. It changes how well that team decides (its coach's play calling
+/// and its players' awareness, reactions, vision and risk-taking), never speed, strength or any physical
+/// ability. <see cref="Pro"/> is the reference: players act on their roster ratings unchanged. The values are
+/// signed steps from the reference so the default serializes as nothing and existing replays keep their hashes.
+/// </summary>
+public enum AiDifficulty { Rookie = -1, Pro = 0, AllPro = 1, Legend = 2 }
+
 public enum ExhibitionPhase
 {
     Setup, CoinToss, Pregame, PlaySelection, PreSnap, LivePlay, DeadBall, PenaltyEnforcement,
@@ -58,13 +66,29 @@ public sealed record ExhibitionConfig(
     /// </summary>
     public bool NeutralSite { get; init; }
 
+    /// <summary>
+    /// Difficulty of the home team when the computer controls it. Additive with a default of
+    /// <see cref="AiDifficulty.Pro"/>, which is omitted when serialized so existing configurations and state
+    /// hashes are unchanged. A human-controlled team ignores it.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public AiDifficulty HomeDifficulty { get; init; }
+
+    /// <summary>Difficulty of the away team when the computer controls it. See <see cref="HomeDifficulty"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public AiDifficulty AwayDifficulty { get; init; }
+
+    /// <summary>The configured difficulty for one side; it applies only while the computer controls that side.</summary>
+    public AiDifficulty DifficultyFor(TeamSide side) => side == TeamSide.Home ? HomeDifficulty : AwayDifficulty;
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Ruleset);
         Ruleset.Validate();
         if (!ExhibitionValidation.IsId(HomeTeamId) || !ExhibitionValidation.IsId(AwayTeamId) ||
             StringComparer.Ordinal.Equals(HomeTeamId, AwayTeamId) || !Enum.IsDefined(HomeControl) ||
-            !Enum.IsDefined(AwayControl) || QuarterLengthSeconds is < 120 or > 900 ||
+            !Enum.IsDefined(AwayControl) || !Enum.IsDefined(HomeDifficulty) || !Enum.IsDefined(AwayDifficulty) ||
+            QuarterLengthSeconds is < 120 or > 900 ||
             !ExhibitionValidation.IsId(WeatherProfile) ||
             (AcceleratedClockFloorSeconds is int floor &&
              (floor < 1 || floor >= Ruleset.StandardPlayClockSeconds)))

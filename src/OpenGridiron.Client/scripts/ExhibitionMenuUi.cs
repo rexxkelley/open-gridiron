@@ -27,6 +27,13 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     private ControlMode _awayControl = ControlMode.Ai;
     private ControlMode _homeControl = ControlMode.Human;
     private int _quarterLengthIndex = 2; // 5 min default
+
+    /// <summary>Difficulty choices in menu order; each applies to whichever team the computer controls.</summary>
+    private static readonly AiDifficulty[] DifficultyChoices =
+        [AiDifficulty.Rookie, AiDifficulty.Pro, AiDifficulty.AllPro, AiDifficulty.Legend];
+
+    private int _difficultyIndex = 1; // Pro: the reference level
+    private Button? _difficultyButton;
     private bool _overtimeEnabled = true;
 
     private readonly Control _mainPanel;
@@ -134,8 +141,30 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             Ruleset: RulesetCatalog.Pro2025,
             Seed: seed,
             QuarterLengthSeconds: QuarterLengthChoicesSeconds[_quarterLengthIndex],
-            OvertimeEnabled: _overtimeEnabled);
+            OvertimeEnabled: _overtimeEnabled)
+        {
+            HomeDifficulty = SelectedDifficulty,
+            AwayDifficulty = SelectedDifficulty
+        };
     }
+
+    /// <summary>The difficulty chosen on the setup screen.</summary>
+    public AiDifficulty SelectedDifficulty => DifficultyChoices[_difficultyIndex];
+
+    /// <summary>Advances the difficulty selector, as one press of its button does.</summary>
+    public void CycleDifficulty()
+    {
+        _difficultyIndex = (_difficultyIndex + 1) % DifficultyChoices.Length;
+        RefreshMatchSettings();
+    }
+
+    internal static string DifficultyLabel(AiDifficulty difficulty) => difficulty switch
+    {
+        AiDifficulty.Rookie => "Rookie",
+        AiDifficulty.AllPro => "All-Pro",
+        AiDifficulty.Legend => "Legend",
+        _ => "Pro"
+    };
 
     public void ShowMainMenu()
     {
@@ -560,6 +589,16 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         };
         optionsRow.AddChild(otBtn);
 
+        // Difficulty changes how the computer-controlled team reads, calls and executes, never its players' bodies.
+        Button difficultyBtn = CreateMenuButton("Difficulty: Pro");
+        difficultyBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        difficultyBtn.TooltipText =
+            "How well the computer-controlled team reads coverages, calls plays and executes technique. " +
+            "Speed, strength, size and other physical ratings never change.";
+        difficultyBtn.Pressed += CycleDifficulty;
+        optionsRow.AddChild(difficultyBtn);
+        _difficultyButton = difficultyBtn;
+
         Button settingsBtn = CreateMenuButton("Audio & Feel");
         settingsBtn.Pressed += () => ShowSettingsModal();
         optionsRow.AddChild(settingsBtn);
@@ -829,6 +868,10 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         int minutes = QuarterLengthChoicesSeconds[_quarterLengthIndex] / 60;
         _quarterLengthButton.Text = string.Create(CultureInfo.InvariantCulture, $"Quarter Length: {minutes} min");
         _overtimeButton.Text = _overtimeEnabled ? "Overtime: ON" : "Overtime: OFF";
+        if (_difficultyButton is not null)
+        {
+            _difficultyButton.Text = "Difficulty: " + DifficultyLabel(SelectedDifficulty);
+        }
     }
 
     private void SyncSettingsControls()

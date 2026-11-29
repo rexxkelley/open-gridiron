@@ -762,7 +762,7 @@ public sealed class SituationalCoachTests
         !IsBlitzPlay(play) &&
         play.Assignments.Count(static a => a.Kind == AssignmentKind.ZoneCover && a.DepthMeters >= 15f) >= 2;
 
-    private sealed class CoachFixture
+    internal sealed class CoachFixture
     {
         public required TeamDefinition HomeTeam { get; init; }
         public required TeamDefinition AwayTeam { get; init; }

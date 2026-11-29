@@ -37,6 +37,16 @@ internal static class ExhibitionChecks
 
         ExhibitionConfig selectedConfig = menu.BuildSelectedConfig(seed: 42);
         selectedConfig.Validate();
+        Require(selectedConfig.HomeDifficulty == AiDifficulty.Pro && selectedConfig.AwayDifficulty == AiDifficulty.Pro,
+            "The setup screen must default to the Pro reference difficulty.");
+        menu.CycleDifficulty();
+        menu.CycleDifficulty();
+        ExhibitionConfig legendConfig = menu.BuildSelectedConfig(seed: 42);
+        legendConfig.Validate();
+        Require(legendConfig.HomeDifficulty == AiDifficulty.Legend && legendConfig.AwayDifficulty == AiDifficulty.Legend,
+            $"Cycling the difficulty twice from Pro must select Legend, found {legendConfig.HomeDifficulty}.");
+        menu.CycleDifficulty();
+        Require(menu.SelectedDifficulty == AiDifficulty.Rookie, "The difficulty selector must wrap from Legend to Rookie.");
         host.RemoveChild(menu);
         menu.QueueFree();
 

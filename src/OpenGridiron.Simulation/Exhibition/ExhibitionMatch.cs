@@ -1215,6 +1215,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             }
         }
 
+        overrides = ApplyDifficulty(overrides);
         var options = new PlayOptions(offensePlay, defensePlay, Seed: _playsRandom.Next(),
             ScriptedQuarterback: Control(_possession) == ControlMode.Ai,
             AbilityOverrides: overrides, LineOfScrimmageXMeters: los,
@@ -1230,6 +1231,34 @@ public sealed partial class ExhibitionMatch : IDisposable
         _preSnapTick = _tick;
         ApplyHomeFieldPressureCadence();
         _phase = ExhibitionPhase.PreSnap;
+    }
+
+    /// <summary>
+    /// Applies each computer-controlled side's difficulty to its players' decision ratings for this play. Slots
+    /// 0..10 belong to the offense and 11..21 to the defense; a human side and the reference level are unchanged.
+    /// </summary>
+    private IReadOnlyList<SlotAbilityOverride>? ApplyDifficulty(IReadOnlyList<SlotAbilityOverride>? overrides)
+    {
+        if (overrides is null)
+        {
+            return null;
+        }
+
+        AiDifficultyProfile offense = AiDifficultyProfile.For(_config, _possession);
+        AiDifficultyProfile defense = AiDifficultyProfile.For(_config, ScrimmageSpots.Other(_possession));
+        if (offense.KeepsRatings && defense.KeepsRatings)
+        {
+            return overrides;
+        }
+
+        var adjusted = new SlotAbilityOverride[overrides.Count];
+        for (int i = 0; i < adjusted.Length; i++)
+        {
+            SlotAbilityOverride entry = overrides[i];
+            adjusted[i] = (entry.Slot < 11 ? offense : defense).Apply(entry);
+        }
+
+        return adjusted;
     }
 
     /// <summary>Applies the already-admitted hot-route replacement to the prepared offense definition.</summary>

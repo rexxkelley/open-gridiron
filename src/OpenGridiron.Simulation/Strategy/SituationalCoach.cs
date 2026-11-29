@@ -17,7 +17,7 @@ namespace OpenGridiron.Simulation.Strategy;
 /// and committed-history opponent adaptation. Completely deterministic given <c>(snapshot, team, choices, seed)</c>
 /// and never inspects private inputs or unrevealed opponent play calls.
 /// </summary>
-public sealed class SituationalCoach : ISituationalAiCoach
+public sealed partial class SituationalCoach : ISituationalAiCoach
 {
     private readonly TeamDefinition _homeTeam;
     private readonly TeamDefinition _awayTeam;
@@ -28,6 +28,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
     private readonly Dictionary<string, OffensePlayProfile> _offenseProfiles;
     private readonly Dictionary<string, DefensePlayProfile> _defenseProfiles;
     private readonly OpponentAdaptationTracker? _adaptationTracker;
+    private readonly TeamStrengthProfile _homeStrength;
+    private readonly TeamStrengthProfile _awayStrength;
+    private readonly GameFilmLedger _film = new();
     private readonly bool _recordDecisionTraces;
     private readonly List<SituationalDecisionTrace> _decisionTraces = [];
 
@@ -61,6 +64,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
         _awayKicker = DepthChartResolver.SelectKickerPlayer(away).Kicker ?? KickerAttributes.Reference;
         _homePunter = DepthChartResolver.SelectPunterPlayer(home).Kicker ?? KickerAttributes.PunterReference;
         _awayPunter = DepthChartResolver.SelectPunterPlayer(away).Kicker ?? KickerAttributes.PunterReference;
+        _homeStrength = TeamStrengthProfile.FromTeam(home);
+        _awayStrength = TeamStrengthProfile.FromTeam(away);
 
         _offenseProfiles = new Dictionary<string, OffensePlayProfile>(StringComparer.Ordinal);
         foreach (KeyValuePair<string, PlayDefinition> entry in offensePlaybook)
@@ -126,6 +131,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
     {
         ArgumentNullException.ThrowIfNull(commit);
         _adaptationTracker?.ObserveCommit(commit);
+        _film.Observe(commit, FilmOffenseCall, FilmDefenseLook);
     }
 
     /// <inheritdoc />
@@ -374,21 +380,26 @@ public sealed class SituationalCoach : ISituationalAiCoach
         OpponentTendencyProfile? oppProfile = _adaptationTracker?.GetProfile(opponent);
         string? lastCall = _adaptationTracker?.GetLastOffensePlayId(team);
 
+        AiDifficultyProfile difficulty = AiDifficultyProfile.For(snapshot.Config, team);
+        oppProfile = Scouted(oppProfile, difficulty);
+        OffenseCallContext context = BuildOffenseContext(team, situation, difficulty);
         float targetPassProb = ComputeTargetPassProbability(snapshot, tendencies, situation, oppProfile);
+        targetPassProb = AdjustPassProbability(targetPassProb, snapshot, situation, context, difficulty);
 
         var passCandidates = new List<(string Id, float Weight)>();
         var runCandidates = new List<(string Id, float Weight)>();
 
         foreach (OffensePlayProfile play in eligible)
         {
+            float fit = OffenseCallFactor(play, context, difficulty);
             if (play.Kind == PlayKind.Pass)
             {
-                float weight = ScorePassPlay(play, tendencies, situation, oppProfile, lastCall);
+                float weight = ScorePassPlay(play, tendencies, situation, oppProfile, lastCall) * fit;
                 passCandidates.Add((play.Id, weight));
             }
             else
             {
-                float weight = ScoreRunPlay(play, tendencies, situation, oppProfile, lastCall);
+                float weight = ScoreRunPlay(play, tendencies, situation, oppProfile, lastCall) * fit;
                 runCandidates.Add((play.Id, weight));
             }
         }
@@ -421,7 +432,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
         ulong seed)
     {
         TeamSide offenseTeam = ScrimmageSpots.Other(team);
-        OpponentTendencyProfile? oppProfile = _adaptationTracker?.GetProfile(offenseTeam);
+        AiDifficultyProfile difficulty = AiDifficultyProfile.For(snapshot.Config, team);
+        OpponentTendencyProfile? oppProfile = Scouted(_adaptationTracker?.GetProfile(offenseTeam), difficulty);
         string? lastCall = _adaptationTracker?.GetLastDefensePlayId(team);
 
         // Estimate opponent's expected pass tendency strictly from public state + committed history.
@@ -429,6 +441,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
         float observedDeepRate = oppProfile is { ObservedOffensePlays: >= 2 }
             ? oppProfile.ObservedDeepPassRate
             : 0.20f;
+        DefenseCallContext context = BuildDefenseContext(team, situation, expectedPass, difficulty);
 
         var candidates = new List<(string Id, float Weight)>(choices.Length);
         var families = choices.Select(GetDefenseProfile)
@@ -443,7 +456,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
             foreach (DefensePlayProfile play in family)
             {
                 float weight = ScoreDefensePlay(
-                    play, tendencies, situation, expectedPass, observedDeepRate, lastCall);
+                    play, tendencies, situation, expectedPass, observedDeepRate, lastCall) *
+                    DefenseCallFactor(play, context, difficulty);
                 candidates.Add((play.Id, weight * perCall));
             }
         }
@@ -1028,7 +1042,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
             MaxOutDepthMeters: 0f,
             IsMisdirection: false,
             IsRedZonePass: playId.Contains("redzone", StringComparison.OrdinalIgnoreCase) || playId.Contains("goal-line", StringComparison.OrdinalIgnoreCase),
-            IsGoalLineSpecific: playId.Contains("goal-line", StringComparison.OrdinalIgnoreCase));
+            IsGoalLineSpecific: playId.Contains("goal-line", StringComparison.OrdinalIgnoreCase),
+            Concepts: isRun ? OffenseConcepts.InsideRun : OffenseConcepts.QuickGame,
+            Family: isRun ? OffenseFamily.InsideRun : OffenseFamily.QuickPass);
     }
 
     private DefensePlayProfile GetDefenseProfile(string playId)
@@ -1054,7 +1070,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
             isPrevent ? 4 : 2,
             isPrevent ? 25f : 18f,
             isPrevent,
-            !isZone);
+            !isZone,
+            new CoverageLook(isPrevent ? ShellLook.Prevent : isZone ? ShellLook.TwoHigh : ShellLook.SingleHigh,
+                !isZone, isBlitz, SimPressure: false, isHeavyBox));
     }
 
     private static OffensePlayProfile ClassifyOffensePlay(string key, PlayDefinition play)
@@ -1111,8 +1129,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
         bool isRun = play.Kind == PlayKind.Run;
         bool isGoalLineSpecific = play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase);
         bool isGoalLineRun = isRun && !isKneel && (isGoalLineSpecific || tightEndOrFullbackCount >= 3);
+        // Perimeter runs only. Power and counter hit off tackle and remain short-yardage calls.
         bool isOutsideRun = isRun && !isKneel && carryAssignment is not null &&
-            MathF.Abs(carryAssignment.ZoneCenter.Y) > 2.5f;
+            MathF.Abs(carryAssignment.ZoneCenter.Y) > 5f;
         bool isInsideRun = isRun && !isKneel && !isOutsideRun;
         bool isQbRun = isRun && !isKneel &&
             handoffSlot < 0;
@@ -1125,6 +1144,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
              play.Id.Contains("redzone", StringComparison.OrdinalIgnoreCase) ||
              (maxRouteDepth <= 12f && avgRouteDepth <= 9f));
 
+        (OffenseConcepts concepts, OffenseFamily family) = CallConcepts.ClassifyOffense(play);
         return new OffensePlayProfile(
             key,
             play.Kind,
@@ -1143,7 +1163,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
             maxOutDepth,
             handoffSlot > 1,
             isRedZonePass,
-            isGoalLineSpecific);
+            isGoalLineSpecific,
+            concepts,
+            family);
     }
 
     private static DefensePlayProfile ClassifyDefensePlay(string key, PlayDefinition play)
@@ -1202,7 +1224,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
             deepDefenders,
             maxZoneDepth,
             isPrevent,
-            isMan);
+            isMan,
+            CallConcepts.ClassifyDefense(play));
     }
 
     private static Dictionary<string, PlayDefinition> BuildPlayDictionary(
@@ -1237,7 +1260,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
         float MaxOutDepthMeters,
         bool IsMisdirection,
         bool IsRedZonePass,
-        bool IsGoalLineSpecific);
+        bool IsGoalLineSpecific,
+        OffenseConcepts Concepts,
+        OffenseFamily Family);
 
     private sealed record DefensePlayProfile(
         string Id,
@@ -1248,7 +1273,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
         int DeepDefenders,
         float MaxZoneDepthMeters,
         bool IsPrevent,
-        bool IsManCoverage)
+        bool IsManCoverage,
+        CoverageLook Look)
     {
         public DefenseCallFamily Family => IsPrevent ? DefenseCallFamily.Prevent :
             IsHeavyBox ? DefenseCallFamily.HeavyBox :

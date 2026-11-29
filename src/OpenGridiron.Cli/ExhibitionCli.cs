@@ -68,7 +68,8 @@ internal static class ExhibitionCli
             arguments,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--home", "--away", "--seed", "--quarter-seconds", "--json", "--coach"
+                "--home", "--away", "--seed", "--quarter-seconds", "--json", "--coach", "--difficulty",
+                "--home-difficulty", "--away-difficulty"
             },
             new HashSet<string>(StringComparer.Ordinal) { "--no-ot", "--summary" });
         if (args.Positionals.Count != 0)
@@ -84,8 +85,9 @@ internal static class ExhibitionCli
         bool overtime = !args.Has("--no-ot");
         string coachMode = CoachMode(args.Optional("--coach"));
         ISituationalAiCoach? coach = CreateCoach(coachMode, home, away);
+        Difficulty difficulty = Difficulties(args);
 
-        GameRun run = RunGame(0, home, away, seed, quarterSeconds, overtime, coach, collectTicks: true);
+        GameRun run = RunGame(0, home, away, seed, quarterSeconds, overtime, coach, difficulty, collectTicks: true);
         if (!run.Completed || run.Error is not null)
         {
             string detail = run.Bundle is { } stuck
@@ -107,7 +109,7 @@ internal static class ExhibitionCli
         ExhibitionBoxScore box = run.BoxScore!;
         string json = GameReportExporter.ExportJson(box, final, bundle.HomeTeam, bundle.AwayTeam);
         stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"EXHIBITION_OK home={home} away={away} coach={coachMode} " +
+            $"EXHIBITION_OK home={home} away={away} coach={coachMode} {difficulty} " +
             $"score={box.Score.HomeScore}-{box.Score.AwayScore} " +
             $"plays={final.PlayNumber} ticks={final.GameTick.Value} hash={final.StateHash}"));
 
@@ -134,7 +136,8 @@ internal static class ExhibitionCli
             arguments,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--games", "--seed-start", "--quarter-seconds", "--parallel", "--json", "--coach"
+                "--games", "--seed-start", "--quarter-seconds", "--parallel", "--json", "--coach", "--difficulty",
+                "--home-difficulty", "--away-difficulty"
             },
             new HashSet<string>(StringComparer.Ordinal));
         if (args.Positionals.Count != 0)
@@ -148,6 +151,7 @@ internal static class ExhibitionCli
         int parallel = args.Int("--parallel", Math.Min(Environment.ProcessorCount, MaximumParallelism), 1,
             MaximumParallelism);
         string coachMode = CoachMode(args.Optional("--coach"));
+        Difficulty difficulty = Difficulties(args);
         if (seedStart > ulong.MaxValue - (ulong)(games - 1))
         {
             throw new CliUsageException("--seed-start plus the game count overflows the seed range.");
@@ -161,7 +165,7 @@ internal static class ExhibitionCli
             {
                 (string home, string away) = Matchup(index);
                 runs[index] = RunGame(index, home, away, seedStart + (ulong)index, quarterSeconds,
-                    overtime: true, CreateCoach(coachMode, home, away), collectTicks: false);
+                    overtime: true, CreateCoach(coachMode, home, away), difficulty, collectTicks: false);
             });
         }
         catch (AggregateException error)
@@ -174,6 +178,7 @@ internal static class ExhibitionCli
         TimeSpan wall = Stopwatch.GetElapsedTime(wallStart);
         BatchSummary summary = Summarize(runs, games, seedStart, quarterSeconds, parallel, coachMode, wall);
         WriteBatch(stdout, summary);
+        WriteSides(stdout, runs, difficulty);
 
         if (args.Optional("--json") is { } path)
         {
@@ -194,7 +199,8 @@ internal static class ExhibitionCli
             arguments,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--home", "--away", "--seed", "--quarter-seconds", "--coach"
+                "--home", "--away", "--seed", "--quarter-seconds", "--coach", "--difficulty",
+                "--home-difficulty", "--away-difficulty"
             },
             new HashSet<string>(StringComparer.Ordinal));
         if (args.Positionals.Count != 0)
@@ -208,9 +214,14 @@ internal static class ExhibitionCli
         ulong seed = args.ULong("--seed", 42);
         int quarterSeconds = args.Int("--quarter-seconds", DefaultQuarterSeconds, 120, 900);
         string coachMode = CoachMode(args.Optional("--coach"));
+        Difficulty difficulty = Difficulties(args);
 
         var config = new ExhibitionConfig(home, away, ControlMode.Ai, ControlMode.Ai,
-            RulesetCatalog.Pro2025, seed, quarterSeconds, OvertimeEnabled: true);
+            RulesetCatalog.Pro2025, seed, quarterSeconds, OvertimeEnabled: true)
+        {
+            HomeDifficulty = difficulty.Home,
+            AwayDifficulty = difficulty.Away
+        };
         using ExhibitionSessionBundle first = ExhibitionFactory.Create(config,
             CreateCoach(coachMode, home, away));
         using ExhibitionSessionBundle second = ExhibitionFactory.Create(config,
@@ -260,7 +271,7 @@ internal static class ExhibitionCli
         }
 
         stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
-            $"EXHIBITION_REPLAY_OK home={home} away={away} seed={seed} coach={coachMode} " +
+            $"EXHIBITION_REPLAY_OK home={home} away={away} seed={seed} coach={coachMode} {difficulty} " +
             $"score={firstFinal.Score.HomeScore}-{firstFinal.Score.AwayScore} " +
             $"plays={firstFinal.PlayNumber} ticks={firstFinal.GameTick.Value} hash={firstFinal.StateHash}"));
         return CliExitCodes.Success;
@@ -275,7 +286,7 @@ internal static class ExhibitionCli
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "One failed batch game is recorded and reported without hiding other completed games.")]
     private static GameRun RunGame(int index, string home, string away, ulong seed, int quarterSeconds,
-        bool overtime, ISituationalAiCoach? coach, bool collectTicks)
+        bool overtime, ISituationalAiCoach? coach, Difficulty difficulty, bool collectTicks)
     {
         var histogram = new LiveTickHistogram();
         var fieldGoals = new List<FieldGoalAttempt>();
@@ -283,7 +294,11 @@ internal static class ExhibitionCli
         try
         {
             var config = new ExhibitionConfig(home, away, ControlMode.Ai, ControlMode.Ai,
-                RulesetCatalog.Pro2025, seed, quarterSeconds, overtime);
+                RulesetCatalog.Pro2025, seed, quarterSeconds, overtime)
+            {
+                HomeDifficulty = difficulty.Home,
+                AwayDifficulty = difficulty.Away
+            };
             bundle = ExhibitionFactory.Create(config, coach, useSituationalCoach: coach is not null);
             long limit = MaximumTicks(quarterSeconds, overtime);
             bool completed = false;
@@ -568,6 +583,54 @@ internal static class ExhibitionCli
                 $"EXHIBITION_BATCH_FAILED games={report.Request.Games} completed={report.Completion.Completed} " +
                 $"deadlocks={report.Completion.Deadlocks} errors={report.Completion.Errors}"));
         }
+    }
+
+    /// <summary>
+    /// Difficulty for each computer-controlled side: <c>--difficulty</c> sets both, and <c>--home-difficulty</c>
+    /// or <c>--away-difficulty</c> override one side. The default is the reference level, pro.
+    /// </summary>
+    private static Difficulty Difficulties(CliArguments args)
+    {
+        AiDifficulty both = ParseDifficulty(args.Optional("--difficulty"), AiDifficulty.Pro, "--difficulty");
+        return new Difficulty(
+            ParseDifficulty(args.Optional("--home-difficulty"), both, "--home-difficulty"),
+            ParseDifficulty(args.Optional("--away-difficulty"), both, "--away-difficulty"));
+    }
+
+    private static AiDifficulty ParseDifficulty(string? value, AiDifficulty fallback, string option) => value switch
+    {
+        null => fallback,
+        "rookie" => AiDifficulty.Rookie,
+        "pro" => AiDifficulty.Pro,
+        "all-pro" => AiDifficulty.AllPro,
+        "legend" => AiDifficulty.Legend,
+        _ => throw new CliUsageException($"Option '{option}' must be rookie, pro, all-pro or legend.")
+    };
+
+    internal static string DifficultyName(AiDifficulty difficulty) => difficulty switch
+    {
+        AiDifficulty.Rookie => "rookie",
+        AiDifficulty.AllPro => "all-pro",
+        AiDifficulty.Legend => "legend",
+        _ => "pro"
+    };
+
+    /// <summary>Results by configured side, so a harder side can be measured against an easier one.</summary>
+    private static void WriteSides(TextWriter stdout, GameRun[] runs, Difficulty difficulty)
+    {
+        GameRun[] done = runs.Where(static run => run is { Completed: true, Error: null }).ToArray();
+        int homeWins = done.Count(static run => run.HomeScore > run.AwayScore);
+        int awayWins = done.Count(static run => run.AwayScore > run.HomeScore);
+        double games = Math.Max(1, done.Length);
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"EXHIBITION_BATCH_SIDES {difficulty} games={done.Length} home_wins={homeWins} away_wins={awayWins} " +
+            $"ties={done.Length - homeWins - awayWins} home_ppg={done.Sum(static run => run.HomeScore) / games:F2} " +
+            $"away_ppg={done.Sum(static run => run.AwayScore) / games:F2}"));
+    }
+
+    private readonly record struct Difficulty(AiDifficulty Home, AiDifficulty Away)
+    {
+        public override string ToString() => $"difficulty={DifficultyName(Home)}/{DifficultyName(Away)}";
     }
 
     private static string CoachMode(string? value) => value switch
