@@ -50,7 +50,7 @@ internal static partial class OffensePolicy
         Vector2 quarterbackPosition = Planar(quarterback);
         Vector2 carrierPosition = Planar(carrier);
         Vector2 runLane = RunLane(offense);
-        bool handoffRun = OffenseCoordination.IsRunningBackHandoffPlay(offense);
+        bool handoffRun = OffenseCoordination.HandoffSlot(offense) > 0;
         bool hasLead = HasLeadBack(offense);
         bool isOutsideRun = offense.Kind == PlayKind.Run && !hasLead && MathF.Abs(runLane.Y) > 2.5f;
         bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
@@ -432,7 +432,7 @@ internal static partial class OffensePolicy
         Vector2 qbPos = Planar(RequirePlayer(previous, 1));
         Vector2 carrierPos = Planar(Carrier(previous));
         Vector2 runLane = RunLane(offense);
-        bool handoffRun = OffenseCoordination.IsRunningBackHandoffPlay(offense);
+        bool handoffRun = OffenseCoordination.HandoffSlot(offense) > 0;
         bool hasLead = HasLeadBack(offense);
         bool isOutsideRun = offense.Kind == PlayKind.Run && !hasLead && MathF.Abs(runLane.Y) > 2.5f;
         bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
@@ -632,8 +632,9 @@ internal static partial class OffensePolicy
 
     private static Vector2 RunLane(PlayDefinition offense)
     {
-        // Prefer RB Carry landmark on RB handoff runs, otherwise QB Carry landmark
-        PlayAssignment? rbCarry = FindAssignment(offense, 1);
+        int handoffSlot = OffenseCoordination.HandoffSlot(offense);
+        // Pass concepts can use the back's carry landmark to sell the same exchange.
+        PlayAssignment? rbCarry = FindAssignment(offense, handoffSlot > 0 ? handoffSlot : 1);
         if (rbCarry is { Kind: AssignmentKind.Carry } && rbCarry.ZoneCenter != Vector2.Zero)
         {
             return rbCarry.ZoneCenter;

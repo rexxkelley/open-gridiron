@@ -1,0 +1,33 @@
+{
+  "id": "base-34-tite-cover-three",
+  "schemaVersion": 1,
+  "name": "Base 3-4 Tite Cover 3",
+  "shotgun": false,
+  "shell": "Cover3",
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 0.87, "y": -2.26 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.78, "y": 0 }, "eligible": false },
+    { "slot": 2, "role": "End", "alignmentMeters": { "x": 0.87, "y": 2.26 }, "eligible": false },
+    { "slot": 3, "role": "Linebacker", "alignmentMeters": { "x": 2.15, "y": -4.5 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 4.2, "y": -2 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 4.4, "y": 2 }, "eligible": false },
+    { "slot": 6, "role": "Linebacker", "alignmentMeters": { "x": 2.32, "y": 4.55 }, "eligible": false },
+    { "slot": 7, "role": "Cornerback", "alignmentMeters": { "x": 6.5, "y": -15.6 }, "eligible": false },
+    { "slot": 8, "role": "Cornerback", "alignmentMeters": { "x": 6.5, "y": 15.6 }, "eligible": false },
+    { "slot": 9, "role": "Safety", "alignmentMeters": { "x": 10.7, "y": -6 }, "eligible": false },
+    { "slot": 10, "role": "Safety", "alignmentMeters": { "x": 11.8, "y": 1.4 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "Rush", "zoneCenter": { "x": -1.65, "y": -3.35 } },
+    { "slot": 4, "kind": "ZoneCover", "zoneCenter": { "x": 7, "y": -3.6 }, "depthMeters": 7 },
+    { "slot": 5, "kind": "ZoneCover", "zoneCenter": { "x": 7, "y": 4.2 }, "depthMeters": 7 },
+    { "slot": 6, "kind": "ZoneCover", "zoneCenter": { "x": 5.5, "y": 12 }, "depthMeters": 5.5 },
+    { "slot": 7, "kind": "ZoneCover", "zoneCenter": { "x": 18, "y": -15.8 }, "depthMeters": 18 },
+    { "slot": 8, "kind": "ZoneCover", "zoneCenter": { "x": 18, "y": 15.8 }, "depthMeters": 18 },
+    { "slot": 9, "kind": "ZoneCover", "zoneCenter": { "x": 5.5, "y": -11 }, "depthMeters": 5.5 },
+    { "slot": 10, "kind": "ZoneCover", "zoneCenter": { "x": 18, "y": 0 }, "depthMeters": 18 }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "id": "strong-i-play-action-post",
+  "schemaVersion": 1,
+  "name": "Strong I Play Action Post",
+  "shotgun": false,
+  "concept": "PlayAction",
+  "slots": [
+    { "slot": 0, "role": "Quarterback", "alignmentMeters": { "x": -0.95, "y": 0 }, "eligible": false },
+    { "slot": 1, "role": "RunningBack", "alignmentMeters": { "x": -5.5, "y": 0 }, "eligible": true },
+    { "slot": 2, "role": "Receiver", "alignmentMeters": { "x": 0, "y": -15 }, "eligible": true },
+    { "slot": 3, "role": "Receiver", "alignmentMeters": { "x": -0.9, "y": 14 }, "eligible": true },
+    { "slot": 4, "role": "TightEnd", "alignmentMeters": { "x": 0, "y": 4.25 }, "eligible": true },
+    { "slot": 5, "role": "Fullback", "alignmentMeters": { "x": -3.1, "y": 1.45 }, "eligible": true },
+    { "slot": 6, "role": "Center", "alignmentMeters": { "x": 0, "y": 0 }, "eligible": false },
+    { "slot": 7, "role": "Guard", "alignmentMeters": { "x": 0, "y": -1.45 }, "eligible": false },
+    { "slot": 8, "role": "Tackle", "alignmentMeters": { "x": 0, "y": -2.9 }, "eligible": false },
+    { "slot": 9, "role": "Guard", "alignmentMeters": { "x": 0, "y": 1.45 }, "eligible": false },
+    { "slot": 10, "role": "Tackle", "alignmentMeters": { "x": 0, "y": 2.9 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "PassRoute", "route": "Curl", "depthMeters": 0 },
+    { "slot": 1, "kind": "Carry", "zoneCenter": { "x": 1.8, "y": 1.1 }, "depthMeters": 8 },
+    { "slot": 2, "kind": "PassRoute", "route": "Post", "depthMeters": 17 },
+    { "slot": 3, "kind": "PassRoute", "route": "Streak", "depthMeters": 21 },
+    { "slot": 4, "kind": "PassRoute", "route": "Drag", "depthMeters": 7 },
+    { "slot": 5, "kind": "CheckRelease", "route": "Flat", "depthMeters": 2 },
+    { "slot": 6, "kind": "PassProtect" },
+    { "slot": 7, "kind": "PassProtect" },
+    { "slot": 8, "kind": "PassProtect" },
+    { "slot": 9, "kind": "PassProtect" },
+    { "slot": 10, "kind": "PassProtect" }
+  ]
+}

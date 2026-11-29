@@ -42,6 +42,10 @@ scrimmage at `x = 0`; the offense attacks `+X` (ADR 019).
 
 Assignment members other than `slot` and `kind` are optional and use the `PlayAssignment` defaults:
 `route` defaults to `Slant`, `targetSlot` to `-1`, `zoneCenter` to `(0, 0)` and `depthMeters` to `0`.
+For a run, one eligible back, receiver or tight end can take the handoff with a non-quarterback
+`Carry` assignment. Run-pass options require this recipient. A nonzero `zoneCenter` on a `Rush`
+assignment supplies an initial entry landmark 0 to 5 m behind the line, with lateral displacement capped
+at 15 m. See the [M6-03 authoring examples](M6-playbook-expansion.md).
 `route` is required in practice for `PassRoute` because the default is a real route, but the loader also
 validates an explicitly supplied route for any kind. `ManCover` requires a non-negative `targetSlot`;
 `targetSlot` must reference a slot defined in the same document. Zone centers use the same finite geometry
@@ -78,8 +82,9 @@ so the initial snapshot, coverage leverage, route start and snap legality all us
 destination is not beyond the line, and an `AtSnap` move has no forward component. A play that authors motion
 rejects the additive manual motion command for the same snap; one motion per snap is the limit.
 
-Motion passes and motion sweeps remain future concept work: the motion only relocates a player before the
-snap. It does not yet bias a route stem, trigger a hot route or hand the ball to the motioned player.
+Motion commits the player at the destination before the snap. The [M6-03 expansion](M6-playbook-expansion.md)
+uses that alignment for a jet sweep with a live receiver handoff. A motion pass and continuous pre-snap
+movement still require additional gameplay work.
 
 `Load` accepts a generic definition, enforces at most one `Quarterback` and then calls
 `PlayDefinition.Validate` as a defence in depth. `LoadOffense`/`LoadOffenseFile` additionally require exactly
@@ -246,8 +251,8 @@ avoid conflicting with the in-flight controller/play-caller work; the authority 
 - The loader validates structure and geometry, not football legality (numbers of linemen, eligible receivers,
   route combinations). Those stay in scenario tests and the play runtime.
 - No script hooks, includes or external references exist by design.
-- Motion relocates one eligible receiver before the snap. It does not animate the pre-snap travel path, bias a
-  route, trigger a hot route, hand the ball to the motioned player or support motion passes/sweeps yet.
+- Motion relocates one eligible receiver before the snap. The jet sweep uses the committed alignment for its
+  live handoff. Continuous pre-snap movement and motion passes are outside the current runtime.
 - A manual motion request is one additive exhibition command (`ExhibitionCommandKind.ManualMotion`); there is no
   client control surface for it in this ticket. The client affordance is deferred to the presentation owner.
 - `PlayRoutePreview` anchors a route at the committed snapshot pose, so it already follows the motion

@@ -45,7 +45,7 @@ internal sealed class PlayRuntime
     private readonly (float MinY, float MaxY)?[]? _deepZoneLanes;
     private readonly ContactRuntime _contact;
     private readonly float _dt;
-    private readonly bool _handoffPlay;
+    private readonly PlayerId? _handoffTarget;
     private readonly PlayerAssignmentSnapshot[] _assignmentRows;
     private readonly int[] _routeCursorsScratch;
     private readonly PlayerDecisionDiagnostic[] _diagnosticsScratch;
@@ -54,7 +54,7 @@ internal sealed class PlayRuntime
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = PlayDrill.Freeze(options);
-        _handoffPlay = OffenseCoordination.IsRunningBackHandoffPlay(_options.Offense);
+        _handoffTarget = PlayDrill.HandoffTarget(_options.Offense);
         _dt = 1f / rate;
         _roster = roster;
 
@@ -150,6 +150,11 @@ internal sealed class PlayRuntime
         if (!_contact.AllowsBall(state.Contact, command))
         {
             return false;
+        }
+
+        if (command.Ball.Kind == BallActionKind.Handoff && _options.Offense.Kind == PlayKind.Run)
+        {
+            return command.Ball.Receiver == _handoffTarget;
         }
 
         if (command.Ball.Kind != BallActionKind.Pass)
@@ -256,7 +261,7 @@ internal sealed class PlayRuntime
                     Vector3 position = previous.Players[slot].PositionMeters;
                     Vector2 point = new(position.X, position.Y);
                     MoveIntent assist = default;
-                    if (_handoffPlay && requestedAction.Kind == BallActionKind.Handoff &&
+                    if (_handoffTarget.HasValue && requestedAction.Kind == BallActionKind.Handoff &&
                         tick.Value <= OffenseCoordination.ExchangeEnd(_options.Offense))
                     {
                         assist = OffenseCoordination.QuarterbackExchangeMove(_options.Offense, point);
@@ -498,10 +503,17 @@ internal sealed class PlayRuntime
             action = default;
         }
 
-        if (action.Kind == BallActionKind.Handoff && _handoffPlay &&
-            (action.Receiver?.Value != 2 || !OffenseCoordination.IsExchangeOpen(_options.Offense, tick.Value)))
+        if (action.Kind == BallActionKind.Handoff && _handoffTarget is { } handoffTarget)
         {
-            action = default;
+            bool receiverExchangeAheadOfLine = handoffTarget.Value > 2 &&
+                (state.QuarterbackCrossedLineOfScrimmage ||
+                 ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(_options, players[QuarterbackSlot]) ||
+                 ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(_options, players[handoffTarget.Value - 1]));
+            if (action.Receiver != handoffTarget || receiverExchangeAheadOfLine ||
+                !OffenseCoordination.IsExchangeOpen(_options.Offense, tick.Value))
+            {
+                action = default;
+            }
         }
 
         ContactState contact = _contact.Advance(state.Contact, previous, players, tick, action, contacts, events, defenseInputs);

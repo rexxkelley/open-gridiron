@@ -22,6 +22,14 @@ public static class PlayDrill
     /// <summary>Last play tick on which a designed exchange can be executed by authority.</summary>
     public static int ExchangeEndTick(PlayDefinition offense) => OffenseCoordination.ExchangeEnd(offense);
 
+    /// <summary>Roster identity of the designed handoff recipient, if the call has one.</summary>
+    public static PlayerId? HandoffTarget(PlayDefinition offense)
+    {
+        ArgumentNullException.ThrowIfNull(offense);
+        int slot = OffenseCoordination.HandoffSlot(offense);
+        return slot > 0 ? new PlayerId(slot + 1) : null;
+    }
+
     private static readonly JsonSerializerOptions DigestJsonOptions = new() { IncludeFields = true };
 
     public static MatchRunner Create(PlayOptions options) => Create(options, new MatchId(41));
@@ -30,6 +38,7 @@ public static class PlayDrill
     {
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
+        OffenseCoordination.ValidateHandoffRecipient(options.Offense);
         if (!Enum.IsDefined(options.DefensiveStrengthCall))
         {
             throw new ArgumentOutOfRangeException(nameof(options), "Undefined defensive strength call.");

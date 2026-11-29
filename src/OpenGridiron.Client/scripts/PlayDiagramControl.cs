@@ -2,6 +2,7 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
 using NumericsVector2 = System.Numerics.Vector2;
 
 namespace OpenGridiron.Client;
@@ -21,7 +22,8 @@ public enum DiagramStrokeKind
     ZoneDropStem,
     ManLink,
     Contain,
-    KickTrajectory
+    KickTrajectory,
+    Motion
 }
 
 /// <summary>Player marker plotted from a <see cref="PlaySlot"/> alignment.</summary>
@@ -195,8 +197,18 @@ public sealed record PlayDiagramModel(
         var strokes = new List<DiagramStroke>();
         var slotMap = new Dictionary<int, PlaySlot>(play.Slots.Count);
 
-        foreach (PlaySlot slot in play.Slots)
+        PlayMotion? motion = play.Motion is { Count: > 0 } moves ? moves[0] : null;
+        foreach (PlaySlot authored in play.Slots)
         {
+            PlaySlot slot = authored;
+            if (motion is { } move && move.Slot == authored.Slot)
+            {
+                slot = authored with { AlignmentMeters = move.AlignmentMeters };
+                strokes.Add(new DiagramStroke(DiagramStrokeKind.Motion,
+                    [ToOffenseUv(authored.AlignmentMeters), ToOffenseUv(slot.AlignmentMeters)],
+                    HasArrowhead: true, HasBlockCap: false, Dashed: true));
+            }
+
             slotMap[slot.Slot] = slot;
             bool isLineman = slot.Role is PositionRole.Center or PositionRole.Guard or PositionRole.Tackle;
             players.Add(new DiagramPlayerNode(
@@ -219,19 +231,24 @@ public sealed record PlayDiagramModel(
             }
         }
 
-        // Check whether this play has a backfield handoff (slot 1 Carry).
-        PlayAssignment? backCarry = play.Assignments.FirstOrDefault(static a => a.Slot == 1 && a.Kind == AssignmentKind.Carry);
-        PlayAssignment? qbCarry = play.Assignments.FirstOrDefault(static a => a.Slot == 0 && a.Kind == AssignmentKind.Carry);
-        PlayAssignment? activeCarry = backCarry ?? qbCarry;
+        int? handoffSlot = PlayDrill.HandoffTarget(play)?.Value - 1;
+        if (handoffSlot is null && play.Kind == PlayKind.Pass &&
+            play.Assignments.Any(static a => a is { Slot: 1, Kind: AssignmentKind.Carry }))
+        {
+            handoffSlot = 1;
+        }
+        PlayAssignment? activeCarry = play.Assignments.FirstOrDefault(
+            a => a.Slot == (handoffSlot ?? 0) && a.Kind == AssignmentKind.Carry);
         float runLeanY = activeCarry is not null && MathF.Abs(activeCarry.ZoneCenter.Y) > 0.2f
             ? MathF.Sign(activeCarry.ZoneCenter.Y) * 0.9f
             : 0f;
 
-        if (backCarry is not null && slotMap.TryGetValue(0, out PlaySlot? qbSlot) && slotMap.TryGetValue(1, out PlaySlot? rbSlot))
+        if (handoffSlot is { } carrier && slotMap.TryGetValue(0, out PlaySlot? qbSlot) &&
+            slotMap.TryGetValue(carrier, out PlaySlot? carrierSlot))
         {
             strokes.Add(new DiagramStroke(
                 DiagramStrokeKind.HandoffExchange,
-                [ToOffenseUv(qbSlot.AlignmentMeters), ToOffenseUv(rbSlot.AlignmentMeters)],
+                [ToOffenseUv(qbSlot.AlignmentMeters), ToOffenseUv(carrierSlot.AlignmentMeters)],
                 HasArrowhead: false,
                 HasBlockCap: false,
                 Dashed: true));
@@ -282,8 +299,7 @@ public sealed record PlayDiagramModel(
 
                 case AssignmentKind.Carry:
                     {
-                        // On back handoff plays, draw the run path from RB (slot 1), not duplicate from QB (slot 0).
-                        if (backCarry is not null && assignment.Slot == 0)
+                        if (handoffSlot.HasValue && assignment.Slot == 0)
                         {
                             break;
                         }
@@ -386,7 +402,9 @@ public sealed record PlayDiagramModel(
                         float attackX = isBlitzRusher ? -2.4f : -1.5f;
                         float slantY = slot.AlignmentMeters.Y * (isBlitzRusher ? 0.45f : 0.72f);
                         Vector2 p0 = ToDefenseUv(slot.AlignmentMeters);
-                        Vector2 p1 = ToDefenseUv(new NumericsVector2(attackX, slantY));
+                        Vector2 p1 = ToDefenseUv(assignment.ZoneCenter == NumericsVector2.Zero
+                            ? new NumericsVector2(attackX, slantY)
+                            : assignment.ZoneCenter);
                         strokes.Add(new DiagramStroke(
                             isBlitzRusher ? DiagramStrokeKind.Blitz : DiagramStrokeKind.Rush,
                             [p0, p1],
@@ -749,6 +767,7 @@ public sealed partial class PlayDiagramControl : Control
         DiagramStrokeKind.CheckRelease => (new Color("#66d9ff"), large ? 1.8f : 1.4f),
         DiagramStrokeKind.RunPath => (new Color("#ff922b"), large ? 2.8f : 2.2f),
         DiagramStrokeKind.HandoffExchange => (new Color("#ffd36ecc"), large ? 1.6f : 1.3f),
+        DiagramStrokeKind.Motion => (new Color("#6de3ec"), large ? 1.6f : 1.3f),
         DiagramStrokeKind.RunBlock => (new Color("#8ce99a"), large ? 1.6f : 1.2f),
         DiagramStrokeKind.PassProtect => (new Color("#7a9cb3"), large ? 1.5f : 1.1f),
         DiagramStrokeKind.Rush => (new Color("#ff9e64"), large ? 2.0f : 1.5f),

@@ -1520,7 +1520,7 @@ internal sealed class ContactRuntime(
                 {
                     int targetSlot = action.Receiver!.Value.Value - 1;
                     float dist = Vector3.Distance(players[ownerSlot].PositionMeters, players[targetSlot].PositionMeters);
-                    float reach = playOffense is not null && OffenseCoordination.IsRunningBackHandoffPlay(playOffense)
+                    float reach = playOffense is not null && OffenseCoordination.HandoffSlot(playOffense) > 0
                         ? OffenseCoordination.HandoffReachMeters : HandoffReachMeters;
                     if (dist <= reach && statuses[targetSlot] != ContactStatus.Downed)
                     {

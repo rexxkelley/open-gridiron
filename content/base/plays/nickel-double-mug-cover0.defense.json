@@ -1,0 +1,33 @@
+{
+  "id": "nickel-double-mug-cover0",
+  "schemaVersion": 1,
+  "name": "Nickel Double Mug Cover 0",
+  "shotgun": false,
+  "shell": "Man",
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 0.95, "y": -3.9 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.74, "y": -1.82 }, "eligible": false },
+    { "slot": 2, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.81, "y": 1.83 }, "eligible": false },
+    { "slot": 3, "role": "End", "alignmentMeters": { "x": 0.98, "y": 4.0 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 1.08, "y": -0.72 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 1.23, "y": 0.73 }, "eligible": false },
+    { "slot": 6, "role": "Cornerback", "alignmentMeters": { "x": 3.4, "y": -15.1 }, "eligible": false },
+    { "slot": 7, "role": "Cornerback", "alignmentMeters": { "x": 3.4, "y": 15.1 }, "eligible": false },
+    { "slot": 8, "role": "Cornerback", "alignmentMeters": { "x": 3.8, "y": 6.8 }, "eligible": false },
+    { "slot": 9, "role": "Safety", "alignmentMeters": { "x": 7.25, "y": -5.6 }, "eligible": false },
+    { "slot": 10, "role": "Safety", "alignmentMeters": { "x": 8.1, "y": 4.6 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "Rush" },
+    { "slot": 4, "kind": "Rush", "zoneCenter": { "x": -1.4, "y": -0.6 } },
+    { "slot": 5, "kind": "Rush", "zoneCenter": { "x": -1.4, "y": 0.6 } },
+    { "slot": 6, "kind": "ManCover", "targetSlot": 2 },
+    { "slot": 7, "kind": "ManCover", "targetSlot": 3 },
+    { "slot": 8, "kind": "ManCover", "targetSlot": 5 },
+    { "slot": 9, "kind": "ManCover", "targetSlot": 1 },
+    { "slot": 10, "kind": "ManCover", "targetSlot": 4 }
+  ]
+}

@@ -373,10 +373,13 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
 ```
 
-The default offense pool is `shotgun-slants`, `shotgun-verticals`, `shotgun-levels`, `shotgun-qb-draw`
-and `shotgun-qb-sweep`; the default defense pool is `cover1`, `cover2` and `cover3`. These equal the CLI
-`practice` pools. Play `n` uses `offense[n % count]`, `defense[n % count]`, seed `base + n` and the
-coverage shell derived from the defense id (`cover1` → Man, `cover2` → Cover2, `cover3` → Cover3).
+Default interactive practice starts with the familiar drills and then rotates through the built-in
+scrimmage catalog. Exhibition includes **RPO**, **Misdirection**, **Blitz**, and **Sim Pressure** under
+Concept. For an RPO, use the usual handoff input to give the ball, the receiver input to throw, or
+quarterback movement to keep it. [Call list and design notes](../../docs/milestones/M6-playbook-expansion.md)
+
+Play `n` uses `offense[n % count]`, `defense[n % count]`, seed `base + n` and the coverage shell
+declared by the defensive play, with a fixture-ID fallback (`cover1` → Man, `cover2` → Cover2, `cover3` → Cover3).
 `--seed`, `--plays-root`, `--offense-pool`, `--defense-pool` and `--plays` match the CLI's intent.
 `--offense` or `--defense` without a pool restricts that side to one selection for compatibility with
 single-play launches; `--shell` without `--defense` restricts the defense pool to that shell's fixture.

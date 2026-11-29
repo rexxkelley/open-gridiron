@@ -3,6 +3,7 @@
 using System.Collections.Immutable;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
@@ -559,6 +560,10 @@ public sealed class SituationalCoach : ISituationalAiCoach
             if (play.OutRouteCount >= 2)
             {
                 score *= 3.50f + 1.10f * play.OutRouteCount;
+                if (play.MaxOutDepthMeters >= yardsToGainMeters)
+                {
+                    score *= 1.6f;
+                }
             }
             else if (play.SidelineRouteCount > 0)
             {
@@ -667,7 +672,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
         OpponentTendencyProfile? opponentProfile,
         string? lastCall)
     {
-        float score = 1.0f;
+        float score = play.IsMisdirection ? 0.40f : 1.0f;
 
         if (situation.IsGoalLine || (situation.DistanceBucket == DistanceBucket.Short && situation.Down >= 3))
         {
@@ -1020,6 +1025,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
             IsDeepPass: playId.Contains("vertical", StringComparison.OrdinalIgnoreCase),
             SidelineRouteCount: playId.Contains("out", StringComparison.OrdinalIgnoreCase) ? 3 : 0,
             OutRouteCount: playId.Contains("out", StringComparison.OrdinalIgnoreCase) ? 3 : 0,
+            MaxOutDepthMeters: 0f,
+            IsMisdirection: false,
             IsRedZonePass: playId.Contains("redzone", StringComparison.OrdinalIgnoreCase) || playId.Contains("goal-line", StringComparison.OrdinalIgnoreCase),
             IsGoalLineSpecific: playId.Contains("goal-line", StringComparison.OrdinalIgnoreCase));
     }
@@ -1068,6 +1075,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
         int routeCount = 0;
         int sidelineRouteCount = 0;
         int outRouteCount = 0;
+        float maxOutDepth = 0f;
 
         foreach (PlayAssignment assignment in play.Assignments)
         {
@@ -1084,6 +1092,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
                 {
                     sidelineRouteCount++;
                     outRouteCount++;
+                    maxOutDepth = MathF.Max(maxOutDepth, assignment.DepthMeters);
                 }
                 else if (assignment.Route == RouteKind.Corner)
                 {
@@ -1094,8 +1103,9 @@ public sealed class SituationalCoach : ISituationalAiCoach
 
         float avgRouteDepth = routeCount > 0 ? routeDepthSum / routeCount : 0f;
 
+        int handoffSlot = OffenseCoordination.HandoffSlot(play);
         PlayAssignment? carryAssignment = play.Assignments
-            .FirstOrDefault(static a => a.Slot == 1 && a.Kind == AssignmentKind.Carry)
+            .FirstOrDefault(a => a.Kind == AssignmentKind.Carry && a.Slot == handoffSlot)
             ?? play.Assignments.FirstOrDefault(static a => a.Kind == AssignmentKind.Carry);
 
         bool isRun = play.Kind == PlayKind.Run;
@@ -1105,7 +1115,7 @@ public sealed class SituationalCoach : ISituationalAiCoach
             MathF.Abs(carryAssignment.ZoneCenter.Y) > 2.5f;
         bool isInsideRun = isRun && !isKneel && !isOutsideRun;
         bool isQbRun = isRun && !isKneel &&
-            !play.Assignments.Any(static a => a.Slot == 1 && a.Kind == AssignmentKind.Carry);
+            handoffSlot < 0;
 
         bool isPass = play.Kind == PlayKind.Pass && !isSpike;
         bool isDeepPass = isPass && (maxRouteDepth >= 18f || avgRouteDepth >= 14f);
@@ -1130,6 +1140,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
             isDeepPass,
             sidelineRouteCount,
             outRouteCount,
+            maxOutDepth,
+            handoffSlot > 1,
             isRedZonePass,
             isGoalLineSpecific);
     }
@@ -1170,7 +1182,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
             s.Role is PositionRole.End or PositionRole.DefensiveTackle or PositionRole.Linebacker);
 
         bool isBlitz = rushers >= 5;
-        bool isHeavyBox = rushers >= 6 || frontSevenCount >= 8 ||
+        // Heavy run fronts are defined by personnel. A six-man nickel pressure is still a pressure call.
+        bool isHeavyBox = frontSevenCount >= 8 ||
             play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase) ||
             play.Id.Contains("bear", StringComparison.OrdinalIgnoreCase);
         bool isPrevent = rushers <= 3 ||
@@ -1221,6 +1234,8 @@ public sealed class SituationalCoach : ISituationalAiCoach
         bool IsDeepPass,
         int SidelineRouteCount,
         int OutRouteCount,
+        float MaxOutDepthMeters,
+        bool IsMisdirection,
         bool IsRedZonePass,
         bool IsGoalLineSpecific);
 

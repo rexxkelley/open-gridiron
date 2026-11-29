@@ -361,6 +361,31 @@ public sealed class PlaybookLoaderTests
         Assert.Equal(readTargetSlot, play.ReadTargetSlot);
     }
 
+    [Theory]
+    [InlineData("Tackle", true)]
+    [InlineData("Receiver", false)]
+    public void DesignedHandoffRejectsAnIneligibleCarrier(string role, bool eligible)
+    {
+        string mutated = PlaybookTestSupport.Mutate("singleback-end-around.offense.json", document =>
+        {
+            document["slots"]![5]!["role"] = role;
+            document["slots"]![5]!["eligible"] = eligible;
+        });
+
+        InvalidDataException exception = PlaybookTestSupport.AssertRejected(mutated);
+        Assert.Contains("needs exactly one eligible back", exception.Message);
+    }
+
+    [Fact]
+    public void RushLandmarkMustBeOnTheOffensiveSideOfTheLine()
+    {
+        string mutated = PlaybookTestSupport.Mutate("nickel-double-mug-cover0.defense.json",
+            static document => document["assignments"]![4]!["zoneCenter"]!["x"] = 1f);
+
+        InvalidDataException exception = PlaybookTestSupport.AssertRejected(mutated);
+        Assert.Contains("rush lane behind the line of scrimmage", exception.Message);
+    }
+
     [Fact]
     public void UnknownConcept_IsRejected()
     {

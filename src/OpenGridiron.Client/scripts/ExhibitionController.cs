@@ -28,7 +28,6 @@ public sealed partial class ExhibitionController : Node3D
 {
     private const int MaxTicksPerFrame = 4;
     private const string RepositionRefusedTitle = "REPOSITION REFUSED";
-    private static readonly PlayerId RunningBack = new(2);
     private static readonly ControllerId OffenseController = new(1);
     private static readonly ControllerId DefenseController = new(2);
 
@@ -114,7 +113,7 @@ public sealed partial class ExhibitionController : Node3D
     private PlayerId? _defaultTarget;
     private ReadOnlyCollection<PlayerId> _receiverTargets = Array.AsReadOnly(Array.Empty<PlayerId>());
     private PassStyleMode _passStyle;
-    private bool _handoffPlay;
+    private PlayerId? _handoffTarget;
     private bool _handoffQueued;
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
@@ -2163,8 +2162,7 @@ public sealed partial class ExhibitionController : Node3D
         _qbScrambleLatched = false;
         _humanThrowTarget = null;
         _targetOverride = null;
-        _handoffPlay = offensePlay.Kind == PlayKind.Run && offensePlay.Assignments.Any(
-            static a => a is { Slot: 1, Kind: AssignmentKind.Carry });
+        _handoffTarget = PlayDrill.HandoffTarget(offensePlay);
         _receiverTargets = Array.AsReadOnly(PlayRouteGeometry.EligibleReceivers(options, activeSnap).ToArray());
         _defaultTarget = _receiverTargets.FirstOrDefault(target => offensePlay.Assignments.Any(
             a => a.Slot == target.Value - 1 && a.Kind == AssignmentKind.PassRoute));
@@ -2696,7 +2694,7 @@ public sealed partial class ExhibitionController : Node3D
 
             if (PlayControls.TryGetLivePassReceiverButton(@event, out int directIcon, out bool directPressed) && directPressed)
             {
-                if (_handoffPlay && joypad.HasValue && directIcon == 0)
+                if (_handoffTarget.HasValue && joypad.HasValue && directIcon == 0)
                 {
                     _handoffQueued = true;
                 }
@@ -2762,7 +2760,7 @@ public sealed partial class ExhibitionController : Node3D
             case PlayCommand.PassBlockHint or PlayCommand.Snap:
                 if (humanOffense && passState.CanThrowForwardPass)
                 {
-                    if (_handoffPlay)
+                    if (_handoffTarget.HasValue)
                     {
                         _handoffQueued = true;
                     }
@@ -2914,8 +2912,8 @@ public sealed partial class ExhibitionController : Node3D
 
         bool autoHandoff = _feel.AutoHandoffMesh && !move.Sprint &&
             _activePlayOptions!.Offense.Concept != PlayConcept.RunPassOption;
-        return _handoffPlay && _livePlayTicks < PlayDrill.ExchangeEndTick(_activePlayOptions!.Offense) &&
-            (_handoffQueued || autoHandoff) ? BallIntent.Handoff(RunningBack) : default;
+        return _handoffTarget is { } handoffTarget && _livePlayTicks < PlayDrill.ExchangeEndTick(_activePlayOptions!.Offense) &&
+            (_handoffQueued || autoHandoff) ? BallIntent.Handoff(handoffTarget) : default;
     }
 
     private void QueueThrow(ThrowButton? button, PlayerId? explicitTarget = null)

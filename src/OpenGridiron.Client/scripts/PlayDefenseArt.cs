@@ -140,8 +140,11 @@ internal static class PlayDefenseArt
                     rushers++;
                     if (positions.TryGetValue(PlayDrill.QuarterbackId, out Vector2 quarterback))
                     {
-                        pressure.Add(new DefensePressureArt(row.Player, "RUSH", defenderPosition,
-                            Vector2.Lerp(defenderPosition, quarterback, 0.9f)));
+                        Vector3 entry = frame.ToWorld(new Vector3(assignment.ZoneCenter, 0));
+                        Vector2 rushTarget = assignment.ZoneCenter == Vector2.Zero
+                            ? Vector2.Lerp(defenderPosition, quarterback, 0.9f)
+                            : new Vector2(entry.X, entry.Y);
+                        pressure.Add(new DefensePressureArt(row.Player, "RUSH", defenderPosition, rushTarget));
                     }
 
                     break;

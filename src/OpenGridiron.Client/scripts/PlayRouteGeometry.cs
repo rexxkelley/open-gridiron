@@ -2,6 +2,7 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Passing;
 using NumericsVector2 = System.Numerics.Vector2;
 using NumericsVector3 = System.Numerics.Vector3;
@@ -122,8 +123,13 @@ internal static class PlayRouteGeometry
         handoffStart = null;
         handoffEnd = null;
 
-        PlayAssignment? backCarry = FindCarry(offense, 1);
-        PlayAssignment? carry = backCarry ?? FindCarry(offense, 0);
+        int? handoffSlot = PlayDrill.HandoffTarget(offense)?.Value - 1;
+        if (handoffSlot is null && offense.Kind == PlayKind.Pass && FindCarry(offense, 1) is not null)
+        {
+            handoffSlot = 1;
+        }
+
+        PlayAssignment? carry = FindCarry(offense, handoffSlot ?? 0);
         if (carry is null || FindSlot(offense, carry.Slot) is not { } carrier)
         {
             return false;
@@ -131,8 +137,7 @@ internal static class PlayRouteGeometry
 
         Frame frame = For(options);
         start = Anchor(options, carrier, snapshot);
-        if (backCarry is not null && FindSlot(offense, 0) is { } quarterback &&
-            FindSlot(offense, 1) is not null)
+        if (handoffSlot.HasValue && FindSlot(offense, 0) is { } quarterback)
         {
             handoffStart = Anchor(options, quarterback, snapshot);
             handoffEnd = start;

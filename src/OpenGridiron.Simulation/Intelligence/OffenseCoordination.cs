@@ -30,23 +30,45 @@ internal static class OffenseCoordination
     private const float RunPassOptionGiveThreshold = 0.90f;
     private const float RunPassOptionKeepFallbackMeters = 2.4f;
 
-    /// <summary>True when the offensive play designates the running back (slot 1) as the primary runner.</summary>
-    internal static bool IsRunningBackHandoffPlay(PlayDefinition offense)
+    /// <summary>Resolves the authored non-QB carrier for a designed handoff.</summary>
+    internal static int HandoffSlot(PlayDefinition offense)
     {
         if (offense.Kind != PlayKind.Run)
         {
-            return false;
+            return -1;
         }
 
-        foreach (PlayAssignment assignment in offense.Assignments)
+        for (int assignmentIndex = 0; assignmentIndex < offense.Assignments.Count; assignmentIndex++)
         {
-            if (assignment.Slot == 1 && assignment.Kind == AssignmentKind.Carry)
+            PlayAssignment assignment = offense.Assignments[assignmentIndex];
+            if (assignment.Kind == AssignmentKind.Carry && assignment.Slot > 0)
             {
-                return true;
+                return assignment.Slot;
             }
         }
 
-        return false;
+        return -1;
+    }
+
+    // Schema v1 uses a single non-quarterback Carry assignment to identify the exchange recipient.
+    internal static void ValidateHandoffRecipient(PlayDefinition offense)
+    {
+        int slot = HandoffSlot(offense);
+        if (slot < 1)
+        {
+            if (offense.Concept == PlayConcept.RunPassOption)
+            {
+                throw new ArgumentException("A run-pass option needs a handoff recipient.");
+            }
+
+            return;
+        }
+
+        if (FindSlot(offense, slot) is not { Eligible: true } player || !PlayMotion.IsMovableRole(player.Role) ||
+            offense.Assignments.Any(a => a.Kind == AssignmentKind.Carry && a.Slot > 0 && a.Slot != slot))
+        {
+            throw new ArgumentException("A designed handoff needs exactly one eligible back, receiver or tight end.");
+        }
     }
 
     /// <summary>
@@ -61,7 +83,7 @@ internal static class OffenseCoordination
 
     internal static bool IsQuarterbackDraw(PlayDefinition offense, Vector2 lane) =>
         offense.Kind == PlayKind.Run && offense.Shotgun && MathF.Abs(lane.Y) <= 2.5f &&
-        !IsRunningBackHandoffPlay(offense);
+        HandoffSlot(offense) < 0;
 
     /// <summary>
     /// Full 11v11 quarterback decision engine: handles RB handoffs, QB draw/sweep, dropback rhythm, sequential
@@ -128,9 +150,10 @@ internal static class OffenseCoordination
                 return new PlayIntent(default, default, default);
             }
 
-            if (IsRunningBackHandoffPlay(offense))
+            int handoffSlot = HandoffSlot(offense);
+            if (handoffSlot > 0)
             {
-                return PlanHandoff(offense, previous, qb, tick, out decision, out diagnostic);
+                return PlanHandoff(offense, previous, qb, handoffSlot, tick, out decision, out diagnostic);
             }
 
             return PlanDesignedQuarterbackRun(offense, previous, qb, tick, qbProfile, out decision, out diagnostic);
@@ -460,8 +483,8 @@ internal static class OffenseCoordination
         return new MoveIntent(Axis(bestDir.X), Axis(bestDir.Y), Sprint: sprint);
     }
 
-    /// <summary>Plans the RB's approach to the mesh point before receiving the handoff.</summary>
-    internal static PlayIntent PlanRunningBackPreHandoff(
+    /// <summary>Plans the designated carrier's approach to the exchange.</summary>
+    internal static PlayIntent PlanPreHandoff(
         PlayDefinition offense,
         MatchSnapshot previous,
         PlayerSnapshot back,
@@ -475,8 +498,10 @@ internal static class OffenseCoordination
         Vector2 qbPos = Planar(qb);
         float side = RunSide(offense, lane);
         bool meshLive = previous.Passing?.Ball.Owner == qb.PlayerId && tick <= ExchangeEnd(offense);
+        bool receiverExchange = back.PlayerId.Value != 2;
         Vector2 meshPoint = meshLive
-            ? new Vector2(qbPos.X - (offense.Shotgun ? 0.20f : 0.45f), qbPos.Y - side * 0.25f)
+            ? new Vector2(qbPos.X - (offense.Shotgun ? 0.20f : 0.45f),
+                qbPos.Y + side * (receiverExchange ? 0.85f : -0.25f))
             : new Vector2(MathF.Max(lane.X, qbPos.X + 2f), lane.Y);
         aimPoint = meshPoint;
         reason = meshLive ? DecisionReason.HandoffMesh : DecisionReason.RunLaneCommit;
@@ -490,13 +515,14 @@ internal static class OffenseCoordination
 
         Vector2 dir = delta / dist;
         float throttle = Math.Clamp(dist / 1.25f, 0.55f, 1.0f);
-        return new PlayIntent(new MoveIntent(Axis(dir.X * throttle), Axis(dir.Y * throttle), Sprint: !offense.Shotgun), default);
+        return new PlayIntent(new MoveIntent(Axis(dir.X * throttle), Axis(dir.Y * throttle), Sprint: receiverExchange || !offense.Shotgun), default);
     }
 
     internal static bool IsExchangeOpen(PlayDefinition offense, long tick) =>
         tick >= (offense.Shotgun ? 12 : 23) && tick <= ExchangeEnd(offense);
 
-    internal static int ExchangeEnd(PlayDefinition offense) => offense.Shotgun ? 48 : 58;
+    internal static int ExchangeEnd(PlayDefinition offense) =>
+        offense.Shotgun ? 48 : HandoffSlot(offense) > 1 ? 78 : 58;
 
     internal const float HandoffReachMeters = 1.45f;
 
@@ -511,7 +537,7 @@ internal static class OffenseCoordination
         float side = RunSide(offense, lane);
         Vector2 landmark = start + (offense.Shotgun
             ? new Vector2(-0.12f, -side * 0.38f)
-            : new Vector2(-1.72f, side * 0.38f));
+            : new Vector2(-1.72f, HandoffSlot(offense) > 1 ? -side * 0.50f : side * 0.38f));
         Vector2 delta = (landmark - position) * 1.2f;
         return new MoveIntent(Axis(delta.X), Axis(delta.Y), Sprint: false, KeepFacing: offense.Shotgun);
     }
@@ -520,11 +546,12 @@ internal static class OffenseCoordination
         PlayDefinition offense,
         MatchSnapshot previous,
         PlayerSnapshot qb,
+        int handoffSlot,
         int tick,
         out DecisionTrace decision,
         out PlayerDecisionDiagnostic diagnostic)
     {
-        PlayerSnapshot? back = FindPlayer(previous, 2);
+        PlayerSnapshot? back = FindPlayer(previous, handoffSlot + 1);
         Vector2 qbPos = Planar(qb);
         if (back is null || tick > ExchangeEnd(offense))
         {
@@ -600,7 +627,8 @@ internal static class OffenseCoordination
         out PlayerDecisionDiagnostic diagnostic)
     {
         Vector2 qbPos = Planar(qb);
-        PlayerSnapshot? back = FindPlayer(previous, 2);
+        int handoffSlot = HandoffSlot(offense);
+        PlayerSnapshot? back = handoffSlot > 0 ? FindPlayer(previous, handoffSlot + 1) : null;
         Vector2 lane = OffensePolicy.GetRunLane(offense);
         Vector2 meshAim = back is null ? qbPos : Planar(back);
 

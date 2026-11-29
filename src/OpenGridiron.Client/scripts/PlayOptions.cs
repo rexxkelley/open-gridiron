@@ -3,6 +3,7 @@
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Intelligence;
 
 namespace OpenGridiron.Client;
@@ -118,10 +119,27 @@ internal static class PlayOptionsParser
             ? ResolveExplicitRoot(rootText)
             : FindPlaysRoot();
 
-        Dictionary<string, PlayDefinition> offenseDefinitions =
-            LoadPool(root, offensePool, offense: true);
-        Dictionary<string, PlayDefinition> defenseDefinitions =
-            LoadPool(root, defensePool, offense: false);
+        Dictionary<string, PlayDefinition> offenseDefinitions = LoadPool(root, offensePool, offense: true);
+        Dictionary<string, PlayDefinition> defenseDefinitions = LoadPool(root, defensePool, offense: false);
+
+        // Keep the opening drills and explicit selections stable. The default interactive session
+        // subsequently rotates through the same scrimmage catalog as the exhibition play caller.
+        bool defaultOffense = ReferenceEquals(offensePool, DefaultOffensePool);
+        bool defaultDefense = ReferenceEquals(defensePool, DefaultDefensePool);
+        if (!check && rootText is null && (defaultOffense || defaultDefense))
+        {
+            var (offenseCatalog, defenseCatalog) = ExhibitionFactory.LoadScrimmagePlaybooks(root);
+            if (defaultOffense)
+            {
+                offensePool = ExtendPool(offensePool, offenseDefinitions,
+                    offenseCatalog.Where(static play => play.Id is not ("qb-kneel" or "qb-spike")));
+            }
+
+            if (defaultDefense)
+            {
+                defensePool = ExtendPool(defensePool, defenseDefinitions, defenseCatalog);
+            }
+        }
         PlayDefinition defense = defenseDefinitions[defensePool[0]];
         var options = new PlayOptions(offenseDefinitions[offensePool[0]], defense,
             defense.Shell ?? ShellFor(defensePool[0]), seed,
@@ -171,6 +189,21 @@ internal static class PlayOptionsParser
         PlayDebug.All => "All",
         _ => throw new ArgumentOutOfRangeException(nameof(debug))
     };
+
+    private static string[] ExtendPool(string[] defaults, Dictionary<string, PlayDefinition> definitions,
+        IEnumerable<PlayDefinition> catalog)
+    {
+        var ids = new List<string>(defaults);
+        foreach (PlayDefinition play in catalog)
+        {
+            if (definitions.TryAdd(play.Id, play))
+            {
+                ids.Add(play.Id);
+            }
+        }
+
+        return [.. ids];
+    }
 
     private static Dictionary<string, PlayDefinition> LoadPool(string root, string[] ids, bool offense)
     {

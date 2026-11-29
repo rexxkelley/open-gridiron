@@ -61,7 +61,7 @@ internal static class PlayCallerChecks
             controller.QueueFree();
         }
 
-        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK offense=26 defense=14 diagrams=procedural pauseExclusivity=verified suggestions=situation-aware gamepad=verified defensePreSnap=verified packages=grouped favorites=persistent flip=mirrored timeout=authoritative");
+        GD.Print("OPENGRIDIRON_PLAY_CALLER_AND_PAUSE_OK diagrams=procedural pauseExclusivity=verified suggestions=situation-aware gamepad=verified defensePreSnap=verified packages=grouped favorites=persistent flip=mirrored timeout=authoritative");
     }
 
     private static void VerifyPlaybookCatalogAndDiagrams(ExhibitionController controller)
@@ -69,8 +69,15 @@ internal static class PlayCallerChecks
         IReadOnlyDictionary<string, PlayDefinition> offenseBook = controller.Match.OffensePlaybook;
         IReadOnlyDictionary<string, PlayDefinition> defenseBook = controller.Match.DefensePlaybook;
 
-        Require(offenseBook.Count >= 26, $"Expected at least 26 offensive plays, found {offenseBook.Count}.");
-        Require(defenseBook.Count >= 14, $"Expected at least 14 defensive plays, found {defenseBook.Count}.");
+        Require(offenseBook.Count >= 49, $"Expected at least 49 offensive plays, found {offenseBook.Count}.");
+        Require(defenseBook.Count >= 22, $"Expected at least 22 defensive plays, found {defenseBook.Count}.");
+
+        PlaySetup practice = PlayOptionsParser.Parse([]);
+        Require(practice.OffensePool.Count == offenseBook.Count - 2 &&
+                practice.OffensePool.Contains("shotgun-jet-sweep", StringComparer.Ordinal) &&
+                practice.DefensePool.Count == defenseBook.Count &&
+                practice.DefensePool.Contains("nickel-double-mug-sim-two", StringComparer.Ordinal),
+            "Interactive practice must expose the expanded scrimmage catalog.");
 
         var offenseFormations = new HashSet<string>(StringComparer.Ordinal);
         var offenseConcepts = new HashSet<string>(StringComparer.Ordinal);
@@ -94,8 +101,19 @@ internal static class PlayCallerChecks
             }
             else if (play.Kind == PlayKind.Run)
             {
-                Require(meta.ConceptGroup == "Run" && meta.ConceptBadge.StartsWith("RUN", StringComparison.Ordinal),
-                    $"Run play '{play.Id}' must carry RUN concept badge (got '{meta.ConceptBadge}').");
+                if (play.Concept == PlayConcept.RunPassOption)
+                {
+                    Require(meta.ConceptGroup == "RPO" && meta.ConceptBadge == "RPO",
+                        $"Option play '{play.Id}' must carry an RPO concept badge.");
+                    Require(diagram.Strokes.Any(static s => s.Kind == DiagramStrokeKind.PassRoutePrimary),
+                        $"Option play '{play.Id}' must show the pass read.");
+                }
+                else
+                {
+                    Require(meta.ConceptGroup is "Run" or "Misdirection" &&
+                            meta.ConceptBadge.StartsWith("RUN", StringComparison.Ordinal),
+                        $"Run play '{play.Id}' must carry a run or misdirection concept badge.");
+                }
                 Require(diagram.Strokes.Any(static s => s.Kind == DiagramStrokeKind.RunPath && s.HasArrowhead),
                     $"Run play '{play.Id}' diagram must include a RunPath arrow.");
                 Require(diagram.Strokes.Any(static s => s.Kind == DiagramStrokeKind.RunBlock && s.HasBlockCap),
@@ -122,13 +140,18 @@ internal static class PlayCallerChecks
                 $"Expected offense formation group '{expectedFormation}' to be represented.");
         }
 
-        foreach (string expectedConcept in new[] { "Pass", "Run", "Clock" })
+        PlayDiagramModel jet = PlayDiagramModel.Build(offenseBook["shotgun-jet-sweep"], isOffense: true);
+        Require(jet.Strokes.Any(static s => s.Kind == DiagramStrokeKind.Motion && s.HasArrowhead) &&
+                jet.Strokes.Any(static s => s.Kind == DiagramStrokeKind.HandoffExchange && s.Dashed),
+            "Jet sweep must diagram the motion and receiver exchange.");
+
+        foreach (string expectedConcept in new[] { "Pass", "Run", "RPO", "Misdirection", "Clock" })
         {
             Require(offenseConcepts.Contains(expectedConcept),
                 $"Expected offense concept group '{expectedConcept}' to be represented.");
         }
 
-        // Verify all 14 defensive plays: formations, shells, blitzes, man, zone, match, prevent.
+        // Verify defensive formations, coverage shells and pressure diagrams.
         var defenseFormations = new HashSet<string>(StringComparer.Ordinal);
         foreach (PlayDefinition play in defenseBook.Values)
         {
@@ -500,6 +523,15 @@ internal static class PlayCallerChecks
         Require(caller.InspectorDiagramModel!.Strokes.Any(static s => s.Kind == DiagramStrokeKind.RunPath),
             "Focused Run card diagram must update to show a RunPath after switching filters.");
 
+        caller.SelectSubFilterForCheck("RPO");
+        Require(caller.VisibleCards.Count >= 4 &&
+                caller.VisibleCards.All(static card => card.Play?.Concept == PlayConcept.RunPassOption),
+            "Offense Concept > RPO must expose the authored give, keep and throw calls.");
+        caller.SelectSubFilterForCheck("Misdirection");
+        Require(caller.VisibleCards.Any(static card => card.Key == "shotgun-jet-sweep") &&
+                caller.VisibleCards.Any(static card => card.Key == "singleback-end-around"),
+            "Offense Concept > Misdirection must expose the two receiver exchange calls.");
+
         caller.SelectSubFilterForCheck("Special Teams");
         Require(caller.VisibleCards.Count == 2 &&
                 caller.VisibleCards.Any(static c => c.KickKind == KickKind.FieldGoal) &&
@@ -609,6 +641,12 @@ internal static class PlayCallerChecks
             "Defense Concept > Blitz must contain only blitz calls.");
         Require(caller.InspectorDiagramModel!.Strokes.Any(static s => s.Kind == DiagramStrokeKind.Blitz),
             "Focused Blitz card diagram must contain Blitz arrows.");
+
+        caller.SelectSubFilterForCheck("Sim Pressure");
+        Require(caller.VisibleCards.Count >= 3 &&
+                caller.VisibleCards.All(static c => c.Metadata is { IsBlitz: false, RusherCount: 4 }) &&
+                caller.VisibleCards.Any(static c => c.Key == "nickel-double-mug-sim-two"),
+            "Defense Concept > Sim Pressure must show the four-rusher exchange calls.");
 
         caller.SelectSubFilterForCheck("Match");
         Require(caller.VisibleCards.Count >= 3 && caller.VisibleCards.All(static c => c.Metadata is { IsMatchCoverage: true }),

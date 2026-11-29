@@ -1,0 +1,32 @@
+{
+  "id": "empty-quick-outs",
+  "schemaVersion": 1,
+  "name": "Empty Quick Outs",
+  "shotgun": true,
+  "slots": [
+    { "slot": 0, "role": "Quarterback", "alignmentMeters": { "x": -5.15, "y": 0 }, "eligible": false },
+    { "slot": 1, "role": "Receiver", "alignmentMeters": { "x": -1.1, "y": 7 }, "eligible": true },
+    { "slot": 2, "role": "Receiver", "alignmentMeters": { "x": 0, "y": -18 }, "eligible": true },
+    { "slot": 3, "role": "Receiver", "alignmentMeters": { "x": 0, "y": 17 }, "eligible": true },
+    { "slot": 4, "role": "Receiver", "alignmentMeters": { "x": -0.9, "y": -8 }, "eligible": true },
+    { "slot": 5, "role": "Receiver", "alignmentMeters": { "x": -1.15, "y": 12 }, "eligible": true },
+    { "slot": 6, "role": "Center", "alignmentMeters": { "x": 0, "y": 0 }, "eligible": false },
+    { "slot": 7, "role": "Guard", "alignmentMeters": { "x": 0, "y": -1.45 }, "eligible": false },
+    { "slot": 8, "role": "Tackle", "alignmentMeters": { "x": 0, "y": -2.9 }, "eligible": false },
+    { "slot": 9, "role": "Guard", "alignmentMeters": { "x": 0, "y": 1.45 }, "eligible": false },
+    { "slot": 10, "role": "Tackle", "alignmentMeters": { "x": 0, "y": 2.9 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "PassRoute", "route": "Curl", "depthMeters": 0 },
+    { "slot": 1, "kind": "PassRoute", "route": "Out", "depthMeters": 5 },
+    { "slot": 2, "kind": "PassRoute", "route": "Streak", "depthMeters": 16 },
+    { "slot": 3, "kind": "PassRoute", "route": "Out", "depthMeters": 5.5 },
+    { "slot": 4, "kind": "PassRoute", "route": "Slant", "depthMeters": 5.5 },
+    { "slot": 5, "kind": "PassRoute", "route": "Curl", "depthMeters": 6 },
+    { "slot": 6, "kind": "PassProtect" },
+    { "slot": 7, "kind": "PassProtect" },
+    { "slot": 8, "kind": "PassProtect" },
+    { "slot": 9, "kind": "PassProtect" },
+    { "slot": 10, "kind": "PassProtect" }
+  ]
+}

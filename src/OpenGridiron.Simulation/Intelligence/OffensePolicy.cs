@@ -354,9 +354,9 @@ internal static partial class OffensePolicy
 
         if (assignment.Kind == AssignmentKind.Carry)
         {
-            // RB pre-handoff mesh approach (while QB still holds ball); once RB owns ball, PlayRuntime routes
+            // Approach the exchange while the QB owns the ball. After the exchange, PlayRuntime routes
             // to OffenseCoordination.PlanBallCarrier directly.
-            PlayIntent mesh = OffenseCoordination.PlanRunningBackPreHandoff(
+            PlayIntent mesh = OffenseCoordination.PlanPreHandoff(
                 offense, previous, player, tick, out DecisionReason meshReason, out Vector2 meshAim);
             diagnostic = new PlayerDecisionDiagnostic(player.PlayerId, meshReason, new PlayerId(1), meshAim);
             return mesh;

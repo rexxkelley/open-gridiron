@@ -1,0 +1,32 @@
+{
+  "id": "nickel-three-high-quarters",
+  "schemaVersion": 1,
+  "name": "Nickel 3 High Quarters",
+  "shotgun": false,
+  "slots": [
+    { "slot": 0, "role": "End", "alignmentMeters": { "x": 0.95, "y": -3.7 }, "eligible": false },
+    { "slot": 1, "role": "DefensiveTackle", "alignmentMeters": { "x": 0.75, "y": 0 }, "eligible": false },
+    { "slot": 2, "role": "End", "alignmentMeters": { "x": 0.95, "y": 3.8 }, "eligible": false },
+    { "slot": 3, "role": "Linebacker", "alignmentMeters": { "x": 3.2, "y": -3.0 }, "eligible": false },
+    { "slot": 4, "role": "Linebacker", "alignmentMeters": { "x": 2.15, "y": 0.95 }, "eligible": false },
+    { "slot": 5, "role": "Linebacker", "alignmentMeters": { "x": 3.6, "y": 3.6 }, "eligible": false },
+    { "slot": 6, "role": "Cornerback", "alignmentMeters": { "x": 7, "y": -15.9 }, "eligible": false },
+    { "slot": 7, "role": "Cornerback", "alignmentMeters": { "x": 7, "y": 15.4 }, "eligible": false },
+    { "slot": 8, "role": "Safety", "alignmentMeters": { "x": 9, "y": -6.0 }, "eligible": false },
+    { "slot": 9, "role": "Safety", "alignmentMeters": { "x": 9, "y": 6.0 }, "eligible": false },
+    { "slot": 10, "role": "Safety", "alignmentMeters": { "x": 12, "y": 0.15 }, "eligible": false }
+  ],
+  "assignments": [
+    { "slot": 0, "kind": "Rush" },
+    { "slot": 1, "kind": "Rush" },
+    { "slot": 2, "kind": "Rush" },
+    { "slot": 3, "kind": "ZoneCover", "zoneCenter": { "x": 6.1, "y": -10 }, "depthMeters": 6.1 },
+    { "slot": 4, "kind": "Rush", "zoneCenter": { "x": -1.2, "y": 0.68 } },
+    { "slot": 5, "kind": "ZoneCover", "zoneCenter": { "x": 6.1, "y": 10 }, "depthMeters": 6.1 },
+    { "slot": 6, "kind": "ZoneCover", "zoneCenter": { "x": 17, "y": -16 }, "depthMeters": 17 },
+    { "slot": 7, "kind": "ZoneCover", "zoneCenter": { "x": 17, "y": 16 }, "depthMeters": 17 },
+    { "slot": 8, "kind": "ZoneCover", "zoneCenter": { "x": 17, "y": -5.25 }, "depthMeters": 17 },
+    { "slot": 9, "kind": "ZoneCover", "zoneCenter": { "x": 17, "y": 5.25 }, "depthMeters": 17 },
+    { "slot": 10, "kind": "ZoneCover", "zoneCenter": { "x": 9, "y": 0 }, "depthMeters": 9 }
+  ]
+}

@@ -91,7 +91,7 @@ public partial class PlayPractice : Node3D
     private ReadOnlyCollection<PlayerId> _receiverTargets = Array.AsReadOnly(Array.Empty<PlayerId>());
     private PassStyleMode _passStyle;
     private bool _spectatorAutoQb;
-    private bool _handoffPlay;
+    private PlayerId? _handoffTarget;
     private bool _handoffQueued;
     private bool _qbScrambleLatched;
     private bool _protectBallHeld;
@@ -294,7 +294,7 @@ public partial class PlayPractice : Node3D
                 PlayControls.TryGetLivePassReceiverButton(@event, out int directIcon, out bool directPressed) &&
                 directPressed)
             {
-                if (_handoffPlay && directIcon == 0)
+                if (_handoffTarget.HasValue && directIcon == 0)
                 {
                     _handoffQueued = true;
                     _message = "Handoff queued";
@@ -412,12 +412,16 @@ public partial class PlayPractice : Node3D
         _humanThrowTarget = null;
         _targetOverride = null;
         _qbScrambleLatched = false;
-        _handoffPlay = effective.Offense.Kind == PlayKind.Run && effective.Offense.Assignments.Any(
-            static assignment => assignment is { Slot: 1, Kind: AssignmentKind.Carry });
+        _handoffTarget = PlayDrill.HandoffTarget(effective.Offense);
         _receiverTargets = Array.AsReadOnly(ForwardPassEligibility.EligibleReceivers(effective).ToArray());
         _defaultTarget = _receiverTargets.FirstOrDefault(target => effective.Offense.Assignments.Any(
             assignment => assignment.Slot == target.Value - 1 && assignment.Kind == AssignmentKind.PassRoute));
-        if (_defaultTarget == default(PlayerId) && _receiverTargets.Count > 0)
+        if (effective.Offense is { Concept: PlayConcept.RunPassOption, ReadTargetSlot: >= 1 } &&
+            _receiverTargets.Contains(new PlayerId(effective.Offense.ReadTargetSlot + 1)))
+        {
+            _defaultTarget = new PlayerId(effective.Offense.ReadTargetSlot + 1);
+        }
+        else if (_defaultTarget == default(PlayerId) && _receiverTargets.Count > 0)
         {
             _defaultTarget = _receiverTargets[0];
         }
@@ -754,9 +758,11 @@ public partial class PlayPractice : Node3D
         }
 
         // Request the mesh while it is available. Authority owns the exchange and its range.
-        bool autoHandoff = _feel.AutoHandoffMesh && !movement.Sprint;
-        return _handoffPlay && _ticks < PlayDrill.ExchangeEndTick(_options.Offense) && (_handoffQueued || autoHandoff)
-            ? BallIntent.Handoff(RunningBack) : default;
+        bool autoHandoff = _feel.AutoHandoffMesh && !movement.Sprint &&
+            _options.Offense.Concept != PlayConcept.RunPassOption;
+        return _handoffTarget is { } handoffTarget && _ticks < PlayDrill.ExchangeEndTick(_options.Offense) &&
+            (_handoffQueued || autoHandoff)
+            ? BallIntent.Handoff(handoffTarget) : default;
     }
 
     private void SubmitDefense()
@@ -793,7 +799,7 @@ public partial class PlayPractice : Node3D
             _defenseInput.Queue(_feel.InputBufferTicks);
             _message = "Defensive action queued";
         }
-        else if (CanThrow() && _handoffPlay)
+        else if (CanThrow() && _handoffTarget.HasValue)
         {
             _handoffQueued = true;
             _message = "Handoff queued";

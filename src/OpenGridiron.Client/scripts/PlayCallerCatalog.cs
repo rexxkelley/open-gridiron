@@ -3,6 +3,7 @@
 using System.Globalization;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Strategy;
 
@@ -92,7 +93,7 @@ public sealed class PlayCallerCatalog
 
     private static readonly string[] OffenseConceptOrder =
     [
-        AllFilter, "Pass", "Run", "Clock", "Special Teams"
+        AllFilter, "Pass", "Run", "RPO", "Misdirection", "Clock", "Special Teams"
     ];
 
     private static readonly string[] DefenseFormationOrder =
@@ -102,7 +103,7 @@ public sealed class PlayCallerCatalog
 
     private static readonly string[] DefenseConceptOrder =
     [
-        AllFilter, "Zone", "Man", "Match", "Blitz", "Prevent"
+        AllFilter, "Zone", "Man", "Match", "Blitz", "Sim Pressure", "Prevent"
     ];
 
     private readonly PlayCallerPreferences _preferences;
@@ -390,7 +391,7 @@ public sealed class PlayCallerCatalog
         int blockers = 0;
         int passProtectors = 0;
         PlayAssignment? carry = null;
-        bool backHandoff = false;
+        int handoffSlot = PlayDrill.HandoffTarget(play)?.Value - 1 ?? -1;
 
         foreach (PlayAssignment a in play.Assignments)
         {
@@ -414,9 +415,8 @@ public sealed class PlayCallerCatalog
                     passProtectors++;
                     break;
                 case AssignmentKind.Carry:
-                    if (a.Slot == 1)
+                    if (a.Slot == handoffSlot)
                     {
-                        backHandoff = true;
                         carry = a;
                     }
                     else
@@ -442,16 +442,28 @@ public sealed class PlayCallerCatalog
                 ? "Victory kneel to drain clock safely"
                 : "Immediate spike to stop game clock";
         }
+        else if (play.Concept == PlayConcept.RunPassOption)
+        {
+            conceptGroup = "RPO";
+            conceptBadge = "RPO";
+            primaryTag = "RPO";
+            PlayAssignment read = play.Assignments.First(a => a.Slot == play.ReadTargetSlot);
+            summary = $"{read.Route} read / handoff or QB keep";
+        }
         else if (play.Kind == PlayKind.Run)
         {
-            conceptGroup = "Run";
-            bool qbRun = !backHandoff;
+            bool receiverHandoff = handoffSlot > 1;
+            conceptGroup = receiverHandoff ? "Misdirection" : "Run";
+            bool qbRun = handoffSlot < 0;
             bool outside = carry is not null && MathF.Abs(carry.ZoneCenter.Y) > 2.5f;
             string runSubtype = play.Id.Contains("sneak", StringComparison.OrdinalIgnoreCase) ? "QB SNEAK"
                 : play.Id.Contains("draw", StringComparison.OrdinalIgnoreCase) ? "QB DRAW"
+                : play.Id.Contains("end-around", StringComparison.OrdinalIgnoreCase) ? "END AROUND"
+                : play.Id.Contains("jet-sweep", StringComparison.OrdinalIgnoreCase) ? "JET SWEEP"
                 : play.Id.Contains("sweep", StringComparison.OrdinalIgnoreCase) ? (qbRun ? "QB SWEEP" : "SWEEP")
                 : play.Id.Contains("toss", StringComparison.OrdinalIgnoreCase) ? "TOSS"
                 : play.Id.Contains("counter", StringComparison.OrdinalIgnoreCase) ? "COUNTER"
+                : play.Id.Contains("duo", StringComparison.OrdinalIgnoreCase) ? "DUO"
                 : play.Id.Contains("power", StringComparison.OrdinalIgnoreCase) ? "POWER"
                 : play.Id.Contains("iso", StringComparison.OrdinalIgnoreCase) ? "ISO"
                 : play.Id.Contains("dive", StringComparison.OrdinalIgnoreCase) ? "DIVE"
@@ -459,7 +471,7 @@ public sealed class PlayCallerCatalog
                 : "INSIDE RUN";
             conceptBadge = $"RUN · {runSubtype}";
             primaryTag = "RUN";
-            string carrierText = qbRun ? "QB keeper" : "RB handoff";
+            string carrierText = qbRun ? "QB keeper" : receiverHandoff ? "Receiver handoff" : "RB handoff";
             string laneText = outside ? "perimeter edge" : "interior gap";
             summary = string.Create(CultureInfo.InvariantCulture,
                 $"{carrierText} ({laneText}) · {blockers} run blockers");
@@ -467,7 +479,9 @@ public sealed class PlayCallerCatalog
         else
         {
             conceptGroup = "Pass";
-            string passSubtype = play.Id.Contains("screen", StringComparison.OrdinalIgnoreCase) ? "SCREEN"
+            string passSubtype = play.Concept == PlayConcept.Bootleg ? "BOOTLEG"
+                : play.Concept == PlayConcept.PlayAction ? "PLAY ACTION"
+                : play.Id.Contains("screen", StringComparison.OrdinalIgnoreCase) ? "SCREEN"
                 : play.Id.Contains("two-minute", StringComparison.OrdinalIgnoreCase) ? "SIDELINE"
                 : play.Id.Contains("goal-line", StringComparison.OrdinalIgnoreCase) || play.Id.Contains("redzone", StringComparison.OrdinalIgnoreCase) ? "RED ZONE"
                 : maxDepth >= 18f ? "DEEP PASS"
@@ -551,7 +565,11 @@ public sealed class PlayCallerCatalog
 
         if (play.Shotgun)
         {
-            return ("Shotgun", "Shotgun");
+            string label = id.Contains("-bunch-", StringComparison.Ordinal) ? "Gun Bunch"
+                : id.Contains("-trips-", StringComparison.Ordinal) ? "Gun Trips"
+                : id.Contains("-doubles-", StringComparison.Ordinal) ? "Gun Doubles"
+                : "Shotgun";
+            return ("Shotgun", label);
         }
 
         return ("Singleback", "Under Center");
@@ -569,7 +587,8 @@ public sealed class PlayCallerCatalog
         int containCount = 0;
         int deepZones = 0;
         float maxZoneDepth = 0f;
-        bool nonLinemanBlitz = false;
+        bool nonLinemanRush = false;
+        bool linemanDrops = false;
 
         var roleBySlot = new Dictionary<int, PositionRole>(play.Slots.Count);
         foreach (PlaySlot slot in play.Slots)
@@ -586,7 +605,7 @@ public sealed class PlayCallerCatalog
                     if (roleBySlot.TryGetValue(a.Slot, out PositionRole role) &&
                         role is not (PositionRole.End or PositionRole.DefensiveTackle))
                     {
-                        nonLinemanBlitz = true;
+                        nonLinemanRush = true;
                     }
 
                     break;
@@ -595,6 +614,7 @@ public sealed class PlayCallerCatalog
                     break;
                 case AssignmentKind.ZoneCover:
                     zoneCount++;
+                    linemanDrops |= roleBySlot[a.Slot] is PositionRole.End or PositionRole.DefensiveTackle;
                     if (a.DepthMeters > maxZoneDepth)
                     {
                         maxZoneDepth = a.DepthMeters;
@@ -618,7 +638,8 @@ public sealed class PlayCallerCatalog
         bool isGoalLine = id.Contains("goal-line", StringComparison.OrdinalIgnoreCase) ||
             id.Contains("bear", StringComparison.OrdinalIgnoreCase) ||
             dlCount + lbCount >= 8;
-        bool isBlitz = rushers >= 5 || (nonLinemanBlitz && rushers >= 5);
+        bool isBlitz = rushers >= 5;
+        bool isSimulatedPressure = rushers == 4 && nonLinemanRush && linemanDrops;
         bool isMatch = id.Contains("match", StringComparison.OrdinalIgnoreCase) ||
             id.Contains("palms", StringComparison.OrdinalIgnoreCase) ||
             id.Contains("split-field", StringComparison.OrdinalIgnoreCase) ||
@@ -629,9 +650,13 @@ public sealed class PlayCallerCatalog
         (string formationGroup, string formationLabel) = DeriveDefenseFormation(id, dlCount, lbCount, dbCount, isPrevent, isGoalLine);
         string personnel = string.Create(CultureInfo.InvariantCulture, $"{dlCount}-{lbCount}-{dbCount}");
 
-        string badge = DeriveDefenseBadge(play, isPrevent, isGoalLine, isBlitz, isMatch, isMan);
+        string badge = isSimulatedPressure ? "SIM PRESSURE"
+            : isBlitz && isMan && zoneCount == 0 ? "COVER 0 BLITZ"
+            : isMan && manCount >= 5 && deepZones == 2 ? "COVER 2 MAN"
+            : DeriveDefenseBadge(play, isPrevent, isGoalLine, isBlitz, isMatch, isMan);
         string conceptGroup = isPrevent ? "Prevent"
             : isBlitz ? "Blitz"
+            : isSimulatedPressure ? "Sim Pressure"
             : isMatch ? "Match"
             : isMan ? "Man"
             : "Zone";
@@ -974,7 +999,7 @@ public sealed class PlayCallerCatalog
         }
 
         float score = 10f;
-        string reason = meta.ConceptGroup == "Run" ? "BALANCED RUN" : "BALANCED PASS";
+        string reason = play.Kind == PlayKind.Run ? "BALANCED RUN" : "BALANCED PASS";
 
         if (isFourthDown)
         {
@@ -1334,7 +1359,8 @@ public sealed class PlayCallerCatalog
     private static bool IsOutsideRun(PlayDefinition play) =>
         play.Id.Contains("outside", StringComparison.OrdinalIgnoreCase) ||
         play.Id.Contains("sweep", StringComparison.OrdinalIgnoreCase) ||
-        play.Id.Contains("toss", StringComparison.OrdinalIgnoreCase);
+        play.Id.Contains("toss", StringComparison.OrdinalIgnoreCase) ||
+        play.Id.Contains("end-around", StringComparison.OrdinalIgnoreCase);
 
     private static string SuggestionTag(GameSituationAssessment situation)
     {

@@ -390,6 +390,15 @@ internal static class DefenseCoordination
             ? ContactIntent.Shed(SelectShedTechnique(seed, slot.Slot, tick, isRunDefense: false))
             : default;
 
+        Vector2 entry = assignment.ZoneCenter;
+        if (entry.X is >= -5f and < 0f && MathF.Abs(entry.Y) <= 15f &&
+            selfPos.X > entry.X + 0.25f && tick <= 50)
+        {
+            diagnostic = new PlayerDecisionDiagnostic(
+                self.PlayerId, DecisionReason.RushLaneTrack, qb.PlayerId, entry, 0.95f, dist, 0f);
+            return new DefenseIntent(DriveToward(selfPos, entry), rushContact);
+        }
+
         float sideSign = slot.AlignmentMeters.Y >= 0f ? 1f : -1f;
         float seedLaneOffset = (SeedUnit(seed, slot.Slot, 0x303) - 0.5f) * 0.55f;
 

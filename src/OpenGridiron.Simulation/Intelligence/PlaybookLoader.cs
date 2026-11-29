@@ -45,6 +45,7 @@ public static class PlaybookLoader
         try
         {
             definition.Validate();
+            OffenseCoordination.ValidateHandoffRecipient(definition);
         }
         catch (ArgumentException exception)
         {
@@ -444,6 +445,12 @@ public static class PlaybookLoader
                 ? ReadBoundedFloat(
                     depthElement, location + ".depthMeters", MinimumDepthMeters, MaximumDepthMeters)
                 : 0;
+
+            if (kind == AssignmentKind.Rush && zoneCenter != Vector2.Zero &&
+                (zoneCenter.X is < -5f or >= 0f || MathF.Abs(zoneCenter.Y) > 15f))
+            {
+                throw Error($"Playbook: '{location}.zoneCenter' must mark a rush lane behind the line of scrimmage.");
+            }
 
             if (kind == AssignmentKind.ManCover && targetSlot < 0)
             {
