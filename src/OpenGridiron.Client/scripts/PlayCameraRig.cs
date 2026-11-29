@@ -386,7 +386,7 @@ internal sealed class PlayCameraRig
         {
             standardDistance = MathF.Max(standardDistance,
                 FramingDistance(standardAim, formationSubjects[i], standardPitch, StandardPreSnapFovDegrees, aspect, sign,
-                    horizontalMargin: 0.92f, verticalMargin: 0.86f));
+                    horizontalMargin: context.PlayingDefense ? 0.92f : 0.76f, verticalMargin: 0.86f));
         }
 
         if (context.PlayingDefense)

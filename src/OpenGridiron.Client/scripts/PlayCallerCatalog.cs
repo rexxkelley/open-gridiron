@@ -315,6 +315,24 @@ public sealed class PlayCallerCatalog
         };
     }
 
+    internal static PlayCallerCardItem? RecommendLastSecondFieldGoal(ExhibitionSnapshot snapshot, TeamDefinition team)
+    {
+        if (snapshot.Phase != ExhibitionPhase.PlaySelection ||
+            snapshot.DownDistance is not { IsTryAttempt: false, IsKickoff: false, Down: >= 1 and < 4 } ||
+            snapshot.GameClock.RemainingTicks is <= 0 or > 6 * ExhibitionMatch.TickRateHz)
+        {
+            return null;
+        }
+
+        GameSituationAssessment situation = GameSituationEvaluator.Evaluate(
+            snapshot, snapshot.Possession, team.Tendencies, FindKicker(team));
+        return (situation.Quarter == 2 || situation.Quarter >= 4 || situation.IsOvertime) &&
+            situation.ScoreDifferential is >= -3 and <= 0 &&
+            situation.EstimatedFieldGoalDistanceYards <= MathF.Min(64f, situation.MaxFieldGoalRangeYards + 2f)
+            ? CreateFieldGoalCard(snapshot.DownDistance, $"{SuggestionTag(situation)} · LAST-SECOND FG")
+            : null;
+    }
+
     /// <summary>Chooses the try card recommended by the score/time chart and explains it from the committed situation.</summary>
     public static PlayCallerDecisionAdvice RecommendTry(
         ExhibitionSnapshot snapshot,
@@ -338,42 +356,15 @@ public sealed class PlayCallerCatalog
                 string.Create(CultureInfo.InvariantCulture, $"{tag} · take the sure point"));
     }
 
-    /// <summary>
-    /// True when a suggestion card is legal for the committed phase, down and field position. This mirrors the
-    /// play-caller surfaces: scrimmage cards need a scrimmage snap, punts need PreSnap, and a field goal is only
-    /// a PlaySelection suggestion when one last kick fits before halftime or the game ends. The catalog filters
-    /// suggestions with this predicate.
-    /// </summary>
+    /// <summary>Filters the scrimmage suggestions grid. Dedicated kick and try menus own special teams.</summary>
     public static bool IsSuggestionLegal(ExhibitionSnapshot snapshot, PlayCallerCardItem card)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(card);
-        if (snapshot.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap))
-        {
-            return false;
-        }
-
-        DownDistanceState down = snapshot.DownDistance;
-        return card.ActionKind switch
-        {
-            PlayCardActionKind.OffensePlay => card.Play is not null && !down.IsKickoff,
-            PlayCardActionKind.DefensePlay => card.Play is not null && !down.IsKickoff,
-            PlayCardActionKind.SpecialTeamsKick => card.KickKind switch
-            {
-                KickKind.Kickoff or KickKind.OnsideKick => down.IsKickoff,
-                KickKind.Punt => snapshot.Phase == ExhibitionPhase.PreSnap &&
-                    !down.IsKickoff && !down.IsTryAttempt,
-                KickKind.FieldGoal => snapshot.Phase == ExhibitionPhase.PreSnap ||
-                    (snapshot.Phase == ExhibitionPhase.PlaySelection && down.Down < 4 &&
-                     snapshot.GameClock.RemainingTicks is > 0 and <= 6 * ExhibitionMatch.TickRateHz),
-                KickKind.ExtraPoint => down.IsTryAttempt,
-                _ => false
-            },
-            PlayCardActionKind.SpecialTeamsDefense => down.IsTryAttempt,
-            PlayCardActionKind.TryOption => down.IsTryAttempt,
-            PlayCardActionKind.GoForIt => !down.IsKickoff && !down.IsTryAttempt && down.Down >= 4,
-            _ => false
-        };
+        return snapshot.Phase == ExhibitionPhase.PlaySelection &&
+            !snapshot.DownDistance.IsKickoff &&
+            card.Play is not null &&
+            card.ActionKind is PlayCardActionKind.OffensePlay or PlayCardActionKind.DefensePlay;
     }
 
     private static PlayMetadata ClassifyOffense(PlayDefinition play)
@@ -926,18 +917,6 @@ public sealed class PlayCallerCatalog
 
         if (isOffense)
         {
-            if (!snapshot.DownDistance.IsTryAttempt && !snapshot.DownDistance.IsKickoff &&
-                situation.Down is >= 1 and < 4 &&
-                situation.QuarterSecondsRemaining <= 6f &&
-                (situation.Quarter == 2 || situation.Quarter >= 4 || situation.IsOvertime) &&
-                situation.ScoreDifferential is >= -3 and <= 0 &&
-                situation.EstimatedFieldGoalDistanceYards <= situation.MaxFieldGoalRangeYards + 2f)
-            {
-                string reason = string.Create(CultureInfo.InvariantCulture,
-                    $"{SuggestionTag(situation)} · LAST-SECOND FG");
-                scored.Add((CreateFieldGoalCard(snapshot.DownDistance, reason), 110f));
-            }
-
             foreach (PlayDefinition play in playbook.Values)
             {
                 PlayMetadata meta = Classify(play, isOffense: true);

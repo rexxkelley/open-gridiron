@@ -1,6 +1,6 @@
 # ADR-022 · Live kickoff, punt and place-kick phases
 
-**Status:** Proposed for founder review under issue #56; onside kick extension under issue #44.
+**Status:** Proposed for founder review under issue #56; onside kick extension under issue #44; receiving return calls under issue #37.
 
 ## Decision
 
@@ -29,6 +29,26 @@ A declared onside kick is a live play from the strike. The kicking unit puts the
 The ball must travel ten yards before the kicking team may touch it. The receiving team may field it anywhere, and any receiving touch makes a later kicking recovery legal. A 0.3–0.55 s receiving read delay, escort blocks and a seeded low bounce decide the contest. The bounce loses most of its forward speed, skips laterally and, after the restraining line, may kick back toward the kicking team. A fast line drive is harder to field cleanly; a receiving hands player who reaches it first can muff it, leaving the ball live for either team. The first clean recovery ends the kick and fixes possession once: the receiving team takes over on a receiving recovery, while the kicking team retains possession on a legal kicking recovery. The onside recovery is not returned in this slice.
 
 The first illegal early touch by the kicking team is not a recovery: the receiving team is awarded the ball at the touch spot. The alternate five-yard penalty and re-kick option is deferred; the spot award is the deterministic choice. An untouched ball that crosses the receiving goal plane is a touchback, an untouched ball out of bounds is an out-of-bounds kick, and an untouched ball that comes to rest short is receiving possession at that spot. The game clock does not run during the onside flight; the next series starts normally. `LiveKickPlay.Onside.cs` owns the alignment, bounce, muff and adjudication, and all draws come from the kick's committed seeded stream.
+
+### Return calls (issue #37)
+
+The human receiving team commits one return direction before a kick through
+`ExhibitionCommandKind.ReturnCall`. A kickoff accepts Middle, Left and Right in PlaySelection or
+PreSnap; a fourth-down PlaySelection or PreSnap punt window adds Fair Catch. The
+authority rejects the wrong team, an AI receiver, a non-kick phase, a kickoff fair catch and a
+second call for the same kick before mutating state. The accepted value is stored until the kick
+starts and passed as `KickLiveStart.ReturnCall`; the committed call is published on
+`ExhibitionSnapshot.ReturnCall` and `KickLiveSnapshot.ReturnCall`. A scrimmage snap expires an
+unexecuted call, and an audible or pre-snap adjustment preserves the call across its rebuild.
+
+`LiveKickPlay` turns the call into a deterministic lane preference at the first fielding, a later
+cut weight and receiving-blocker leverage. It does not replace the AI path with a script: open
+coverage can still force a cut or a different finish. The kickoff and punt units keep their own
+lane geometry. An onside kick has no return, so a pre-kick return call is not passed to it. A punt
+fair catch uses the existing in-flight catch path and `RuleKick` spot, so the whistle ends at the
+catch with the receiving team in possession; a punt that first grounds is not a fair catch. Fakes and trick plays are out of this slice because the authority has no
+fake-kick mechanic, typed command or ruling; the presentation omits them rather than inventing an
+unavailable call.
 
 ### Field goals and extra points (issues #42 and #43)
 

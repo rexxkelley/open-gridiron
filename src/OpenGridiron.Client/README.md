@@ -306,11 +306,11 @@ identity and the active device determines the `1–5` or `A/B/X/Y/RB` binding:
 - the selected receiver route carries a filled-diamond `TGT` marker; other routes use an open-ring `SEC`
   marker and check-release uses a release-fork `CHK` marker, with small branch forks at route breaks;
 - pass protectors draw a bracket glyph and publish `PRO <n>`; run blockers draw a wedge glyph and publish
-  `RUN BLK <n>` with the run-side/back-side split;
+  `BLK <n>` with the run-side/back-side split;
 - a dashed `MOTION Pn` trace connects the authored alignment to a shifted committed pose; the route then
   starts from the shifted pose;
-- the Mike/count banner reads `MIKE P17 · LB · PRO 5` and `BOX 7 · L 3 R 3 M 1 · STRONG L` for a balanced
-  4-3, and `RUN LEFT · RUN BLK 9 (6/3)` with `BOX 7 · RUN 4 · BACK 3` for the dime front. Box sides, Mike
+- the Mike/count banner reads `MIKE P17 · LB · PRO 5` and `BOX 7 · L 3 R 3 M 1` for a balanced
+  4-3, and `RUN LEFT · BLK 9 (RUN 6 / BACK 3)` with `BOX 7 · RUN 4 · BACK 3` for the dime front. Box sides, Mike
   and the applied strength all follow the committed strength alignment; a pre-snap shift that changes
   strength re-resolves them. No defensive assignment, coverage or pressure row is read.
 
@@ -329,10 +329,20 @@ receiver. Press `]` to cycle to the next offense selection; the route tags, bran
 follow the new committed play. Practice has no team roster, so the badge identity falls back to `P3 · WR`;
 exhibition supplies the jersey and name. Press `Enter`/A; both overlays and the pre-snap receiver assignment
 lines must disappear on the first live frame, leaving only the compact throw binding. For the run read use
-`--offense shotgun-outside-zone --defense dime-cross-pressure`: expect `RUN LEFT · RUN BLK 9 (6/3)`,
+`--offense shotgun-outside-zone --defense dime-cross-pressure`: expect `RUN LEFT · BLK 9 (RUN 6 / BACK 3)`,
 `BOX 7 · RUN 4 · BACK 3` and nine `BLK` wedges. For the overloaded front use `--defense goal-line-bear`: expect
 `BOX 9 · L 3 R 3 M 3`. In exhibition, the pre-snap audible bar rebuilds the same committed options, so
 the art changes with the audible exactly as it does with a practice selection change. The headless
+Capture the review scenarios with Godot's renderer at 1600?900 from the repository root.
+
+```powershell
+& $godot --path src/OpenGridiron.Client --resolution 1600x900 -- --presentation-review-capture "$env:TEMP/open-gridiron-presentation"
+```
+
+The caller frames use deterministic situation snapshots. Field frames use a seeded exhibition and
+committed play calls, strength changes, audibles and snaps. The Empty Choice frames show all five
+bindings for both devices. The gamepad frames inject input through the Exhibition controller.
+
 `--exhibition-check` covers the attack-direction flip, the audible, a committed motion shift, balanced and
 overloaded fronts and assignment-independent protection reads.
 
@@ -433,13 +443,15 @@ live actor. The client submits typed commands through `MatchRunner.Submit` and a
 
 #### Exhibition pre-snap defense controls
 
-When the human controls the defense, the exhibition pre-snap bar offers the timeout and two adjustments
-besides waiting for the snap:
+When the human controls the defense, the exhibition pre-snap bar offers the timeout, the strength and
+defender adjustments, and the #23 step controls besides waiting for the snap:
 
 | Action | Control | Authority |
 |---|---|---|
 | Flip the strength call | `Strength: Flip` / `Strength: Auto` button, or `Y` / L3 | Validated `SetDefensiveStrength` for the human defense in `PreSnap`; the authority re-aligns the prepared play. |
 | Select the next defender | `Defender: Next` button, or `Tab` / D-pad up | Client-side control selection over the authoritative defensive roster; no simulation state is written. |
+| Nudge the selected defender | Arrow keys or a right-stick flick (`↑` press, `↓` drop, `←`/`→` lateral), or the `Step ↑/↓/←/→` buttons | The pending target is presentation-only until committed; the authority validates the destination. |
+| Commit the nudge | `Enter` / A while a target is pending, or the `Commit` button | One validated `RepositionDefender` command with the selected play-local `PlayerId` and play-frame alignment. |
 
 The strength button names the call the next press submits and refreshes from the committed
 `ExhibitionSnapshot.DefensiveStrength`. The controller resolves the human defense with
@@ -447,12 +459,59 @@ The strength button names the call the next press submits and refreshes from the
 authoritative roster, so the control works for either home or away defense. The chosen defender
 carries into the snap.
 
-The #23 repositioning half is not implemented. Moving or re-aligning an individually selected defender
-before the snap requires a new authority-owned alignment/ownership override contract (including
-offside and eligibility rules); that contract is not approved and does not exist on this base. The
-client therefore only selects among existing defenders and does not submit a reposition or movement
-command before the snap. Normal pre-snap player movement remains unavailable, and no alignment
-override is implied by the selection control.
+The #23 step control reads the selected defender's committed play-frame alignment from
+`ExhibitionSnapshot.ActivePlaySnapshot`. Each arrow press or right-stick flick moves a pending target
+by one metre without writing state; `Enter`/A (or `Commit`) submits the existing validated
+`RepositionDefender` command with `DefenderPlayerId` and `DefenderAlignmentMeters`. `Enter`/A still
+snaps normally when no step is pending, so offensive and defensive pre-snap inputs are unchanged.
+The pre-snap hint shows the committed alignment, the pending destination or the refusal reason.
+
+- A refused step (neutral zone, offensive clearance, field bounds, 0.5–12 m displacement, wrong phase
+  or a second shift) leaves the committed alignment and state hash untouched, clears the pending
+  target and reports the reason in the hint and banner. The authority remains final; the client's
+  validation mirror only explains the refusal.
+- The pending target resets when the selected defender changes, when the prepared play is rebuilt
+  (audible, motion, strength call, hot route, protection slide or new call) and at the snap.
+- The one-shot rule is authoritative: after an accepted step the hint reports `STEP USED THIS SNAP`
+  until the snap. A later audible, motion, strength call or new call returns the defender to the
+  called alignment and the client reads that committed alignment; it never reopens the step or
+  displays the abandoned override as if it survived.
+
+Repeatable manual scenario:
+
+```powershell
+dotnet build src/OpenGridiron.Client/OpenGridiron.Client.csproj -c Debug
+$godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --path src/OpenGridiron.Client -- --exhibition --seed 42
+```
+
+1. At the coin toss choose `Kick` (or wait for a defensive series). On the first defensive
+   `PreSnap`, confirm the pre-snap bar reads
+   `STEP DEFENDER · P… · … m deep, … m lateral · Arrows/R-Stick nudge · Enter/A commit`, alongside
+   `Defender: Next` and the strength button.
+2. Press `Tab` or D-pad up. The hint's player id follows the newly selected defender and any pending
+   target is cleared.
+3. Press `→` (or flick the right stick right). The hint changes to `STEP PENDING` with the one-metre
+   destination. Press `Enter`/A. The banner reads `DEFENDER STEPPED`, the committed defender is one
+   metre wider, and the hint reads `STEP USED THIS SNAP`. Press `Enter`/A again with no pending
+   target to confirm the normal snap still works.
+4. On a fresh pre-snap, press `↑` repeatedly until the pending depth reaches the neutral zone and
+   press `Enter`. The banner reads `REPOSITION REFUSED · A defender cannot align in or beyond the
+   neutral zone.`; the defender's committed alignment is unchanged. A target within 0.9 m of an
+   offensive player reports the same kind of refusal.
+5. Step a defender, then press `Y`/L3 to flip the strength call. The committed defenders re-align to
+   the new called strength and the hint remains `STEP USED THIS SNAP`; the abandoned step is not
+   shown. Wait for the snap and the next pre-snap bar returns to `STEP DEFENDER`.
+6. Repeat step 3 with the right stick and A to confirm the gamepad path reaches the same command.
+
+`--exhibition-check` runs the production input handlers headless and prints
+`OPENGRIDIRON_REPOSITION_KEYBOARD_OK`, `OPENGRIDIRON_REPOSITION_OFFSIDE_OK`,
+`OPENGRIDIRON_REPOSITION_GAMEPAD_OK` and
+`OPENGRIDIRON_EXHIBITION_REPOSITION_OK keyboard=committed gamepad=committed offside=refused reset=defender,play,snap`.
+It verifies a selected defender, a committed keyboard nudge, a refused offside step with an unchanged
+hash and alignment, the one-shot second-shift refusal, the strength-rebuild reset back to the called
+alignment, the snap reset and the gamepad stick/A path.
 
 #### Exhibition offense flip, packages and timeout
 
@@ -510,8 +569,11 @@ Exact 11v11 play recordings use backend `m4-play-v7`. Record fresh tapes for thi
 Phase-specific special teams are selected in the play caller: a kicked try opens a two-card PAT
 defense menu (`field-goal-block` / `field-goal-safe`) before the offense kick meter, and fourth
 down opens a Punt / Field Goal / Go For It decision instead of the old pre-snap Punt and FG
-buttons. Kickoff and punt return variants, fakes and trick plays are not executed by the
-authority yet, so the menus intentionally omit them; issue #37 is therefore only partially met.
+buttons. The receiving human also gets a separate return strip: kickoff offers Middle / Left /
+Right, and a fourth-down punt look adds Fair Catch. The committed call reaches the authority and
+the live kick executes it. Fakes and trick plays are still not executed by the authority because
+there is no fake-kick mechanic, so the menus intentionally omit them; see
+[Return calls (#37)](#return-calls-37).
 The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
 exchange, catch and carrier checks.
 
@@ -572,6 +634,48 @@ the calm-wind/no-wind-model cue, a seeded 45-yard make and miss through
 `SpecialTeamsResolver`, the read-only 3D aim guide, expired-banner clearing, and that the meter
 refuses to open over the coin toss. It prints
 `OPENGRIDIRON_KICK_AIM_OK profiles=5 wind=calm timing=keyboard+pad distance=short-long aim=off-center seeded=make+miss coinToss=clear`.
+
+### Return calls (#37)
+
+The receiving human calls the return from a compact strip that sits beside the kicking team's
+caller while a kick is still possible:
+
+| Phase | Offered calls | Where |
+|---|---|---|
+| Kickoff PlaySelection or PreSnap | Middle, Left, Right | Top-right return strip, even when the kicking caller is also open |
+| Fourth-down PlaySelection or PreSnap punt look | Middle, Left, Right, Fair Catch | Top-right return strip beside the 4th-down decision or defensive pre-snap bar |
+
+The strip sends `ExhibitionCommandKind.ReturnCall`; it never moves a player. The authority checks
+the receiving team, human control, the kick phase, the fair-catch restriction and the one-call
+limit before committing. The committed value is displayed (`CALLED: LEFT`) and the live kick
+publishes the same value on `KickLive.ReturnCall`. Middle/Left/Right bias the returner's lane,
+later cuts and the receiving blockers' leverage; coverage can still force a different cut, so the
+call is not a scripted result. Fair Catch ends an in-flight punt at the catch with the existing
+receiving spot. A punt that grounds is not a fair catch. An onside kick has no return, so a
+kickoff call is not executed if the kicking team declares an onside. The call stays out of the
+ordinary scrimmage caller and is expired by a scrimmage snap.
+
+Manual check:
+
+1. Start a human-vs-human short game and choose to receive the kickoff. The return strip appears
+   with Middle / Left / Right and no Fair Catch. Press Left and confirm `CALLED: LEFT`; the other
+   controls disable.
+2. Kick off. Once the kick is live, the returner's initial lane and the blocking leverage follow
+   the called side; the result banner still reports the authoritative outcome.
+3. On a fourth down, open the punt look. The strip adds Fair Catch. Call it, punt, and confirm the
+   whistle is a fair catch at the catch spot rather than a return.
+4. Confirm the strip is absent from the normal first/second/third-down scrimmage caller and after
+   the kick.
+
+`--exhibition-check` covers the same production strip and authority: it presses Left on a kickoff,
+asserts the displayed call equals `KickLive.ReturnCall`, verifies Fair Catch only appears for the
+punt look, and verifies the strip is hidden in the scrimmage caller. It prints
+`OPENGRIDIRON_RETURN_CALLS_OK kickoff=Left displayed=executed puntFairCatch=True scrimmageHidden=True`.
+
+**Known gap.** Fakes, fake punts/field goals, trick returns and surprise onside kicks are not
+implemented. The authority starts a live kick from `KickIntent` and a scrimmage play from `Snap`;
+it has no fake-kick mechanic, typed command or ruling. The menus omit those calls rather than
+inventing an unavailable option.
 
 #### Situational suggestions manual scenario (Issue #9)
 

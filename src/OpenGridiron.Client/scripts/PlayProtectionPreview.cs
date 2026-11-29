@@ -16,7 +16,7 @@ namespace OpenGridiron.Client;
 internal sealed class PlayProtectionPreview
 {
     private const float RingHeight = 0.045f;
-    private const float BannerHeight = 3.5f;
+    private const float BannerHeight = 4.5f;
     private const float MikeLabelHeight = 2.05f;
     private readonly Node3D _root;
     private readonly MeshInstance3D _ring;
@@ -25,7 +25,6 @@ internal sealed class PlayProtectionPreview
     private readonly Label3D _mikeLabel;
     private PlayOptions? _options;
     private MatchSnapshot? _snapshot;
-    private DefensiveStrengthState? _strength;
     private ProtectionRead _read = ProtectionRead.Empty;
 
     public PlayProtectionPreview(Node3D scene)
@@ -99,19 +98,18 @@ internal sealed class PlayProtectionPreview
         }
     }
 
-    public void Rebuild(PlayOptions options, MatchSnapshot? snapshot, DefensiveStrengthState? strength,
+    public void Rebuild(PlayOptions options, MatchSnapshot? snapshot,
         Func<PlayerId, ActorRosterIdentity?> identity)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(identity);
-        if (!ReferenceEquals(_options, options) || !ReferenceEquals(_snapshot, snapshot) || !Equals(_strength, strength))
+        if (!ReferenceEquals(_options, options) || !ReferenceEquals(_snapshot, snapshot))
         {
             _options = options;
             _snapshot = snapshot;
-            _strength = strength;
-            _read = PlayProtectionArt.Read(options, snapshot, strength);
+            _read = PlayProtectionArt.Read(options, snapshot);
             PlayRouteGeometry.Frame frame = PlayRouteGeometry.For(options);
-            NumericsVector3 banner = frame.ToWorld(new NumericsVector3(0.9f, 0f, 0f));
+            NumericsVector3 banner = frame.ToWorld(new NumericsVector3(12f, 0f, 0f));
             _banner.Position = PracticeField.Point(banner) + Vector3.Up * BannerHeight;
             _banner.Text = _read.Banner;
             _banner.Visible = true;

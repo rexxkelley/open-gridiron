@@ -89,7 +89,7 @@ internal sealed class PlayRoutePreview
         {
             usedLabels = DrawRun(options, offense, snapshot, usedLabels);
         }
-        else
+        if (offense.Kind == PlayKind.Pass || offense.Concept == PlayConcept.RunPassOption)
         {
             foreach (OffenseArtRow row in _rows)
             {
@@ -126,6 +126,11 @@ internal sealed class PlayRoutePreview
                 };
                 DrawRoute(path, material, width);
                 DrawRouteMarker(path[^1], row.Family);
+                if (PlayOffenseArt.IsOptionRead(offense, row.Slot))
+                {
+                    usedLabels = AddLabel(usedLabels, "RPO READ", path[^1], new Color("#ffd36e"));
+                }
+
                 if (row.Branch && row.Kind == AssignmentKind.PassRoute)
                 {
                     DrawBranchMarker(path);
@@ -149,7 +154,7 @@ internal sealed class PlayRoutePreview
             {
                 DrawMotionTrace(row);
                 usedLabels = AddLabel(usedLabels, FormattableString.Invariant($"⇢ MOTION P{row.Player.Value}"),
-                    Midpoint(PracticeField.Point(row.AuthoredMeters), PracticeField.Point(row.AnchorMeters)),
+                    PracticeField.Point(row.AuthoredMeters).Lerp(PracticeField.Point(row.AnchorMeters), 0.25f),
                     new Color("#ffd36e"));
             }
         }
@@ -301,24 +306,20 @@ internal sealed class PlayRoutePreview
     {
         Vector3 forward = Direction(frame, new NumericsVector3(1f, 0f, 0f));
         Vector3 lateral = Direction(frame, new NumericsVector3(0f, 1f, 0f));
-        Vector3 basePoint = anchor + Vector3.Up * GlyphHeight;
-        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _glyph);
-        AddLine(basePoint + lateral * 0.22f, basePoint + lateral * 0.22f + forward * 0.30f);
-        AddLine(basePoint + lateral * 0.22f + forward * 0.30f,
-            basePoint - lateral * 0.22f + forward * 0.30f);
-        AddLine(basePoint - lateral * 0.22f + forward * 0.30f, basePoint - lateral * 0.22f);
-        _mesh.SurfaceEnd();
+        Vector3 basePoint = anchor + Vector3.Up * GlyphHeight - forward * 0.85f;
+        Vector3 left = basePoint + lateral * 0.3f;
+        Vector3 right = basePoint - lateral * 0.3f;
+        DrawRibbon([left + forward * 0.38f, left, right, right + forward * 0.38f],
+            0.075f, _glyph, arrow: false);
     }
 
     private void DrawRunBlockGlyph(Vector3 anchor, PlayRouteGeometry.Frame frame)
     {
         Vector3 forward = Direction(frame, new NumericsVector3(1f, 0f, 0f));
         Vector3 lateral = Direction(frame, new NumericsVector3(0f, 1f, 0f));
-        Vector3 basePoint = anchor + Vector3.Up * GlyphHeight;
-        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _glyph);
-        AddLine(basePoint + lateral * 0.22f, basePoint + forward * 0.32f);
-        AddLine(basePoint + forward * 0.32f, basePoint - lateral * 0.22f);
-        _mesh.SurfaceEnd();
+        Vector3 basePoint = anchor + Vector3.Up * GlyphHeight - forward * 0.85f;
+        DrawRibbon([basePoint + lateral * 0.3f, basePoint + forward * 0.38f, basePoint - lateral * 0.3f],
+            0.075f, _glyph, arrow: false);
     }
 
     private void DrawMotionTrace(in OffenseArtRow row)
@@ -407,8 +408,6 @@ internal sealed class PlayRoutePreview
 
     private static Vector3 Direction(PlayRouteGeometry.Frame frame, NumericsVector3 offset) =>
         PracticeField.Point(frame.Offset(offset));
-
-    private static Vector3 Midpoint(Vector3 from, Vector3 to) => (from + to) * 0.5f;
 
     private static Vector3 Side(Vector3 segment) => segment.Cross(Vector3.Up).Normalized();
 

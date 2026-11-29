@@ -93,7 +93,9 @@ internal static class PlayOffenseArt
                 detail,
                 ForwardPassEligibility.IsEligibleReceiver(options, player),
                 selectedTarget == player,
-                checkdown || IsBreakRoute(assignment.Route) && assignment.Kind == AssignmentKind.PassRoute,
+                checkdown ||
+                (IsBreakRoute(assignment.Route) || IsOptionRead(options.Offense, slot.Slot)) &&
+                assignment.Kind == AssignmentKind.PassRoute,
                 PlanarDistance(anchor, authored),
                 anchor,
                 authored));
@@ -145,6 +147,9 @@ internal static class PlayOffenseArt
 
         return -1;
     }
+
+    internal static bool IsOptionRead(PlayDefinition offense, int slot) =>
+        offense.Concept == PlayConcept.RunPassOption && offense.ReadTargetSlot == slot;
 
     private static PlayAssignment? FindAssignment(PlayDefinition offense, int slot) =>
         offense.Assignments.FirstOrDefault(candidate => candidate.Slot == slot);

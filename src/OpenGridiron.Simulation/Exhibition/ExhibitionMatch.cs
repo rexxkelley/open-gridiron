@@ -87,6 +87,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private bool _hotRouteUsed;
     private PlayDefinition? _preparedOffensePlay;
     private TryOption _tryOption;
+    private ReturnVariant? _returnCall;
     private MatchRunner? _runner;
     private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
     private ImmutableArray<RosterPlayerDefinition> _activeDefenseLineup = [];
@@ -154,7 +155,12 @@ public sealed partial class ExhibitionMatch : IDisposable
             {
                 ArgumentNullException.ThrowIfNull(play);
                 play.Validate();
-                if (!_kickDefense.TryAdd(play.Id, play))
+                PlayDefinition frozen = play with
+                {
+                    Slots = play.Slots.ToImmutableArray(),
+                    Assignments = play.Assignments.ToImmutableArray()
+                };
+                if (!_kickDefense.TryAdd(frozen.Id, frozen))
                 {
                     throw new ArgumentException("Kick-defense play IDs must be unique.", nameof(kickDefense));
                 }
@@ -179,6 +185,9 @@ public sealed partial class ExhibitionMatch : IDisposable
     public ImmutableArray<string> DefensePlayIds => _defenseIds;
     public IReadOnlyDictionary<string, PlayDefinition> OffensePlaybook => _offense;
     public IReadOnlyDictionary<string, PlayDefinition> DefensePlaybook => _defense;
+
+    /// <summary>Gets the frozen place-kick defense used to validate a kicked try selection.</summary>
+    public PlayDefinition GetPlaceKickDefense(string id) => _kickDefense[id];
     public TeamDefinition? HomeTeam => _homeTeam;
     public TeamDefinition? AwayTeam => _awayTeam;
     public ImmutableArray<RosterPlayerDefinition> ActiveOffenseLineup => _activeOffenseLineup;
@@ -609,6 +618,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                     defenderId, defenderAlignment,
                     ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign),
                     _down.AttackSign, out _),
+            ExhibitionCommandKind.ReturnCall => CanCallReturn(command),
             _ => false
         };
     }
@@ -755,6 +765,12 @@ public sealed partial class ExhibitionMatch : IDisposable
                     string.Create(System.Globalization.CultureInfo.InvariantCulture,
                         $"player={command.DefenderPlayerId.Value};x={command.DefenderAlignmentMeters.Value.X:R};y={command.DefenderAlignmentMeters.Value.Y:R}"));
                 PreparePlay();
+                break;
+            case ExhibitionCommandKind.ReturnCall:
+                // Admission validated the receiving team, phase and variant. The call is consumed only by the
+                // next kickoff or punt, and a scrimmage snap clears it without affecting the play.
+                _returnCall = command.ReturnCall!.Value;
+                Emit(ExhibitionEventKind.ReturnCall, command.Team, _returnCall.Value.ToString());
                 break;
             case ExhibitionCommandKind.Snap:
                 if (_down.IsKickoff)
@@ -1092,7 +1108,11 @@ public sealed partial class ExhibitionMatch : IDisposable
             }
         }
 
+        // A pre-snap return call belongs to the upcoming kick, not the scrimmage rebuild an audible or
+        // adjustment performs, so preserve it across this one-shot rebuild.
+        ReturnVariant? returnCall = _returnCall;
         ClearPlay();
+        _returnCall = returnCall;
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
         // Manual motion and any accepted flip are committed first; hot routes compose on that alignment. Admission
         // already validated the route against the prepared formation, so an accepted adjustment is never dropped.
@@ -1255,6 +1275,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         _motionUsedThisSnap = false;
         _defenderReposition = null;
         _repositionUsedThisSnap = false;
+        // A return call is only for a kickoff or punt. A scrimmage snap expires it without touching the play.
+        _returnCall = null;
         _gameClock = _gameClock with { Running = !_down.IsTryAttempt && _gameClock.RemainingTicks > 0 };
         _playClock = _playClock with { Running = false };
         Emit(ExhibitionEventKind.Snap, _possession);
@@ -1470,6 +1492,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _historyHash = null;
         _defensiveStrength = null;
         _preparedOffensePlay = null;
+        _returnCall = null;
     }
 
     private ControlMode Control(TeamSide team) => team == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
@@ -1491,6 +1514,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             DefensiveStrength = _defensiveStrength,
             ProtectionSlide = _protectionSlide,
             HotRoute = _hotRoute,
+            ReturnCall = _returnCall,
             OffenseFlip = _offenseFlipped && _offenseId is { } flippedId && _offense.ContainsKey(flippedId)
                 ? new OffensePlayFlipState(flippedId, PreparedOffense(flippedId))
                 : null

@@ -27,6 +27,7 @@ namespace OpenGridiron.Client;
 public sealed partial class ExhibitionController : Node3D
 {
     private const int MaxTicksPerFrame = 4;
+    private const string RepositionRefusedTitle = "REPOSITION REFUSED";
     private static readonly PlayerId RunningBack = new(2);
     private static readonly ControllerId OffenseController = new(1);
     private static readonly ControllerId DefenseController = new(2);
@@ -45,6 +46,7 @@ public sealed partial class ExhibitionController : Node3D
     private readonly Dictionary<PlayerId, PracticeMotion> _motions = [];
 
     private readonly Camera3D _overviewCamera;
+    private bool? _gamepadReceiverPrompts;
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
     private readonly ExhibitionKickMeter _kickMeter;
@@ -81,6 +83,7 @@ public sealed partial class ExhibitionController : Node3D
     private DefensiveStrengthCue? _strengthCue;
     private Dictionary<PlayerId, ActorRosterIdentity> _activeRosterIdentities = [];
     private Dictionary<PlayerId, ContactActor> _activePlayActors = [];
+    private IReadOnlyList<SimulationEvent> _lastStepEventsForCheck = Array.Empty<SimulationEvent>();
     private TeamSide? _viewOffenseSide;
     private int _boundPlayIdentity = -1;
     private MatchSnapshot? _previousPlaySnapshot;
@@ -116,8 +119,19 @@ public sealed partial class ExhibitionController : Node3D
     private int _runnerProtectBufferTicks;
     private readonly CarrierMoveInput _carrierMoves = new();
     private PlayerId _controlledDefender = new(12);
+    private MatchId? _defenderSelectionMatch;
+    private TeamSide? _defenderSelectionTeam;
     private readonly DefensivePlayInput _defenseInput = new();
     private readonly CameraRelativeInputStabilizer _inputStabilizer = new();
+
+    // #23 pre-snap defensive step. The pending target is presentation-only; the command carries it to the authority.
+    private FieldDirection? _repositionPending;
+    private int _repositionPendingPlayerId = -1;
+    private string _repositionPendingFormation = string.Empty;
+    private (MatchId Match, int Play)? _repositionUsed;
+    private string _repositionSignature = string.Empty;
+    private string _repositionRejection = string.Empty;
+    private bool _repositionStickArmed = true;
 
     public ExhibitionController(ExhibitionConfig config, GameplayFeelConfig? feel = null)
     {
@@ -202,6 +216,10 @@ public sealed partial class ExhibitionController : Node3D
 
     internal bool IsHumanOffenseForCheck => ControlOf(_bundle.Match.Snapshot.Possession) == ControlMode.Human;
     internal PlayerId ControlledDefenderForCheck => _controlledDefender;
+    internal FieldDirection? RepositionPendingForCheck => _repositionPending;
+    internal string RepositionStatusForCheck => _playCaller.DefenderRepositionHintForCheck;
+    internal bool IsRepositionUsedThisSnapForCheck =>
+        RepositionUsed(_bundle.Match.Snapshot);
     internal bool IsShotgunPlayForCheck => _activePlayOptions?.Offense.Shotgun == true;
     internal int ReceiverTargetCountForCheck => _receiverTargets.Count;
     internal bool CanHumanThrowForCheck => CanHumanThrowNow;
@@ -215,6 +233,7 @@ public sealed partial class ExhibitionController : Node3D
     internal ExhibitionKickPresentation? KickPresentationForCheck => _kickPresentation;
     internal FieldScrimmageMarkers ScrimmageMarkersForCheck => _scrimmageMarkers;
     internal IReadOnlyDictionary<PlayerId, ContactActor> ActivePlayActorsForCheck => _activePlayActors;
+    internal IReadOnlyList<SimulationEvent> LastStepEventsForCheck => _lastStepEventsForCheck;
     internal IReadOnlyDictionary<PlayerId, ActorRosterIdentity> ActiveRosterIdentitiesForCheck => _activeRosterIdentities;
     internal IReadOnlyList<ExhibitionResultCue> ResultCueHistoryForCheck => _resultCueHistoryForCheck;
     internal bool IsPresentingKickForCheck => IsPresentingKick;
@@ -318,6 +337,16 @@ public sealed partial class ExhibitionController : Node3D
 
     public override void _Input(InputEvent @event)
     {
+        _gamepadReceiverPrompts = PracticeInput.ReceiverPromptDevice(@event) ?? _gamepadReceiverPrompts;
+        ExhibitionSnapshot inputSnap = _bundle.Match.Snapshot;
+        if (!_paused && !_kickMeter.IsActive && !_hud.IsCoinTossVisible && !_hud.IsPenaltyPromptVisible &&
+            !_hud.IsHalftimeVisible && !_hud.IsPostgameVisible &&
+            IsDefenderStepAvailable(inputSnap) && TryHandleDefenderStepInput(@event, inputSnap))
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (_paused || !@event.IsPressed() || @event.IsEcho() ||
             @event is not (InputEventKey { PhysicalKeycode: Key.Enter or Key.Space } or
                 InputEventJoypadButton { ButtonIndex: JoyButton.A }))
@@ -344,7 +373,10 @@ public sealed partial class ExhibitionController : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (!@event.IsPressed() && !PlayControls.IsThrowReleaseEvent(@event, out _))
+        // Pre-snap right-stick nudges are analog motion events; every other motion event keeps the old filter.
+        bool preSnapStick = @event is InputEventJoypadMotion &&
+            _bundle.Match.Snapshot.Phase == ExhibitionPhase.PreSnap;
+        if (!@event.IsPressed() && !preSnapStick && !PlayControls.IsThrowReleaseEvent(@event, out _))
         {
             return;
         }
@@ -452,7 +484,10 @@ public sealed partial class ExhibitionController : Node3D
         DefensiveStrengthCall? strengthCall = null,
         int? hotRouteSlot = null,
         RouteKind? hotRouteRoute = null,
-        ProtectionSlide? protectionSlide = null)
+        ProtectionSlide? protectionSlide = null,
+        int? defenderPlayerId = null,
+        FieldDirection? defenderAlignmentMeters = null,
+        ReturnVariant? returnCall = null)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         long nextSeq = checked(_gameCommandSeq[(int)team] + 1);
@@ -472,7 +507,10 @@ public sealed partial class ExhibitionController : Node3D
             StrengthCall = strengthCall,
             HotRouteSlot = hotRouteSlot,
             HotRouteRoute = hotRouteRoute,
-            ProtectionSlide = protectionSlide
+            ProtectionSlide = protectionSlide,
+            DefenderPlayerId = defenderPlayerId,
+            DefenderAlignmentMeters = defenderAlignmentMeters,
+            ReturnCall = returnCall
         };
 
         if (_bundle.Match.Submit(team, command))
@@ -585,6 +623,17 @@ public sealed partial class ExhibitionController : Node3D
             }
         };
 
+        _playCaller.ReturnCallRequested += call =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            TeamSide receiving = ReturningTeam(snap);
+            if (TrySubmitGameCommand(receiving, ExhibitionCommandKind.ReturnCall, returnCall: call))
+            {
+                _hud.ShowBanner("RETURN CALL", ExhibitionPlayCallerUi.ReturnCallLabel(call),
+                    new Color(TeamFor(receiving).PrimaryColorHex), 1.2);
+            }
+        };
+
         _playCaller.TryOptionSelected += option =>
         {
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
@@ -682,6 +731,9 @@ public sealed partial class ExhibitionController : Node3D
             }
         };
 
+        _playCaller.DefenderStepRequested += direction => TryStepDefender(direction);
+        _playCaller.DefenderStepConfirmRequested += () => TryConfirmDefenderStep();
+
         _kickMeter.KickSubmitted += intent =>
         {
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
@@ -777,6 +829,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private void HandleCommit(ExhibitionCommit commit, StepResult? playStep, bool presentTransitions)
     {
+        _lastStepEventsForCheck = playStep?.Events ?? Array.Empty<SimulationEvent>();
         ExhibitionSnapshot after = commit.After;
         if (presentTransitions && after.KickLive is { } live)
         {
@@ -826,6 +879,13 @@ public sealed partial class ExhibitionController : Node3D
         if (after.ActivePlaySnapshot is { } activeSnap)
         {
             EnsurePlayViewBound(after, activeSnap);
+        }
+
+        if (commit.Events.Any(static ev => ev.Kind == ExhibitionEventKind.RepositionDefender))
+        {
+            _repositionUsed = (after.MatchId, after.PlayNumber);
+            _hud.ShowBanner("DEFENDER STEPPED", "Alignment committed", new Color(TeamFor(OtherTeam(after.Possession)).PrimaryColorHex), 1.6);
+            _playView?.OnUiSound(PlayUiSound.Select);
         }
 
         if (playStep is { } step && _currentPlaySnapshot is { } previous)
@@ -915,7 +975,10 @@ public sealed partial class ExhibitionController : Node3D
         _hud.UpdateScoreboard(snap, _bundle.HomeTeam, _bundle.AwayTeam);
         _hud.UpdateMatchStats(snap, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam);
         _scrimmageMarkers.Update(snap);
-        _strengthCue?.Sync(snap, ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human);
+        bool viewingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
+            ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+        _strengthCue?.Sync(snap, viewingDefense);
+        RefreshPreSnapReposition(snap);
         if (snap.Phase is not (ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall) &&
             !IsPresentingKick)
         {
@@ -941,15 +1004,18 @@ public sealed partial class ExhibitionController : Node3D
             PositionOverviewCamera(snap);
         }
 
+        long callerSeconds = snap.Phase == ExhibitionPhase.PlaySelection && !snap.DownDistance.IsKickoff
+            ? (snap.GameClock.RemainingTicks + ExhibitionMatch.TickRateHz - 1) / ExhibitionMatch.TickRateHz
+            : 0;
         string uiKey = string.Create(CultureInfo.InvariantCulture,
             $"{snap.Phase}|{snap.Possession}|{snap.SelectedOffensePlayId}|{snap.SelectedDefensePlayId}|" +
             $"{snap.DownDistance.IsKickoff}|{snap.DownDistance.IsTryAttempt}|{_tryChoicePromptedForPlay}|" +
-            $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|" +
+            $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|{callerSeconds}|" +
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
             $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}|" +
             $"{snap.ProtectionSlide}|{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}|" +
-            $"{snap.OffenseFlip?.PlayId}");
+            $"{snap.ReturnCall}|{snap.OffenseFlip?.PlayId}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
             return;
@@ -1038,6 +1104,8 @@ public sealed partial class ExhibitionController : Node3D
                 {
                     TeamSide defense = OtherTeam(snap.Possession);
                     _playCaller.ShowTryDefenseSelection(snap, defense, TeamFor(defense),
+                        _bundle.Match.GetPlaceKickDefense("field-goal-block"),
+                        _bundle.Match.GetPlaceKickDefense("field-goal-safe"),
                         _bundle.Match.GetTeamCondition(defense),
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
                             snap, defense, isOffense: false, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
@@ -1165,7 +1233,42 @@ public sealed partial class ExhibitionController : Node3D
                 _playCaller.HideAll();
                 break;
         }
+
+        SyncReturnCallPanel(snap);
     }
+
+    /// <summary>
+    /// Shows the #37 return strip independently of the kicking team's caller. The strip appears only while a
+    /// return can still be called: kickoff selection or pre-snap, and a fourth-down selection or pre-snap punt look.
+    /// </summary>
+    private void SyncReturnCallPanel(ExhibitionSnapshot snap)
+    {
+        if (snap.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) ||
+            snap.DownDistance.IsTryAttempt)
+        {
+            _playCaller.HideReturnSelection();
+            return;
+        }
+
+        bool kickoff = snap.DownDistance.IsKickoff;
+        if (!kickoff && snap.DownDistance.Down != 4)
+        {
+            _playCaller.HideReturnSelection();
+            return;
+        }
+
+        TeamSide receiving = ReturningTeam(snap);
+        if (ControlOf(receiving) != ControlMode.Human)
+        {
+            _playCaller.HideReturnSelection();
+            return;
+        }
+
+        _playCaller.ShowReturnSelection(snap, TeamFor(receiving), kickoff, snap.ReturnCall);
+    }
+
+    private static TeamSide ReturningTeam(ExhibitionSnapshot snap) =>
+        OtherTeam(snap.DownDistance.IsKickoff ? snap.KickingTeam ?? snap.Possession : snap.Possession);
 
     private void OpenKickMeterFor(ExhibitionSnapshot snap, KickKind kind)
     {
@@ -1908,7 +2011,14 @@ public sealed partial class ExhibitionController : Node3D
             _defaultTarget = null;
         }
 
-        _controlledDefender = new PlayerId(offensePlay.Slots.Count + 1);
+        TeamSide defense = OtherTeam(snap.Possession);
+        if (_defenderSelectionMatch != snap.MatchId || _defenderSelectionTeam != defense ||
+            !DefenderRepositionControl.TryCommittedAlignment(activeSnap, snap.DownDistance, _controlledDefender, out _))
+        {
+            _controlledDefender = new PlayerId(offensePlay.Slots.Count + 1);
+            _defenderSelectionMatch = snap.MatchId;
+            _defenderSelectionTeam = defense;
+        }
         MatchSnapshot? fromHuddle = _huddlePose;
         TeamSide? fromOffense = _huddlePoseOffense;
 
@@ -2114,6 +2224,7 @@ public sealed partial class ExhibitionController : Node3D
             ? SelectedTarget()
             : null;
 
+        _playView.GamepadReceiverPrompts = _gamepadReceiverPrompts;
         _playView.SetManualControl(controlled, controllingDefense, smoothCamera: true);
         _playView.SetDefensiveStrength(snap.DefensiveStrength);
         _playView.SetAimingPassLead(!controllingDefense && phase == PlayPhase.Live && passState.CanThrowForwardPass
@@ -2215,8 +2326,15 @@ public sealed partial class ExhibitionController : Node3D
 
     private void HandlePreSnapInput(InputEvent @event, ExhibitionSnapshot snap)
     {
-        if (!@event.IsPressed() || @event.IsEcho())
+        bool stickMotion = @event is InputEventJoypadMotion;
+        if ((!stickMotion && !@event.IsPressed()) || @event.IsEcho())
         {
+            return;
+        }
+
+        if (TryHandleDefenderStepInput(@event, snap))
+        {
+            GetViewport().SetInputAsHandled();
             return;
         }
 
@@ -2282,6 +2400,87 @@ public sealed partial class ExhibitionController : Node3D
                 GetViewport().SetInputAsHandled();
                 break;
         }
+    }
+
+    /// <summary>
+    /// Production bindings for the #23 step: Arrows or the right stick nudge the pending target; Enter/A commits
+    /// only while a target is pending, so an empty Enter/A still snaps exactly as before.
+    /// </summary>
+    private bool TryHandleDefenderStepInput(InputEvent @event, ExhibitionSnapshot snap)
+    {
+        if (@event.IsEcho())
+        {
+            return false;
+        }
+
+        if (@event is InputEventJoypadMotion motion)
+        {
+            if (motion.Axis is not (JoyAxis.RightX or JoyAxis.RightY))
+            {
+                return false;
+            }
+
+            float value = motion.AxisValue;
+            if (MathF.Abs(value) < 0.35f)
+            {
+                _repositionStickArmed = true;
+                return false;
+            }
+
+            if (!_repositionStickArmed || MathF.Abs(value) < 0.65f)
+            {
+                return false;
+            }
+
+            _repositionStickArmed = false;
+            DefenderStepDirection stickDirection = motion.Axis == JoyAxis.RightX
+                ? value > 0 ? DefenderStepDirection.Right : DefenderStepDirection.Left
+                : value < 0 ? DefenderStepDirection.Press : DefenderStepDirection.Drop;
+            if (IsDefenderStepAvailable(snap))
+            {
+                TryStepDefender(stickDirection);
+            }
+
+            return true;
+        }
+
+        if (@event is InputEventJoypadButton { Pressed: true, ButtonIndex: JoyButton.A } &&
+            _repositionPending is not null)
+        {
+            TryConfirmDefenderStep();
+            return true;
+        }
+
+        if (@event is not InputEventKey { Pressed: true } key)
+        {
+            return false;
+        }
+
+        if (key.PhysicalKeycode == Key.Enter && _repositionPending is not null)
+        {
+            TryConfirmDefenderStep();
+            return true;
+        }
+
+        DefenderStepDirection? keyboardDirection = key.PhysicalKeycode switch
+        {
+            Key.Up => DefenderStepDirection.Press,
+            Key.Down => DefenderStepDirection.Drop,
+            Key.Left => DefenderStepDirection.Left,
+            Key.Right => DefenderStepDirection.Right,
+            _ => null
+        };
+        if (keyboardDirection is not { } stepDirection)
+        {
+            return false;
+        }
+
+        if (IsDefenderStepAvailable(snap))
+        {
+            TryStepDefender(stepDirection);
+        }
+
+        return true;
     }
 
     private void HandleLivePlayInput(InputEvent @event, ExhibitionSnapshot snap)
@@ -2681,19 +2880,210 @@ public sealed partial class ExhibitionController : Node3D
 
     private void SwitchDefender()
     {
+        ExhibitionSnapshot snapshot = _bundle.Match.Snapshot;
         // Scrimmage snapshots use play-local team identities: the offensive slots come first and the
         // defensive players follow them. Game-level commands use Home/Away sides, so read the
         // defense's play-local TeamId from the authoritative roster boundary instead of assuming
         // Home=1/Away=2 (or a fixed 2) here.
-        if (_currentPlaySnapshot is { } play &&
-            DefensiveControl.Select(play, DefensiveTeamIdFor(play), _controlledDefender) is { } next &&
-            next != _controlledDefender)
+        PlayerId? selection = IsDefenderStepAvailable(snapshot) && _activePlayOptions is { } options
+            ? DefenderRepositionControl.NextDefender(options, _controlledDefender)
+            : _currentPlaySnapshot is { } play
+                ? DefensiveControl.Select(play, DefensiveTeamIdFor(play), _controlledDefender)
+                : null;
+        if (selection is { } next && next != _controlledDefender)
         {
             _defenseInput.Clear();
             _controlledDefender = next;
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionPendingPlayerId = -1;
+            _repositionRejection = string.Empty;
             _playView?.SetManualControl(next, controllingDefense: true);
             _playView?.OnUiSound(PlayUiSound.Switch);
+            RefreshPreSnapReposition(snapshot);
         }
+    }
+
+    /// <summary>
+    /// Queues one pre-snap defensive nudge. The pending destination is presentation state only; the authority
+    /// validates and commits it on the next tick when <see cref="TryConfirmDefenderStep"/> submits the typed command.
+    /// </summary>
+    private bool TryStepDefender(DefenderStepDirection direction)
+    {
+        ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        if (!IsDefenderStepAvailable(snap))
+        {
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionRejection = "A defender can only be stepped before the snap.";
+            RefreshPreSnapReposition(snap);
+            return false;
+        }
+
+        if (RepositionUsed(snap))
+        {
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionRejection = "Only one defensive adjustment is allowed per snap.";
+            RefreshPreSnapReposition(snap);
+            _hud.ShowBanner("STEP USED", _repositionRejection, new Color("#ffd36e"), 1.8);
+            return false;
+        }
+
+        if (!DefenderRepositionControl.TryCommittedAlignment(snap, _controlledDefender, out FieldDirection committed))
+        {
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionRejection = "The selected player is not on the defense.";
+            RefreshPreSnapReposition(snap);
+            return false;
+        }
+
+        FieldDirection baseline = _repositionPending is { } pending &&
+            _repositionPendingPlayerId == _controlledDefender.Value
+                ? pending
+                : committed;
+        _repositionPending = DefenderRepositionControl.Step(baseline, direction);
+        _repositionPendingPlayerId = _controlledDefender.Value;
+        _repositionPendingFormation =
+            DefenderRepositionControl.OffenseAlignmentFingerprint(snap.ActivePlaySnapshot);
+        _repositionRejection = string.Empty;
+        if (_hud.BannerTitleText == RepositionRefusedTitle)
+        {
+            _hud.HideBanner();
+        }
+        RefreshPreSnapReposition(snap);
+        _playView?.OnUiSound(PlayUiSound.Target);
+        return true;
+    }
+
+    /// <summary>
+    /// Submits the pending step as a validated <see cref="ExhibitionCommandKind.RepositionDefender"/> command. A
+    /// refusal leaves the committed alignment and state hash untouched and drops the pending target so the control
+    /// returns to neutral; the next Enter/A snaps as before.
+    /// </summary>
+    private bool TryConfirmDefenderStep()
+    {
+        ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        if (_repositionPending is not { } target || _repositionPendingPlayerId != _controlledDefender.Value)
+        {
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionRejection = "Choose a defender step first.";
+            RefreshPreSnapReposition(snap);
+            return false;
+        }
+
+        var player = new PlayerId(_repositionPendingPlayerId);
+        TeamSide defense = OtherTeam(snap.Possession);
+        if (!IsDefenderStepAvailable(snap) ||
+            RepositionUsed(snap))
+        {
+            _repositionRejection = DefenderRepositionControl.Rejection(
+                    snap, RepositionUsed(snap), player, target)
+                ?? "The authority refused the adjustment.";
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            RefreshPreSnapReposition(snap);
+            _hud.ShowBanner(RepositionRefusedTitle, _repositionRejection, new Color("#ff6b6b"), 2.4);
+            return false;
+        }
+
+        bool submitted = TrySubmitGameCommand(defense, ExhibitionCommandKind.RepositionDefender,
+            defenderPlayerId: player.Value, defenderAlignmentMeters: target);
+        if (submitted)
+        {
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionRejection = string.Empty;
+        }
+        else
+        {
+            _repositionRejection = DefenderRepositionControl.Rejection(snap, usedThisSnap: false, player, target)
+                ?? "The authority refused the adjustment.";
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _hud.ShowBanner(RepositionRefusedTitle, _repositionRejection, new Color("#ff6b6b"), 2.4);
+            _playView?.OnUiSound(PlayUiSound.Switch);
+        }
+
+        RefreshPreSnapReposition(snap);
+        return submitted;
+    }
+
+    private bool RepositionUsed(ExhibitionSnapshot snap) => _repositionUsed == (snap.MatchId, snap.PlayNumber);
+
+    private bool IsDefenderStepAvailable(ExhibitionSnapshot snap) =>
+        snap.Phase == ExhibitionPhase.PreSnap && !snap.DownDistance.IsKickoff && !snap.DownDistance.IsTryAttempt &&
+        ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human && snap.ActivePlaySnapshot is not null;
+
+    /// <summary>Rebuilds the discoverable pre-snap hint from committed state and the pending presentation target.</summary>
+    private void RefreshPreSnapReposition(ExhibitionSnapshot snap)
+    {
+        string signature = string.Create(CultureInfo.InvariantCulture,
+            $"{snap.MatchId.Value}|{snap.PlayNumber}|{snap.Phase}|{snap.SelectedOffensePlayId}|" +
+            $"{snap.SelectedDefensePlayId}|{snap.DefensiveStrength?.Call}|{snap.ProtectionSlide}|" +
+            $"{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}");
+        if (!string.Equals(signature, _repositionSignature, StringComparison.Ordinal))
+        {
+            _repositionSignature = signature;
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionPendingPlayerId = -1;
+            _repositionRejection = string.Empty;
+        }
+
+        if (_repositionPending is not null && _repositionPendingPlayerId != _controlledDefender.Value)
+        {
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionPendingPlayerId = -1;
+        }
+
+        if (_repositionPending is not null &&
+            !string.Equals(_repositionPendingFormation,
+                DefenderRepositionControl.OffenseAlignmentFingerprint(snap.ActivePlaySnapshot),
+                StringComparison.Ordinal))
+        {
+            _repositionPending = null;
+            _repositionPendingFormation = string.Empty;
+            _repositionPendingPlayerId = -1;
+            _repositionRejection = "The play changed; choose the step again.";
+        }
+
+        bool visible = IsDefenderStepAvailable(snap);
+        string hint = visible ? DescribePreSnapReposition(snap) : string.Empty;
+        _playCaller.SetDefenderRepositionHint(hint, visible);
+    }
+
+    private string DescribePreSnapReposition(ExhibitionSnapshot snap)
+    {
+        bool used = RepositionUsed(snap);
+        if (!DefenderRepositionControl.TryCommittedAlignment(snap, _controlledDefender, out FieldDirection committed))
+        {
+            return "STEP DEFENDER · select a listed defender · Arrows/R-Stick nudge · Enter/A commit";
+        }
+
+        string at = FormattableString.Invariant(
+            $"P{_controlledDefender.Value} · {committed.X:0.0} m deep, {committed.Y:+0.0;-0.0;0.0} m lateral");
+        if (used)
+        {
+            return $"STEP USED THIS SNAP · {at} · one adjustment per snap";
+        }
+
+        if (!string.IsNullOrWhiteSpace(_repositionRejection))
+        {
+            return "STEP REFUSED · " + _repositionRejection;
+        }
+
+        if (_repositionPending is { } pending)
+        {
+            return FormattableString.Invariant(
+                $"STEP PENDING · {at} → {pending.X:0.0} m deep, {pending.Y:+0.0;-0.0;0.0} m lateral") +
+                " · Enter/A commit · Arrows/R-Stick nudge";
+        }
+
+        return $"STEP DEFENDER · {at} · Arrows/R-Stick nudge · Enter/A commit";
     }
 
     private TeamId DefensiveTeamIdFor(MatchSnapshot play)

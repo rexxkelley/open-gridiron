@@ -45,6 +45,7 @@ public sealed partial class ExhibitionMatch
         _flipUsedForSelectedPlay = false;
         _defenderReposition = null;
         _repositionUsedThisSnap = false;
+        _returnCall = null;
         _activeOffenseLineup = [];
         _activeDefenseLineup = [];
         _activeOffenseSubstitutions = [];

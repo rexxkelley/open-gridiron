@@ -45,6 +45,47 @@ public sealed partial class ExhibitionMatch
     private bool CanSelectTryDefense() => _down.IsTryAttempt && _tryOption == TryOption.ExtraPoint &&
         _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap;
 
+    /// <summary>
+    /// Admits one receiving-team return direction before a kick. A kickoff accepts Middle/Left/Right during
+    /// selection or the pre-snap window; a scrimmage return is accepted in the fourth-down selection window or
+    /// in PreSnap. Fair catch is a punt-only rule, and the live-kick producer must exist.
+    /// </summary>
+    private bool CanCallReturn(ExhibitionCommand command)
+    {
+        if (command.ReturnCall is not { } call || !Enum.IsDefined(call) || _returnCall is not null ||
+            _specialTeams is null)
+        {
+            return false;
+        }
+
+        TeamSide receiver;
+        if (_down.IsKickoff)
+        {
+            if (_phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) ||
+                call == ReturnVariant.FairCatch)
+            {
+                return false;
+            }
+
+            receiver = ScrimmageSpots.Other(_kickingTeam ?? _possession);
+        }
+        else
+        {
+            // The fourth-down decision is the presentation's punt window; PreSnap stays permissive because
+            // the authority already lets the possession team punt from any scrimmage down.
+            if (_down.IsTryAttempt ||
+                _phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) ||
+                _phase == ExhibitionPhase.PlaySelection && _down.Down != 4)
+            {
+                return false;
+            }
+
+            receiver = ScrimmageSpots.Other(_possession);
+        }
+
+        return command.Team == receiver && Control(command.Team) == ControlMode.Human;
+    }
+
     private bool IsTrailing(TeamSide team) =>
         team == TeamSide.Home ? _score.HomeScore < _score.AwayScore : _score.AwayScore < _score.HomeScore;
 
@@ -139,9 +180,10 @@ public sealed partial class ExhibitionMatch
 
         _tryDefenseSelection = null;
         PlayDefinition? liveLook = kickLookSelected ? defenseCall : resolver.PlaceKickDefense(defenseCall);
+        ReturnVariant? returnCall = intent.Kind is KickKind.Kickoff or KickKind.Punt ? _returnCall : null;
         var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
             direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick,
-            liveLook);
+            liveLook, returnCall);
         ClearPlay();
         _playNumber++;
         _liveKickPlay = new LiveKickPlay(start);

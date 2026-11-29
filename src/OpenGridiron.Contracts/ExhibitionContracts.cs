@@ -12,6 +12,12 @@ public enum CoinTossCall { Heads, Tails }
 public enum CoinTossChoice { Receive, Defer, Kick }
 public enum TryOption { ExtraPoint, TwoPoint }
 
+/// <summary>
+/// Receiving-team return direction for a kickoff or punt. Left and right are relative to the receiving
+/// team's direction of advance. <see cref="FairCatch"/> is legal only for a punt.
+/// </summary>
+public enum ReturnVariant { Middle, Left, Right, FairCatch }
+
 public enum ExhibitionPhase
 {
     Setup, CoinToss, Pregame, PlaySelection, PreSnap, LivePlay, DeadBall, PenaltyEnforcement,
@@ -90,7 +96,13 @@ public enum ExhibitionCommandKind
     /// Additive #11 intent: the human-controlled offense mirrors the selected play across the play-frame
     /// lateral axis. Accepted at most once per call, before the snap.
     /// </summary>
-    FlipOffensePlay
+    FlipOffensePlay,
+
+    /// <summary>
+    /// Additive #37 intent: the human-controlled receiving team commits a kickoff or punt return direction.
+    /// Accepted only before the kick, only for the side not kicking, and only once per kick.
+    /// </summary>
+    ReturnCall
 }
 
 /// <summary>Legal direction of a pre-snap pass-protection slide. <see cref="None"/> is the unadjusted call.</summary>
@@ -135,6 +147,9 @@ public sealed record ExhibitionCommand(
     /// <summary>Slide direction carried only by <see cref="ExhibitionCommandKind.ProtectionSlide"/>.</summary>
     public ProtectionSlide? ProtectionSlide { get; init; }
 
+    /// <summary>Return direction carried only by <see cref="ExhibitionCommandKind.ReturnCall"/>.</summary>
+    public ReturnVariant? ReturnCall { get; init; }
+
     public bool IsWellFormed() =>
         SchemaVersion == 1 && MatchId.Value > 0 && Sequence > 0 && IntendedTick.Value > 0 &&
         Enum.IsDefined(Team) && Enum.IsDefined(Kind) &&
@@ -164,7 +179,10 @@ public sealed record ExhibitionCommand(
             : HotRouteSlot is null && HotRouteRoute is null) &&
         (Kind == ExhibitionCommandKind.ProtectionSlide
             ? ProtectionSlide is { } slide && Enum.IsDefined(slide) && slide != OpenGridiron.Contracts.ProtectionSlide.None
-            : ProtectionSlide is null);
+            : ProtectionSlide is null) &&
+        (Kind == ExhibitionCommandKind.ReturnCall
+            ? ReturnCall.HasValue && Enum.IsDefined(ReturnCall.Value)
+            : ReturnCall is null);
 }
 
 public enum ExhibitionEventKind
@@ -177,6 +195,8 @@ public enum ExhibitionEventKind
     ManualMotion,
     /// <summary>An accepted #23 defensive reposition committed a new pre-snap alignment.</summary>
     RepositionDefender, HotRouteChanged, ProtectionSlideChanged,
+    /// <summary>An accepted #37 receiving-team return direction is committed for the next kick.</summary>
+    ReturnCall,
     /// <summary>An accepted #11 offense flip committed the mirrored play definition.</summary>
     PlayFlipped
 }
@@ -220,6 +240,13 @@ public sealed record ExhibitionSnapshot(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public HotRouteState? HotRoute { get; init; }
+
+    /// <summary>
+    /// Committed #37 receiving-team return direction for the next kick. Null when the receiving side has not
+    /// called a return; omitted from serialization when null so legacy snapshots keep their shape and hashes.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ReturnVariant? ReturnCall { get; init; }
 
     /// <summary>
     /// Committed play mirror when the human offense has accepted a flip for the current call. Null otherwise, so

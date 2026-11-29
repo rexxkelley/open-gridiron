@@ -344,9 +344,15 @@ public sealed partial class LiveKickPlay
                 clearance = MathF.Min(clearance, distance);
             }
 
-            // Stay north-south unless the path through the next level is genuinely cleaner.
+            // Stay north-south unless the path through the next level is genuinely cleaner. A committed
+            // return call pulls the seam toward the called lane without overriding open-field clearance.
             float score = clearance - MathF.Abs(y - runner.Y) * 0.16f -
                 MathF.Abs(y - _returnTargetY) * 0.09f - MathF.Abs(y - _kickoffReturnLandmark) * 0.06f;
+            if (_returnLanePreference is { } preferred)
+            {
+                score -= MathF.Abs(y - preferred) * 0.22f;
+            }
+
             if (score > best)
             {
                 best = score;
