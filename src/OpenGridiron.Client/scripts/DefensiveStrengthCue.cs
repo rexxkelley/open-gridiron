@@ -99,7 +99,7 @@ internal sealed class DefensiveStrengthCue
 
     public void Sync(ExhibitionSnapshot snap, bool humanDefense)
     {
-        if (snap.Phase != ExhibitionPhase.PreSnap || snap.DefensiveStrength is not { Eligible: true } state ||
+        if (!humanDefense || snap.Phase != ExhibitionPhase.PreSnap || snap.DefensiveStrength is not { Eligible: true } state ||
             snap.DownDistance.IsKickoff)
         {
             _root.Visible = false;

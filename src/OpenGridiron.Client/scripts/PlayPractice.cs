@@ -258,6 +258,14 @@ public partial class PlayPractice : Node3D
         Present(delta);
     }
 
+    public override void _Input(InputEvent @event)
+    {
+        if (_view is not null && PracticeInput.ReceiverPromptDevice(@event) is { } gamepad)
+        {
+            _view.GamepadReceiverPrompts = gamepad;
+        }
+    }
+
     public override void _UnhandledInput(InputEvent @event)
     {
         if (_checkMode == CheckMode.None && IsProcessing() && HandleInput(@event))

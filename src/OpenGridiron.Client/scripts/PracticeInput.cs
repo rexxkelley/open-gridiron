@@ -175,6 +175,14 @@ internal static class PracticeInput
         return (direction.LimitLength(), sprint, keepFacing);
     }
 
+    internal static bool? ReceiverPromptDevice(InputEvent @event) => @event switch
+    {
+        InputEventKey { Pressed: true, Echo: false } => false,
+        InputEventJoypadButton { Pressed: true } => true,
+        InputEventJoypadMotion { AxisValue: > 0.5f or < -0.5f } => true,
+        _ => null
+    };
+
     public static bool IsJoypadConnected => ActiveJoypad.Device.HasValue;
 
     /// <summary>

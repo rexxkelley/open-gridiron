@@ -55,7 +55,7 @@ internal static class PlayProtectionArt
     internal const float RunSideToleranceMeters = 0.75f;
 
     internal static ProtectionRead Read(
-        PlayOptions options, MatchSnapshot? snapshot, DefensiveStrengthState? strength)
+        PlayOptions options, MatchSnapshot? snapshot)
     {
         ArgumentNullException.ThrowIfNull(options);
         PlayRouteGeometry.Frame frame = PlayRouteGeometry.For(options);
@@ -95,7 +95,7 @@ internal static class PlayProtectionArt
         int right = box.Count(static defender => defender.Relative < -CenterBandMeters);
         int middle = box.Count - left - right;
         BoxDefender? mike = SelectMike(box);
-        (string runSide, int runBlockers, int runSideBlockers) = RunRead(options, ballLateral);
+        (string runSide, int runBlockers, int runSideBlockers) = RunRead(options, ballLateral, positions);
         int protectors = options.Offense.Assignments.Count(
             static assignment => assignment.Kind == AssignmentKind.PassProtect);
         int runBlockersTotal = runBlockers;
@@ -111,18 +111,13 @@ internal static class PlayProtectionArt
         int backSideBox = runSideBox < 0 ? box.Count : box.Count - runSideBox - middle;
         string first = front == "RUN"
             ? FormattableString.Invariant(
-                $"RUN {runSide} · RUN BLK {runBlockersTotal} ({runSideBlockers}/{backSideBlockers})")
+                $"RUN {runSide} · BLK {runBlockersTotal} (RUN {runSideBlockers} / BACK {backSideBlockers})")
             : FormattableString.Invariant($"MIKE {MikeText(mike)} · PRO {protectors}");
         string second = front == "RUN" && runSideBox >= 0
             ? FormattableString.Invariant($"BOX {box.Count} · RUN {runSideBox} · BACK {backSideBox}") +
                 (middle > 0 ? FormattableString.Invariant($" M {middle}") : string.Empty)
             : FormattableString.Invariant($"BOX {box.Count} · L {left} R {right}") +
                 (middle > 0 ? FormattableString.Invariant($" M {middle}") : string.Empty);
-        if (front == "PASS" && strength is { Eligible: true })
-        {
-            second += strength.Applied == StrengthSide.Left ? " · STRONG L" : " · STRONG R";
-        }
-
         if (front == "PASS")
         {
             second += options.ProtectionSlide switch
@@ -208,7 +203,7 @@ internal static class PlayProtectionArt
     }
 
     private static (string RunSide, int RunBlockers, int RunSideBlockers) RunRead(
-        PlayOptions options, float ballLateral)
+        PlayOptions options, float ballLateral, Dictionary<PlayerId, Vector3> positions)
     {
         int runBlockers = options.Offense.Assignments.Count(
             static assignment => assignment.Kind == AssignmentKind.RunBlock);
@@ -246,7 +241,10 @@ internal static class PlayProtectionArt
                 continue;
             }
 
-            float relative = slot.AlignmentMeters.Y - ballLateral;
+            float lateral = positions.TryGetValue(new PlayerId(slot.Slot + 1), out Vector3 committed)
+                ? options.AttackSign * committed.Y
+                : slot.AlignmentMeters.Y;
+            float relative = lateral - ballLateral;
             bool onRunSide = side switch
             {
                 "LEFT" => relative >= 0,

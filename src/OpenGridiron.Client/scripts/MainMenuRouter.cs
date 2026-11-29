@@ -68,6 +68,13 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        string? reviewDir = ReadOption(args, "--presentation-review-capture");
+        if (!string.IsNullOrWhiteSpace(reviewDir))
+        {
+            CallDeferred(nameof(RunPresentationReviewCapture), reviewDir);
+            return;
+        }
+
         string? captureDir = ReadOption(args, "--exhibition-capture");
         if (!string.IsNullOrWhiteSpace(captureDir))
         {
@@ -498,6 +505,155 @@ public sealed partial class MainMenuRouter : Node3D
             SaveViewportPng(Path.Combine(outputDir, "07_postgame_boxscore.png"));
 
             GD.Print($"OPENGRIDIRON_EXHIBITION_CAPTURE_OK dir={outputDir}");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private async void RunPresentationReviewCapture(string outputDir)
+    {
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+            var config = new ExhibitionConfig(catalog.Teams[0].Id, catalog.Teams[1].Id,
+                ControlMode.Human, ControlMode.Human, RulesetCatalog.Pro2025, 42, 900, false);
+            ExhibitionController Start(CoinTossChoice choice = CoinTossChoice.Receive)
+            {
+                StartExhibition(config, GameplayFeelConfig.Default);
+                ExhibitionController controller = _exhibition!;
+                controller.SetProcess(false);
+                PlayCallerChecks.AdvanceToFirstScrimmagePlaySelection(controller, choice);
+                return controller;
+            }
+
+            async Task Save(string name)
+            {
+                await WaitFramesAsync(4);
+                SaveViewportPng(Path.Combine(outputDir, name + ".png"));
+            }
+
+            ExhibitionController controller = Start();
+            ExhibitionPlayCallerUi caller = controller.PlayCaller;
+            controller.Hud.ResetTransientState();
+            TeamDefinition home = controller.HomeTeam;
+            var offense = controller.Match.OffensePlaybook;
+            var defense = controller.Match.DefensePlaybook;
+            ExhibitionSnapshot Situation(int q, int seconds, int down, float gain, float spot, int hs, int aws,
+                TeamSide possession = TeamSide.Home, bool isTry = false) =>
+                PlayCallerChecks.CreateSituationSnapshot(controller, q, seconds, down, gain, spot, hs, aws,
+                    possession, isTry: isTry);
+
+            async Task Suggestions(string name, ExhibitionSnapshot snap, bool isOffense = true, bool isTry = false)
+            {
+                controller.Hud.UpdateScoreboard(snap, controller.HomeTeam, controller.AwayTeam);
+                caller.ShowPlaySelection(snap, TeamSide.Home, isOffense, home, offense, defense, isTry);
+                await Save(name);
+            }
+
+            await Suggestions("01_short_yardage", Situation(3, 480, 3, 1, 38, 10, 10));
+            ExhibitionSnapshot fourth = Situation(1, 600, 4, 8, 25, 7, 7);
+            controller.Hud.UpdateScoreboard(fourth, controller.HomeTeam, controller.AwayTeam);
+            caller.ShowFourthDownDecision(fourth, TeamSide.Home, home, fieldGoalAvailable: false);
+            await Save("02_fourth_down_punt");
+            await Suggestions("03_fourth_down_go", fourth);
+            ExhibitionSnapshot fieldGoal = Situation(2, 420, 4, 6, 78, 10, 10);
+            controller.Hud.UpdateScoreboard(fieldGoal, controller.HomeTeam, controller.AwayTeam);
+            caller.ShowFourthDownDecision(fieldGoal,
+                TeamSide.Home, home, fieldGoalAvailable: true);
+            await Save("04_fourth_down_field_goal");
+            await Suggestions("05_end_of_half", Situation(2, 32, 1, 10, 42, 17, 10));
+            await Suggestions("06_late_lead", Situation(4, 200, 2, 6, 40, 24, 17));
+            await Suggestions("07_prevent", Situation(4, 48, 2, 10, 45, 24, 17, TeamSide.Away), isOffense: false);
+            await Suggestions("08_try_chart", Situation(4, 120, 1, 2, 98, 20, 22, isTry: true), isTry: true);
+            await Suggestions("09_end_of_half_in_range", Situation(2, 3, 2, 5, 78, 10, 10));
+
+            TeamSide attack = default;
+            TeamSide defend = default;
+            void CallPlays(string offenseId, string defenseId, CoinTossChoice choice = CoinTossChoice.Receive)
+            {
+                controller = Start(choice);
+                attack = controller.Match.Snapshot.Possession;
+                defend = attack == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+                Submit(attack, ExhibitionCommandKind.SelectOffensePlay, offenseId);
+                Submit(defend, ExhibitionCommandKind.SelectDefensePlay, defenseId);
+                if (controller.Match.Snapshot.Phase != ExhibitionPhase.PreSnap)
+                {
+                    throw new InvalidOperationException("The review fixture did not reach pre-snap.");
+                }
+            }
+
+            void Submit(TeamSide side, ExhibitionCommandKind kind, string? play = null,
+                DefensiveStrengthCall? strength = null)
+            {
+                if (!controller.TrySubmitGameCommand(side, kind, playId: play, strengthCall: strength))
+                {
+                    throw new InvalidOperationException($"Review command {kind} was rejected.");
+                }
+
+                controller.AdvanceOneAuthoritativeTick();
+                controller.Hud.HideBanner();
+                controller.PresentActivePlay(0.5);
+            }
+
+            CallPlays("shotgun-slants", "base-43-cover2");
+            controller._Input(new InputEventKey { Pressed = true, PhysicalKeycode = Key.W });
+            controller.PresentActivePlay(0.5);
+            await Save("10_balanced_keyboard");
+            controller._Input(new InputEventJoypadMotion { Axis = JoyAxis.LeftX, AxisValue = 0.8f });
+            controller.PresentActivePlay(0.5);
+            await Save("10b_balanced_gamepad");
+            CallPlays("empty-choice", "base-43-cover2");
+            if (controller.ReceiverTargetCountForCheck != 5)
+            {
+                throw new InvalidOperationException("The review fixture must have five eligible receivers.");
+            }
+
+            await Save("10c_five_keyboard_bindings");
+            controller._Input(new InputEventJoypadMotion { Axis = JoyAxis.LeftX, AxisValue = 0.8f });
+            controller.PresentActivePlay(0.5);
+            await Save("10d_five_gamepad_bindings");
+            TeamSide originalAttack = attack;
+            CallPlays("shotgun-slants", "base-43-cover2", CoinTossChoice.Kick);
+            if (attack == originalAttack)
+            {
+                throw new InvalidOperationException("The review fixture must attack in the opposite direction.");
+            }
+
+            await Save("10e_opposite_attack");
+            CallPlays("shotgun-slants", "goal-line-bear");
+            await Save("11_overloaded");
+            CallPlays("shotgun-slants", "dime-cross-pressure");
+            await Save("12_dime");
+            Submit(defend, ExhibitionCommandKind.SetDefensiveStrength, strength: DefensiveStrengthCall.Flip);
+            await Save("13_dime_strength_flip");
+            Submit(attack, ExhibitionCommandKind.Audible, "shotgun-verticals");
+            await Save("14_pass_audible");
+            CallPlays("shotgun-jet-motion", "dime-cross-pressure");
+            await Save("15_authored_motion");
+            Submit(attack, ExhibitionCommandKind.Audible, "shotgun-outside-zone");
+            await Save("16_run_audible");
+            Submit(attack, ExhibitionCommandKind.Snap);
+            await Save("17_snap");
+            for (int i = 0; i < 1800 && controller.Match.Snapshot.Phase == ExhibitionPhase.LivePlay; i++)
+            {
+                controller.AdvanceOneAuthoritativeTick();
+            }
+
+            if (controller.Match.Snapshot.Phase != ExhibitionPhase.DeadBall)
+            {
+                throw new InvalidOperationException("The review fixture did not reach dead ball.");
+            }
+
+            controller.PresentActivePlay(0);
+            await Save("18_dead_ball");
+            CallPlays("shotgun-bubble-rpo", "dime-cross-pressure");
+            await Save("19_run_pass_option");
+            GD.Print($"OPENGRIDIRON_PRESENTATION_REVIEW_CAPTURE_OK dir={outputDir}");
             GetTree().Quit(0);
         }
         catch (Exception error)

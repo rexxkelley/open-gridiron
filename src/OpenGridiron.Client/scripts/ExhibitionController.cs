@@ -46,6 +46,7 @@ public sealed partial class ExhibitionController : Node3D
     private readonly Dictionary<PlayerId, PracticeMotion> _motions = [];
 
     private readonly Camera3D _overviewCamera;
+    private bool? _gamepadReceiverPrompts;
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
     private readonly ExhibitionKickMeter _kickMeter;
@@ -334,6 +335,7 @@ public sealed partial class ExhibitionController : Node3D
 
     public override void _Input(InputEvent @event)
     {
+        _gamepadReceiverPrompts = PracticeInput.ReceiverPromptDevice(@event) ?? _gamepadReceiverPrompts;
         ExhibitionSnapshot inputSnap = _bundle.Match.Snapshot;
         if (!_paused && !_kickMeter.IsActive && !_hud.IsCoinTossVisible && !_hud.IsPenaltyPromptVisible &&
             !_hud.IsHalftimeVisible && !_hud.IsPostgameVisible &&
@@ -947,7 +949,9 @@ public sealed partial class ExhibitionController : Node3D
         _hud.UpdateScoreboard(snap, _bundle.HomeTeam, _bundle.AwayTeam);
         _hud.UpdateMatchStats(snap, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam);
         _scrimmageMarkers.Update(snap);
-        _strengthCue?.Sync(snap, ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human);
+        bool viewingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
+            ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+        _strengthCue?.Sync(snap, viewingDefense);
         RefreshPreSnapReposition(snap);
         if (snap.Phase is not (ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall) &&
             !IsPresentingKick)
@@ -974,10 +978,13 @@ public sealed partial class ExhibitionController : Node3D
             PositionOverviewCamera(snap);
         }
 
+        long callerSeconds = snap.Phase == ExhibitionPhase.PlaySelection && !snap.DownDistance.IsKickoff
+            ? (snap.GameClock.RemainingTicks + ExhibitionMatch.TickRateHz - 1) / ExhibitionMatch.TickRateHz
+            : 0;
         string uiKey = string.Create(CultureInfo.InvariantCulture,
             $"{snap.Phase}|{snap.Possession}|{snap.SelectedOffensePlayId}|{snap.SelectedDefensePlayId}|" +
             $"{snap.DownDistance.IsKickoff}|{snap.DownDistance.IsTryAttempt}|{_tryChoicePromptedForPlay}|" +
-            $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|" +
+            $"{_patDefensePromptedForPlay}|{_fourthDownResolvedPlay}|{callerSeconds}|" +
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
             $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}|" +
@@ -2129,6 +2136,7 @@ public sealed partial class ExhibitionController : Node3D
             ? SelectedTarget()
             : null;
 
+        _playView.GamepadReceiverPrompts = _gamepadReceiverPrompts;
         _playView.SetManualControl(controlled, controllingDefense, smoothCamera: true);
         _playView.SetDefensiveStrength(snap.DefensiveStrength);
         _playView.SetAimingPassLead(!controllingDefense && phase == PlayPhase.Live && passState.CanThrowForwardPass
