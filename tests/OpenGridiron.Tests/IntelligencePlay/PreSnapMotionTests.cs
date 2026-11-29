@@ -291,6 +291,23 @@ public sealed class PreSnapMotionTests
     }
 
     [Fact]
+    public void ManualMotionOptionCommitsAndCannotBeOfferedAgainAfterAnAudible()
+    {
+        using var fixture = new MotionFixture();
+        fixture.SelectBothPlaysAndEnterPreSnap(StaticPlayId, DefenseId);
+        TeamSide offense = fixture.Match.Snapshot.Possession;
+        PlayMotion option = Assert.IsType<PlayMotion>(fixture.Match.GetManualMotionOption());
+        ExhibitionCommit motion = fixture.Submit(offense, ExhibitionCommandKind.ManualMotion,
+            motionSlot: option.Slot, motionAlignment: option.AlignmentMeters);
+        AssertAlignedAt(motion.After, option.Slot, option.AlignmentMeters);
+        Assert.Null(fixture.Match.GetManualMotionOption());
+        fixture.Submit(offense, ExhibitionCommandKind.Audible, "two-minute-out");
+        Assert.Null(fixture.Match.GetManualMotionOption());
+        ExhibitionCommit snap = fixture.Submit(offense, ExhibitionCommandKind.Snap);
+        Assert.DoesNotContain(snap.Events, static item => item.Penalty?.Kind == PenaltyKind.IllegalFormation);
+    }
+
+    [Fact]
     public void ExhibitionsWithAuthoredOrAiCalledPlaysRejectManualMotion()
     {
         using var authored = new MotionFixture();

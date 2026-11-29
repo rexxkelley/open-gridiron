@@ -117,6 +117,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private bool _isSuspendedForPause;
     private string? _savedFocusCardKey;
     private Control? _savedFocusControl;
+    private Button? _manualMotionButton;
 
     public ExhibitionPlayCallerUi()
     {
@@ -563,6 +564,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action<string>? AudibleRequested;
     public event Action<HotRouteState>? HotRouteRequested;
     public event Action<ProtectionSlide>? ProtectionSlideRequested;
+    public event Action<PlayMotion>? ManualMotionRequested;
     public event Action<KickKind>? SpecialTeamsKickRequested;
     public event Action<TryOption>? TryOptionSelected;
     public event Action? GoForItRequested;
@@ -840,7 +842,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         IReadOnlyDictionary<string, PlayDefinition> offenseBook,
         TeamConditionSummary? condition = null,
         IReadOnlyList<string>? audiblePlayIds = null,
-        IReadOnlyList<HotRouteState>? hotRouteOptions = null)
+        IReadOnlyList<HotRouteState>? hotRouteOptions = null,
+        bool canSlide = false,
+        PlayMotion? motion = null,
+        IReadOnlyList<RosterPlayerDefinition>? lineup = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(callingTeam);
@@ -856,6 +861,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = true;
         Visible = !_isSuspendedForPause;
+        Control? focus = GetViewport().GuiGetFocusOwner();
+        bool keepAdjustmentFocus = focus is not null && AdjustmentButtons().Contains(focus);
+        StringName? focusName = keepAdjustmentFocus ? focus!.Name : null;
         ReleaseMenuFocus();
         _preSnapStyle.BorderColor = new Color(callingTeam.PrimaryColorHex);
         UpdatePreSnapConditionLabel(condition);
@@ -865,6 +873,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _audibleButtonsByPlay.Clear();
         _hotRouteButtons.Clear();
         _slideButtons.Clear();
+        _manualMotionButton = null;
         _repositionButtons.Clear();
         ClearChildren(_audibleRow);
         ClearChildren(_adjustmentRow);
@@ -885,11 +894,19 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             };
             if (snapshot.HotRoute is { } hotRoute)
             {
-                adjustment += FormattableString.Invariant($" · HOT P{hotRoute.Slot + 1} {hotRoute.Route}");
+                adjustment += $" · HOT {ReceiverLabel(hotRoute.Slot, lineup)} {hotRoute.Route}";
             }
 
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {FormatPlayLabel(snapshot.SelectedOffensePlayId)}" +
-                $"{adjustment} · Hold Z / LT: Play Art";
+            string playName = offenseBook.TryGetValue(snapshot.SelectedOffensePlayId ?? string.Empty, out PlayDefinition? play)
+                ? play.Name : FormatPlayLabel(snapshot.SelectedOffensePlayId);
+            string controls = keepAdjustmentFocus
+                ? "Arrows/D-pad: Move · Enter/A: Apply · F/Y: Exit"
+                : "Hold Z/LT: Art · F/Y: Adjust";
+            if (play?.Concept == PlayConcept.RunPassOption)
+            {
+                adjustment += " · Space/A after snap: Give";
+            }
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {playName}{adjustment} · {controls}";
             IEnumerable<string> quickAudibles = audiblePlayIds ?? [];
             foreach (string playId in quickAudibles.Take(4))
             {
@@ -915,11 +932,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 _audibleButtonsByPlay[playId] = btn;
             }
 
-            bool passProtection = snapshot.SelectedOffensePlayId is { } calledId &&
-                offenseBook.TryGetValue(calledId, out PlayDefinition? called) &&
-                called.Kind == PlayKind.Pass &&
-                called.Assignments.Any(static assignment => assignment.Kind == AssignmentKind.PassProtect);
-            AddPreSnapAdjustmentControls(snapshot, hotRouteOptions, passProtection);
+            AddPreSnapAdjustmentControls(hotRouteOptions, canSlide, motion, lineup);
+            if (keepAdjustmentFocus)
+            {
+                Button[] buttons = AdjustmentButtons();
+                (buttons.FirstOrDefault(btn => btn.Name == focusName) ?? buttons.FirstOrDefault())?.GrabFocus();
+            }
         }
         else
         {
@@ -968,15 +986,21 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapPanel.OffsetBottom = -14;
     }
 
+    private static string ReceiverLabel(int slot, IReadOnlyList<RosterPlayerDefinition>? lineup) =>
+        lineup is not null && slot >= 0 && slot < lineup.Count
+            ? FormattableString.Invariant($"#{lineup[slot].JerseyNumber}")
+            : FormattableString.Invariant($"P{slot + 1}");
+
     private void AddPreSnapAdjustmentControls(
-        ExhibitionSnapshot snapshot, IReadOnlyList<HotRouteState>? hotRouteOptions, bool passProtection)
+        IReadOnlyList<HotRouteState>? hotRouteOptions, bool canSlide, PlayMotion? motion,
+        IReadOnlyList<RosterPlayerDefinition>? lineup)
     {
-        if (snapshot.HotRoute is null && hotRouteOptions is { Count: > 0 })
+        if (hotRouteOptions is { Count: > 0 })
         {
             foreach (HotRouteState option in hotRouteOptions.Take(4))
             {
                 Button btn = ExhibitionMenuUi.CreateMenuButton(
-                    FormattableString.Invariant($"Hot P{option.Slot + 1} {option.Route}"));
+                    $"Hot {ReceiverLabel(option.Slot, lineup)} {option.Route}");
                 btn.Name = FormattableString.Invariant($"PreSnapHotRoute{option.Slot}");
                 btn.CustomMinimumSize = new Vector2(0, 30);
                 btn.AddThemeFontSizeOverride("font_size", 11);
@@ -993,7 +1017,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
-        if (passProtection && snapshot.ProtectionSlide == ProtectionSlide.None)
+        if (canSlide)
         {
             foreach (ProtectionSlide slide in new[] { ProtectionSlide.Left, ProtectionSlide.Right, ProtectionSlide.Center })
             {
@@ -1020,7 +1044,80 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
+        if (motion is not null)
+        {
+            Button button = ExhibitionMenuUi.CreateMenuButton($"Motion {ReceiverLabel(motion.Slot, lineup)}");
+            button.Name = "PreSnapManualMotion";
+            button.CustomMinimumSize = new Vector2(0, 30);
+            button.AddThemeFontSizeOverride("font_size", 11);
+            button.Pressed += () =>
+            {
+                if (!_isSuspendedForPause)
+                {
+                    ManualMotionRequested?.Invoke(motion);
+                }
+            };
+            _adjustmentRow.AddChild(button);
+            _manualMotionButton = button;
+        }
+
         _adjustmentRow.Visible = _adjustmentRow.GetChildCount() > 0;
+    }
+
+    private Button[] AdjustmentButtons() =>
+        [.. _audibleButtonsByPlay.Values, .. _hotRouteButtons, .. _slideButtons.Values,
+            .. _manualMotionButton is { } motion ? new[] { motion } : []];
+
+    internal bool HandleOffenseAdjustmentInput(InputEvent input)
+    {
+        if (_isSuspendedForPause || !_preSnapSnapButton.IsVisibleInTree() || !input.IsPressed() || input.IsEcho())
+        {
+            return false;
+        }
+
+        Button[] buttons = AdjustmentButtons();
+        int index = Array.IndexOf(buttons, GetViewport().GuiGetFocusOwner());
+        if (input is InputEventKey { PhysicalKeycode: Key.F } or InputEventJoypadButton { ButtonIndex: JoyButton.Y } &&
+            buttons.Length > 0)
+        {
+            if (index >= 0)
+            {
+                buttons[index].ReleaseFocus();
+            }
+            else
+            {
+                buttons[0].GrabFocus();
+            }
+
+            const string closed = "Hold Z/LT: Art · F/Y: Adjust";
+            const string open = "Arrows/D-pad: Move · Enter/A: Apply · F/Y: Exit";
+            _preSnapTitle.Text = _preSnapTitle.Text.Replace(index >= 0 ? open : closed,
+                index >= 0 ? closed : open, StringComparison.Ordinal);
+            return true;
+        }
+
+        if (index < 0)
+        {
+            return false;
+        }
+
+        switch (input)
+        {
+            case InputEventKey { PhysicalKeycode: Key.Left or Key.Up }:
+            case InputEventJoypadButton { ButtonIndex: JoyButton.DpadLeft or JoyButton.DpadUp }:
+                buttons[(index + buttons.Length - 1) % buttons.Length].GrabFocus();
+                return true;
+            case InputEventKey { PhysicalKeycode: Key.Right or Key.Down }:
+            case InputEventJoypadButton { ButtonIndex: JoyButton.DpadRight or JoyButton.DpadDown }:
+                buttons[(index + 1) % buttons.Length].GrabFocus();
+                return true;
+            case InputEventKey { PhysicalKeycode: Key.Enter }:
+            case InputEventJoypadButton { ButtonIndex: JoyButton.A }:
+                buttons[index].EmitSignal(BaseButton.SignalName.Pressed);
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>

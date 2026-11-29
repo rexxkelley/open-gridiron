@@ -104,6 +104,14 @@ public static class AlignmentValidator
     internal static bool IsLineman(PositionRole role) =>
         role is PositionRole.Center or PositionRole.Guard or PositionRole.Tackle;
 
+    internal static bool HasLegalOffensiveLine(PlayDefinition offense)
+    {
+        PlaySlot[] line = [.. offense.Slots
+            .Where(static slot => MathF.Abs(slot.AlignmentMeters.X) <= LineToleranceMeters)
+            .OrderBy(static slot => slot.AlignmentMeters.Y).ThenBy(static slot => slot.Slot)];
+        return line.Length >= 7 && line[0].Eligible && line[^1].Eligible;
+    }
+
     private static bool IsReceiverRole(PositionRole role) =>
         role is PositionRole.Quarterback or PositionRole.RunningBack or PositionRole.Fullback or
             PositionRole.Receiver or PositionRole.TightEnd;

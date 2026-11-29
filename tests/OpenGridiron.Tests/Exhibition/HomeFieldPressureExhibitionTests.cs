@@ -72,8 +72,9 @@ public sealed class HomeFieldPressureExhibitionTests
             ExhibitionSnapshot before = match.Snapshot;
             Assert.True(HomeFieldPressureEvaluator.Evaluate(before).Applies);
             ExhibitionCommit rebuilt = Submit(match, sequences, TeamSide.Away, ExhibitionCommandKind.Audible,
-                playId: before.SelectedOffensePlayId);
+                playId: "shotgun-verticals");
             Assert.Equal(ExhibitionPhase.PreSnap, rebuilt.After.Phase);
+            Assert.Equal("shotgun-verticals", rebuilt.After.SelectedOffensePlayId);
             Assert.NotEqual(before.ActivePlaySnapshot!.MatchId, rebuilt.After.ActivePlaySnapshot!.MatchId);
             Assert.Equal(1, before.PlayClock.RemainingTicks - rebuilt.After.PlayClock.RemainingTicks);
         });

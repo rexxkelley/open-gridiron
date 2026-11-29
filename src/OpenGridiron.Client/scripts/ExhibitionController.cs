@@ -339,7 +339,9 @@ public sealed partial class ExhibitionController : Node3D
         ExhibitionSnapshot inputSnap = _bundle.Match.Snapshot;
         if (!_paused && !_kickMeter.IsActive && !_hud.IsCoinTossVisible && !_hud.IsPenaltyPromptVisible &&
             !_hud.IsHalftimeVisible && !_hud.IsPostgameVisible &&
-            IsDefenderStepAvailable(inputSnap) && TryHandleDefenderStepInput(@event, inputSnap))
+            inputSnap.Phase == ExhibitionPhase.PreSnap &&
+            (_playCaller.HandleOffenseAdjustmentInput(@event) ||
+                IsDefenderStepAvailable(inputSnap) && TryHandleDefenderStepInput(@event, inputSnap)))
         {
             GetViewport().SetInputAsHandled();
             return;
@@ -484,7 +486,8 @@ public sealed partial class ExhibitionController : Node3D
         RouteKind? hotRouteRoute = null,
         ProtectionSlide? protectionSlide = null,
         int? defenderPlayerId = null,
-        FieldDirection? defenderAlignmentMeters = null)
+        FieldDirection? defenderAlignmentMeters = null,
+        PlayMotion? motion = null)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         long nextSeq = checked(_gameCommandSeq[(int)team] + 1);
@@ -506,7 +509,9 @@ public sealed partial class ExhibitionController : Node3D
             HotRouteRoute = hotRouteRoute,
             ProtectionSlide = protectionSlide,
             DefenderPlayerId = defenderPlayerId,
-            DefenderAlignmentMeters = defenderAlignmentMeters
+            DefenderAlignmentMeters = defenderAlignmentMeters,
+            MotionSlot = motion?.Slot,
+            MotionAlignmentMeters = motion?.AlignmentMeters
         };
 
         if (_bundle.Match.Submit(team, command))
@@ -615,6 +620,15 @@ public sealed partial class ExhibitionController : Node3D
             {
                 _hud.ShowBanner("PROTECTION SLIDE", slide.ToString().ToUpperInvariant(),
                     new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
+                FinishHuddleBreak();
+            }
+        };
+
+        _playCaller.ManualMotionRequested += motion =>
+        {
+            if (TrySubmitGameCommand(_bundle.Match.Snapshot.Possession, ExhibitionCommandKind.ManualMotion,
+                motion: motion))
+            {
                 FinishHuddleBreak();
             }
         };
@@ -988,7 +1002,8 @@ public sealed partial class ExhibitionController : Node3D
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
             $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}|" +
-            $"{snap.ProtectionSlide}|{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}");
+            $"{snap.ProtectionSlide}|{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}|" +
+            $"{(snap.Phase == ExhibitionPhase.PreSnap ? snap.ActivePlaySnapshot?.MatchId.Value : null)}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
             return;
@@ -1157,7 +1172,10 @@ public sealed partial class ExhibitionController : Node3D
                         _playCaller.ShowPreSnapBar(snap, humanOffense, TeamFor(caller),
                             _bundle.Match.OffensePlaybook, _bundle.Match.GetTeamCondition(caller),
                             audiblePlayIds: humanOffense ? _bundle.Match.GetAudibleOffensePlayIds() : null,
-                            hotRouteOptions: humanOffense ? _bundle.Match.GetHotRouteOptions() : null);
+                            hotRouteOptions: humanOffense ? _bundle.Match.GetHotRouteOptions() : null,
+                            canSlide: humanOffense && _bundle.Match.CanSetProtectionSlide(),
+                            motion: humanOffense ? _bundle.Match.GetManualMotionOption() : null,
+                            lineup: humanOffense ? _bundle.Match.ActiveOffenseLineup : null);
                     }
                     else
                     {
@@ -1911,9 +1929,14 @@ public sealed partial class ExhibitionController : Node3D
         _targetOverride = null;
         _handoffPlay = offensePlay.Kind == PlayKind.Run && offensePlay.Assignments.Any(
             static a => a is { Slot: 1, Kind: AssignmentKind.Carry });
-        _receiverTargets = Array.AsReadOnly(ForwardPassEligibility.EligibleReceivers(options).ToArray());
+        _receiverTargets = Array.AsReadOnly(PlayRouteGeometry.EligibleReceivers(options, activeSnap).ToArray());
         _defaultTarget = _receiverTargets.FirstOrDefault(target => offensePlay.Assignments.Any(
             a => a.Slot == target.Value - 1 && a.Kind == AssignmentKind.PassRoute));
+        if (offensePlay is { Concept: PlayConcept.RunPassOption, ReadTargetSlot: >= 1 } &&
+            _receiverTargets.Contains(new PlayerId(offensePlay.ReadTargetSlot + 1)))
+        {
+            _defaultTarget = new PlayerId(offensePlay.ReadTargetSlot + 1);
+        }
         if (_defaultTarget == default(PlayerId) && _receiverTargets.Count > 0)
         {
             _defaultTarget = _receiverTargets[0];
@@ -1966,7 +1989,7 @@ public sealed partial class ExhibitionController : Node3D
         }
         else
         {
-            _playView.SetOptions(options);
+            _playView.SetOptions(options, activeSnap);
             _playView.Reset(activeSnap);
         }
 
@@ -2648,7 +2671,8 @@ public sealed partial class ExhibitionController : Node3D
             return pass;
         }
 
-        bool autoHandoff = _feel.AutoHandoffMesh && !move.Sprint;
+        bool autoHandoff = _feel.AutoHandoffMesh && !move.Sprint &&
+            _activePlayOptions!.Offense.Concept != PlayConcept.RunPassOption;
         return _handoffPlay && _livePlayTicks < PlayDrill.ExchangeEndTick(_activePlayOptions!.Offense) &&
             (_handoffQueued || autoHandoff) ? BallIntent.Handoff(RunningBack) : default;
     }

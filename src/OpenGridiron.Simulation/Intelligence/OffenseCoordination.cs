@@ -722,8 +722,7 @@ internal static class OffenseCoordination
     {
         Vector2 qbPos = Planar(qb);
         float bootSide = BootSide(offense);
-        Vector2 start = FindSlot(offense, 0)!.AlignmentMeters;
-        Vector2 landmark = new(start.X - 0.55f, start.Y + bootSide * 7.2f);
+        Vector2 landmark = BootLandmark(offense, bootSide);
         if (keepCommitted)
         {
             return PlanBootlegKeep(offense, previous, qb, qbPos, bootSide, qbProfile,
@@ -741,13 +740,10 @@ internal static class OffenseCoordination
         Vector2 rollDelta = landmark - qbPos;
         if (rollDelta.Length() > 0.6f && qbPos.X < 0.2f)
         {
-            Vector2 direction = Vector2.Normalize(rollDelta);
             decision = DecisionTrace.Read;
             diagnostic = new PlayerDecisionDiagnostic(
                 qb.PlayerId, DecisionReason.BootlegFake, null, landmark);
-            return new PlayIntent(
-                new MoveIntent(Axis(direction.X * 0.55f), Axis(direction.Y * 0.85f),
-                    Sprint: false, KeepFacing: true), default, default);
+            return new PlayIntent(BootMove(rollDelta), default, default);
         }
 
         if (tick >= BootlegReadTick)
@@ -971,8 +967,34 @@ internal static class OffenseCoordination
 
     internal static MoveIntent AssistedDropback(PlayDefinition offense, Vector2 position, int tick)
     {
+        if (offense.Concept == PlayConcept.Bootleg)
+        {
+            if (tick < BootlegSellTicks)
+            {
+                return QuarterbackExchangeMove(offense, position);
+            }
+
+            Vector2 delta = BootLandmark(offense, BootSide(offense)) - position;
+            return delta.Length() > 0.6f && position.X < 0.2f ? BootMove(delta) : default;
+        }
+
+        if (offense.Concept == PlayConcept.PlayAction && tick < PlayActionSellTicks(offense))
+        {
+            return QuarterbackExchangeMove(offense, position);
+        }
+
         ComputeConceptTiming(offense, PlayerIntelligenceProfile.Reference, out int ticks, out float depth, out _);
         return DropbackMove(offense, position, tick, ticks, depth);
+    }
+
+    private static Vector2 BootLandmark(PlayDefinition offense, float side) =>
+        FindSlot(offense, 0)!.AlignmentMeters + new Vector2(-0.55f, side * 7.2f);
+
+    private static MoveIntent BootMove(Vector2 delta)
+    {
+        Vector2 direction = Vector2.Normalize(delta);
+        return new MoveIntent(Axis(direction.X * 0.55f), Axis(direction.Y * 0.85f),
+            Sprint: false, KeepFacing: true);
     }
 
     private static MoveIntent DropbackMove(PlayDefinition offense, Vector2 position, int tick, int ticks, float depth)

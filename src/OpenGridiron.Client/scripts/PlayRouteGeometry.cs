@@ -2,6 +2,7 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Passing;
 using NumericsVector2 = System.Numerics.Vector2;
 using NumericsVector3 = System.Numerics.Vector3;
 
@@ -85,9 +86,9 @@ internal static class PlayRouteGeometry
         float scaleY = assignment.Route is RouteKind.Post or RouteKind.Corner or RouteKind.Slant or RouteKind.Drag
             ? Mathf.Clamp(0.65f + 0.35f * scaleX, 0.8f, 1.55f)
             : 1f;
-        float lateralSign = slot.AlignmentMeters.Y < 0 ? -1 : 1;
         Frame frame = For(options);
         Vector3 anchor = Anchor(options, slot, snapshot);
+        float lateralSign = -anchor.Z * frame.AttackSign < 0f ? -1f : 1f;
         var path = new Vector3[waypoints.Length];
         for (int index = 0; index < waypoints.Length; index++)
         {
@@ -137,22 +138,41 @@ internal static class PlayRouteGeometry
             handoffEnd = start;
         }
 
-        float laneY = carry.ZoneCenter == NumericsVector2.Zero
-            ? carrier.AlignmentMeters.Y
-            : carry.ZoneCenter.Y;
-        landmark = start + PracticeField.Point(frame.Offset(new NumericsVector3(
-            carry.ZoneCenter.X - carrier.AlignmentMeters.X,
-            laneY - carrier.AlignmentMeters.Y,
-            0)));
-        end = start + PracticeField.Point(frame.Offset(new NumericsVector3(
-            Mathf.Max(carry.DepthMeters, carry.ZoneCenter.X + 0.75f) - carrier.AlignmentMeters.X,
-            laneY - carrier.AlignmentMeters.Y,
-            0)));
+        float laneY = carry.ZoneCenter == NumericsVector2.Zero &&
+            FindSlot(offense, 0) is { } quarterbackSlot ? quarterbackSlot.AlignmentMeters.Y : carry.ZoneCenter.Y;
+        landmark = WorldPoint(frame, new NumericsVector3(carry.ZoneCenter.X, laneY, 0));
+        end = WorldPoint(frame, new NumericsVector3(
+            Mathf.Max(carry.DepthMeters, carry.ZoneCenter.X + 0.75f), laneY, 0));
         return true;
     }
 
     internal static PlaySlot? FindSlot(PlayDefinition play, int slot) =>
         play.Slots.FirstOrDefault(candidate => candidate.Slot == slot);
+
+    internal static IReadOnlyList<PlayerId> EligibleReceivers(PlayOptions options, MatchSnapshot? alignment)
+    {
+        if (!options.UsesFullField || alignment is null)
+        {
+            return ForwardPassEligibility.EligibleReceivers(options);
+        }
+
+        Frame frame = For(options);
+        var positions = alignment.Players.ToDictionary(static player => player.PlayerId,
+            static player => player.PositionMeters);
+        PlayDefinition offense = options.Offense with
+        {
+            Slots = [.. options.Offense.Slots.Select(slot =>
+                positions.TryGetValue(new PlayerId(slot.Slot + 1), out NumericsVector3 position)
+                    ? slot with
+                    {
+                        AlignmentMeters = new NumericsVector2(
+                            (position.X - frame.LineOfScrimmageXMeters) * frame.AttackSign,
+                            position.Y * frame.AttackSign)
+                    }
+                    : slot)]
+        };
+        return ForwardPassEligibility.EligibleReceivers(options with { Offense = offense });
+    }
 
     private static PlayAssignment? FindCarry(PlayDefinition play, int slot) =>
         play.Assignments.FirstOrDefault(candidate => candidate.Slot == slot && candidate.Kind == AssignmentKind.Carry);
