@@ -431,6 +431,9 @@ internal sealed class PlayView
     public bool HasAssignmentLabels => _assignmentLabels.Count == _world.Actors.Count && _assignmentLabels.Count == 22;
     public bool LabelsVisible => _assignmentLabels.Values.All(label => label.Visible) && _quarterbackLabel.Visible;
     public bool FilmVisible => _debug is PlayDebug.Film or PlayDebug.All;
+
+    /// <summary>Set for clock plays (kneel, spike), which have no receiver target: hides badges and the target ring.</summary>
+    public bool SuppressPassPrompts { get; set; }
     public bool FilmOverlayVisible => _filmOverlay.Visible;
     public bool PageVisible => _page.Visible;
     public string StatusText => _status.Text;
@@ -1100,7 +1103,7 @@ internal sealed class PlayView
         ForwardPassState passEligibility = ForwardPassEligibility.Evaluate(_options, current);
         bool canPassLive = phase == PlayPhase.Live && passEligibility.CanThrowForwardPass;
         bool preSnapEligible = phase == PlayPhase.PreSnap && _eligibleOrder.Count > 0;
-        bool showPassPrompts = !playingDefense && (preSnapEligible || canPassLive);
+        bool showPassPrompts = !playingDefense && !SuppressPassPrompts && (preSnapEligible || canPassLive);
 
         // Determine active throw profile color (for aiming/charging/preparing/in-flight cues).
         PassStyle activeStyle = ResolveActivePassStyle(current);

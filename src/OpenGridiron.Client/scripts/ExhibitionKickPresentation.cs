@@ -342,7 +342,9 @@ internal sealed class ExhibitionKickPresentation
             return (21, 21);
         }
 
-        return (0, null);
+        // Before and during flight the controlled ring belongs to the human's own unit: a human receiving an AI kick
+        // controls the returner, never the opposing kicker.
+        return (_humanReceiving && !_humanKicking ? 21 : 0, null);
     }
 
     public void Preview(ExhibitionSnapshot snapshot, KickKind kind)

@@ -20,6 +20,11 @@ public sealed partial class ExhibitionMatch : IDisposable
     public const int TickRateHz = 60;
     private const int AiReadyTicks = 2 * TickRateHz;
     private const int AiHurryUpReadyTicks = 1 * TickRateHz;
+    /// <summary>
+    /// Longest an AI kicking team holds a kickoff while a human receiving team has not yet called its return (#37).
+    /// A committed call drops back to the normal ready interval.
+    /// </summary>
+    private const int AiKickoffReturnCallWindowTicks = 5 * TickRateHz;
     private const int AiKneelSnapPlayClockTicks = 2 * TickRateHz;
     /// <summary>Snap-to-knee interval after which a secured victory-formation kneel is dead by rule.</summary>
     private const int KneelDownTicks = TickRateHz / 2;
@@ -1276,13 +1281,19 @@ public sealed partial class ExhibitionMatch : IDisposable
             return;
         }
 
+        TeamSide kicking = _kickingTeam ?? _possession;
         int readyTicks = _hurryUpActive ? AiHurryUpReadyTicks : AiReadyTicks;
+        if (_down.IsKickoff && _returnCall is null && Control(kicking) == ControlMode.Ai &&
+            Control(kicking == TeamSide.Home ? TeamSide.Away : TeamSide.Home) == ControlMode.Human)
+        {
+            readyTicks = AiKickoffReturnCallWindowTicks;
+        }
+
         if (_tick - _preSnapTick < readyTicks && _playClock.RemainingTicks > 1)
         {
             return;
         }
 
-        TeamSide kicking = _kickingTeam ?? _possession;
         if (_specialTeams is not null && Control(kicking) == ControlMode.Ai &&
             _coach?.SelectKick(Snapshot, kicking, _coachRandom.Next()) is { } choice && choice.IsValid() &&
             CanKick(kicking, choice.Kind))

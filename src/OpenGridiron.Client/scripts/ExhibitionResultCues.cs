@@ -389,6 +389,40 @@ internal static class ExhibitionResultCueProjector
                 new Color(receivingTeam.PrimaryColorHex), DurationSeconds: 2.6, HoldSeconds: 0);
         }
 
+        if (kick.Kind is KickKind.FieldGoal or KickKind.ExtraPoint &&
+            kick.ResultKind is KickResultKind.Good or KickResultKind.MissedWideLeft or KickResultKind.MissedWideRight or
+                KickResultKind.Short or KickResultKind.Blocked)
+        {
+            // Live place kicks share this projector with kickoffs; a scoring or failed place kick must never read as
+            // a downed kick credited to the receiving side.
+            bool fieldGoal = kick.Kind == KickKind.FieldGoal;
+            bool good = kick.ResultKind == KickResultKind.Good;
+            string placeTitle = (good, kick.ResultKind) switch
+            {
+                (true, _) => fieldGoal ? "FIELD GOAL GOOD!" : "EXTRA POINT GOOD",
+                (_, KickResultKind.Blocked) => fieldGoal ? "FIELD GOAL BLOCKED!" : "EXTRA POINT BLOCKED!",
+                (_, KickResultKind.MissedWideLeft) => "NO GOOD · WIDE LEFT",
+                (_, KickResultKind.MissedWideRight) => "NO GOOD · WIDE RIGHT",
+                _ => "NO GOOD · SHORT"
+            };
+            string placeDetail = good
+                ? string.Create(CultureInfo.InvariantCulture,
+                    $"{kickingTeam.City} {kickingTeam.Name} +{(fieldGoal ? 3 : 1)}")
+                : fieldGoal
+                    ? string.Create(CultureInfo.InvariantCulture, $"{receivingTeam.Abbreviation} ball")
+                    : string.Create(CultureInfo.InvariantCulture, $"{kickingTeam.Abbreviation} · no point");
+            ResultCueCategory category = (fieldGoal, good) switch
+            {
+                (true, true) => ResultCueCategory.FieldGoalGood,
+                (true, false) => ResultCueCategory.FieldGoalMissed,
+                (false, true) => ResultCueCategory.ExtraPointGood,
+                _ => ResultCueCategory.ExtraPointMissed
+            };
+            return new ExhibitionResultCue(matchId, playNumber, true, category, placeTitle, placeDetail,
+                new Color(good ? kickingTeam.PrimaryColorHex : receivingTeam.PrimaryColorHex),
+                DurationSeconds: 2.4, HoldSeconds: 0);
+        }
+
         string title = kick.ResultKind switch
         {
             KickResultKind.Touchback20 or KickResultKind.Touchback35 => "TOUCHBACK",
@@ -399,7 +433,7 @@ internal static class ExhibitionResultCueProjector
             KickResultKind.ShortOfLandingZone => "SHORT OF LANDING ZONE",
             KickResultKind.OnsideRecoveredKicking => "ONSIDE RECOVERED!",
             KickResultKind.OnsideRecoveredReceiving => "ONSIDE RECOVERED",
-            _ => "KICK DOWNED"
+            _ => kick.Kind == KickKind.Punt ? "PUNT DOWNED" : "KICK DOWNED"
         };
         string detail = kick.ResultKind == KickResultKind.Returned
             ? string.Create(CultureInfo.InvariantCulture, $"{receivingTeam.Abbreviation} · {kick.ReturnYards:0} YD RETURN")

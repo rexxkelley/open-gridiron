@@ -16,6 +16,7 @@ namespace OpenGridiron.Client;
 internal static class KickMeterModel
 {
     private const float Yard = (float)FootballUnits.MetersPerYard;
+    private const float Foot = (float)FootballUnits.MetersPerFoot;
     // Mirrors OnsideContest.LegalTravelMeters, which is ten yards, for the squib cue only.
     private const float RestrainingLineYards = 10f;
     // Matches FootballProperties.Reference.RadiusMeters; used only by the advisory "ON LINE" label.
@@ -75,7 +76,7 @@ internal static class KickMeterModel
         };
 
         return new KickMeterReadout(profile, style, attempt, distance, verdict, reaches, aim, aimDetail,
-            aimOnTarget, "WIND: CALM · THIS RULESET HAS NO WIND TERM",
+            aimOnTarget, "WIND: CALM",
             $"WEATHER PROFILE: {FormatWeather(snapshot.Config.WeatherProfile)}", false,
             expectedCarryYards, attemptYards);
     }
@@ -155,35 +156,40 @@ internal static class KickMeterModel
     {
         if (preview?.EndLineCrossingYMeters is not { } crossingY)
         {
-            return "END-LINE CROSSING UNAVAILABLE";
+            return "WILL NOT REACH THE UPRIGHTS";
         }
 
         float leftMeters = direction * crossingY;
         float height = preview!.Value.EndLineCrossingZMeters ?? 0;
         float halfWidth = rules.WidthMeters * 0.5f;
         bool onLine = MathF.Abs(crossingY) + BallRadiusMeters < halfWidth;
-        string side = MathF.Abs(leftMeters) < 0.05f
+        // Display in football units (ADR-019): feet off the center of the uprights and feet over the bar.
+        float leftFeet = leftMeters / Foot;
+        string side = MathF.Abs(leftFeet) < 0.5f
             ? "CENTER"
             : string.Create(CultureInfo.InvariantCulture,
-                $"{MathF.Abs(leftMeters):0.0} M {(leftMeters > 0 ? "LEFT" : "RIGHT")}");
+                $"{MathF.Abs(leftFeet):0} FT {(leftFeet > 0 ? "LEFT" : "RIGHT")}");
         string verdict = onLine ? "ON LINE" : "OFF TARGET";
-        string crossing = side == "CENTER" ? "CROSSES THE CENTER" : $"CROSSES {side} OF CENTER";
-        return FormattableString.Invariant(
-            $"{crossing} · POSTS ±{halfWidth:0.00} M · {height:0.0} M HIGH VS {rules.CrossbarHeightMeters:0.00} M BAR · {verdict}");
+        string crossing = side == "CENTER" ? "SPLITS THE UPRIGHTS" : $"CROSSES {side} OF CENTER";
+        float clearance = (height - rules.CrossbarHeightMeters) / Foot;
+        string bar = clearance >= 0
+            ? string.Create(CultureInfo.InvariantCulture, $"CLEARS BAR BY {clearance:0} FT")
+            : string.Create(CultureInfo.InvariantCulture, $"UNDER BAR BY {-clearance:0} FT");
+        return FormattableString.Invariant($"{crossing} · POSTS ±{halfWidth / Foot:0.0} FT · {bar} · {verdict}");
     }
 
     private static string FormatLandingAim(KickPreviewSnapshot? preview, int direction)
     {
         if (preview is not { } value)
         {
-            return "LANDING UNAVAILABLE";
+            return "NO LANDING PREVIEW";
         }
 
         float sideline = (float)FieldDimensions.Reference.SidelineYMeters;
         float fromSideline = sideline - MathF.Abs(value.LandingSpotMeters.Y);
         string lane = string.Create(CultureInfo.InvariantCulture,
             $"LAND {FieldPosition(value.LandingSpotMeters.X, direction)} · " +
-            $"{MathF.Abs(value.LandingSpotMeters.Y):0.0} M FROM CENTER · {MathF.Max(0, fromSideline):0.0} M TO SIDELINE");
+            $"{MathF.Max(0, fromSideline) / Yard:0} YD FROM SIDELINE");
         return fromSideline <= 0
             ? lane + " · OUT OF BOUNDS"
             : lane;
@@ -193,7 +199,7 @@ internal static class KickMeterModel
         preview is { } value
             ? string.Create(CultureInfo.InvariantCulture,
                 $"TRAVEL {value.CarryMeters / Yard:0} YD ALONG THE AIM LINE · " +
-                $"{MathF.Abs(value.LandingSpotMeters.Y):0.0} M OFF CENTER")
+                $"{MathF.Abs(value.LandingSpotMeters.Y) / Yard:0} YD OFF CENTER")
             : "AIM LINE UNAVAILABLE";
 
     internal static string FieldPosition(float worldX, int direction)

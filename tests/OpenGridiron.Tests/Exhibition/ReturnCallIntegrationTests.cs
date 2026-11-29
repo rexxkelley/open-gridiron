@@ -386,6 +386,66 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
         Assert.Equal(ReturnVariant.FairCatch, live.ReturnCall);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AiKickerHoldsKickoffForAHumanReturnCall(bool callReturn)
+    {
+        int? measured = null;
+        foreach ((ControlMode home, ControlMode away) in new[]
+                 {
+                     (ControlMode.Human, ControlMode.Ai), (ControlMode.Ai, ControlMode.Human)
+                 })
+        {
+            using ExhibitionMatch match = CreateMatch(seed: 3791, fourthDown: false, homeControl: home, awayControl: away);
+            var sequences = new long[2];
+            RunUntil(match, static snapshot => snapshot.Phase == ExhibitionPhase.CoinToss ||
+                (snapshot.DownDistance.IsKickoff && snapshot.KickingTeam is not null &&
+                 snapshot.Phase == ExhibitionPhase.PreSnap));
+            if (match.Snapshot.Phase == ExhibitionPhase.CoinToss && away == ControlMode.Human)
+            {
+                Submit(match, sequences, TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                    tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive);
+            }
+
+            RunUntil(match, static snapshot => snapshot.DownDistance.IsKickoff && snapshot.KickingTeam is not null &&
+                snapshot.Phase == ExhibitionPhase.PreSnap);
+            TeamSide kicking = match.Snapshot.KickingTeam!.Value;
+            if ((kicking == TeamSide.Home ? home : away) != ControlMode.Ai)
+            {
+                continue;
+            }
+
+            if (callReturn)
+            {
+                Assert.True(TrySubmit(match, sequences, Other(kicking), ExhibitionCommandKind.ReturnCall,
+                    returnCall: ReturnVariant.Left));
+            }
+
+            int ticks = 0;
+            while (match.Snapshot.KickLive is null && ticks < MaximumTicks)
+            {
+                match.AdvanceOneTick();
+                ticks++;
+            }
+
+            Assert.NotNull(match.Snapshot.KickLive);
+            measured = ticks;
+            output.WriteLine(FormattableString.Invariant($"callReturn={callReturn} kickAfterTicks={ticks}"));
+            break;
+        }
+
+        Assert.True(measured.HasValue, "No configuration produced an AI kickoff to a human receiver.");
+        if (callReturn)
+        {
+            Assert.InRange(measured!.Value, 2 * ExhibitionMatch.TickRateHz - 2, 2 * ExhibitionMatch.TickRateHz + 2);
+        }
+        else
+        {
+            Assert.InRange(measured!.Value, 5 * ExhibitionMatch.TickRateHz - 2, 5 * ExhibitionMatch.TickRateHz + 2);
+        }
+    }
+
     private static void AdvanceToOpeningKickoff(ExhibitionMatch match, long[] sequences)
     {
         match.AdvanceOneTick();

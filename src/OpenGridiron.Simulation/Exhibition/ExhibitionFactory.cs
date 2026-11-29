@@ -42,7 +42,8 @@ public static class ExhibitionFactory
         ISituationalAiCoach? coach = null,
         string? contentBaseDirectory = null,
         MatchId? matchId = null,
-        bool useSituationalCoach = true)
+        bool useSituationalCoach = true,
+        IGameProgression? progression = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Validate();
@@ -65,7 +66,7 @@ public static class ExhibitionFactory
         KickerAttributes homePunter = DepthChartResolver.SelectPunterPlayer(homeTeam).Kicker!;
         KickerAttributes awayPunter = DepthChartResolver.SelectPunterPlayer(awayTeam).Kicker!;
 
-        var progression = new ExhibitionGameProgression(config.Ruleset, ExhibitionMatch.TickRateHz);
+        progression ??= new ExhibitionGameProgression(config.Ruleset, ExhibitionMatch.TickRateHz);
         ImmutableArray<PlayDefinition> specialPlays = SpecialTeamsPlaybooks.Load(playsDir);
         PlayDefinition placeKickBlock = specialPlays.Single(static play => play.Id == "field-goal-block");
         PlayDefinition placeKickSafe = specialPlays.Single(static play => play.Id == "field-goal-safe");

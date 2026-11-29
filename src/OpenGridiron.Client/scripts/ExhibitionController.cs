@@ -133,14 +133,17 @@ public sealed partial class ExhibitionController : Node3D
     private string _repositionRejection = string.Empty;
     private bool _repositionStickArmed = true;
 
-    public ExhibitionController(ExhibitionConfig config, GameplayFeelConfig? feel = null)
+    /// <param name="progressionForCheck">Optional series/clock progression for scripted checks and captures that
+    /// must reach a specific down; the default is the ruleset progression.</param>
+    public ExhibitionController(ExhibitionConfig config, GameplayFeelConfig? feel = null,
+        IGameProgression? progressionForCheck = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         Name = "ExhibitionController";
         _config = config;
         _feel = feel ?? GameplayFeelConfig.Default;
 
-        _bundle = ExhibitionFactory.Create(config);
+        _bundle = ExhibitionFactory.Create(config, progression: progressionForCheck);
 
         // Stadium field with team-tinted endzones & accurate 3D yellow goalposts at both end lines.
         AddChild(PracticeField.Create(
@@ -694,13 +697,14 @@ public sealed partial class ExhibitionController : Node3D
             SyncUiAndWorld(snap, force: true);
         };
 
-        _playCaller.TimeoutRequested += () =>
+        _playCaller.TimeoutRequested += caller =>
         {
-            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
-            TeamSide caller = ControlOf(snap.Possession) == ControlMode.Human
-                ? snap.Possession
-                : OtherTeam(snap.Possession);
-            TrySubmitGameCommand(caller, ExhibitionCommandKind.CallTimeout);
+            // The caller reports the team it is showing; in human-vs-human the defense caller must charge the
+            // defense, never the possession team whose count it does not display.
+            if (ControlOf(caller) == ControlMode.Human)
+            {
+                TrySubmitGameCommand(caller, ExhibitionCommandKind.CallTimeout);
+            }
         };
 
         _playCaller.SnapRequested += () =>
@@ -1154,6 +1158,31 @@ public sealed partial class ExhibitionController : Node3D
                         ExhibitionResultCueProjector.FormatCallerStatsSummary(
                             snap, offTeam, isOffense: true, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam));
                 }
+                else if (_pendingHumanKick == KickKind.FieldGoal && snap.SelectedDefensePlayId is null &&
+                         ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
+                {
+                    TeamSide defense = OtherTeam(snap.Possession);
+                    (string blockCall, string safeCall) = RepresentativePlaceKickDefenseCalls();
+                    _playCaller.ShowTryDefenseSelection(snap, defense, TeamFor(defense),
+                        _bundle.Match.GetPlaceKickDefense("field-goal-block"),
+                        _bundle.Match.GetPlaceKickDefense("field-goal-safe"),
+                        _bundle.Match.GetTeamCondition(defense),
+                        ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                            snap, defense, isOffense: false, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam),
+                        fieldGoalBlockCallId: blockCall,
+                        fieldGoalSafeCallId: safeCall);
+                }
+                else if (_pendingHumanKick == KickKind.Punt && snap.SelectedDefensePlayId is null &&
+                         ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
+                {
+                    // A live punt ignores the defense call, so the human receiving team never sees the scrimmage
+                    // caller (or the offense's placeholder personnel). A neutral call satisfies the authority and the
+                    // receiving team picks its return on the return strip. The authority admits one command per tick,
+                    // so this is submitted on the sync after the offense's kick choice has committed.
+                    _playCaller.HideAll();
+                    TrySubmitGameCommand(OtherTeam(snap.Possession), ExhibitionCommandKind.SelectDefensePlay,
+                        playId: RepresentativePlaceKickDefenseCalls().Safe);
+                }
                 else if (snap.SelectedDefensePlayId is null && ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human)
                 {
                     TeamSide defense = OtherTeam(snap.Possession);
@@ -1275,6 +1304,13 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        // A committed field goal has no return to call; a "PUNT RETURN · FAIR CATCH" strip would misstate the play.
+        if (!kickoff && (_pendingHumanKick == KickKind.FieldGoal || (_kickMeter.IsActive && _kickMeter.ActiveKind == KickKind.FieldGoal)))
+        {
+            _playCaller.HideReturnSelection();
+            return;
+        }
+
         TeamSide receiving = ReturningTeam(snap);
         if (ControlOf(receiving) != ControlMode.Human)
         {
@@ -1282,7 +1318,36 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        _playCaller.ShowReturnSelection(snap, TeamFor(receiving), kickoff, snap.ReturnCall);
+        _playCaller.ShowReturnSelection(snap, TeamFor(receiving), kickoff, snap.ReturnCall,
+            takeFocus: !_kickMeter.IsActive);
+    }
+
+    /// <summary>
+    /// Scrimmage defense calls whose rusher counts map to the block (five or more rushers) and safe place-kick looks
+    /// under the authority's place-kick translation. Chosen in ordinal id order so the mapping is stable.
+    /// </summary>
+    internal (string Block, string Safe) RepresentativePlaceKickDefenseCalls()
+    {
+        string? block = null;
+        string? safe = null;
+        int fewestRushers = int.MaxValue;
+        foreach (PlayDefinition play in _bundle.Match.DefensePlaybook.Values.OrderBy(static p => p.Id, StringComparer.Ordinal))
+        {
+            int rushers = play.Assignments.Count(static a => a.Kind == AssignmentKind.Rush);
+            if (rushers >= 5 && block is null)
+            {
+                block = play.Id;
+            }
+
+            if (rushers < 5 && rushers < fewestRushers)
+            {
+                fewestRushers = rushers;
+                safe = play.Id;
+            }
+        }
+
+        string fallback = _bundle.Match.DefensePlaybook.Keys.Order(StringComparer.Ordinal).First();
+        return (block ?? fallback, safe ?? fallback);
     }
 
     private static TeamSide ReturningTeam(ExhibitionSnapshot snap) =>
@@ -1423,6 +1488,13 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
+    internal static double LiveKickOutcomeHoldSeconds(KickOutcomeSnapshot outcome) => outcome.ResultKind switch
+    {
+        KickResultKind.OnsideRecoveredKicking or KickResultKind.OnsideRecoveredReceiving => 1.1,
+        _ when outcome.Kind is KickKind.FieldGoal or KickKind.ExtraPoint => 0.9,
+        _ => 0
+    };
+
     private void AdvanceLiveKickPresentation(double delta)
     {
         if (_kickPresentation is not { Live: true } view)
@@ -1520,6 +1592,13 @@ public sealed partial class ExhibitionController : Node3D
             if (live.Players.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Completed)
             {
                 _liveKickHoldSeconds = 0.72;
+                _tickAccumulator = 0;
+            }
+            else if (!_liveKickOutcomeShown && LiveKickOutcomeHoldSeconds(outcome) is > 0 and var hold)
+            {
+                // Presentation-only beat so the recovery or kick through the uprights reads before the next caller
+                // covers the field. The authority result is already committed.
+                _liveKickHoldSeconds = hold;
                 _tickAccumulator = 0;
             }
 
@@ -2101,6 +2180,8 @@ public sealed partial class ExhibitionController : Node3D
 
         _playView.SetManualControl(controllingDefense ? _controlledDefender : PlayDrill.QuarterbackId,
             controllingDefense, smoothCamera: false);
+        // Kneel and spike cannot target a receiver: receiver hot-keys and the target ring would misstate the play.
+        _playView.SuppressPassPrompts = PlayCallerCatalog.Classify(offensePlay, isOffense: true).IsClockPlay;
         _playView.SetDefensiveStrength(snap.DefensiveStrength);
         ApplyPlayActorCues(snap, activeSnap);
         RefreshPlayMotions(snap: true);
@@ -2177,6 +2258,9 @@ public sealed partial class ExhibitionController : Node3D
                     view.HideAimGuide();
                 }
 
+                // The identity card follows the unit on screen: the kicker (or the human's returner), never the
+                // quarterback of a placeholder scrimmage call left over from the previous view.
+                UpdateKickoffHudIdentity(view);
                 return;
             }
 
@@ -3212,7 +3296,9 @@ public sealed partial class ExhibitionController : Node3D
         ActorRosterIdentity? controlled = view.GetActorIdentity(controlledIdx);
         ActorRosterIdentity? carrier = carrierIdx is { } ci ? view.GetActorIdentity(ci) : null;
         bool receivingHuman = ControlOf(OtherTeam(view.Team)) == ControlMode.Human;
-        _hud.UpdatePlayerIdentity(controlled, carrier, controllingDefense: receivingHuman && carrierIdx is null,
+        bool kickingHuman = ControlOf(view.Team) == ControlMode.Human;
+        _hud.UpdatePlayerIdentity(controlled, carrier,
+            controllingDefense: receivingHuman && !kickingHuman && carrierIdx is null,
             visible: view.Showing && (controlled is not null || carrier is not null));
     }
 

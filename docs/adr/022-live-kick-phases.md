@@ -40,6 +40,16 @@ second call for the same kick before mutating state. The accepted value is store
 starts and passed as `KickLiveStart.ReturnCall`; the committed call is published on
 `ExhibitionSnapshot.ReturnCall` and `KickLiveSnapshot.ReturnCall`. A scrimmage snap expires an
 unexecuted call, and an audible or pre-snap adjustment preserves the call across its rebuild.
+Because a kickoff moves straight to PreSnap, an AI kicking team waits up to five seconds (still
+bounded by the play clock) for a human receiver's call before kicking; a committed call restores the
+normal two-second ready interval. The wait reads only committed match state and tick counts.
+
+In human-vs-human, a punt or field goal chosen in PlaySelection is still carried to the authority as a
+placeholder scrimmage call, so the client never shows the receiving team the scrimmage defense caller
+for it. A punt submits a neutral defense call (live punts ignore it) and leaves the return strip; a
+field goal shows Block/Safe cards that submit a scrimmage call whose rusher count maps to the same
+place-kick look under `SpecialTeamsResolver.PlaceKickDefense` (five or more rushers = block unit). No
+contract change is involved.
 
 `LiveKickPlay` turns the call into a deterministic lane preference at the first fielding, a later
 cut weight and receiving-blocker leverage. It does not replace the AI path with a script: open

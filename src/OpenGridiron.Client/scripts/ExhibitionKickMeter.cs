@@ -30,6 +30,8 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
     private const float PreviewIntervalSeconds = 0.05f;
     internal const float PanelTopOffsetForCheck = -354f;
     private const float PanelBottomOffset = -18f;
+    private const float PanelWidth = 432f;
+    private const float PanelSideMargin = 16f;
 
     private readonly PanelContainer _panel;
     private readonly StyleBoxFlat _panelStyle;
@@ -89,15 +91,17 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             ContentMarginBottom = 12
         };
 
+        // Docked bottom-right like a broadcast kick panel: the kicker, holder, tee and protection stay visible in
+        // the center of the frame, and the 3D aim guide carries the on-field read.
         _panel = new PanelContainer
         {
             Name = "KickMeterPanel",
-            AnchorLeft = 0.5f,
-            AnchorRight = 0.5f,
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
             AnchorTop = 1f,
             AnchorBottom = 1f,
-            OffsetLeft = -310,
-            OffsetRight = 310,
+            OffsetLeft = -PanelWidth - PanelSideMargin,
+            OffsetRight = -PanelSideMargin,
             OffsetTop = PanelTopOffsetForCheck,
             OffsetBottom = PanelBottomOffset,
             MouseFilter = Control.MouseFilterEnum.Ignore
@@ -319,6 +323,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
     internal bool IsAccuracyStageForCheck => _stage == MeterStage.Accuracy;
     internal bool AimOnTargetForCheck => _readout?.AimOnTarget ?? false;
     internal Rect2 PanelRectForCheck => _panel.GetGlobalRect();
+    internal const float PanelWidthForCheck = PanelWidth;
     internal KickIntent CurrentIntentForCheck => BuildCurrentIntent();
 
     /// <summary>Opens the meter for the current committed situation. Refuses to cover the coin toss.</summary>

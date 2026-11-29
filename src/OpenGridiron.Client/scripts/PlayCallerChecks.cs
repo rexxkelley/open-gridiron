@@ -52,6 +52,8 @@ internal static class PlayCallerChecks
             VerifyOffensePreSnapAdjustmentControls(controller);
             VerifyDefensePreSnapAdjustmentControls(host, catalog);
             VerifyOffenseFlipAndTimeout(host, catalog);
+            VerifyHumanVersusHumanDefenseTimeout(host, catalog);
+            VerifyHumanVersusHumanFourthDownReceivingCallers(host, catalog);
         }
         finally
         {
@@ -1366,6 +1368,133 @@ internal static class PlayCallerChecks
             host.RemoveChild(controller);
             controller.QueueFree();
         }
+    }
+
+    /// <summary>
+    /// Human-vs-human review regression: the defense caller shows the defense's timeout count, so its control and
+    /// T shortcut must charge the defense, never the possession team.
+    /// </summary>
+    private static void VerifyHumanVersusHumanDefenseTimeout(Node3D host, TeamCatalog catalog)
+    {
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Human,
+            ControlMode.Human, RulesetCatalog.Pro2025, Seed: 2026, QuarterLengthSeconds: 120, OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            AdvanceToFirstScrimmagePlaySelection(controller);
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            TeamSide offense = snap.Possession;
+            TeamSide defense = offense == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+            Require(controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.SelectOffensePlay,
+                playId: "shotgun-slants"), "The human offense must select a play.");
+            controller.AdvanceOneAuthoritativeTick();
+            snap = controller.Match.Snapshot;
+            Require(snap.Phase == ExhibitionPhase.PlaySelection && snap.SelectedDefensePlayId is null &&
+                    controller.PlayCaller.IsPlayCallerVisible && controller.PlayCaller.IsTimeoutControlVisibleForCheck,
+                "The human defense caller must be open with its timeout control.");
+            int offenseBefore = offense == TeamSide.Home ? snap.Score.HomeTimeouts : snap.Score.AwayTimeouts;
+            int defenseBefore = defense == TeamSide.Home ? snap.Score.HomeTimeouts : snap.Score.AwayTimeouts;
+            controller.PlayCaller.HandleInputForCheck(KeyPress(Key.T));
+            ExhibitionSnapshot after = controller.AdvanceOneAuthoritativeTick().After;
+            int offenseAfter = offense == TeamSide.Home ? after.Score.HomeTimeouts : after.Score.AwayTimeouts;
+            int defenseAfter = defense == TeamSide.Home ? after.Score.HomeTimeouts : after.Score.AwayTimeouts;
+            Require(defenseAfter == defenseBefore - 1 && offenseAfter == offenseBefore,
+                $"The defense caller timeout must charge the defense (offense {offenseBefore}->{offenseAfter}, " +
+                $"defense {defenseBefore}->{defenseAfter}).");
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    /// <summary>
+    /// #37: in human-vs-human, a punt or field goal chosen by the offense must not hand the receiving team the
+    /// scrimmage defense caller (with the offense's placeholder personnel). A field goal shows Block/Safe cards that
+    /// submit a scrimmage call mapping to the same place-kick look; a punt queues a neutral call and leaves the
+    /// return strip. A committed field goal never shows the punt-return strip.
+    /// </summary>
+    private static void VerifyHumanVersusHumanFourthDownReceivingCallers(Node3D host, TeamCatalog catalog)
+    {
+        foreach (KickKind kind in new[] { KickKind.FieldGoal, KickKind.Punt })
+        {
+            var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Human,
+                ControlMode.Human, RulesetCatalog.Pro2025, Seed: 2027, QuarterLengthSeconds: 120, OvertimeEnabled: false);
+            var forced = new DownDistanceState(4, 4, kind == KickKind.FieldGoal ? 75 : 30,
+                kind == KickKind.FieldGoal ? 79 : 34, false, 0, false, false);
+            var controller = new ExhibitionController(config, GameplayFeelConfig.Default,
+                new FirstDriveForcedSeries(config.Ruleset, forced));
+            host.AddChild(controller);
+            try
+            {
+                AdvanceToFirstScrimmagePlaySelection(controller);
+                ExhibitionSnapshot snap = controller.Match.Snapshot;
+                Require(snap.DownDistance.Down == 4, $"Expected a forced fourth down, got {snap.DownDistance.Down}.");
+                string key = kind == KickKind.FieldGoal ? "fourth-field-goal" : "fourth-punt";
+                Require(controller.PlayCaller.FocusCardByKeyForCheck(key) &&
+                        controller.PlayCaller.ActivateFocusedCardForCheck(), $"The {key} card must activate.");
+                controller.AdvanceOneAuthoritativeTick();
+                controller.AdvanceOneAuthoritativeTick();
+                snap = controller.Match.Snapshot;
+                (string blockCall, string safeCall) = controller.RepresentativePlaceKickDefenseCalls();
+                Require(controller.Match.DefensePlaybook[blockCall].Assignments
+                        .Count(static a => a.Kind == AssignmentKind.Rush) >= 5 &&
+                    controller.Match.DefensePlaybook[safeCall].Assignments
+                        .Count(static a => a.Kind == AssignmentKind.Rush) < 5,
+                    "Representative place-kick calls must map to the block and safe looks by rusher count.");
+
+                if (kind == KickKind.FieldGoal)
+                {
+                    Require(snap.Phase == ExhibitionPhase.PlaySelection && snap.SelectedDefensePlayId is null &&
+                            controller.PlayCaller.IsPlayCallerVisible &&
+                            controller.PlayCaller.CallerHeaderForCheck.EndsWith("FIELD GOAL DEFENSE", StringComparison.Ordinal),
+                        $"The receiving team must get the field-goal defense caller (header " +
+                        $"'{controller.PlayCaller.CallerHeaderForCheck}').");
+                    Require(!controller.PlayCaller.IsReturnSelectionVisible,
+                        "A committed field goal must not show the punt-return strip.");
+                    Require(controller.PlayCaller.FocusCardByKeyForCheck("try-defense-block") &&
+                            controller.PlayCaller.ActivateFocusedCardForCheck(), "The block card must activate.");
+                    controller.AdvanceOneAuthoritativeTick();
+                    Require(controller.Match.Snapshot.SelectedDefensePlayId == blockCall,
+                        $"Field Goal Block must submit '{blockCall}', got '{controller.Match.Snapshot.SelectedDefensePlayId}'.");
+                }
+                else
+                {
+                    Require(snap.SelectedDefensePlayId == safeCall,
+                        $"A punt must queue the neutral receiving call '{safeCall}', got '{snap.SelectedDefensePlayId}'.");
+                    Require(!controller.PlayCaller.IsPlayCallerVisible ||
+                            !controller.PlayCaller.CallerHeaderForCheck.Contains("DEFENSE", StringComparison.Ordinal),
+                        "The punt-receiving team must not see the scrimmage defense caller.");
+                    Require(controller.PlayCaller.IsReturnSelectionVisible,
+                        "The punt-receiving team must keep the return strip.");
+                }
+            }
+            finally
+            {
+                host.RemoveChild(controller);
+                controller.QueueFree();
+            }
+        }
+    }
+
+    /// <summary>Ruleset progression, except the first drive after the opening kickoff starts at the forced down.</summary>
+    private sealed class FirstDriveForcedSeries(RulesetDefinition rules, DownDistanceState forced) : IGameProgression
+    {
+        private readonly ExhibitionGameProgression _baseline = new(rules, ExhibitionMatch.TickRateHz);
+        private int _calls;
+
+        public GameClockState TickClock(GameClockState clock) => _baseline.TickClock(clock);
+
+        public DownDistanceState StartSeries(float yardsFromOwnGoal, int attackSign)
+        {
+            DownDistanceState series = _baseline.StartSeries(yardsFromOwnGoal, attackSign);
+            return ++_calls == 3 ? forced with { AttackSign = attackSign } : series;
+        }
+
+        public DownDistanceState NextDown(DownDistanceState previous, PlayRuling ruling) =>
+            _baseline.NextDown(previous, ruling);
     }
 
     private static void AdvanceToHumanOffensePreSnap(ExhibitionController controller)

@@ -30,6 +30,7 @@ internal static class ConditionAndStatsChecks
 
         CheckAuthoritativeConditionAndSubstitutions(host, baseSnapshot.Config);
         CheckPlayResultCuesScorebugStatsAndZeroStale(host, baseSnapshot);
+        CheckLivePlaceKickOutcomeCues(baseSnapshot);
 
         GD.Print("OPENGRIDIRON_CONDITION_AND_STATS_CHECKS_OK fatigue_sync=True sub_reasons=True result_cues=True stats_parity=True zero_stale=True");
     }
@@ -186,6 +187,39 @@ internal static class ConditionAndStatsChecks
             host.RemoveChild(controller);
             controller.QueueFree();
         }
+    }
+
+    /// <summary>
+    /// Review regression: live place kicks share the kickoff outcome projector. A good field goal or try must credit
+    /// the kicking team, and a punt that is downed must read as a punt, never as a downed kickoff.
+    /// </summary>
+    private static void CheckLivePlaceKickOutcomeCues(ExhibitionSnapshot baseSnapshot)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        TeamDefinition home = catalog.Teams[1];
+        TeamDefinition away = catalog.Teams[0];
+        ExhibitionSnapshot before = baseSnapshot with { Possession = TeamSide.Home, KickingTeam = null };
+        KickOutcomeSnapshot Outcome(KickKind kind, KickResultKind result) =>
+            new(kind, 24f, 0.56f, 9f, 2.6f, System.Numerics.Vector3.Zero, 0f, 4f, result, 0f, 0f);
+        ExhibitionResultCue Cue(KickKind kind, KickResultKind result) =>
+            ExhibitionResultCueProjector.ProjectKickoffOutcomeCue(before, before, Outcome(kind, result),
+                ImmutableArray<ExhibitionEvent>.Empty, home, away);
+
+        ExhibitionResultCue fieldGoal = Cue(KickKind.FieldGoal, KickResultKind.Good);
+        Require(fieldGoal.Title == "FIELD GOAL GOOD!" && fieldGoal.Category == ResultCueCategory.FieldGoalGood &&
+                fieldGoal.Detail.Contains("+3", StringComparison.Ordinal) &&
+                fieldGoal.Detail.Contains(home.Name, StringComparison.Ordinal),
+            $"A good live field goal must credit the kicking team, got '{fieldGoal.Title}' / '{fieldGoal.Detail}'.");
+        ExhibitionResultCue pat = Cue(KickKind.ExtraPoint, KickResultKind.Good);
+        Require(pat.Title == "EXTRA POINT GOOD" && pat.Detail.Contains("+1", StringComparison.Ordinal),
+            $"A good live try must read EXTRA POINT GOOD +1, got '{pat.Title}' / '{pat.Detail}'.");
+        ExhibitionResultCue wide = Cue(KickKind.FieldGoal, KickResultKind.MissedWideRight);
+        Require(wide.Title == "NO GOOD · WIDE RIGHT" && wide.Detail.StartsWith(away.Abbreviation, StringComparison.Ordinal),
+            $"A missed field goal must give the defense the ball, got '{wide.Title}' / '{wide.Detail}'.");
+        Require(Cue(KickKind.Punt, KickResultKind.Downed).Title == "PUNT DOWNED",
+            "A downed live punt must read PUNT DOWNED.");
+        Require(Cue(KickKind.Kickoff, KickResultKind.Downed).Title == "KICK DOWNED",
+            "A downed kickoff keeps its kickoff wording.");
     }
 
     private static void CheckPlayResultCuesScorebugStatsAndZeroStale(Node3D host, ExhibitionSnapshot baseSnapshot)

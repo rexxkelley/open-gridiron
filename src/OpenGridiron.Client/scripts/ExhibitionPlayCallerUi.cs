@@ -72,6 +72,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Button _preSnapTimeoutButton;
     private PlayDefinition? _tryBlock;
     private PlayDefinition? _trySafe;
+    private bool _placeKickDefenseIsFieldGoal;
+    private string? _placeKickBlockCallId;
+    private string? _placeKickSafeCallId;
     private readonly Button _preSnapSnapButton;
     private Button? _preSnapStrengthButton;
     private Button? _preSnapDefenderButton;
@@ -82,6 +85,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     // #37 receiving-team return strip. It sits beside the kicking team's caller so both sides can call in hotseat.
     private readonly PanelContainer _returnPanel;
+    private const float ReturnPanelBottomOffset = 146f;
+    internal const float ReturnPanelBottomOffsetForCheck = ReturnPanelBottomOffset;
     private readonly Label _returnTitle;
     private readonly Label _returnStatus;
     private readonly Dictionary<ReturnVariant, Button> _returnButtons = [];
@@ -204,7 +209,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         {
             if (!_isSuspendedForPause)
             {
-                TimeoutRequested?.Invoke();
+                TimeoutRequested?.Invoke(_callingTeam);
             }
         };
         topRow.AddChild(_timeoutButton);
@@ -566,7 +571,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         {
             if (!_isSuspendedForPause)
             {
-                TimeoutRequested?.Invoke();
+                TimeoutRequested?.Invoke(_callingTeam);
             }
         };
         preRow.AddChild(_preSnapTimeoutButton);
@@ -587,8 +592,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         returnStyle.BgColor = new Color("#0b151ef2");
         returnStyle.ContentMarginLeft = 12;
         returnStyle.ContentMarginRight = 12;
-        returnStyle.ContentMarginTop = 8;
-        returnStyle.ContentMarginBottom = 8;
+        returnStyle.ContentMarginTop = 6;
+        returnStyle.ContentMarginBottom = 6;
         _returnPanel = new PanelContainer
         {
             Name = "ReturnCallPanel",
@@ -599,25 +604,30 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             OffsetLeft = -348,
             OffsetRight = -16,
             OffsetTop = 74,
-            OffsetBottom = 196,
+            // Must end above the play caller panel (top edge at 720 - 556 = 164 base units) so the strip never
+            // hides the caller header or its Timeout control.
+            OffsetBottom = ReturnPanelBottomOffset,
             Visible = false
         };
         _returnPanel.AddThemeStyleboxOverride("panel", returnStyle);
         AddChild(_returnPanel);
 
         var returnBox = new VBoxContainer();
-        returnBox.AddThemeConstantOverride("separation", 5);
+        returnBox.AddThemeConstantOverride("separation", 4);
         _returnPanel.AddChild(returnBox);
 
+        var returnHeader = new HBoxContainer();
+        returnHeader.AddThemeConstantOverride("separation", 8);
+        returnBox.AddChild(returnHeader);
         _returnTitle = new Label
         {
             Name = "ReturnCallTitle",
             Text = "RETURN",
-            HorizontalAlignment = HorizontalAlignment.Center
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         _returnTitle.AddThemeFontSizeOverride("font_size", 13);
         _returnTitle.AddThemeColorOverride("font_color", new Color("#ffd36e"));
-        returnBox.AddChild(_returnTitle);
+        returnHeader.AddChild(_returnTitle);
 
         var returnRow = new HBoxContainer();
         returnRow.AddThemeConstantOverride("separation", 5);
@@ -647,11 +657,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         {
             Name = "ReturnCallStatus",
             Text = "CALL A RETURN",
-            HorizontalAlignment = HorizontalAlignment.Center
+            HorizontalAlignment = HorizontalAlignment.Right
         };
         _returnStatus.AddThemeFontSizeOverride("font_size", 11);
         _returnStatus.AddThemeColorOverride("font_color", new Color("#c5dae8"));
-        returnBox.AddChild(_returnStatus);
+        returnHeader.AddChild(_returnStatus);
     }
 
     public event Action<string>? OffensePlaySelected;
@@ -669,7 +679,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action? FlipRequested;
     public event Action<DefenderStepDirection>? DefenderStepRequested;
     public event Action? DefenderStepConfirmRequested;
-    public event Action? TimeoutRequested;
+    /// <summary>Raised with the team whose caller is displayed, so the charged timeout matches the shown count.</summary>
+    public event Action<TeamSide>? TimeoutRequested;
     public event Action? SnapRequested;
 
     public bool IsPlayCallerVisible => _callerPanel.Visible;
@@ -855,7 +866,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         PlayDefinition block,
         PlayDefinition safe,
         TeamConditionSummary? condition = null,
-        string? statsSummary = null)
+        string? statsSummary = null,
+        string? fieldGoalBlockCallId = null,
+        string? fieldGoalSafeCallId = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
@@ -863,6 +876,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _snapshot = snapshot;
         _tryBlock = block;
         _trySafe = safe;
+        // A scrimmage field goal has no place-kick defense command: the authority maps the selected scrimmage call
+        // by rusher count (five or more = block unit). The caller still shows the place-kick art and submits a
+        // representative scrimmage call that maps to the same look.
+        _placeKickDefenseIsFieldGoal = fieldGoalBlockCallId is not null && fieldGoalSafeCallId is not null;
+        _placeKickBlockCallId = _placeKickDefenseIsFieldGoal ? fieldGoalBlockCallId : block.Id;
+        _placeKickSafeCallId = _placeKickDefenseIsFieldGoal ? fieldGoalSafeCallId : safe.Id;
         _callingTeam = defenseTeam;
         _callingTeamDef = team;
         _teamCondition = condition;
@@ -878,7 +897,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _callerPanel.Visible = true;
         Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
-        _callerHeader.Text = $"{team.Abbreviation} · PAT DEFENSE CALL";
+        _callerHeader.Text = _placeKickDefenseIsFieldGoal
+            ? $"{team.Abbreviation} · FIELD GOAL DEFENSE"
+            : $"{team.Abbreviation} · PAT DEFENSE CALL";
         _situationLabel.Text = FormatSituation(snapshot);
         _timeoutButton.Visible = false;
         _lastSecondKickButton.Visible = false;
@@ -943,11 +964,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ExhibitionSnapshot snapshot,
         TeamDefinition team,
         bool kickoff,
-        ReturnVariant? committed)
+        ReturnVariant? committed,
+        bool takeFocus = false)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
 
+        bool wasVisible = _returnPanel.Visible;
         _snapshot = snapshot;
         _committedReturn = committed;
         _returnTitle.Text = $"{team.Abbreviation} · {(kickoff ? "KICKOFF RETURN" : "PUNT RETURN")}";
@@ -965,6 +988,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             ? $"CALLED: {ReturnCallLabel(call)}"
             : "CALL A RETURN";
         _returnPanel.Visible = !_isSuspendedForPause;
+
+        // Keyboard / gamepad receivers drive the strip with focus when nothing else on screen owns input (no caller
+        // cards, no kick meter). Focus is taken once per appearance so it never fights the caller.
+        if (_returnPanel.Visible && takeFocus && committed is null && !_callerPanel.Visible &&
+            (!wasVisible || GetViewport()?.GuiGetFocusOwner() is null))
+        {
+            _returnButtons[ReturnVariant.Middle].GrabFocus();
+        }
     }
 
     public void HideReturnSelection()
@@ -1363,6 +1394,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal string DefenderSwitchControlTextForCheck => _preSnapDefenderButton?.Text ?? string.Empty;
     internal string FlipControlTextForCheck => _preSnapFlipButton.Text;
     internal bool IsTimeoutControlVisibleForCheck => _timeoutButton.Visible;
+    internal string CallerHeaderForCheck => _callerHeader.Text;
     internal bool IsPreSnapTimeoutControlVisibleForCheck => _preSnapTimeoutButton.Visible;
 
     internal bool ActivateStrengthControlForCheck() => PressPreSnapControlForCheck(_preSnapStrengthButton);
@@ -1583,7 +1615,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         if (@event is InputEventKey { PhysicalKeycode: Key.T } &&
             (_timeoutButton.IsVisibleInTree() || _preSnapTimeoutButton.IsVisibleInTree()))
         {
-            TimeoutRequested?.Invoke();
+            TimeoutRequested?.Invoke(_callingTeam);
             GetViewport()?.SetInputAsHandled();
         }
     }
@@ -1698,7 +1730,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 CoachReason: "PRESSURE",
                 Play: block,
                 Metadata: null,
-                SpecialTeamsPlayId: block.Id);
+                SpecialTeamsPlayId: _placeKickBlockCallId ?? block.Id);
             var safeItem = new PlayCallerCardItem(
                 Key: "try-defense-safe",
                 ActionKind: PlayCardActionKind.SpecialTeamsDefense,
@@ -1709,7 +1741,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 CoachReason: null,
                 Play: safe,
                 Metadata: null,
-                SpecialTeamsPlayId: safe.Id);
+                SpecialTeamsPlayId: _placeKickSafeCallId ?? safe.Id);
 
             _currentCards.Add(blockItem);
             _currentCards.Add(safeItem);

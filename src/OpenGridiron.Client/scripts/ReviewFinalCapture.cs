@@ -1,0 +1,397 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using System.Globalization;
+using Godot;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Teams;
+
+namespace OpenGridiron.Client;
+
+/// <summary>
+/// Review capture (<c>--review-final-capture &lt;dir&gt; --group &lt;1|2|3&gt;</c>). Every frame is reached through the
+/// authority: commands go through <see cref="ExhibitionController.TrySubmitGameCommand"/>, caller cards and the
+/// kick meter are activated through their production handlers, and live kicks run on the controller's own
+/// fixed-tick loop. Nothing here synthesizes a snapshot, so the frames show what a player would see.
+/// </summary>
+public sealed partial class MainMenuRouter
+{
+    private string _reviewDir = string.Empty;
+    private readonly List<string> _reviewLog = [];
+
+    private async void RunReviewFinalCapture(string outputDir, string group)
+    {
+        try
+        {
+            _reviewDir = outputDir;
+            Directory.CreateDirectory(outputDir);
+            switch (group)
+            {
+                case "1":
+                    await CaptureGroupOne();
+                    break;
+                case "2":
+                    await CaptureGroupTwo();
+                    break;
+                case "3":
+                    await CaptureGroupThree();
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown review group '{group}'.");
+            }
+
+            File.WriteAllLines(Path.Combine(outputDir, "capture-log.txt"), _reviewLog);
+            GD.Print($"OPENGRIDIRON_REVIEW_FINAL_CAPTURE_OK group={group} frames={_reviewLog.Count} dir={outputDir}");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            File.WriteAllLines(Path.Combine(outputDir, "capture-log.txt"), _reviewLog.Append("FAILED: " + error));
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private ExhibitionController StartReview(ControlMode home, ControlMode away, ulong seed,
+        DownDistanceState? forced = null, int quarterSeconds = 300)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, home, away,
+            RulesetCatalog.Pro2025, seed, quarterSeconds, OvertimeEnabled: false);
+        if (_exhibition is not null)
+        {
+            RemoveChild(_exhibition);
+            _exhibition.QueueFree();
+        }
+
+        _exhibition = new ExhibitionController(config, _feel,
+            forced is { } situation ? new ReviewForcedSeries(config.Ruleset, situation) : null);
+        AddChild(_exhibition);
+        _exhibition.SetProcess(false);
+        return _exhibition;
+    }
+
+    private async Task Shot(string name, ExhibitionController controller, string note = "")
+    {
+        await WaitFramesAsync(5);
+        SaveViewportPng(Path.Combine(_reviewDir, name + ".png"));
+        ExhibitionSnapshot s = controller.Match.Snapshot;
+        _reviewLog.Add(string.Create(CultureInfo.InvariantCulture,
+            $"{name}: phase={s.Phase} poss={s.Possession} kick={s.KickingTeam} down={s.DownDistance.Down}&" +
+            $"{s.DownDistance.YardsToGain:0.#} los={s.DownDistance.LineOfScrimmageYardsFromOwnGoal:0.#} " +
+            $"ko={s.DownDistance.IsKickoff} try={s.DownDistance.IsTryAttempt} off={s.SelectedOffensePlayId} " +
+            $"def={s.SelectedDefensePlayId} ret={s.ReturnCall} score={s.Score.HomeScore}-{s.Score.AwayScore} " +
+            $"to={s.Score.HomeTimeouts}/{s.Score.AwayTimeouts} live={s.KickLive?.Phase} last={s.LastKick?.ResultKind} tick={s.GameTick.Value} " +
+            $"presenting={controller.IsPresentingKickForCheck} liveView={controller.KickPresentationForCheck?.Live} {note}"));
+    }
+
+    private async Task RunLive(ExhibitionController controller, double seconds)
+    {
+        controller.SetProcess(true);
+        double end = Time.GetTicksMsec() / 1000.0 + seconds;
+        while (Time.GetTicksMsec() / 1000.0 < end)
+        {
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+
+        controller.SetProcess(false);
+    }
+
+    private static void Step(ExhibitionController controller, Func<ExhibitionSnapshot, bool> done, int max, string what,
+        Action<ExhibitionSnapshot>? act = null)
+    {
+        for (int i = 0; i < max; i++)
+        {
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            if (done(snap))
+            {
+                return;
+            }
+
+            act?.Invoke(snap);
+            controller.AdvanceOneAuthoritativeTick();
+            // Fast-forwarded ticks render no frames; age HUD banners by the same game time so captures do not show
+            // notifications a real player would have seen expire.
+            controller.Hud.AdvanceNotificationsForCheck(1.0 / ExhibitionMatch.TickRateHz);
+        }
+
+        ExhibitionSnapshot last = controller.Match.Snapshot;
+        throw new InvalidOperationException(
+            $"Review step '{what}' did not finish (phase={last.Phase}, poss={last.Possession}, down={last.DownDistance.Down}).");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    private static void ResolveToss(ExhibitionController controller, CoinTossChoice choice)
+    {
+        Step(controller, static s => s.Phase == ExhibitionPhase.CoinToss, 20, "coin toss");
+        Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+            tossCall: CoinTossCall.Heads, tossChoice: choice), "coin toss rejected");
+        controller.AdvanceOneAuthoritativeTick();
+    }
+
+    /// <summary>Kicks the opening kickoff (whoever kicks) and waits for the forced first series.</summary>
+    private static void KickOffToFirstSeries(ExhibitionController controller)
+    {
+        Step(controller, static s => !s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PlaySelection, 3000,
+            "first series", snap =>
+            {
+                if (snap.DownDistance.IsKickoff && snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
+                {
+                    controller.TrySubmitGameCommand(snap.KickingTeam ?? snap.Possession, ExhibitionCommandKind.KickIntent,
+                        kick: ExhibitionKickMeter.BuildIntent(KickKind.Kickoff, 0.94f, 0f, 0f));
+                }
+            });
+    }
+
+    private static bool Activate(ExhibitionPlayCallerUi caller, string key) =>
+        caller.FocusCardByKeyForCheck(key) && caller.ActivateFocusedCardForCheck();
+
+    private static TeamSide Other(TeamSide side) => side == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+
+    private async Task CaptureGroupOne()
+    {
+        // 1. Opening coin toss, human visitor kicks: kickoff call, meter, live kickoff.
+        ExhibitionController c = StartReview(ControlMode.Ai, ControlMode.Human, 42);
+        Step(c, static s => s.Phase == ExhibitionPhase.CoinToss, 20, "coin toss");
+        c.PresentActivePlay(0);
+        await Shot("01_coin_toss", c);
+        Require(c.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+            tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Kick), "coin toss rejected");
+        Step(c, s => s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PlaySelection &&
+            s.KickingTeam == TeamSide.Away || s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PreSnap, 400,
+            "human kickoff");
+        c.PresentActivePlay(0);
+        await Shot("02_kickoff_call", c, $"callerVisible={c.PlayCaller.IsPlayCallerVisible}");
+        if (!c.KickMeter.IsActive)
+        {
+            Require(Activate(c.PlayCaller, "kickoff-standard"), "standard kickoff card did not activate");
+        }
+
+        Require(c.KickMeter.IsActive, "kickoff meter did not open");
+        c.KickMeter.SetPowerForCheck(0.78f);
+        c.PresentActivePlay(0);
+        await Shot("03_kickoff_meter_power", c);
+        c.KickMeter.SetAimForCheck(0.22f);
+        c.PresentActivePlay(0);
+        await Shot("03b_kickoff_meter_aim_left", c);
+        c.KickMeter.SetAimForCheck(0f);
+        c.KickMeter.SetPowerForCheck(0.95f);
+        c.KickMeter.ConfirmForCheck();
+        c.KickMeter.SetAccuracyForCheck(0.04f);
+        c.PresentActivePlay(0);
+        await Shot("03c_kickoff_meter_timing", c);
+        c.KickMeter.ConfirmForCheck();
+        await RunLive(c, 1.3);
+        await Shot("04_kickoff_flight", c);
+        await RunLive(c, 2.6);
+        await Shot("04b_kickoff_return", c);
+
+        // 2. Human receives against an AI kicker: return strip must be reachable and executed.
+        c = StartReview(ControlMode.Ai, ControlMode.Human, 43);
+        ResolveToss(c, CoinTossChoice.Receive);
+        Step(c, static s => s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PreSnap, 400, "AI kickoff presnap");
+        c.PresentActivePlay(0);
+        await Shot("05_kickoff_return_strip", c, $"strip={c.PlayCaller.IsReturnSelectionVisible}");
+        Require(c.PlayCaller.ActivateReturnCallControlForCheck(ReturnVariant.Left), "kickoff return call control failed");
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("05b_kickoff_return_called_left", c);
+
+        // 3. Fourth down punt, human vs human: decision, return strip, meter, fair catch, live punt.
+        var punt = new DownDistanceState(4, 6, 30, 36, false, 0, false, false);
+        c = StartReview(ControlMode.Human, ControlMode.Human, 44, punt);
+        ResolveToss(c, CoinTossChoice.Receive);
+        KickOffToFirstSeries(c);
+        c.PresentActivePlay(0);
+        await Shot("06_fourth_down_punt_decision", c, $"strip={c.PlayCaller.IsReturnSelectionVisible}");
+        Require(Activate(c.PlayCaller, "fourth-punt"), "punt card did not activate");
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("07_punt_receiving_view", c,
+            $"caller={c.PlayCaller.IsPlayCallerVisible} def={c.Match.Snapshot.SelectedDefensePlayId} strip={c.PlayCaller.IsReturnSelectionVisible}");
+        Require(c.Match.Snapshot.SelectedDefensePlayId is not null || c.Match.Snapshot.Phase == ExhibitionPhase.PreSnap,
+            "the client must queue the neutral punt-receiving call");
+
+        Step(c, static s => s.Phase == ExhibitionPhase.PreSnap, 120, "punt presnap");
+        c.PresentActivePlay(0);
+        await Shot("08_punt_meter_with_return_strip", c, $"meter={c.KickMeter.IsActive} strip={c.PlayCaller.IsReturnSelectionVisible}");
+        Require(c.PlayCaller.ActivateReturnCallControlForCheck(ReturnVariant.FairCatch), "fair catch control failed");
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("08b_punt_fair_catch_called", c, $"meter={c.KickMeter.IsActive}");
+        if (!c.KickMeter.IsActive)
+        {
+            c.PresentActivePlay(0);
+        }
+
+        Require(c.KickMeter.IsActive, "punt meter is not open after the fair-catch call");
+        c.KickMeter.SetPowerForCheck(0.9f);
+        c.KickMeter.ConfirmForCheck();
+        c.KickMeter.SetAccuracyForCheck(0f);
+        c.KickMeter.ConfirmForCheck();
+        await RunLive(c, 1.6);
+        await Shot("09_punt_flight", c);
+        await RunLive(c, 3.0);
+        await Shot("09b_punt_fair_catch_result", c);
+
+        // 4. Field goal: fourth-down decision, meter, aim guide, live kick.
+        var fieldGoal = new DownDistanceState(4, 4, 75, 79, false, 0, false, false);
+        c = StartReview(ControlMode.Human, ControlMode.Human, 45, fieldGoal);
+        ResolveToss(c, CoinTossChoice.Receive);
+        KickOffToFirstSeries(c);
+        c.PresentActivePlay(0);
+        await Shot("10_fourth_down_fg_decision", c);
+        Require(Activate(c.PlayCaller, "fourth-field-goal"), "field goal card did not activate");
+        c.AdvanceOneAuthoritativeTick();
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("10b_fg_defense_caller", c,
+            $"header={c.PlayCaller.CallerHeaderForCheck} strip={c.PlayCaller.IsReturnSelectionVisible}");
+        Require(Activate(c.PlayCaller, "try-defense-safe"), "field goal safe card did not activate");
+        c.AdvanceOneAuthoritativeTick();
+
+        Step(c, static s => s.Phase == ExhibitionPhase.PreSnap, 120, "field goal presnap");
+        c.PresentActivePlay(0);
+        Require(c.KickMeter.IsActive, "field goal meter is not open");
+        c.KickMeter.SetPowerForCheck(0.86f);
+        c.PresentActivePlay(0);
+        await Shot("11_fg_meter", c);
+        c.KickMeter.SetAimForCheck(-0.12f);
+        c.PresentActivePlay(0);
+        await Shot("11b_fg_meter_aim_right", c);
+        c.KickMeter.SetAimForCheck(0f);
+        c.KickMeter.SetPowerForCheck(0.95f);
+        c.KickMeter.ConfirmForCheck();
+        c.KickMeter.SetAccuracyForCheck(0.02f);
+        c.KickMeter.ConfirmForCheck();
+        await RunLive(c, 1.2);
+        await Shot("12_fg_strike", c);
+        await RunLive(c, 1.6);
+        await Shot("12b_fg_flight", c);
+        await RunLive(c, 2.0);
+        await Shot("12c_fg_result", c);
+
+        // 5. Kicked try: try choice, PAT block/safe caller, meter, live try.
+        var tryAttempt = new DownDistanceState(1, 2, 98, 100, false, 0, true, false);
+        c = StartReview(ControlMode.Human, ControlMode.Human, 46, tryAttempt);
+        ResolveToss(c, CoinTossChoice.Receive);
+        KickOffToFirstSeries(c);
+        c.PresentActivePlay(0);
+        await Shot("13_try_choice", c);
+        Require(Activate(c.PlayCaller, "try-pat"), "PAT card did not activate");
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("14_pat_defense_block_safe", c, $"caller={c.PlayCaller.IsPlayCallerVisible}");
+        bool blockActivated = Activate(c.PlayCaller, "try-defense-block");
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("15_pat_meter", c, $"block={blockActivated} meter={c.KickMeter.IsActive}");
+        if (c.KickMeter.IsActive)
+        {
+            c.KickMeter.SetPowerForCheck(0.9f);
+            c.KickMeter.ConfirmForCheck();
+            c.KickMeter.SetAccuracyForCheck(0f);
+            c.KickMeter.ConfirmForCheck();
+            await RunLive(c, 1.5);
+            await Shot("16_pat_live", c);
+            await RunLive(c, 2.0);
+            await Shot("16b_pat_result", c);
+        }
+
+        // 6. Safety -> trailing free kick: onside call, onside alignment, first touch.
+        var backedUp = new DownDistanceState(1, 10, 1, 11, false, 0, false, false);
+        c = StartReview(ControlMode.Human, ControlMode.Human, 47, backedUp);
+        ResolveToss(c, CoinTossChoice.Receive);
+        KickOffToFirstSeries(c);
+        TeamSide offense = c.Match.Snapshot.Possession;
+        Require(c.TrySubmitGameCommand(offense, ExhibitionCommandKind.SelectOffensePlay, playId: "shotgun-verticals"),
+            "backed-up play rejected");
+        c.AdvanceOneAuthoritativeTick();
+        Require(c.TrySubmitGameCommand(Other(offense), ExhibitionCommandKind.SelectDefensePlay, playId: "cover1-blitz"),
+            "backed-up defense rejected");
+        Step(c, static s => s.Phase == ExhibitionPhase.PreSnap, 120, "backed-up presnap");
+        Require(c.TrySubmitGameCommand(offense, ExhibitionCommandKind.Snap), "backed-up snap rejected");
+        Step(c, static s => s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PlaySelection, 6000,
+            "safety free kick", snap =>
+            {
+                if (snap.Phase == ExhibitionPhase.PenaltyEnforcement && !snap.PendingPenalties.IsDefaultOrEmpty)
+                {
+                    c.TrySubmitGameCommand(Other(snap.PendingPenalties[0].OffendingTeam), ExhibitionCommandKind.AcceptPenalty);
+                }
+                else if (snap.Phase is ExhibitionPhase.BetweenPlays or ExhibitionPhase.DeadBall)
+                {
+                    c.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
+                }
+                else if (snap.Phase == ExhibitionPhase.PlaySelection && !snap.DownDistance.IsKickoff)
+                {
+                    throw new InvalidOperationException(
+                        $"The backed-up play did not produce a safety (score {snap.Score.HomeScore}-{snap.Score.AwayScore}).");
+                }
+            });
+        c.PresentActivePlay(0);
+        await Shot("17_onside_call_after_safety", c);
+        Require(Activate(c.PlayCaller, "kickoff-onside"), "onside card did not activate for the trailing kicker");
+        Require(c.KickMeter.IsActive && c.KickMeter.ActiveKind == KickKind.OnsideKick, "onside meter did not open");
+        c.KickMeter.SetPowerForCheck(0.7f);
+        c.PresentActivePlay(0);
+        await Shot("18_onside_meter", c);
+        c.KickMeter.ConfirmForCheck();
+        c.KickMeter.SetAccuracyForCheck(0f);
+        c.KickMeter.ConfirmForCheck();
+        await RunLive(c, 0.35);
+        await Shot("19_onside_alignment_strike", c);
+        await RunLive(c, 1.1);
+        await Shot("19b_onside_bounce", c);
+        await RunLive(c, 2.4);
+        await Shot("19c_onside_result", c);
+
+        // 7. Victory formation kneel.
+        var kneel = new DownDistanceState(1, 10, 40, 50, false, 0, false, false);
+        c = StartReview(ControlMode.Human, ControlMode.Ai, 48, kneel);
+        ResolveToss(c, CoinTossChoice.Kick);
+        KickOffToFirstSeries(c);
+        Require(c.Match.Snapshot.Possession == TeamSide.Home, "kneel fixture needs the human home offense");
+        Require(c.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.SelectOffensePlay, playId: "qb-kneel"),
+            "qb-kneel rejected");
+        Step(c, static s => s.Phase == ExhibitionPhase.PreSnap && s.SelectedDefensePlayId is not null, 240, "kneel presnap");
+        c.PresentActivePlay(0.5);
+        await Shot("20_victory_formation", c);
+        Require(c.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.Snap), "kneel snap rejected");
+        await RunLive(c, 0.45);
+        await Shot("21_kneel_down", c);
+        await RunLive(c, 0.8);
+        await Shot("21b_kneel_whistle", c);
+    }
+
+    private Task CaptureGroupTwo() => throw new NotImplementedException("Group 2 capture is added with its review.");
+
+    private Task CaptureGroupThree() => throw new NotImplementedException("Group 3 capture is added with its review.");
+
+    /// <summary>Ruleset progression, except the first drive after the opening kickoff starts at the forced down.</summary>
+    private sealed class ReviewForcedSeries(RulesetDefinition rules, DownDistanceState forced) : IGameProgression
+    {
+        private readonly ExhibitionGameProgression _baseline = new(rules, ExhibitionMatch.TickRateHz);
+        private int _calls;
+
+        public GameClockState TickClock(GameClockState clock) => _baseline.TickClock(clock);
+
+        public DownDistanceState StartSeries(float yardsFromOwnGoal, int attackSign)
+        {
+            DownDistanceState series = _baseline.StartSeries(yardsFromOwnGoal, attackSign);
+            return ++_calls == 3 ? forced with { AttackSign = attackSign } : series;
+        }
+
+        public DownDistanceState NextDown(DownDistanceState previous, PlayRuling ruling) =>
+            _baseline.NextDown(previous, ruling);
+    }
+}

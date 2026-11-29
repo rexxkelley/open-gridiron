@@ -608,7 +608,7 @@ Distance, weather and the goalpost geometry come from the committed snapshot and
 expected carry is a read-only forecast: it uses the same launch profile, drag and gravity as the
 resolver but omits seeded strike noise, rush, return and officiating. The current base publishes
 `ExhibitionConfig.WeatherProfile` (default `clear`) but no wind vector and no wind force in
-`KickingPhysics`. The meter therefore reports `WIND: CALM · THIS RULESET HAS NO WIND TERM`
+`KickingPhysics`. The meter therefore reports `WIND: CALM`
 instead of inventing a direction. A future wind contract can replace that cue; until then there
 is no directional wind to verify.
 

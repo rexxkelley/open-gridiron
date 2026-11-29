@@ -102,9 +102,10 @@ internal static class KickAimChecks
         KickMeterReadout fg = RequireReadout(meter, "field goal");
         Require(fg.Profile == "FIELD GOAL" && fg.Style == "PLACEMENT", $"Field goal profile was {fg.Profile}/{fg.Style}.");
         Require(fg.Attempt.Contains("32 YD", StringComparison.Ordinal), $"Field goal attempt text was '{fg.Attempt}'.");
-        Require(fg.Wind.Contains("CALM", StringComparison.Ordinal) &&
-            fg.Wind.Contains("NO WIND TERM", StringComparison.Ordinal),
-            "The meter must state the committed truth: calm, with no authoritative wind term.");
+        // The authority has no wind term, so the meter must read calm and never imply a speed or drift.
+        Require(fg.Wind == "WIND: CALM" && !fg.Wind.Contains("MPH", StringComparison.Ordinal) &&
+            !fg.Wind.Any(char.IsDigit),
+            $"The meter must state the committed truth: calm, with no authoritative wind term (got '{fg.Wind}').");
         Require(!fg.HasAuthoritativeWind, "This base must not claim an authoritative wind vector.");
 
         Require(meter.Open(punt, KickKind.Punt, "PUNT", Accent), "Punt meter must open.");
@@ -349,6 +350,11 @@ internal static class KickAimChecks
         float scorebugBottom = controller.Hud.ScorebugRectForCheck.End.Y;
         Require(meterTop > MathF.Max(scorebugBottom, 64f) + 8f,
             $"The meter must sit below the scorebug and banner: top={meterTop}, scorebugBottom={scorebugBottom}.");
+        Vector2 viewport = controller.GetViewport().GetVisibleRect().Size;
+        Rect2 panel = controller.KickMeter.PanelRectForCheck;
+        var kickerArea = new Rect2(viewport.X * 0.40f, viewport.Y * 0.38f, viewport.X * 0.20f, viewport.Y * 0.50f);
+        Require(!panel.Intersects(kickerArea),
+            $"The meter must leave the kicker, holder and tee visible: panel={panel}, kicker area={kickerArea}.");
         controller.KickMeter.Close();
     }
 
