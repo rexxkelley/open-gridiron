@@ -242,8 +242,10 @@ internal static class ExhibitionChecks
                 ExhibitionCommit commit = aiController.AdvanceOneAuthoritativeTick();
                 brokenTackles += commit.Play?.SimulationEvents.Count(
                     static fact => fact.Kind == SimulationEventKind.TackleBroken) ?? 0;
+                SimulationEvent? liveBreak = aiController.LastStepEventsForCheck
+                    .FirstOrDefault(static fact => fact.Kind == SimulationEventKind.TackleBroken);
                 MatchSnapshot? play = commit.After.ActivePlaySnapshot;
-                if (!sawLiveBreak && commit.After.Phase == ExhibitionPhase.LivePlay &&
+                if (!sawLiveBreak && liveBreak is not null && commit.After.Phase == ExhibitionPhase.LivePlay &&
                     play is
                     {
                         Passing.Ball.Owner: { } runner, Contact.Diagnostics:
@@ -254,11 +256,19 @@ internal static class ExhibitionChecks
                     } &&
                     play.Contact.Players.Any(player => player.Player == beaten && player.Status == ContactStatus.Stumbled))
                 {
+                    Require(runner == liveBreak.PlayerId,
+                        $"The live break at tick {commit.After.GameTick.Value} must leave the carrier " +
+                        $"P{liveBreak.PlayerId.Value} owning the ball.");
                     var world = aiController.GetNode<Node3D>("ExhibitionPlayWorld");
                     Dictionary<PlayerId, ContactActor> actors = ContactActor.FindInScene(world);
-                    Require(actors[runner].PlayingClip == ContactAnimationPlan.BrokenTackle &&
-                        actors[beaten].PlayingClip == ContactAnimationPlan.Stumble,
-                        "A live break moves both players on the contact tick and the runner still owns the ball.");
+                    ContactActor brokenRunner = actors[runner];
+                    ContactActor beatenTackler = actors[beaten];
+                    Require(brokenRunner.Hands is not null && beatenTackler.Hands is not null, MissingRigMessage);
+                    Require(brokenRunner.PlayingClip == ContactAnimationPlan.BrokenTackle &&
+                        beatenTackler.PlayingClip == ContactAnimationPlan.Stumble,
+                        $"A live break at tick {commit.After.GameTick.Value} must move both players on the contact tick " +
+                        $"(P{runner.Value} {ContactAnimationPlan.BrokenTackle}, P{beaten.Value} {ContactAnimationPlan.Stumble}); " +
+                        $"got {brokenRunner.PlayingClip ?? "none"} and {beatenTackler.PlayingClip ?? "none"}.");
                     sawLiveBreak = true;
                 }
 
@@ -335,14 +345,16 @@ internal static class ExhibitionChecks
         GD.Print("OPENGRIDIRON_EXHIBITION_OK");
     }
 
+    private const string MissingRigMessage =
+        "The tackle presentation check needs the articulated player rig, but the actor fell back to capsules. " +
+        "The GLB assets are imported into the gitignored .godot/ cache: run " +
+        "`Godot --headless --path src/OpenGridiron.Client --import` once (e.g. in a fresh worktree) and rerun.";
+
     private static float HipHeight(ContactActor actor)
     {
         if (actor.Hands is not { } hands)
         {
-            throw new InvalidOperationException(
-                "The tackle presentation check needs the articulated player rig, but the actor fell back to capsules. " +
-                "The GLB assets are imported into the gitignored .godot/ cache: run " +
-                "`Godot --headless --path src/OpenGridiron.Client --import` once (e.g. in a fresh worktree) and rerun.");
+            throw new InvalidOperationException(MissingRigMessage);
         }
 
         Skeleton3D skeleton = hands.Skeleton;
@@ -449,6 +461,7 @@ internal static class ExhibitionChecks
         RepositionControlChecks.Run(host);
         ConditionAndStatsChecks.Run(host, snapshot);
         LiveKickChecks.Run(host);
+        ReturnCallChecks.Run(host);
         PlayAssignmentArtChecks.Run(host);
     }
 

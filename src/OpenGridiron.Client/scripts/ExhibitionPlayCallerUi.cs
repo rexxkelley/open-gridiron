@@ -78,6 +78,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Dictionary<ProtectionSlide, Button> _slideButtons = [];
     private readonly List<Button> _repositionButtons = [];
 
+    // #37 receiving-team return strip. It sits beside the kicking team's caller so both sides can call in hotseat.
+    private readonly PanelContainer _returnPanel;
+    private readonly Label _returnTitle;
+    private readonly Label _returnStatus;
+    private readonly Dictionary<ReturnVariant, Button> _returnButtons = [];
+    private ReturnVariant? _committedReturn;
+
     private readonly Dictionary<string, Button> _cardButtonsByKey = new(StringComparer.Ordinal);
     private readonly List<PlayCallerCardItem> _currentCards = [];
     private readonly List<string> _visibleCategoryLabels = [];
@@ -557,6 +564,77 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         };
         preRow.AddChild(_preSnapSnapButton);
+
+        // #37 return strip, anchored top-right so it never covers the kicking team's caller or kick meter.
+        var returnStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e"));
+        returnStyle.BgColor = new Color("#0b151ef2");
+        returnStyle.ContentMarginLeft = 12;
+        returnStyle.ContentMarginRight = 12;
+        returnStyle.ContentMarginTop = 8;
+        returnStyle.ContentMarginBottom = 8;
+        _returnPanel = new PanelContainer
+        {
+            Name = "ReturnCallPanel",
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetLeft = -348,
+            OffsetRight = -16,
+            OffsetTop = 74,
+            OffsetBottom = 196,
+            Visible = false
+        };
+        _returnPanel.AddThemeStyleboxOverride("panel", returnStyle);
+        AddChild(_returnPanel);
+
+        var returnBox = new VBoxContainer();
+        returnBox.AddThemeConstantOverride("separation", 5);
+        _returnPanel.AddChild(returnBox);
+
+        _returnTitle = new Label
+        {
+            Name = "ReturnCallTitle",
+            Text = "RETURN",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _returnTitle.AddThemeFontSizeOverride("font_size", 13);
+        _returnTitle.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        returnBox.AddChild(_returnTitle);
+
+        var returnRow = new HBoxContainer();
+        returnRow.AddThemeConstantOverride("separation", 5);
+        returnBox.AddChild(returnRow);
+        foreach (ReturnVariant variant in new[]
+                 {
+                     ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right, ReturnVariant.FairCatch
+                 })
+        {
+            Button button = ExhibitionMenuUi.CreateMenuButton(ReturnCallLabel(variant));
+            button.Name = "ReturnCall" + variant;
+            button.CustomMinimumSize = new Vector2(0, 30);
+            button.AddThemeFontSizeOverride("font_size", 11);
+            ReturnVariant captured = variant;
+            button.Pressed += () =>
+            {
+                if (!_isSuspendedForPause)
+                {
+                    ReturnCallRequested?.Invoke(captured);
+                }
+            };
+            returnRow.AddChild(button);
+            _returnButtons[variant] = button;
+        }
+
+        _returnStatus = new Label
+        {
+            Name = "ReturnCallStatus",
+            Text = "CALL A RETURN",
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+        _returnStatus.AddThemeFontSizeOverride("font_size", 11);
+        _returnStatus.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        returnBox.AddChild(_returnStatus);
     }
 
     public event Action<string>? OffensePlaySelected;
@@ -565,6 +643,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action<HotRouteState>? HotRouteRequested;
     public event Action<ProtectionSlide>? ProtectionSlideRequested;
     public event Action<PlayMotion>? ManualMotionRequested;
+    public event Action<ReturnVariant>? ReturnCallRequested;
     public event Action<KickKind>? SpecialTeamsKickRequested;
     public event Action<TryOption>? TryOptionSelected;
     public event Action? GoForItRequested;
@@ -833,6 +912,44 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ApplyCallerInfoStrip();
         ApplyMatchupAndOpponentInfo();
         RebuildTabsAndGrid(preferFocusKey: focusKey);
+    }
+
+    /// <summary>
+    /// #37 receiving-team return strip. A kickoff offers Middle/Left/Right; a punt adds Fair Catch.
+    /// The strip only dispatches a typed command; the authority validates and executes the call.
+    /// </summary>
+    public void ShowReturnSelection(
+        ExhibitionSnapshot snapshot,
+        TeamDefinition team,
+        bool kickoff,
+        ReturnVariant? committed)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(team);
+
+        _snapshot = snapshot;
+        _committedReturn = committed;
+        _returnTitle.Text = $"{team.Abbreviation} · {(kickoff ? "KICKOFF RETURN" : "PUNT RETURN")}";
+        foreach ((ReturnVariant variant, Button button) in _returnButtons)
+        {
+            bool offered = !kickoff || variant != ReturnVariant.FairCatch;
+            button.Visible = offered;
+            button.Disabled = committed is not null || !offered;
+            button.Text = committed == variant
+                ? $"✓ {ReturnCallLabel(variant)}"
+                : ReturnCallLabel(variant);
+        }
+
+        _returnStatus.Text = committed is { } call
+            ? $"CALLED: {ReturnCallLabel(call)}"
+            : "CALL A RETURN";
+        _returnPanel.Visible = !_isSuspendedForPause;
+    }
+
+    public void HideReturnSelection()
+    {
+        _returnPanel.Visible = false;
+        _committedReturn = null;
     }
 
     public void ShowPreSnapBar(
@@ -1180,12 +1297,25 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     {
         _callerPanel.Visible = false;
         _preSnapPanel.Visible = false;
+        HideReturnSelection();
         _savedFocusCardKey = null;
         _savedFocusControl = null;
         ReleaseMenuFocus();
     }
 
     internal void HandleInputForCheck(InputEvent @event) => _UnhandledInput(@event);
+
+    internal bool IsReturnSelectionVisible => _returnPanel.Visible;
+    internal ReturnVariant? SelectedReturnCallForCheck => _committedReturn;
+    internal IReadOnlyList<string> ReturnCallLabelsForCheck =>
+        [.. _returnButtons.Where(static pair => pair.Value.IsVisibleInTree()).Select(static pair => pair.Value.Text)];
+
+    internal bool HasReturnCallControlForCheck(ReturnVariant variant) =>
+        _returnButtons.TryGetValue(variant, out Button? button) && button.IsVisibleInTree();
+
+    internal bool ActivateReturnCallControlForCheck(ReturnVariant variant) =>
+        _returnButtons.TryGetValue(variant, out Button? button) && !button.Disabled &&
+        PressPreSnapControlForCheck(button);
 
     internal bool HasStrengthControlForCheck => _preSnapStrengthButton is { } button && button.IsVisibleInTree();
     internal bool HasPreSnapTimeoutForCheck => _preSnapTimeoutButton.IsVisibleInTree();
@@ -2562,6 +2692,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         "shotgun-verticals" => "Verticals",
         "qb-spike" => "QB Spike",
         _ => FormatPlayLabel(playId)
+    };
+
+    internal static string ReturnCallLabel(ReturnVariant variant) => variant switch
+    {
+        ReturnVariant.FairCatch => "FAIR CATCH",
+        _ => variant.ToString().ToUpperInvariant()
     };
 
     private static StyleBoxFlat CreateCardStyle(Color bg, Color border, int borderWidth) => new()
