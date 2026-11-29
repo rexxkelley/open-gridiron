@@ -175,6 +175,100 @@ internal static class StadiumPresentation
         }
     }
 
+    /// <summary>
+    /// Finds where jersey numerals sit on an imported player: the chest bone rest transform in model space and
+    /// the front and back jersey surface depth at chest height, measured from the Jersey surface vertices so the
+    /// print lies on the fabric rather than in front of the whole-model bounds.
+    /// </summary>
+    public static bool TryGetChestMount(Node3D model, out Skeleton3D skeleton, out int chestBone,
+        out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY)
+    {
+        frontZ = 0.22f;
+        backZ = -0.22f;
+        chestY = 1.24f;
+        chestInModel = Transform3D.Identity;
+        chestBone = -1;
+        skeleton = model.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>().FirstOrDefault()!;
+        if (skeleton is null || (chestBone = skeleton.FindBone("Chest")) < 0)
+        {
+            return false;
+        }
+
+        Transform3D skelToModel = Transform3D.Identity;
+        Node? cursor = skeleton;
+        while (cursor is Node3D n3 && cursor != model)
+        {
+            skelToModel = n3.Transform * skelToModel;
+            cursor = cursor.GetParent();
+        }
+
+        chestInModel = skelToModel * skeleton.GetBoneGlobalRest(chestBone);
+        chestY = chestInModel.Origin.Y + 0.04f;
+        foreach (Node child in model.FindChildren("*", "MeshInstance3D", owned: false))
+        {
+            var mesh = (MeshInstance3D)child;
+            if (mesh.Mesh is null)
+            {
+                continue;
+            }
+
+            Transform3D meshToModel = Transform3D.Identity;
+            for (Node? node = mesh; node is Node3D n && node != model; node = node.GetParent())
+            {
+                meshToModel = n.Transform * meshToModel;
+            }
+
+            for (int index = 0; index < mesh.Mesh.GetSurfaceCount(); index++)
+            {
+                if (mesh.GetActiveMaterial(index) is not StandardMaterial3D { ResourceName: "Jersey" })
+                {
+                    continue;
+                }
+
+                var vertices = (Vector3[])mesh.Mesh.SurfaceGetArrays(index)[(int)Mesh.ArrayType.Vertex];
+                float front = float.MinValue;
+                float back = float.MaxValue;
+                foreach (Vector3 local in vertices)
+                {
+                    Vector3 v = meshToModel * local;
+                    if (MathF.Abs(v.Y - chestY) < 0.05f && MathF.Abs(v.X) < 0.07f)
+                    {
+                        front = MathF.Max(front, v.Z);
+                        back = MathF.Min(back, v.Z);
+                    }
+                }
+
+                if (front > back)
+                {
+                    // A few millimeters proud of the fabric so the print never z-fights the jersey.
+                    frontZ = front + 0.006f;
+                    backZ = back - 0.006f;
+                    return true;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static FontVariation? _jerseyFont;
+
+    /// <summary>
+    /// Styles a jersey numeral as screen-printed fabric: heavy block digits lit with the uniform, colored to
+    /// contrast with the team jersey and edged in a darker or lighter trim of that jersey color.
+    /// </summary>
+    public static void StyleJerseyNumber(Label3D label, Color jersey)
+    {
+        _jerseyFont ??= new FontVariation { BaseFont = ThemeDB.FallbackFont, VariationEmbolden = 1.2f };
+        bool lightJersey = jersey.Luminance > 0.55f;
+        label.Font = _jerseyFont;
+        label.Shaded = true;
+        label.Modulate = lightJersey ? new Color("#141a22") : new Color("#f4f6f2");
+        label.OutlineModulate = lightJersey ? jersey.Darkened(0.15f) : jersey.Darkened(0.55f);
+        label.OutlineSize = 9;
+        label.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
+    }
+
     private static readonly Dictionary<ulong, StandardMaterial3D> SharedPolish = new();
 
     private static StandardMaterial3D? PolishedShared(StandardMaterial3D source)

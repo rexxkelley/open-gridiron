@@ -76,6 +76,11 @@ internal sealed class PassingActor
 
         _rig = allowRig && initial.PlayerId.Value is >= 1 and <= 7 ? PassingRig.Attach(_root, uniform) : null;
         _rig?.SetHeight(_height);
+        AttachRigJerseyNumbers();
+        foreach (Label3D label in _frontJerseyLabels.Concat(_backJerseyLabels))
+        {
+            StadiumPresentation.StyleJerseyNumber(label, uniform);
+        }
 
         _selectedIndicator = new Node3D
         {
@@ -136,6 +141,32 @@ internal sealed class PassingActor
         _selectedIndicator.Visible = selected;
         _label.Text = selected ? $"▶ {_identity}" : route is null ? _identity : $"{_identity} · {route}";
         _label.Modulate = selected ? new Color("#fff396") : Colors.White;
+    }
+
+    private void AttachRigJerseyNumbers()
+    {
+        if (_rig is null || !StadiumPresentation.TryGetChestMount(_rig.Model, out Skeleton3D skeleton,
+                out int chestBone, out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY))
+        {
+            return;
+        }
+
+        var attachment = new BoneAttachment3D
+        {
+            Name = "JerseyNumberAttachment",
+            BoneName = skeleton.GetBoneName(chestBone)
+        };
+        skeleton.AddChild(attachment);
+        Transform3D invChest = chestInModel.AffineInverse();
+        Label3D front = CreateJerseyLabel(Vector3.Zero, facingFront: true, pixelSize: 0.0072f);
+        front.Transform = invChest * new Transform3D(Basis.Identity, new Vector3(0f, chestY, frontZ));
+        Label3D back = CreateJerseyLabel(Vector3.Zero, facingFront: false, pixelSize: 0.0082f);
+        back.Transform = invChest *
+                         new Transform3D(new Basis(Vector3.Up, Mathf.Pi), new Vector3(0f, chestY + 0.02f, backZ));
+        attachment.AddChild(front);
+        attachment.AddChild(back);
+        _frontJerseyLabels.Add(front);
+        _backJerseyLabels.Add(back);
     }
 
     private static Label3D CreateJerseyLabel(Vector3 position, bool facingFront, float pixelSize) => new()
@@ -302,6 +333,7 @@ internal sealed class PassingRig
 
     public PlayerHands? Hands { get; }
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
+    public Node3D Model => _model;
     public string Source { get; }
     public bool BorrowedLocomotion { get; }
     public string? Playing => _playing;

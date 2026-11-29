@@ -4,12 +4,19 @@ The updated model follows OpenGridiron's stylized realism direction. It is built
 
 - The helmet has a molded shell with real ventilation openings, a stripe fitted to the shell, a layered ear port, a bent-bar facemask, recessed hardware, and a separate chin cup and straps.
 - A continuous head mesh defines the jaw, cheeks, eye sockets and nose. The gloves have individually shaped fingers and wrist tabs. The cleats have shaped uppers, soleplates, studs and inset lacing.
-- The fitted jersey uses a reinforced neckline, integrated shoulder and sleeve shapes, cuff bindings, and projected original numerals. The padded pants use a single welded mesh with a common crotch seam and blended hip weights.
+- The fitted jersey uses a reinforced neckline, integrated shoulder and sleeve shapes, cuff bindings, and no baked numerals. Numbers are printed per player at runtime. The padded pants use a single welded mesh with a common crotch seam and blended hip weights.
 - An original, generated 128 x 128 tangent-space textile normal tile is embedded in each player GLB. Jersey, pants and textile trim share it with different strengths. The eight material slots retain their stable names for the team tint. There are no external asset references.
 
 The editable Blender sources preserve separate equipment objects and reusable material nodes. The builders triangulate the joined export and store tangents so Godot receives the same normal-map basis. Colliders, rest bone transforms, sockets and gameplay event timing are governed by the existing rig and simulation contracts.
 
-## Verified results
+## Anatomy and motion pass
+
+- The arms are lofted through anatomical landmarks: a tapered wrist, the forearm belly below the elbow, the elbow, a biceps peak below the sleeve, and the deltoid under the sleeve. The neck is thicker, and the gloves are scaled up 16% about the wrist to athlete hand size.
+- Run and Sprint hold the elbow near 90 degrees through the front of the arm pump. The forward drive is shorter than the back drive, so the hand rises to the chest and shoulder instead of the facemask. Every clip keeps its duration, phase and foot contacts.
+- The shared mesh is now 39,114 triangles. The M1, M2 and M3 Blender checks pass, and the exhibition, contact, passing, play and practice client checks pass.
+- In the client, `StadiumPresentation.PolishPlayer` adds clearcoat helmets, metallic facemasks, fabric sheen and subsurface skin. `StyleJerseyNumber` lights the printed numerals.
+
+## Verified results (previous pass)
 
 - One 40,234-triangle skinned mesh with eight material surfaces, up from 34,226 triangles. Godot measured a rest height of 1.914 m. All 19 bone names, parents, bind matrices and deform flags matched the previous player exactly.
 - The three GLBs contain 11 locomotion, eight passing and 17 contact clips. The Blender and Godot checks confirmed their original durations, stationary root, and imported textile maps. The gameplay tests covered foot planting, grip alignment, passing, contact, 11-on-11 practice and exhibition.

@@ -227,21 +227,6 @@ def cloth_patch(rig, name, outline, profile, mat, weights, front=True, offset=.0
     return mesh(rig, name, verts, faces, mat, [weights] * len(verts), False)
 
 
-def uniform_number(rig, front, jersey_profile, mark, border):
-    seven = [(0, 1), (1, 1), (1, .80), (.49, 0), (.19, 0), (.69, .77), (0, .77)]
-    two = [(.12, 1), (.86, 1), (1, .86), (1, .57), (.81, .44), (.26, .28),
-           (.26, .22), (1, .22), (1, 0), (0, 0), (0, .38), (.14, .50),
-           (.74, .68), (.74, .78), (.24, .78), (.24, .68), (0, .68), (0, .87)]
-    for index, digit in enumerate((two, seven)):
-        for scale, mat, offset in ((1.09, border, .0021), (1, mark, .0034)):
-            outline = [
-                (((u - .5) * .083 * scale + index * .105 - .0525) * (1 if front else -1),
-                 1.354 + (v - .5) * .156 * scale) for u, v in digit
-            ]
-            cloth_patch(rig, "Screen-printed uniform numeral", outline, jersey_profile, mat,
-                        {"Chest": 1}, front, offset)
-
-
 def helmet_point(polar, azimuth, clearance=0):
     across = sin(polar) * cos(azimuth)
     fore = sin(polar) * sin(azimuth)
@@ -358,18 +343,28 @@ def face(rig, skin, white, shadow):
 
 
 def receiver_glove(rig, sign, fore, ink, trim, mark):
-    oval(rig, "Glove palm", (sign * .468, -.080, .964), (.041, .039, .055), ink, fore, sign * -.28)
-    oval(rig, "Glove wrist tab", (sign * .459, -.074, .991), (.042, .037, .020), trim, fore, sign * -.28)
+    # Athlete-sized hand: the glove is authored around the wrist and scaled up from it.
+    wrist = Vector((sign * .459, -.074, .991))
+    k = 1.16
+
+    def h(p):
+        return tuple(wrist + (Vector(p) - wrist) * k)
+
+    def r(radii):
+        return tuple(v * k for v in radii)
+
+    oval(rig, "Glove palm", h((sign * .468, -.080, .964)), r((.041, .039, .055)), ink, fore, sign * -.28)
+    oval(rig, "Glove wrist tab", (sign * .459, -.074, .991), (.044, .039, .020), trim, fore, sign * -.28)
     for i, length in enumerate((.047, .055, .052, .042)):
         x = sign * (.445 + .016 * i)
         z = .944 - .004 * i
-        tube(rig, "Pre-curved glove finger", [(x, -.082, z), (x + sign * .010, -.096, z - length * .55),
-             (x + sign * .006, -.111, z - length)], .0103, ink, fore)
-        oval(rig, "Low profile knuckle rib", (x, -.079, z - .004), (.006, .007, .011), trim, fore)
-    tube(rig, "Stitched glove thumb", [(sign * .449, -.112, .978), (sign * .431, -.129, .956),
-         (sign * .439, -.133, .938)], .0125, trim, fore)
-    tube(rig, "Glove dorsal seam", [(sign * .473, -.059, .984), (sign * .482, -.053, .967),
-         (sign * .485, -.055, .951)], .0029, mark, fore)
+        tube(rig, "Pre-curved glove finger", [h((x, -.082, z)), h((x + sign * .010, -.096, z - length * .55)),
+             h((x + sign * .006, -.111, z - length))], .0103 * k, ink, fore)
+        oval(rig, "Low profile knuckle rib", h((x, -.079, z - .004)), r((.006, .007, .011)), trim, fore)
+    tube(rig, "Stitched glove thumb", [h((sign * .449, -.112, .978)), h((sign * .431, -.129, .956)),
+         h((sign * .439, -.133, .938))], .0125 * k, trim, fore)
+    tube(rig, "Glove dorsal seam", [h((sign * .473, -.059, .984)), h((sign * .482, -.053, .967)),
+         h((sign * .485, -.055, .951))], .0029, mark, fore)
 
 
 def padded_pants(rig, pants):
@@ -482,9 +477,8 @@ def body(rig):
          .0021, mark, "Chest")
     loft(rig, "Waist binding", [(0, 1.035, .193, -.129, .124, pelvis),
                                 (0, 1.052, .192, -.128, .123, pelvis)], trim, 40)
-    oval(rig, "Neck", (0, 0, 1.579), (.066, .062, .076), skin, "Head")
-    uniform_number(rig, True, jersey_profile, mark, ink)
-    uniform_number(rig, False, jersey_profile, mark, ink)
+    oval(rig, "Neck", (0, .004, 1.579), (.075, .070, .078), skin, "Head")
+    # Numerals are applied per player at runtime; the shared mesh carries a blank jersey.
     for _, sign in SIDES:
         piping = [(sign * x, z) for x, z in (
             (.213, 1.301), (.221, 1.318), (.237, 1.406), (.233, 1.466),
@@ -517,16 +511,29 @@ def body(rig):
                 points = [(s * x, zz) for x, zz in (
                     (.288, z + .010), (.374, z + rise), (.381, z + rise + size), (.286, z + size + .010))]
                 cloth_patch(rig, "Swept sleeve stripe", points, sleeve, mat, ub, front)
+        # Anatomical arm: tapered wrist, brachioradialis belly, elbow, biceps peak and deltoid.
+        def arm_x(z):
+            path = ((.982, .460), (1.048, .438), (1.098, .425), (1.156, .403), (1.214, .380),
+                    (1.260, .360), (1.334, .334), (1.366, .315), (1.430, .288))
+            for (z0, x0), (z1, x1) in zip(path, path[1:]):
+                if z <= z1:
+                    return x0 + (x1 - x0) * (z - z0) / (z1 - z0)
+            return path[-1][1]
+
         loft(rig, "Continuous arm", [
-            (s * .460, .982, .036, -.105, -.026, fb),
-            (s * .438, 1.048, .045, -.099, .010, fb),
-            (s * .425, 1.098, .053, -.091, .029, fb),
-            (s * .403, 1.156, .061, -.075, .056, fb),
-            (s * .380, 1.214, .059, -.069, .054, {upper: .43, fore: .57}),
-            (s * .360, 1.260, .063, -.072, .064, {upper: .84, fore: .16}),
-            (s * .334, 1.334, .073, -.086, .072, ub),
-            (s * .315, 1.366, .075, -.090, .076, ub),
-            (s * .288, 1.430, .076, -.088, .073, ub)], skin)
+            (s * arm_x(z), z, width, front, back, binding) for z, width, front, back, binding in (
+                (.982, .036, -.105, -.026, fb),
+                (1.020, .040, -.104, -.012, fb),
+                (1.062, .049, -.101, .014, fb),
+                (1.118, .060, -.093, .040, fb),
+                (1.170, .061, -.080, .057, fb),
+                (1.214, .058, -.070, .055, {upper: .43, fore: .57}),
+                (1.250, .066, -.081, .067, {upper: .84, fore: .16}),
+                (1.282, .072, -.089, .071, ub),
+                (1.305, .072, -.087, .070, ub),
+                (1.345, .072, -.085, .071, ub),
+                (1.385, .073, -.087, .073, ub),
+                (1.430, .072, -.085, .070, ub))], skin)
         receiver_glove(rig, s, fore, ink, trim, mark)
         leg = pants_legs[side]
         thigh_panel = [(s * x, z) for x, z in ((.186, .661), (.211, .679), (.216, .78),

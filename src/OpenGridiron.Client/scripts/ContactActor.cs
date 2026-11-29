@@ -107,6 +107,10 @@ internal sealed class ContactActor
         _rig = allowRig ? ContactRig.Attach(_contactPivot, uniform, initial.PlayerId.Value) : null;
         _rig?.SetDimensions(_height, collisionRadius);
         AttachRigJerseyNumbers();
+        foreach (Label3D label in _frontJerseyLabels.Concat(_backJerseyLabels))
+        {
+            StadiumPresentation.StyleJerseyNumber(label, uniform);
+        }
 
         // Distinct non-color-only ground cues:
         // - Controlled player: inner solid ring + forward chevron triangle.
@@ -1080,52 +1084,10 @@ internal sealed class ContactRig
         out Transform3D chestInModel,
         out float frontZ,
         out float backZ,
-        out float chestY)
-    {
-        frontZ = 0.22f;
-        backZ = -0.22f;
-        chestY = 1.24f;
-        chestInModel = Transform3D.Identity;
-        chestBone = -1;
-        skeleton = _model.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>().FirstOrDefault()!;
-        if (skeleton is null)
-        {
-            return false;
-        }
+        out float chestY) =>
+        StadiumPresentation.TryGetChestMount(_model, out skeleton, out chestBone, out chestInModel, out frontZ,
+            out backZ, out chestY);
 
-        chestBone = skeleton.FindBone("Chest");
-        if (chestBone < 0)
-        {
-            return false;
-        }
-
-        Transform3D skelToModel = Transform3D.Identity;
-        Node? cursor = skeleton;
-        while (cursor is Node3D n3 && cursor != _model)
-        {
-            skelToModel = n3.Transform * skelToModel;
-            cursor = cursor.GetParent();
-        }
-
-        chestInModel = skelToModel * skeleton.GetBoneGlobalRest(chestBone);
-        chestY = chestInModel.Origin.Y + 0.04f;
-        foreach (Node child in _model.FindChildren("*", "MeshInstance3D", owned: false))
-        {
-            var mesh = (MeshInstance3D)child;
-            for (int index = 0; index < mesh.GetSurfaceOverrideMaterialCount(); index++)
-            {
-                if (mesh.GetActiveMaterial(index) is StandardMaterial3D material && material.ResourceName == "Jersey")
-                {
-                    Aabb box = mesh.GetAabb();
-                    frontZ = Mathf.Clamp(box.End.Z + 0.012f, 0.16f, 0.34f);
-                    backZ = Mathf.Clamp(box.Position.Z - 0.012f, -0.34f, -0.16f);
-                    return true;
-                }
-            }
-        }
-
-        return true;
-    }
     public IReadOnlyCollection<string> UnboundClips => _clips
         .Where(pair => _player.GetAnimation(pair.Value) is not { } animation || !Binds(animation))
         .Select(pair => pair.Key)

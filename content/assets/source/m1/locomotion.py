@@ -181,10 +181,15 @@ def cyclic(rig, boot_vertices, name, t):
         else:
             # Cheek-to-hip sprinter pump: elbow tighter driving forward, opens slightly driving back.
             fwd_drive = max(0.0, -arm_phase)
-            elbow = (86 if name == "Jog" else 94) + 18 * fwd_drive - 14 * max(0.0, arm_phase)
-            spread = 10 + 4 * fwd_drive
-            inward = (14 if name == "Sprint" else 11) * fwd_drive + 4
-            arms(rig, side, s, swing * arm_phase - 6, elbow, spread, inward_yaw=inward)
+            # The elbow holds near 90 degrees through the front so the hand rises to the chest, not the
+            # facemask, and opens on the back drive as the hand passes the hip.
+            elbow = (84 if name == "Jog" else 88) + 6 * fwd_drive - 22 * max(0.0, arm_phase)
+            spread = 10 + 3 * fwd_drive
+            inward = (9 if name == "Sprint" else 8) * fwd_drive + 4
+            # The forward drive is shorter than the back drive; with the torso lean a full forward swing
+            # would lift the hand into the facemask.
+            reach = .66 if arm_phase < 0 else 1.0
+            arms(rig, side, s, swing * arm_phase * reach - 6, elbow, spread, inward_yaw=inward)
     plant_feet(rig, feet)
 
 
