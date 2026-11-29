@@ -172,6 +172,8 @@ internal sealed class PracticeRig
                 }
             }
         }
+
+        StadiumPresentation.PolishPlayer(model);
     }
 
     public void Update(PracticeMotion motion, bool snap)

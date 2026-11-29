@@ -164,22 +164,10 @@ public sealed partial class ExhibitionController : Node3D
         AddChild(_overviewCamera);
         _overviewCamera.LookAtFromPosition(new Vector3(0f, 34f, 44f), Vector3.Zero, Vector3.Up);
 
-        AddChild(new WorldEnvironment
-        {
-            Name = "ExhibitionEnvironment",
-            Environment = new Godot.Environment
-            {
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                AmbientLightColor = new Color("#cedff0"),
-                AmbientLightEnergy = 0.6f
-            }
-        });
-        AddChild(new DirectionalLight3D
-        {
-            Name = "ExhibitionSun",
-            RotationDegrees = new Vector3(-52, -32, 0),
-            LightEnergy = 1.15f
-        });
+        AddChild(StadiumPresentation.CreateEnvironment("ExhibitionEnvironment"));
+        StadiumPresentation.AddFloodlights(this);
+        AddChild(StadiumPresentation.CreateStadium(new Color(_bundle.HomeTeam.PrimaryColorHex),
+            new Color(_bundle.AwayTeam.PrimaryColorHex)));
 
         _hud = new ExhibitionHud();
         _playCaller = new ExhibitionPlayCallerUi();

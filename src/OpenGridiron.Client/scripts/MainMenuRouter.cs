@@ -203,20 +203,9 @@ public sealed partial class MainMenuRouter : Node3D
             FieldDimensions.Reference,
             SimulationConfiguration.DefaultPracticeRunoffMeters,
             practicePresentation: true));
-        _backdrop.AddChild(new WorldEnvironment
-        {
-            Environment = new Godot.Environment
-            {
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                AmbientLightColor = new Color("#cedff0"),
-                AmbientLightEnergy = 0.65f
-            }
-        });
-        _backdrop.AddChild(new DirectionalLight3D
-        {
-            RotationDegrees = new Vector3(-48, -30, 0),
-            LightEnergy = 1.2f
-        });
+        _backdrop.AddChild(StadiumPresentation.CreateEnvironment());
+        StadiumPresentation.AddFloodlights(_backdrop);
+        _backdrop.AddChild(StadiumPresentation.CreateStadium(new Color("#1f6fb2"), new Color("#b23a2a")));
         _backdropCamera = new Camera3D
         {
             Name = "MenuOrbitCamera",

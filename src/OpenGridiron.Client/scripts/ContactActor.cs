@@ -1672,5 +1672,7 @@ internal sealed class ContactRig
                 }
             }
         }
+
+        StadiumPresentation.PolishPlayer(model);
     }
 }

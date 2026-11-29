@@ -66,3 +66,32 @@ Use `Label.Uppercase` for caps so the label's `Text` stays unchanged for checks 
 
 `--review-final-capture <dir> --group 4` captures the front end and in-game modals. Groups 1–3
 cover special teams, the caller and a full game with the overlay audit.
+
+## 3D presentation (stadium pass)
+
+`src/OpenGridiron.Client/scripts/StadiumPresentation.cs` builds the night-game look procedurally.
+It uses no imported meshes, textures or downloads, so it adds no asset provenance entries.
+
+- **Environment.**
+  - Procedural night sky as the ambient and reflection source.
+  - Filmic tonemap, SSAO and bloom tuned so only floodlights and LEDs glow.
+  - Light distance fog and a mild contrast grade.
+- **Floodlights.** A warm key light with 4-split shadows, plus an unshadowed cool fill.
+- **Turf.** A spatial shader with three noise octaves (patches, clumps, blade grain), worn-patch
+  yellowing and a micro normal. The non-practice `Turf` plane gets 5-yard mowing stripes, and end
+  zones reuse the shader tinted to team colors. Node names, sizes and counts are unchanged, so the
+  field checks still hold.
+- **Bowl.**
+  - Rounded-rectangle perimeter with padded team-color wall.
+  - Lower bowl, LED ribbon and lit suite glass, then the upper bowl.
+  - Roof fascia with emissive floodlight panels.
+  - Crowd and steps are MultiMeshes (one draw each per tier). Crowd color leans home, with the
+    away section behind the east end zone.
+  - Layout uses a fixed local seed and is independent of simulation random streams.
+- **Players.** `PolishPlayer` runs after uniform tinting and adds:
+  - clearcoat helmets and metallic facemasks;
+  - rim-sheened jersey mesh and satin pants;
+  - subsurface skin.
+  Capsule fallbacks are untouched.
+
+All of this is presentation only. Nothing here reads or writes simulation state.

@@ -37,7 +37,8 @@ internal static class PracticeField
         if (runoffMeters > 0)
         {
             var bounds = layout.PracticeHalfExtents(runoffMeters);
-            AddPlane(root, "Runoff", Point(0, height: -0.025), bounds.X * 2, bounds.Y * 2, new Color("#2b4840"));
+            AddPlane(root, "Runoff", Point(0, height: -0.025), bounds.X * 2, bounds.Y * 2,
+                StadiumPresentation.TurfMaterial(new Color("#2a5a3c")));
         }
         if (practicePresentation)
         {
@@ -57,10 +58,13 @@ internal static class PracticeField
         }
         else
         {
-            AddPlane(root, "Turf", Point(0), goal * 2, width, new Color("#24634b"));
+            AddPlane(root, "Turf", Point(0), goal * 2, width,
+                StadiumPresentation.TurfMaterial(new Color("#2f6842"), stripeMeters: (float)(5 * yard)));
         }
-        AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width, homeEndZoneColor ?? new Color("#244f69"));
-        AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width, awayEndZoneColor ?? new Color("#724936"));
+        AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width,
+            StadiumPresentation.TurfMaterial(homeEndZoneColor ?? new Color("#244f69")));
+        AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width,
+            StadiumPresentation.TurfMaterial(awayEndZoneColor ?? new Color("#724936")));
 
         var paint = Material(new Color("#e1ebe3"));
         foreach (int sign in new[] { -1, 1 })
@@ -263,20 +267,19 @@ internal static class PracticeField
         ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
     };
 
-    private static StandardMaterial3D TurfMaterial(Color color) => new()
-    {
-        AlbedoColor = color,
-        Roughness = 1,
-        MetallicSpecular = 0
-    };
+    private static ShaderMaterial TurfMaterial(Color color) => StadiumPresentation.TurfMaterial(color);
 
-    private static void AddPlane(Node3D root, string name, Vector3 position, double length, double width, Color color)
+    private static void AddPlane(Node3D root, string name, Vector3 position, double length, double width, Color color) =>
+        AddPlane(root, name, position, length, width, Material(color));
+
+    private static void AddPlane(Node3D root, string name, Vector3 position, double length, double width,
+        Material material)
     {
         root.AddChild(new MeshInstance3D
         {
             Name = name,
             Position = position,
-            Mesh = new PlaneMesh { Size = new Vector2((float)length, (float)width), Material = Material(color) }
+            Mesh = new PlaneMesh { Size = new Vector2((float)length, (float)width), Material = material }
         });
     }
 

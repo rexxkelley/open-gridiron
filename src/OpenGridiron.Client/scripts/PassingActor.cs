@@ -593,5 +593,7 @@ internal sealed class PassingRig
                 }
             }
         }
+
+        StadiumPresentation.PolishPlayer(model);
     }
 }
