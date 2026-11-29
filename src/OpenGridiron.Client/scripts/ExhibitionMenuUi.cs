@@ -719,6 +719,14 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         CheckButton reticle = AddToggleRow(vbox, "Ball Landing Reticle");
         reticle.Toggled += pressed => UpdateFeel(_feel with { ShowBallLandingReticle = pressed });
 
+        HSlider pads = AddSliderRow(vbox, "Shoulder Pad Size");
+        pads.SetValueNoSignal(_feel.PlayerShoulderPads);
+        pads.ValueChanged += value => UpdateFeel(_feel with { PlayerShoulderPads = (float)value });
+
+        HSlider variety = AddSliderRow(vbox, "Body Build Variety");
+        variety.SetValueNoSignal(_feel.PlayerBuildVariety);
+        variety.ValueChanged += value => UpdateFeel(_feel with { PlayerBuildVariety = (float)value });
+
         vbox.AddChild(new HSeparator());
 
         var controlsInfo = new Label

@@ -51,6 +51,13 @@ public sealed record GameplayFeelConfig
     public bool ShowBallLandingReticle { get; init; } = true;
     public bool QuickAdvanceOnPrimary { get; init; } = true;
 
+    /// <summary>
+    /// Player look (presentation only): shoulder-pad bulk from low-profile (0) to oversized (1), and how strongly
+    /// roster size drives the lean-to-lineman body build (0 gives every player the same athletic build).
+    /// </summary>
+    public float PlayerShoulderPads { get; init; }
+    public float PlayerBuildVariety { get; init; } = 1f;
+
     /// <summary>Reads a JSON object with optional overrides. Missing members keep their defaults.</summary>
     public static GameplayFeelConfig Load(string path)
     {
@@ -87,6 +94,8 @@ public sealed record GameplayFeelConfig
         InRange(CameraSmoothingHz, 0.1f, 60, nameof(CameraSmoothingHz));
         InRange(CameraShakeIntensity, 0, 1, nameof(CameraShakeIntensity));
         InRange(MasterVolume, 0, 1, nameof(MasterVolume));
+        InRange(PlayerShoulderPads, 0, 1, nameof(PlayerShoulderPads));
+        InRange(PlayerBuildVariety, 0, 1, nameof(PlayerBuildVariety));
         InRange(SfxVolume, 0, 1, nameof(SfxVolume));
         InRange(HapticsIntensity, 0, 1, nameof(HapticsIntensity));
         return this;

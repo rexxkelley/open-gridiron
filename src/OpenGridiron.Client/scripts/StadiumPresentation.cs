@@ -181,7 +181,8 @@ internal static class StadiumPresentation
     /// print lies on the fabric rather than in front of the whole-model bounds.
     /// </summary>
     public static bool TryGetChestMount(Node3D model, out Skeleton3D skeleton, out int chestBone,
-        out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY)
+        out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY, float build = 0f,
+        float pads = 0f)
     {
         frontZ = 0.22f;
         backZ = -0.22f;
@@ -226,12 +227,39 @@ internal static class StadiumPresentation
                 }
 
                 var vertices = (Vector3[])mesh.Mesh.SurfaceGetArrays(index)[(int)Mesh.ArrayType.Vertex];
+                // Include the active build blend shapes so the print rides on the reshaped jersey.
+                Vector3[] shaped = (Vector3[])vertices.Clone();
+                if (mesh.Mesh is ArrayMesh blended)
+                {
+                    Godot.Collections.Array<Godot.Collections.Array> shapes = blended.SurfaceGetBlendShapeArrays(index);
+                    for (int shape = 0; shape < shapes.Count && shape < blended.GetBlendShapeCount(); shape++)
+                    {
+                        string name = blended.GetBlendShapeName(shape);
+                        float weight = name == "Heavy" ? Mathf.Max(0f, build)
+                            : name == "Lean" ? Mathf.Max(0f, -build)
+                            : name == "Pads" ? pads : 0f;
+                        if (weight <= 0f)
+                        {
+                            continue;
+                        }
+
+                        var target = (Vector3[])shapes[shape][(int)Mesh.ArrayType.Vertex];
+                        bool relative = blended.BlendShapeMode == Mesh.BlendShapeMode.Relative &&
+                                        target.Length > 0 && (target[0] - vertices[0]).Length() > target[0].Length();
+                        for (int i = 0; i < shaped.Length && i < target.Length; i++)
+                        {
+                            shaped[i] += (relative ? target[i] : target[i] - vertices[i]) * weight;
+                        }
+                    }
+                }
+
                 float front = float.MinValue;
                 float back = float.MaxValue;
-                foreach (Vector3 local in vertices)
+                foreach (Vector3 local in shaped)
                 {
                     Vector3 v = meshToModel * local;
-                    if (MathF.Abs(v.Y - chestY) < 0.05f && MathF.Abs(v.X) < 0.07f)
+                    // Sample the whole printed area (about 30 cm tall) so no part of the numeral sinks into the fabric.
+                    if (MathF.Abs(v.Y - chestY) < 0.15f && MathF.Abs(v.X) < 0.11f)
                     {
                         front = MathF.Max(front, v.Z);
                         back = MathF.Min(back, v.Z);
@@ -249,6 +277,41 @@ internal static class StadiumPresentation
         }
 
         return true;
+    }
+
+    /// <summary>Current player-look settings, mirrored from <see cref="GameplayFeelConfig"/>.</summary>
+    public static float ShoulderPads { get; set; }
+    public static float BuildVariety { get; set; } = 1f;
+
+    public static void ApplyLook(GameplayFeelConfig feel)
+    {
+        ShoulderPads = Mathf.Clamp(feel.PlayerShoulderPads, 0f, 1f);
+        BuildVariety = Mathf.Clamp(feel.PlayerBuildVariety, 0f, 1f);
+    }
+
+    /// <summary>Roster size (collision radius) to a build in [-1, 1]: lean receivers to heavy linemen.</summary>
+    public static float BuildFromRadius(float radiusMeters) =>
+        Mathf.Clamp((radiusMeters - 0.36f) / 0.12f, -1f, 1f) * BuildVariety;
+
+    /// <summary>Sets the Heavy, Lean and Pads blend shapes authored on the shared player mesh.</summary>
+    public static void ApplyBuild(Node3D model, float build, float pads)
+    {
+        foreach (Node child in model.FindChildren("*", "MeshInstance3D", owned: false))
+        {
+            var mesh = (MeshInstance3D)child;
+            SetShape(mesh, "Heavy", Mathf.Max(0f, build));
+            SetShape(mesh, "Lean", Mathf.Max(0f, -build));
+            SetShape(mesh, "Pads", pads);
+        }
+    }
+
+    private static void SetShape(MeshInstance3D mesh, string name, float value)
+    {
+        int index = mesh.FindBlendShapeByName(name);
+        if (index >= 0)
+        {
+            mesh.SetBlendShapeValue(index, value);
+        }
     }
 
     private static FontVariation? _jerseyFont;

@@ -9,6 +9,7 @@ rig and the eight action datablocks. The GLB joins the parts into one skinned me
 from pathlib import Path
 import sys
 
+import bmesh
 import bpy
 from mathutils import Vector
 
@@ -62,14 +63,20 @@ def export(rig):
     parts = [child for child in rig.children if child.type == "MESH"]
     for part in parts:
         part.select_set(True)
-    bpy.context.view_layer.objects.active = parts[0]
+    # Join onto a part that carries the build shape keys (Heavy, Lean, Pads) so they survive.
+    bpy.context.view_layer.objects.active = next(
+        (part for part in parts if part.data.shape_keys and "Pads" in part.data.shape_keys.key_blocks and
+         "Heavy" in part.data.shape_keys.key_blocks), parts[0])
     bpy.ops.object.join()
     mesh = bpy.context.object
     mesh.name = "PlayerMesh"
     mesh.data.name = "PlayerMesh"
-    triangles = mesh.modifiers.new("Export triangles", "TRIANGULATE")
-    mesh.modifiers.move(len(mesh.modifiers) - 1, 0)
-    bpy.ops.object.modifier_apply(modifier=triangles.name)
+    # Triangulate in BMesh, which keeps shape key layers (a modifier cannot be applied with shape keys).
+    combined = bmesh.new()
+    combined.from_mesh(mesh.data)
+    bmesh.ops.triangulate(combined, faces=combined.faces[:])
+    combined.to_mesh(mesh.data)
+    combined.free()
     bpy.ops.object.select_all(action="DESELECT")
     mesh.select_set(True)
     rig.select_set(True)
@@ -79,7 +86,7 @@ def export(rig):
         filepath=str(EXPORT / "player-actions.glb"), export_format="GLB", use_selection=True,
         export_yup=True, export_animations=True, export_animation_mode="ACTIONS",
         export_frame_range=False, export_force_sampling=True, export_anim_slide_to_zero=True,
-        export_def_bones=False, export_extras=True, export_tangents=True,
+        export_def_bones=False, export_extras=True, export_tangents=True, export_morph=True, export_morph_normal=True,
     )
     print(f"M2_ACTIONS_EXPORTED: {len(mesh.data.polygons)} faces, {len(mesh.data.vertices)} vertices")
 

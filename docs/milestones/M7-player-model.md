@@ -9,7 +9,23 @@ The updated model follows OpenGridiron's stylized realism direction. It is built
 
 The editable Blender sources preserve separate equipment objects and reusable material nodes. The builders triangulate the joined export and store tangents so Godot receives the same normal-map basis. Colliders, rest bone transforms, sockets and gameplay event timing are governed by the existing rig and simulation contracts.
 
-## Anatomy and motion pass
+## Human athlete pass (rig contract revision)
+
+- The body is a real human mesh: the CC0 MakeHuman base generated with MPFB 2.0.18 by `content/assets/source/m1/build_human.py`. It is a muscular adult male athlete with a 1.872 m crown, eyes and full hands. The script poses the arms to the existing rest directions, bakes that pose, and maps MakeHuman's `game_engine` weights onto the 19 `PracticeHumanoid` joints. The result is saved as `human.blend`. `build.py` needs only that file, not MPFB.
+- **Rig contract change.** Bone names, parents, deform flags and sockets are unchanged. The rest joint positions now come from the human's anatomy (shoulder, elbow, wrist, hip, knee, ankle, spine and neck heights). The old rig's arms and thighs were too short for a 1.91 m athlete. Every M1, M2 and M3 clip is regenerated from the same scripts.
+- **Uniform.** The modern fitted look is built as offset shells of the body:
+  - a jersey with low-profile shoulder pads, short tight sleeves and trimmed cuffs;
+  - pants with a dark belt over the tucked jersey, molded thigh and knee pads and a side stripe;
+  - socks, gloved hands, refit cleats and the helmet seated on the human cranium.
+- **Adjustable builds.** The GLB carries three morph targets on the shared mesh:
+  - `Heavy` (lineman mass, belly, thick limbs and neck);
+  - `Lean` (slighter skill player);
+  - `Pads` (bulkier shoulder pads).
+  The client sets `Heavy` or `Lean` from each player's roster size and applies the player-look settings. **Shoulder Pad Size** and **Body Build Variety** are on the settings screen (`GameplayFeelConfig.PlayerShoulderPads`, `PlayerBuildVariety`). Jersey numerals are seated on the reshaped jersey.
+- M3 near-ground wrist targets get a smooth floor clearance (`floor_clear`) for the longer real fingers, and the prone ground pose sits 1.8 cm higher. The facemask and hands stay above the turf.
+- The shared mesh is 44,938 triangles. The M1, M2 and M3 Blender checks pass, and the exhibition, contact, passing, play and practice client checks pass.
+
+## Anatomy and motion pass (previous)
 
 - The arms are lofted through anatomical landmarks: a tapered wrist, the forearm belly below the elbow, the elbow, a biceps peak below the sleeve, and the deltoid under the sleeve. The neck is thicker, and the gloves are scaled up 16% about the wrist to athlete hand size.
 - Run and Sprint hold the elbow near 90 degrees through the front of the arm pump. The forward drive is shorter than the back drive, so the hand rises to the chest and shoulder instead of the facemask. Every clip keeps its duration, phase and foot contacts.

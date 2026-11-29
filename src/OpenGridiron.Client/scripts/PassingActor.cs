@@ -146,7 +146,8 @@ internal sealed class PassingActor
     private void AttachRigJerseyNumbers()
     {
         if (_rig is null || !StadiumPresentation.TryGetChestMount(_rig.Model, out Skeleton3D skeleton,
-                out int chestBone, out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY))
+                out int chestBone, out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY,
+                0f, StadiumPresentation.ShoulderPads))
         {
             return;
         }
@@ -471,7 +472,11 @@ internal sealed class PassingRig
         return borrowed;
     }
 
-    public void SetHeight(float heightMeters) => _model.Scale = Vector3.One * (heightMeters / 1.914f);
+    public void SetHeight(float heightMeters)
+    {
+        _model.Scale = Vector3.One * (heightMeters / 1.914f);
+        StadiumPresentation.ApplyBuild(_model, 0f, StadiumPresentation.ShoulderPads);
+    }
 
     public void SetPaused(bool paused)
     {

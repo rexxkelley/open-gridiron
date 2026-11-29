@@ -1086,7 +1086,9 @@ internal sealed class ContactRig
         out float backZ,
         out float chestY) =>
         StadiumPresentation.TryGetChestMount(_model, out skeleton, out chestBone, out chestInModel, out frontZ,
-            out backZ, out chestY);
+            out backZ, out chestY, _build, StadiumPresentation.ShoulderPads);
+
+    private float _build;
 
     public IReadOnlyCollection<string> UnboundClips => _clips
         .Where(pair => _player.GetAnimation(pair.Value) is not { } animation || !Binds(animation))
@@ -1263,9 +1265,13 @@ internal sealed class ContactRig
 
     public void SetDimensions(float heightMeters, float radiusMeters)
     {
+        // Body mass comes from authored blend shapes (lean to lineman); only a slight width scale remains so the
+        // helmet and hands keep their proportions.
         float height = heightMeters / 1.914f;
-        float build = Mathf.Clamp(0.93f + (radiusMeters - 0.35f) * 1.65f, 0.86f, 1.23f);
-        _model.Scale = new Vector3(height * build, height, height);
+        float build = StadiumPresentation.BuildFromRadius(radiusMeters);
+        _build = build;
+        StadiumPresentation.ApplyBuild(_model, build, StadiumPresentation.ShoulderPads);
+        _model.Scale = new Vector3(height * (1f + 0.035f * build), height, height);
     }
 
     public void SetPaused(bool paused)

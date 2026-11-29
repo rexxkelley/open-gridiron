@@ -298,8 +298,20 @@ def apply_pose(rig, boot_vertices, values, bend_history):
     plant_feet(rig, targets, values["knee_pole"])
     errors = []
     for side, _ in SIDES:
-        errors.append(arm(rig, side, values[f"hand_{side}"], bend_history))
+        errors.append(arm(rig, side, floor_clear(values[f"hand_{side}"]), bend_history))
     return max(errors)
+
+
+def floor_clear(target):
+    """Lift near-ground wrist targets so the gloved fingers beyond the wrist stay above the turf."""
+    x, y, z = target
+    if z < HAND_FLOOR_BAND:
+        z += HAND_FLOOR_LIFT * (1 - max(0.0, z) / HAND_FLOOR_BAND)
+    return (x, y, z)
+
+
+HAND_FLOOR_BAND = .30
+HAND_FLOOR_LIFT = .105
 
 
 def ready():
@@ -313,7 +325,7 @@ def carry_ready():
 
 
 def ground_pose(breath=0.0):
-    return pose(pelvis=(.004, -.450, -.846 + .006 * breath),
+    return pose(pelvis=(.004, -.450, -.828 + .006 * breath),
                 pelvis_pitch=78, pelvis_bank=0, pelvis_yaw=2,
                 chest_pitch=88 + 1.6 * breath, chest_bank=1.5, chest_yaw=-3,
                 head_pitch=72, head_bank=12, head_yaw=38 + 3 * breath,

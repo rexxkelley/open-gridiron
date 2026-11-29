@@ -97,9 +97,9 @@ def source_check(animation):
         actual = rig.data.bones[name].parent
         assert (actual.name if actual else None) == parent, name
     parts = [obj for obj in scene.objects if obj.type == "MESH"]
-    assert len(parts) > 70
-    assert {"Removable helmet shell", "Tailored practice jersey",
-            "Continuous padded pants leg", "Molded cleat upper"} <= {part.name for part in parts}
+    assert len(parts) > 40
+    assert {"Athlete skin, gloves and socks", "Removable helmet shell", "Fitted jersey over shoulder pads",
+            "Padded game pants", "Molded cleat upper"} <= {part.name for part in parts}
     assert {material.name for material in bpy.data.materials} == {
         "Facemask", "Graphite", "Helmet", "Jersey", "JerseyTrim", "Markings", "Pants", "Skin"}
     assert rig.location.length < 1e-9 and rig.scale == Vector((1, 1, 1))

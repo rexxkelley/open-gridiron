@@ -142,6 +142,7 @@ public sealed partial class ExhibitionController : Node3D
         Name = "ExhibitionController";
         _config = config;
         _feel = feel ?? GameplayFeelConfig.Default;
+        StadiumPresentation.ApplyLook(_feel);
 
         _bundle = ExhibitionFactory.Create(config, progression: progressionForCheck);
 
@@ -259,6 +260,7 @@ public sealed partial class ExhibitionController : Node3D
     {
         ArgumentNullException.ThrowIfNull(feel);
         _feel = feel;
+        StadiumPresentation.ApplyLook(feel);
         _playView?.ApplyFeelConfig(feel);
     }
 

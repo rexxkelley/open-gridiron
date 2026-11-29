@@ -25,8 +25,17 @@ def check():
     assert rig.data.bones["Root"].head_local.length == 0
     pants = bmesh.new()
     try:
-        pants.from_mesh(bpy.data.objects["Continuous padded pants leg"].data)
-        assert all(edge.is_manifold for edge in pants.edges), "The pants must share a welded crotch and waist"
+        pants.from_mesh(bpy.data.objects["Padded game pants"].data)
+        assert all(edge.is_manifold or edge.is_boundary for edge in pants.edges), "Pants shell must be clean"
+        # One connected shell: both legs share a welded crotch and seat.
+        pants.verts.ensure_lookup_table()
+        seen, stack = set(), [pants.verts[0]]
+        while stack:
+            vertex = stack.pop()
+            if vertex.index not in seen:
+                seen.add(vertex.index)
+                stack.extend(edge.other_vert(vertex) for edge in vertex.link_edges)
+        assert len(seen) == len(pants.verts), "The pants must share a welded crotch and waist"
     finally:
         pants.free()
     boots = {side: [] for side, _ in SIDES}
