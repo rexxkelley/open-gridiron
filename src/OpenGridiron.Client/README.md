@@ -339,6 +339,15 @@ Capture the review scenarios with Godot's renderer at 1600?900 from the reposito
 & $godot --path src/OpenGridiron.Client --resolution 1600x900 -- --presentation-review-capture "$env:TEMP/open-gridiron-presentation"
 ```
 
+The capture also runs the offense-control review. It saves play-action and boot pre-snap and live poses,
+the Bubble RPO read and all three human choices, the run-to-pass audible and rejected requests,
+the committed hot route and protection read, and jet motion before and after an audible and strength flip.
+
+At a human offense's pre-snap bar, press F or gamepad Y to focus adjustments. Use the arrows or D-pad to
+move and Enter or A to apply. F or Y returns focus to the field. Hot-route and motion buttons identify the
+receiver by jersey number. The motion button commits one validated lateral relocation. On an RPO, Space
+or gamepad A requests the give after the snap. Receiver bindings request the pass while the QB holds the ball.
+
 The caller frames use deterministic situation snapshots. Field frames use a seeded exhibition and
 committed play calls, strength changes, audibles and snaps. The Empty Choice frames show all five
 bindings for both devices. The gamepad frames inject input through the Exhibition controller.

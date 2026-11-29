@@ -3,6 +3,8 @@
 using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Passing;
+using OpenGridiron.Simulation.Rules;
 
 namespace OpenGridiron.Simulation.Intelligence;
 
@@ -32,7 +34,7 @@ internal static class HotRouteRules
         }
 
         PlaySlot? playSlot = offense.Slots.FirstOrDefault(candidate => candidate.Slot == slot);
-        if (playSlot is null || !playSlot.Eligible)
+        if (playSlot is null || !AlignmentValidator.IsEligibleReceiver(offense, playSlot))
         {
             reason = "Hot routes require an eligible receiver.";
             return false;
@@ -51,14 +53,18 @@ internal static class HotRouteRules
             return false;
         }
 
-        float excursion = LateralExcursion(route, depth);
-        float lateral = playSlot.AlignmentMeters.Y +
-            (playSlot.AlignmentMeters.Y >= 0f ? excursion : -excursion);
+        Span<Vector2> points = stackalloc Vector2[8];
+        int count = ReceiverRoutes.ScaledWaypoints(route, depth, points);
+        float sign = playSlot.AlignmentMeters.Y < 0f ? -1f : 1f;
         float sideline = (float)FieldDimensions.Reference.SidelineYMeters - SidelineMarginMeters;
-        if (!float.IsFinite(lateral) || MathF.Abs(lateral) > sideline)
+        foreach (Vector2 point in points[..count])
         {
-            reason = "The requested route runs out of the field of play.";
-            return false;
+            float lateral = playSlot.AlignmentMeters.Y + sign * point.Y;
+            if (!float.IsFinite(lateral) || MathF.Abs(lateral) > sideline)
+            {
+                reason = "The requested route runs out of the field of play.";
+                return false;
+            }
         }
 
         state = new HotRouteState(slot, route, depth);
@@ -111,39 +117,4 @@ internal static class HotRouteRules
         _ => null
     };
 
-    private static float LateralExcursion(RouteKind route, float depth)
-    {
-        float canonicalDepth = route switch
-        {
-            RouteKind.Slant => 5.2f,
-            RouteKind.Streak => 13.7f,
-            RouteKind.Curl => 9.1f,
-            RouteKind.Out => 4.6f,
-            RouteKind.Dig => 9.1f,
-            RouteKind.Post => 14.4f,
-            RouteKind.Corner => 14.4f,
-            RouteKind.Flat => 0.8f,
-            RouteKind.Drag => 8.0f,
-            _ => 0f
-        };
-        float canonicalLateral = route switch
-        {
-            RouteKind.Slant => 3f,
-            RouteKind.Curl => 0.5f,
-            RouteKind.Out => 3.7f,
-            RouteKind.Dig => 3.7f,
-            RouteKind.Post => 4.1f,
-            RouteKind.Corner => 4.1f,
-            RouteKind.Flat => 3.4f,
-            RouteKind.Drag => 5.4f,
-            _ => 0f
-        };
-        float scaleX = depth > 1.5f && canonicalDepth > 0.5f
-            ? Math.Clamp(depth / canonicalDepth, 0.55f, 2.25f)
-            : 1f;
-        float scaleY = route is RouteKind.Post or RouteKind.Corner or RouteKind.Slant or RouteKind.Drag
-            ? Math.Clamp(0.65f + 0.35f * scaleX, 0.8f, 1.55f)
-            : 1f;
-        return canonicalLateral * scaleY;
-    }
 }

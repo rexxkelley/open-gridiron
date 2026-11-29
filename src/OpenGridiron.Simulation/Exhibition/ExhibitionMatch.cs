@@ -373,7 +373,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             foreach (string preferred in QuickAudiblePreference)
             {
                 if (_offense.TryGetValue(preferred, out PlayDefinition? candidate) &&
-                    AreOffensePlaysFormationCompatible(current, candidate))
+                    candidate.Id != current.Id && AreOffensePlaysFormationCompatible(current, candidate))
                 {
                     builder.Add(preferred);
                 }
@@ -381,7 +381,7 @@ public sealed partial class ExhibitionMatch : IDisposable
 
             foreach (string id in _offenseIds)
             {
-                if (!builder.Contains(id, StringComparer.Ordinal) &&
+                if (id != current.Id && !builder.Contains(id, StringComparer.Ordinal) &&
                     AreOffensePlaysFormationCompatible(current, _offense[id]))
                 {
                     builder.Add(id);
@@ -404,7 +404,51 @@ public sealed partial class ExhibitionMatch : IDisposable
                 return [];
             }
 
-            return HotRouteRules.Options(_preparedOffensePlay ?? current);
+            return HotRouteRules.Options(PreSnapMotion.CommitAuthoredMotion(_preparedOffensePlay ?? current));
+        }
+    }
+
+    /// <summary>Whether the offense can still set its protection for this snap.</summary>
+    public bool CanSetProtectionSlide()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return !_protectionSlideUsed && _phase == ExhibitionPhase.PreSnap && _runner is not null &&
+                _preparedOffensePlay is { Kind: PlayKind.Pass } offense &&
+                offense.Assignments.Any(static assignment => assignment.Kind == AssignmentKind.PassProtect);
+        }
+    }
+
+    /// <summary>Provides one legal lateral motion for the pre-snap caller.</summary>
+    public PlayMotion? GetManualMotionOption()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (!CanStartManualMotion() || _preparedOffensePlay is not { Motion: null } offense)
+            {
+                return null;
+            }
+
+            foreach (PlaySlot slot in offense.Slots)
+            {
+                if (slot.Role != PositionRole.Receiver || !PreSnapMotion.IsMovableSlot(slot))
+                {
+                    continue;
+                }
+
+                float y = slot.AlignmentMeters.Y;
+                var motion = new PlayMotion(slot.Slot,
+                    new Vector2(MathF.Min(-1f, slot.AlignmentMeters.X), y + (y < 0f ? 4f : -4f)),
+                    MotionTiming.AtSnap);
+                if (CanApplyManualMotion(offense, motion))
+                {
+                    return motion;
+                }
+            }
+
+            return null;
         }
     }
 
@@ -583,6 +627,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             ExhibitionCommandKind.SelectDefensePlay => !offense && CanSelectDefense(command.PlayId!),
             ExhibitionCommandKind.Audible => offense && _phase == ExhibitionPhase.PreSnap &&
                 _runner is not null && _offenseId is not null && _offense.ContainsKey(_offenseId) &&
+                command.PlayId != _offenseId &&
                 _offense.ContainsKey(command.PlayId!) &&
                 AreOffensePlaysFormationCompatible(_preparedOffensePlay ?? _offense[_offenseId],
                     _offense[command.PlayId!]),
@@ -600,12 +645,10 @@ public sealed partial class ExhibitionMatch : IDisposable
             ExhibitionCommandKind.RequestHurryUp => offense && CanAdmitHurryUpRequest(command.PlayId),
             ExhibitionCommandKind.SetDefensiveStrength => !offense && _phase == ExhibitionPhase.PreSnap &&
                 _runner is not null && command.StrengthCall is { } call && Enum.IsDefined(call) && call != _strengthCall,
-            ExhibitionCommandKind.ManualMotion => offense && _phase == ExhibitionPhase.PreSnap &&
-                Control(_possession) == ControlMode.Human && _runner is not null && !_motionUsedThisSnap &&
+            ExhibitionCommandKind.ManualMotion => offense && CanStartManualMotion() &&
                 command.MotionSlot is { } motionSlot && command.MotionAlignmentMeters is { } motionAlignment &&
-                _offenseId is not null && _offense.TryGetValue(_offenseId, out PlayDefinition? calledPlay) &&
-                PreSnapMotion.TryValidate(calledPlay,
-                    new PlayMotion(motionSlot, motionAlignment, MotionTiming.AtSnap), out _),
+                _preparedOffensePlay is { } calledPlay &&
+                CanApplyManualMotion(calledPlay, new PlayMotion(motionSlot, motionAlignment, MotionTiming.AtSnap)),
             ExhibitionCommandKind.HotRoute => offense && CanAdjustHotRoute(command),
             ExhibitionCommandKind.ProtectionSlide => offense && CanAdjustProtectionSlide(command),
             ExhibitionCommandKind.RepositionDefender => !offense && _phase == ExhibitionPhase.PreSnap &&
@@ -622,6 +665,23 @@ public sealed partial class ExhibitionMatch : IDisposable
         };
     }
 
+    private bool CanStartManualMotion() =>
+        _phase == ExhibitionPhase.PreSnap && Control(_possession) == ControlMode.Human &&
+        _runner is not null && !_motionUsedThisSnap;
+
+    private bool CanApplyManualMotion(PlayDefinition offense, PlayMotion motion)
+    {
+        if (!PreSnapMotion.TryValidate(offense, motion, out _))
+        {
+            return false;
+        }
+
+        PlayDefinition moved = PreSnapMotion.Apply(offense, motion);
+        return AlignmentValidator.HasLegalOffensiveLine(moved) &&
+            (_hotRoute is not { } hotRoute ||
+                HotRouteRules.TryCreate(moved, hotRoute.Slot, hotRoute.Route, out _, out _));
+    }
+
     private bool CanAdjustHotRoute(ExhibitionCommand command)
     {
         if (_phase != ExhibitionPhase.PreSnap || _runner is null || _offenseId is null || _hotRouteUsed ||
@@ -631,21 +691,12 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
 
         PlayDefinition offense = _preparedOffensePlay ?? _offense[_offenseId];
-        return HotRouteRules.TryCreate(offense, slot, route, out _, out _);
+        return HotRouteRules.TryCreate(PreSnapMotion.CommitAuthoredMotion(offense), slot, route, out _, out _);
     }
 
     private bool CanAdjustProtectionSlide(ExhibitionCommand command)
     {
-        if (_phase != ExhibitionPhase.PreSnap || _runner is null || _offenseId is null || _protectionSlideUsed ||
-            command.ProtectionSlide is not { } slide || slide == ProtectionSlide.None ||
-            !_offense.TryGetValue(_offenseId, out PlayDefinition? offense))
-        {
-            return false;
-        }
-
-        offense = _preparedOffensePlay ?? offense;
-        return offense.Kind == PlayKind.Pass &&
-            offense.Assignments.Any(static assignment => assignment.Kind == AssignmentKind.PassProtect);
+        return command.ProtectionSlide is { } slide && slide != ProtectionSlide.None && CanSetProtectionSlide();
     }
 
     private bool CanSelectScrimmage() => _phase == ExhibitionPhase.PlaySelection &&
@@ -684,7 +735,8 @@ public sealed partial class ExhibitionMatch : IDisposable
                 {
                     int slot = command.HotRouteSlot!.Value;
                     RouteKind route = command.HotRouteRoute!.Value;
-                    if (HotRouteRules.TryCreate(_preparedOffensePlay ?? _offense[_offenseId!], slot, route,
+                    if (HotRouteRules.TryCreate(PreSnapMotion.CommitAuthoredMotion(
+                        _preparedOffensePlay ?? _offense[_offenseId!]), slot, route,
                         out HotRouteState hotRoute, out _))
                     {
                         _hotRoute = hotRoute;
@@ -962,7 +1014,8 @@ public sealed partial class ExhibitionMatch : IDisposable
                 // An audible supersedes adjustments the new call cannot carry.
                 PlayDefinition next = _offense[id];
                 if (_hotRoute is { } hotRoute &&
-                    !HotRouteRules.TryCreate(next, hotRoute.Slot, hotRoute.Route, out _, out _))
+                    !HotRouteRules.TryCreate(PreSnapMotion.CommitAuthoredMotion(next),
+                        hotRoute.Slot, hotRoute.Route, out _, out _))
                 {
                     _hotRoute = null;
                 }
@@ -1209,7 +1262,8 @@ public sealed partial class ExhibitionMatch : IDisposable
     {
         MatchSnapshot alignment = _runner!.Snapshot;
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
-        _pendingFlags = AlignmentValidator.Inspect(alignment, _offense[_offenseId!], los, _down.AttackSign,
+        _pendingFlags = AlignmentValidator.Inspect(alignment, PreSnapMotion.CommitAuthoredMotion(_preparedOffensePlay!),
+            los, _down.AttackSign,
             _possession, new SimulationTick(_tick));
         foreach (PenaltyFlag flag in _pendingFlags)
         {

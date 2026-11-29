@@ -538,6 +538,15 @@ public sealed partial class MainMenuRouter : Node3D
             }
 
             ExhibitionController controller = Start();
+            void AdvanceLive(int ticks)
+            {
+                for (int i = 0; i < ticks; i++)
+                {
+                    controller.AdvanceOneAuthoritativeTick();
+                }
+                controller.PresentActivePlay(0.5);
+            }
+
             ExhibitionPlayCallerUi caller = controller.PlayCaller;
             controller.Hud.ResetTransientState();
             TeamDefinition home = controller.HomeTeam;
@@ -653,6 +662,115 @@ public sealed partial class MainMenuRouter : Node3D
             await Save("18_dead_ball");
             CallPlays("shotgun-bubble-rpo", "dime-cross-pressure");
             await Save("19_run_pass_option");
+            Submit(attack, ExhibitionCommandKind.Snap);
+            AdvanceLive(24);
+            if (controller.Match.Snapshot.ActivePlaySnapshot?.Passing?.Ball.Owner?.Value != 1)
+            {
+                throw new InvalidOperationException("The RPO gave the ball away without a give input.");
+            }
+            await Save("20_rpo_keep");
+
+            CallPlays("shotgun-bubble-rpo", "dime-cross-pressure");
+            Submit(attack, ExhibitionCommandKind.Snap);
+            controller._UnhandledInput(new InputEventKey { Pressed = true, PhysicalKeycode = Key.Space });
+            AdvanceLive(24);
+            if (controller.Match.Snapshot.ActivePlaySnapshot?.Passing?.Ball.Owner?.Value != 2)
+            {
+                throw new InvalidOperationException("The RPO give input did not transfer ownership to the back.");
+            }
+            await Save("20b_rpo_give");
+
+            CallPlays("shotgun-bubble-rpo", "dime-cross-pressure");
+            Submit(attack, ExhibitionCommandKind.Snap);
+            AdvanceLive(8);
+            controller._UnhandledInput(new InputEventKey { Pressed = true, PhysicalKeycode = Key.Key5 });
+            controller._UnhandledInput(new InputEventKey { Pressed = false, PhysicalKeycode = Key.Key5 });
+            BallPhase? phase = null;
+            for (int i = 0; i < 45 && phase != BallPhase.InFlight; i++)
+            {
+                controller.AdvanceOneAuthoritativeTick();
+                phase = controller.Match.Snapshot.ActivePlaySnapshot?.Passing?.Ball.Phase;
+            }
+            if (phase != BallPhase.InFlight)
+            {
+                throw new InvalidOperationException($"The RPO throw input did not release in 45 ticks (ball {phase}).");
+            }
+            controller.PresentActivePlay(0.5);
+            await Save("20c_rpo_throw");
+
+            foreach (string concept in new[] { "singleback-play-action", "pistol-boot-flood" })
+            {
+                CallPlays(concept, "dime-cross-pressure");
+                await Save(concept + "-pre");
+                Submit(attack, ExhibitionCommandKind.Snap);
+                AdvanceLive(35);
+                await Save(concept + "-live");
+            }
+
+            CallPlays("shotgun-inside-zone", "dime-cross-pressure");
+            await Save("21_run_before_audible");
+            controller._Input(new InputEventJoypadButton { Pressed = true, ButtonIndex = JoyButton.Y });
+            await Save("22_gamepad_audible_focus");
+            controller._Input(new InputEventJoypadButton { Pressed = true, ButtonIndex = JoyButton.A });
+            controller.AdvanceOneAuthoritativeTick();
+            controller.Hud.HideBanner();
+            controller.PresentActivePlay(0.5);
+            await Save("23_quick_pass_after_audible");
+            string before = controller.Match.Snapshot.StateHash;
+            if (controller.Match.Snapshot.SelectedOffensePlayId != "shotgun-slants" ||
+                controller.TrySubmitGameCommand(attack, ExhibitionCommandKind.Audible, playId: "goal-line-power") ||
+                controller.Match.Snapshot.StateHash != before)
+            {
+                throw new InvalidOperationException("The incompatible audible changed the committed quick pass.");
+            }
+            await Save("24_incompatible_audible_rejected");
+
+            if (!controller.PlayCaller.ActivateHotRouteControlForCheck())
+            {
+                throw new InvalidOperationException("The review fixture could not select a hot route.");
+            }
+            controller.AdvanceOneAuthoritativeTick();
+            controller.Hud.HideBanner();
+            controller.PresentActivePlay(0.5);
+            await Save("25_committed_hot_route");
+            if (!controller.PlayCaller.ActivateProtectionSlideControlForCheck(ProtectionSlide.Left))
+            {
+                throw new InvalidOperationException("The review fixture could not select the protection slide.");
+            }
+            controller.AdvanceOneAuthoritativeTick();
+            controller.Hud.HideBanner();
+            controller.PresentActivePlay(0.5);
+            await Save("26_committed_slide_left");
+            Submit(attack, ExhibitionCommandKind.Snap);
+            before = controller.Match.Snapshot.StateHash;
+            if (controller.TrySubmitGameCommand(attack, ExhibitionCommandKind.Audible, playId: "shotgun-verticals") ||
+                controller.Match.Snapshot.StateHash != before)
+            {
+                throw new InvalidOperationException("The late audible changed live play.");
+            }
+            await Save("27_late_audible_rejected");
+
+            CallPlays("shotgun-jet-motion", "dime-cross-pressure");
+            Submit(defend, ExhibitionCommandKind.SetDefensiveStrength, strength: DefensiveStrengthCall.Flip);
+            await Save("28_jet_motion_strength_flip");
+            Submit(attack, ExhibitionCommandKind.Snap);
+            await Save("29_jet_motion_at_snap");
+            CallPlays("shotgun-slants", "dime-cross-pressure");
+            Submit(attack, ExhibitionCommandKind.Audible, "shotgun-jet-motion");
+            await Save("30_audible_into_jet_motion");
+
+            CallPlays("shotgun-inside-zone", "dime-cross-pressure");
+            controller._Input(new InputEventKey { Pressed = true, PhysicalKeycode = Key.F });
+            controller._Input(new InputEventKey { Pressed = true, PhysicalKeycode = Key.Left });
+            await Save("31_keyboard_motion_focus");
+            controller._Input(new InputEventKey { Pressed = true, PhysicalKeycode = Key.Enter });
+            if (!controller.AdvanceOneAuthoritativeTick().Events.Any(
+                static item => item.Kind == ExhibitionEventKind.ManualMotion))
+            {
+                throw new InvalidOperationException("The manual motion control did not reach the authority.");
+            }
+            controller.PresentActivePlay(0.5);
+            await Save("32_committed_manual_motion");
             GD.Print($"OPENGRIDIRON_PRESENTATION_REVIEW_CAPTURE_OK dir={outputDir}");
             GetTree().Quit(0);
         }
