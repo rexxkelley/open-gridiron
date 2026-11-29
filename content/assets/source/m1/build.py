@@ -324,6 +324,19 @@ def refit(objects, source_min, source_max, target_min, target_max, uniform_axis=
                                 zip(v.co, source_min, target_min, scale)))
 
 
+def print_uv(obj):
+    """Jersey print coordinates (TEXCOORD_1): rest-pose model X and Z in meters, with back panels offset by
+    +10 in U. The client's jersey shader draws each player's numerals in this space, so the print is part of
+    the fabric: it skins, folds and shades with the jersey and follows the build shape keys."""
+    data = obj.data
+    layer = data.uv_layers.new(name="Print UV")
+    for poly in data.polygons:
+        back = poly.normal.y > 0
+        for loop in poly.loop_indices:
+            x, _, z = data.vertices[data.loops[loop].vertex_index].co
+            layer.data[loop].uv = (x + (10 if back else 0), z)
+
+
 def textile_uv(obj, faces=None, tile=.058):
     data = obj.data
     uv = data.uv_layers.get("Textile UV") or data.uv_layers.new(name="Textile UV")
@@ -499,6 +512,7 @@ def body(rig, athlete):
         textile_uv(obj)
         for poly in obj.data.polygons:
             poly.use_smooth = True
+    print_uv(jersey_obj)
 
     # The visible body: skin, gloved hands, socks and eyes. Covered and shod faces are removed.
     athlete.parent = rig

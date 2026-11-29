@@ -314,6 +314,138 @@ internal static class StadiumPresentation
         }
     }
 
+    private static Shader? _jerseyPrintShader;
+
+    /// <summary>
+    /// Replaces an imported player's Jersey surfaces with a fabric shader that prints the roster number into the
+    /// jersey itself, using the authored print coordinates (TEXCOORD_1). The numerals skin, fold, shade and
+    /// stretch with the cloth instead of floating over it. Returns null when the model has no print layer.
+    /// </summary>
+    public static ShaderMaterial? PrintJersey(Node3D model, Color jersey, int number)
+    {
+        ShaderMaterial? print = null;
+        foreach (Node child in model.FindChildren("*", "MeshInstance3D", owned: false))
+        {
+            var mesh = (MeshInstance3D)child;
+            if (mesh.Mesh is not ArrayMesh arrays)
+            {
+                continue;
+            }
+
+            for (int index = 0; index < mesh.GetSurfaceOverrideMaterialCount(); index++)
+            {
+                if (mesh.GetActiveMaterial(index) is not StandardMaterial3D { ResourceName: "Jersey" } fabric ||
+                    (arrays.SurfaceGetFormat(index) & Mesh.ArrayFormat.FormatTexUV2) == 0)
+                {
+                    continue;
+                }
+
+                print ??= CreateJerseyPrint(fabric, jersey, number);
+                mesh.SetSurfaceOverrideMaterial(index, print);
+            }
+        }
+
+        return print;
+    }
+
+    public static void SetPrintedNumber(ShaderMaterial print, int number) =>
+        print.SetShaderParameter("number", Math.Clamp(number, 0, 99));
+
+    private static ShaderMaterial CreateJerseyPrint(StandardMaterial3D fabric, Color jersey, int number)
+    {
+        _jerseyPrintShader ??= new Shader { Code = JerseyPrintShaderCode };
+        bool lightJersey = jersey.Luminance > 0.55f;
+        var print = new ShaderMaterial { Shader = _jerseyPrintShader, ResourceName = "Jersey" };
+        print.SetShaderParameter("jersey", jersey);
+        print.SetShaderParameter("ink", lightJersey ? new Color("#141a22") : new Color("#f4f6f2"));
+        print.SetShaderParameter("edge", lightJersey ? jersey.Darkened(0.2f) : jersey.Darkened(0.55f));
+        print.SetShaderParameter("textile", fabric.NormalTexture);
+        print.SetShaderParameter("textile_strength", fabric.NormalEnabled ? fabric.NormalScale : 0f);
+        print.SetShaderParameter("uv_scale", new Vector2(fabric.Uv1Scale.X, fabric.Uv1Scale.Y));
+        SetPrintedNumber(print, number);
+        return print;
+    }
+
+    private const string JerseyPrintShaderCode = """
+        shader_type spatial;
+        render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+        uniform vec3 jersey : source_color = vec3(0.1, 0.4, 0.4);
+        uniform vec3 ink : source_color = vec3(0.96);
+        uniform vec3 edge : source_color = vec3(0.05);
+        uniform int number = 0;
+        uniform sampler2D textile : hint_normal;
+        uniform float textile_strength = 0.36;
+        uniform vec2 uv_scale = vec2(1.0);
+        // Print layout in rest-pose model meters (Y up): numeral centre heights and heights.
+        uniform float front_center = 1.375;
+        uniform float front_height = 0.18;
+        uniform float back_center = 1.385;
+        uniform float back_height = 0.24;
+
+        const float STROKE = 0.16;  // bar thickness, in digit heights
+        const float WIDTH = 0.56;   // digit width, in digit heights
+        const float GAP = 0.1;      // space between two digits
+        const float OUTLINE = 0.045;
+
+        float box(vec2 p, vec2 c, vec2 h) {
+            vec2 d = abs(p - c) - h;
+            return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
+        }
+
+        // Athletic block numerals built from seven bars (a b c d e f g).
+        float digit(vec2 p, int n) {
+            float t = STROKE * 0.5;
+            float w = WIDTH * 0.5;
+            if (n == 1) {
+                return min(box(p, vec2(0.04, 0.0), vec2(t, 0.5)), box(p, vec2(-0.06, 0.5 - t), vec2(0.1, t)));
+            }
+            int bits[10] = int[](63, 6, 91, 79, 102, 109, 125, 7, 127, 111);
+            int m = bits[clamp(n, 0, 9)];
+            float d = 1e5;
+            if ((m & 1) != 0) d = min(d, box(p, vec2(0.0, 0.5 - t), vec2(w, t)));
+            if ((m & 2) != 0) d = min(d, box(p, vec2(w - t, 0.25), vec2(t, 0.25 + t)));
+            if ((m & 4) != 0) d = min(d, box(p, vec2(w - t, -0.25), vec2(t, 0.25 + t)));
+            if ((m & 8) != 0) d = min(d, box(p, vec2(0.0, -0.5 + t), vec2(w, t)));
+            if ((m & 16) != 0) d = min(d, box(p, vec2(-w + t, -0.25), vec2(t, 0.25 + t)));
+            if ((m & 32) != 0) d = min(d, box(p, vec2(-w + t, 0.25), vec2(t, 0.25 + t)));
+            if ((m & 64) != 0) d = min(d, box(p, vec2(0.0, 0.0), vec2(w, t)));
+            return d;
+        }
+
+        float numeral(vec2 p, int value) {
+            if (value >= 10) {
+                float shift = (WIDTH + GAP) * 0.5;
+                return min(digit(p + vec2(shift, 0.0), value / 10), digit(p - vec2(shift, 0.0), value % 10));
+            }
+            return digit(p, value);
+        }
+
+        void fragment() {
+            vec2 print_uv = UV2;
+            bool back = print_uv.x > 5.0;
+            float x = back ? print_uv.x - 10.0 : print_uv.x;
+            float y = 1.0 - print_uv.y;  // glTF stores V flipped
+            float h = back ? back_height : front_height;
+            // Viewer-facing reading direction: model +X reads right on the front and left on the back.
+            vec2 p = vec2(back ? -x : x, y - (back ? back_center : front_center)) / h;
+            float d = (abs(x) < 0.3 && abs(p.y) < 0.8) ? numeral(p, number) : 1e5;
+            float aa = max(fwidth(d), 1e-4);
+            float fill = 1.0 - smoothstep(-aa, aa, d);
+            float rim = 1.0 - smoothstep(OUTLINE - aa, OUTLINE + aa, d);
+            vec3 color = mix(jersey, edge, rim);
+            color = mix(color, ink, fill);
+            ALBEDO = color;
+            ROUGHNESS = mix(0.8, 0.55, rim);
+            SPECULAR = 0.4;
+            RIM = 0.35;
+            RIM_TINT = 0.65;
+            vec3 weave = texture(textile, UV * uv_scale).rgb;
+            NORMAL_MAP = mix(weave, vec3(0.5, 0.5, 1.0), rim * 0.7);
+            NORMAL_MAP_DEPTH = textile_strength;
+        }
+        """;
+
     private static FontVariation? _jerseyFont;
 
     /// <summary>

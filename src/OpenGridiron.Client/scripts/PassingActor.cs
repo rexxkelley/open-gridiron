@@ -23,6 +23,7 @@ internal sealed class PassingActor
     private readonly float _height;
     private string _identity;
     private int _jerseyNumber;
+    private readonly Color _uniform;
     private const float ReceiveSnapSecureSeconds = 0.56f;
     private const float ThrowReleaseSeconds = 0.60f;
     private const float CatchRunContactSeconds = 0.37f;
@@ -36,6 +37,7 @@ internal sealed class PassingActor
         PlayerId = initial.PlayerId;
         _height = PhysicalFor(initial.PlayerId).HeightMeters;
         _jerseyNumber = initial.PlayerId.Value;
+        _uniform = uniform;
         _identity = initial.PlayerId.Value switch
         {
             1 => "QB 1",
@@ -143,8 +145,16 @@ internal sealed class PassingActor
         _label.Modulate = selected ? new Color("#fff396") : Colors.White;
     }
 
+    private ShaderMaterial? _jerseyPrint;
+
     private void AttachRigJerseyNumbers()
     {
+        if (_rig is not null && StadiumPresentation.PrintJersey(_rig.Model, _uniform, _jerseyNumber) is { } print)
+        {
+            _jerseyPrint = print;
+            return;
+        }
+
         if (_rig is null || !StadiumPresentation.TryGetChestMount(_rig.Model, out Skeleton3D skeleton,
                 out int chestBone, out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY,
                 0f, StadiumPresentation.ShoulderPads))
@@ -186,6 +196,11 @@ internal sealed class PassingActor
 
     private void UpdateJerseyLabelsText()
     {
+        if (_jerseyPrint is not null)
+        {
+            StadiumPresentation.SetPrintedNumber(_jerseyPrint, _jerseyNumber);
+        }
+
         string text = _jerseyNumber.ToString(CultureInfo.InvariantCulture);
         foreach (Label3D label in _frontJerseyLabels)
         {

@@ -39,6 +39,7 @@ internal sealed class ContactActor
     private readonly List<Label3D> _backJerseyLabels = [];
     private readonly ContactRig? _rig;
     private readonly float _height;
+    private readonly Color _uniform;
     private string _identity;
     private string _roleLabel;
     private int _jerseyNumber;
@@ -71,6 +72,7 @@ internal sealed class ContactActor
     {
         PlayerId = initial.PlayerId;
         _height = height;
+        _uniform = uniform;
         CollisionRadius = collisionRadius;
         _roleLabel = role;
         _jerseyNumber = initial.PlayerId.Value;
@@ -393,8 +395,17 @@ internal sealed class ContactActor
         _backJerseyLabels.Add(back);
     }
 
+    private ShaderMaterial? _jerseyPrint;
+
     private void AttachRigJerseyNumbers()
     {
+        // Prefer numerals printed into the jersey fabric; floating labels remain the fallback for older assets.
+        if (_rig is not null && StadiumPresentation.PrintJersey(_rig.Model, _uniform, _jerseyNumber) is { } print)
+        {
+            _jerseyPrint = print;
+            return;
+        }
+
         if (_rig is null || !_rig.TryGetChestAttachmentData(out Skeleton3D skeleton, out int chestBone,
                 out Transform3D chestInModel, out float frontZ, out float backZ, out float chestY))
         {
@@ -437,6 +448,11 @@ internal sealed class ContactActor
 
     private void UpdateJerseyLabelsText()
     {
+        if (_jerseyPrint is not null)
+        {
+            StadiumPresentation.SetPrintedNumber(_jerseyPrint, _jerseyNumber);
+        }
+
         string text = _jerseyNumber.ToString(CultureInfo.InvariantCulture);
         foreach (Label3D label in _frontJerseyLabels)
         {
@@ -1035,6 +1051,8 @@ internal sealed class ContactRig
     private static bool _borrowedClipsLoaded;
 
     private readonly Node3D _model;
+
+    public Node3D Model => _model;
     private readonly AnimationPlayer _player;
     private readonly AnimationMixer.AnimationCallbackModeProcess _ordinaryAnimationProcess;
     private readonly Dictionary<string, StringName> _clips;
