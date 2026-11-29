@@ -50,6 +50,7 @@ internal sealed class PlayProtectionPreview
         _root.AddChild(_ring);
         _banner = new Label3D
         {
+            Font = UiTheme.Heading,
             Name = "ProtectionBanner",
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,
@@ -63,6 +64,7 @@ internal sealed class PlayProtectionPreview
         _root.AddChild(_banner);
         _mikeLabel = new Label3D
         {
+            Font = UiTheme.Heading,
             Name = "ProtectionMikeLabel",
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             NoDepthTest = true,

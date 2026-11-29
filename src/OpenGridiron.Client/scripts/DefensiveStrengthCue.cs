@@ -51,6 +51,7 @@ internal sealed class DefensiveStrengthCue
 
         _label = new Label3D
         {
+            Font = UiTheme.Heading,
             Name = "StrengthLabel",
             Position = new Vector3(0f, 2.4f, 0f),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,

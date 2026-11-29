@@ -38,6 +38,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Label _identityControlledLabel;
     private readonly Label _identityCarrierLabel;
     private readonly ProgressBar _identityStaminaBar;
+    private readonly StyleBoxFlat _identityStaminaFill;
     private readonly Label _identityStaminaLabel;
     private readonly Label _identityConditionLabel;
     private PlayClockVisualState _lastPlayClockState = PlayClockVisualState.Inactive;
@@ -45,6 +46,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
     // Compact top-left drive & situational match stats pill
     private readonly PanelContainer _matchStatsPanel;
     private readonly Label _matchStatsLabel;
+    private bool _matchStatsWanted;
+    private bool _matchStatsSuppressed;
 
     // Original text-only home-field pressure cue for the visiting offense (OGR-FILM-24)
     private readonly HomeFieldPressureCue _homeFieldPressureCue;
@@ -100,7 +103,9 @@ public sealed partial class ExhibitionHud : CanvasLayer
         Name = "ExhibitionHud";
         Layer = 15;
 
-        // 1. Top Broadcast Scorebug Bar
+        // 1. Top broadcast scorebug: team-color blocks, scores and game clock on the main row; timeouts,
+        // down & distance and the play clock on a darker sub-row.
+        UiTheme.EnsureInstalled();
         _scorebugPanel = new PanelContainer
         {
             Name = "ScorebugBar",
@@ -108,66 +113,93 @@ public sealed partial class ExhibitionHud : CanvasLayer
             AnchorRight = 0.5f,
             AnchorTop = 0,
             AnchorBottom = 0,
-            OffsetLeft = -475,
-            OffsetRight = 475,
+            OffsetLeft = -280,
+            OffsetRight = 280,
             OffsetTop = 12,
-            OffsetBottom = 64,
+            OffsetBottom = 66,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        var bugStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#2f4a5c"));
-        bugStyle.ContentMarginLeft = 14;
-        bugStyle.ContentMarginRight = 14;
-        bugStyle.ContentMarginTop = 6;
-        bugStyle.ContentMarginBottom = 6;
+        var bugStyle = UiTheme.Tile(new Color("#080c13f2"), UiTheme.Hairline, borderWidth: 0, margin: 0);
+        bugStyle.ShadowColor = new Color(0, 0, 0, 0.45f);
+        bugStyle.ShadowSize = 12;
         _scorebugPanel.AddThemeStyleboxOverride("panel", bugStyle);
         AddChild(_scorebugPanel);
 
-        var bugRow = new HBoxContainer();
-        bugRow.AddThemeConstantOverride("separation", 12);
-        _scorebugPanel.AddChild(bugRow);
+        var bugStack = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        bugStack.AddThemeConstantOverride("separation", 0);
+        _scorebugPanel.AddChild(bugStack);
 
-        (_awayAccentBar, _awayPossDot, _awayAbbrLabel, _awayScoreLabel, _awayTimeoutsLabel) = BuildTeamBugSlot(bugRow, "AWY");
-        bugRow.AddChild(new VSeparator());
-        (_homeAccentBar, _homePossDot, _homeAbbrLabel, _homeScoreLabel, _homeTimeoutsLabel) = BuildTeamBugSlot(bugRow, "HME");
-        bugRow.AddChild(new VSeparator());
+        var bugRow = new HBoxContainer
+        {
+            CustomMinimumSize = new Vector2(0, 36),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        bugRow.AddThemeConstantOverride("separation", 0);
+        bugStack.AddChild(bugRow);
+
+        (_awayAccentBar, _awayPossDot, _awayAbbrLabel, _awayScoreLabel) = BuildTeamBugSlot(bugRow, "AWY", mirrored: false);
 
         _quarterClockLabel = new Label
         {
+            Name = "GameClockLabel",
             Text = "Q1  05:00",
-            CustomMinimumSize = new Vector2(104, 0),
+            CustomMinimumSize = new Vector2(132, 0),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _quarterClockLabel.AddThemeFontSizeOverride("font_size", 17);
-        _quarterClockLabel.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(_quarterClockLabel, UiTheme.Display, 19, UiTheme.TextPrimary);
         bugRow.AddChild(_quarterClockLabel);
 
-        _playClockStyle = new StyleBoxFlat
+        (_homeAccentBar, _homePossDot, _homeAbbrLabel, _homeScoreLabel) = BuildTeamBugSlot(bugRow, "HME", mirrored: true);
+
+        var subPanel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        var subStyle = UiTheme.Tile(new Color("#ffffff0d"), UiTheme.Hairline, borderWidth: 0, margin: 0);
+        subStyle.ContentMarginLeft = 10;
+        subStyle.ContentMarginRight = 10;
+        subStyle.ContentMarginTop = 1;
+        subStyle.ContentMarginBottom = 1;
+        subPanel.AddThemeStyleboxOverride("panel", subStyle);
+        bugStack.AddChild(subPanel);
+
+        var subRow = new HBoxContainer
         {
-            BgColor = new Color("#111f2bd9"),
-            BorderColor = new Color("#ffd36e"),
-            BorderWidthLeft = 2,
-            BorderWidthRight = 2,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 5,
-            CornerRadiusTopRight = 5,
-            CornerRadiusBottomLeft = 5,
-            CornerRadiusBottomRight = 5,
-            ContentMarginLeft = 8,
-            ContentMarginRight = 8,
-            ContentMarginTop = 2,
-            ContentMarginBottom = 2
+            CustomMinimumSize = new Vector2(0, 18),
+            MouseFilter = Control.MouseFilterEnum.Ignore
         };
+        subRow.AddThemeConstantOverride("separation", 10);
+        subPanel.AddChild(subRow);
+
+        _awayTimeoutsLabel = UiTheme.Text("▪ ▪ ▪", UiTheme.Label, 9, UiTheme.Gold);
+        _awayTimeoutsLabel.Name = "AwayTimeoutPips";
+        _awayTimeoutsLabel.CustomMinimumSize = new Vector2(64, 0);
+        _awayTimeoutsLabel.VerticalAlignment = VerticalAlignment.Center;
+        subRow.AddChild(_awayTimeoutsLabel);
+
+        _downDistanceLabel = new Label
+        {
+            Name = "DownDistanceLabel",
+            Text = "1ST & 10 · OWN 25",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        UiTheme.Style(_downDistanceLabel, UiTheme.Label, 11, UiTheme.TextPrimary);
+        subRow.AddChild(_downDistanceLabel);
+
+        _playClockStyle = UiTheme.Chip(new Color("#00000000"));
+        _playClockStyle.ContentMarginLeft = 6;
+        _playClockStyle.ContentMarginRight = 6;
         _playClockPanel = new PanelContainer
         {
             Name = "PlayClockPill",
-            CustomMinimumSize = new Vector2(72, 0),
+            CustomMinimumSize = new Vector2(44, 0),
             SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         _playClockPanel.AddThemeStyleboxOverride("panel", _playClockStyle);
-        bugRow.AddChild(_playClockPanel);
+        subRow.AddChild(_playClockPanel);
 
         _playClockLabel = new Label
         {
@@ -175,41 +207,22 @@ public sealed partial class ExhibitionHud : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
         };
-        _playClockLabel.AddThemeFontSizeOverride("font_size", 16);
-        _playClockLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(_playClockLabel, UiTheme.Display, 12, UiTheme.Gold);
         _playClockPanel.AddChild(_playClockLabel);
 
-        bugRow.AddChild(new VSeparator());
+        _homeTimeoutsLabel = UiTheme.Text("▪ ▪ ▪", UiTheme.Label, 9, UiTheme.Gold);
+        _homeTimeoutsLabel.Name = "HomeTimeoutPips";
+        _homeTimeoutsLabel.CustomMinimumSize = new Vector2(64, 0);
+        _homeTimeoutsLabel.HorizontalAlignment = HorizontalAlignment.Right;
+        _homeTimeoutsLabel.VerticalAlignment = VerticalAlignment.Center;
+        subRow.AddChild(_homeTimeoutsLabel);
 
-        _downDistanceLabel = new Label
-        {
-            Text = "1ST & 10 · OWN 25",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        _downDistanceLabel.AddThemeFontSizeOverride("font_size", 15);
-        _downDistanceLabel.AddThemeColorOverride("font_color", new Color("#dce9f2"));
-        bugRow.AddChild(_downDistanceLabel);
-
-        // 1b. Compact bottom-left controlled-player / ball-carrier / stamina identity pill
-        _identityStyle = new StyleBoxFlat
-        {
-            BgColor = new Color("#0d1a24e0"),
-            BorderColor = new Color("#4ebaff"),
-            BorderWidthLeft = 3,
-            BorderWidthRight = 1,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 10,
-            ContentMarginRight = 12,
-            ContentMarginTop = 6,
-            ContentMarginBottom = 6
-        };
+        // 1b. Bottom-left player card: controlled player, ball carrier, stamina meter and condition.
+        _identityStyle = UiTheme.SidePanel(UiTheme.Offense, accentWidth: 4);
+        _identityStyle.ContentMarginLeft = 12;
+        _identityStyle.ContentMarginRight = 14;
+        _identityStyle.ContentMarginTop = 8;
+        _identityStyle.ContentMarginBottom = 8;
         _identityPanel = new PanelContainer
         {
             Name = "ActivePlayerIdentityPill",
@@ -221,6 +234,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
             OffsetRight = 352,
             OffsetTop = -98,
             OffsetBottom = -14,
+            GrowVertical = Control.GrowDirection.Begin,
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
@@ -228,36 +242,33 @@ public sealed partial class ExhibitionHud : CanvasLayer
         AddChild(_identityPanel);
 
         var idVbox = new VBoxContainer();
-        idVbox.AddThemeConstantOverride("separation", 3);
+        idVbox.AddThemeConstantOverride("separation", 4);
         _identityPanel.AddChild(idVbox);
 
         _identityControlledLabel = new Label
         {
             Name = "ControlledIdentityLabel",
-            Text = string.Empty
+            Text = string.Empty,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _identityControlledLabel.AddThemeFontSizeOverride("font_size", 13);
-        _identityControlledLabel.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(_identityControlledLabel, UiTheme.Heading, 15, UiTheme.TextPrimary);
         idVbox.AddChild(_identityControlledLabel);
 
         _identityCarrierLabel = new Label
         {
             Name = "CarrierIdentityLabel",
             Text = string.Empty,
-            Visible = false
+            Visible = false,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _identityCarrierLabel.AddThemeFontSizeOverride("font_size", 12);
-        _identityCarrierLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(_identityCarrierLabel, UiTheme.Heading, 12, UiTheme.Gold);
         idVbox.AddChild(_identityCarrierLabel);
 
         var staminaRow = new HBoxContainer();
-        staminaRow.AddThemeConstantOverride("separation", 6);
+        staminaRow.AddThemeConstantOverride("separation", 8);
         idVbox.AddChild(staminaRow);
 
-        var staminaPrefix = new Label { Text = "STM" };
-        staminaPrefix.AddThemeFontSizeOverride("font_size", 10);
-        staminaPrefix.AddThemeColorOverride("font_color", new Color("#9cc2da"));
-        staminaRow.AddChild(staminaPrefix);
+        staminaRow.AddChild(UiTheme.Text("STAMINA", UiTheme.Label, 9, UiTheme.TextMuted));
 
         _identityStaminaBar = new ProgressBar
         {
@@ -266,11 +277,13 @@ public sealed partial class ExhibitionHud : CanvasLayer
             MaxValue = 100,
             Value = 100,
             ShowPercentage = false,
-            CustomMinimumSize = new Vector2(140, 8),
+            CustomMinimumSize = new Vector2(140, 5),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
+        _identityStaminaFill = UiTheme.Fill(UiTheme.Positive, radius: 1);
+        _identityStaminaBar.AddThemeStyleboxOverride("fill", _identityStaminaFill);
         staminaRow.AddChild(_identityStaminaBar);
 
         _identityStaminaLabel = new Label
@@ -280,8 +293,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
             CustomMinimumSize = new Vector2(36, 0),
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        _identityStaminaLabel.AddThemeFontSizeOverride("font_size", 11);
-        _identityStaminaLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+        UiTheme.Style(_identityStaminaLabel, UiTheme.Display, 12, UiTheme.Positive);
         staminaRow.AddChild(_identityStaminaLabel);
 
         _identityConditionLabel = new Label
@@ -290,17 +302,14 @@ public sealed partial class ExhibitionHud : CanvasLayer
             Text = "FRESH · 0% wear",
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _identityConditionLabel.AddThemeFontSizeOverride("font_size", 10);
-        _identityConditionLabel.AddThemeColorOverride("font_color", new Color("#9cc2da"));
+        UiTheme.Style(_identityConditionLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         idVbox.AddChild(_identityConditionLabel);
 
-        // 1c. Compact top-left drive & situational match stats pill (clear of top-center banner & bottom caller)
-        var statsStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#2f4a5c"));
-        statsStyle.BgColor = new Color("#0c1721dc");
-        statsStyle.ContentMarginLeft = 10;
-        statsStyle.ContentMarginRight = 10;
+        // 1c. Top-left drive ticker (clear of the top-center scorebug and banner).
+        StyleBoxFlat statsStyle = UiTheme.SidePanel(UiTheme.HairlineStrong, accentWidth: 2);
         statsStyle.ContentMarginTop = 5;
         statsStyle.ContentMarginBottom = 5;
+        statsStyle.ContentMarginLeft = 10;
         _matchStatsPanel = new PanelContainer
         {
             Name = "MatchStatsPill",
@@ -309,9 +318,9 @@ public sealed partial class ExhibitionHud : CanvasLayer
             AnchorTop = 0f,
             AnchorBottom = 0f,
             OffsetLeft = 16,
-            OffsetRight = 400,
-            OffsetTop = 74,
-            OffsetBottom = 118,
+            OffsetRight = 344,
+            OffsetTop = 12,
+            OffsetBottom = 40,
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
@@ -322,30 +331,31 @@ public sealed partial class ExhibitionHud : CanvasLayer
         {
             Name = "MatchStatsLabel",
             Text = string.Empty,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            CustomMinimumSize = new Vector2(300, 0),
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _matchStatsLabel.AddThemeFontSizeOverride("font_size", 11);
-        _matchStatsLabel.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        UiTheme.Style(_matchStatsLabel, UiTheme.Label, 10, UiTheme.TextSecondary);
+        _matchStatsLabel.AddThemeConstantOverride("line_spacing", 1);
         _matchStatsPanel.AddChild(_matchStatsLabel);
 
         _homeFieldPressureCue = new HomeFieldPressureCue(this);
 
-        // 2. Scoring / Big-Play Banner (just below scorebug)
-        _bannerStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e"));
-        _bannerStyle.ContentMarginLeft = 22;
-        _bannerStyle.ContentMarginRight = 22;
+        // 2. Result / big-play banner: broadcast lower-third ribbon just below the scorebug.
+        _bannerStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: UiTheme.SurfaceSolid);
+        _bannerStyle.ContentMarginLeft = 28;
+        _bannerStyle.ContentMarginRight = 28;
         _bannerStyle.ContentMarginTop = 8;
-        _bannerStyle.ContentMarginBottom = 8;
+        _bannerStyle.ContentMarginBottom = 9;
 
         _bannerPanel = new PanelContainer
         {
             Name = "BroadcastBanner",
             AnchorLeft = 0.5f,
             AnchorRight = 0.5f,
-            OffsetLeft = -240,
-            OffsetRight = 240,
-            OffsetTop = 74,
+            OffsetLeft = -250,
+            OffsetRight = 250,
+            OffsetTop = 76,
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
@@ -353,17 +363,15 @@ public sealed partial class ExhibitionHud : CanvasLayer
         AddChild(_bannerPanel);
 
         var bannerVbox = new VBoxContainer();
-        bannerVbox.AddThemeConstantOverride("separation", 2);
+        bannerVbox.AddThemeConstantOverride("separation", 1);
         _bannerPanel.AddChild(bannerVbox);
 
         _bannerTitle = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        _bannerTitle.AddThemeFontSizeOverride("font_size", 22);
-        _bannerTitle.AddThemeColorOverride("font_color", new Color("#ffffff"));
+        UiTheme.Style(_bannerTitle, UiTheme.Display, 28, UiTheme.TextPrimary, uppercase: true);
         bannerVbox.AddChild(_bannerTitle);
 
         _bannerDetail = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        _bannerDetail.AddThemeFontSizeOverride("font_size", 13);
-        _bannerDetail.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        UiTheme.Style(_bannerDetail, UiTheme.Label, 12, UiTheme.TextSecondary, uppercase: true);
         bannerVbox.AddChild(_bannerDetail);
 
         // 3. Coin Toss Modal
@@ -441,6 +449,32 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
     internal Rect2 ScorebugRectForCheck => _scorebugPanel.GetGlobalRect();
 
+    /// <summary>Visible HUD surfaces and their screen rects, for the review overlap audit.</summary>
+    internal IEnumerable<(string Name, Rect2 Rect)> VisibleSurfacesForCheck()
+    {
+        foreach ((string name, Control control) in new (string, Control)[]
+                 {
+                     ("scorebug", _scorebugPanel), ("banner", _bannerPanel), ("ticker", _matchStatsPanel),
+                     ("player-card", _identityPanel), ("pressure-cue", _homeFieldPressureCue.Panel)
+                 })
+        {
+            if (control.IsVisibleInTree())
+            {
+                yield return (name, control.GetGlobalRect());
+            }
+        }
+    }
+
+    /// <summary>
+    /// The caller sheet carries the same drive line as the top-left ticker, so the ticker steps aside while the sheet
+    /// is up and its slot goes to the caller's previous-play card.
+    /// </summary>
+    public void SetMatchStatsSuppressed(bool suppressed)
+    {
+        _matchStatsSuppressed = suppressed;
+        _matchStatsPanel.Visible = _matchStatsWanted && !suppressed;
+    }
+
     private void AdvanceNotifications(double delta)
     {
         if (_bannerTimer > 0 && double.IsFinite(delta) && delta > 0)
@@ -469,21 +503,23 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
         _awayAccentBar.Color = new Color(away.PrimaryColorHex);
         _awayAbbrLabel.Text = away.Abbreviation;
-        _awayAbbrLabel.AddThemeColorOverride("font_color", awayHasBall ? new Color("#ffd36e") : new Color("#dce9f2"));
+        _awayAbbrLabel.AddThemeColorOverride("font_color", UiTheme.ContrastOn(_awayAccentBar.Color.Darkened(0.22f)));
         _awayScoreLabel.Text = snapshot.Score.AwayScore.ToString(CultureInfo.InvariantCulture);
         _awayTimeoutsLabel.Text = FormatTimeoutPips(snapshot.Score.AwayTimeouts, maxTimeouts);
         _awayTimeoutsLabel.AddThemeColorOverride("font_color",
-            snapshot.Score.AwayTimeouts > 0 ? new Color("#ffd36e") : new Color("#6e8698"));
+            snapshot.Score.AwayTimeouts > 0 ? UiTheme.Gold : UiTheme.TextMuted);
         _awayPossDot.Text = awayHasBall ? "▶" : " ";
+        _awayScoreLabel.AddThemeColorOverride("font_color", awayHasBall ? UiTheme.TextPrimary : UiTheme.TextSecondary);
 
         _homeAccentBar.Color = new Color(home.PrimaryColorHex);
         _homeAbbrLabel.Text = home.Abbreviation;
-        _homeAbbrLabel.AddThemeColorOverride("font_color", homeHasBall ? new Color("#ffd36e") : new Color("#dce9f2"));
+        _homeAbbrLabel.AddThemeColorOverride("font_color", UiTheme.ContrastOn(_homeAccentBar.Color.Darkened(0.22f)));
         _homeScoreLabel.Text = snapshot.Score.HomeScore.ToString(CultureInfo.InvariantCulture);
         _homeTimeoutsLabel.Text = FormatTimeoutPips(snapshot.Score.HomeTimeouts, maxTimeouts);
         _homeTimeoutsLabel.AddThemeColorOverride("font_color",
-            snapshot.Score.HomeTimeouts > 0 ? new Color("#ffd36e") : new Color("#6e8698"));
+            snapshot.Score.HomeTimeouts > 0 ? UiTheme.Gold : UiTheme.TextMuted);
         _homePossDot.Text = homeHasBall ? "▶" : " ";
+        _homeScoreLabel.AddThemeColorOverride("font_color", homeHasBall ? UiTheme.TextPrimary : UiTheme.TextSecondary);
 
         string quarterLabel = snapshot.GameClock.IsOvertime
             ? string.Create(CultureInfo.InvariantCulture, $"OT{snapshot.GameClock.OvertimePeriod}")
@@ -495,16 +531,15 @@ public sealed partial class ExhibitionHud : CanvasLayer
         PlayClockCue playClock = SituationDisplayFormatter.FormatPlayClock(snapshot.PlayClock, snapshot.Phase);
         _lastPlayClockState = playClock.State;
         _playClockLabel.Text = playClock.Text;
-        (Color clockFg, Color clockBorder, Color clockBg) = playClock.State switch
+        (Color clockFg, Color clockBg) = playClock.State switch
         {
-            PlayClockVisualState.ActiveUrgent => (new Color("#ff6b6b"), new Color("#ff5f5f"), new Color("#2b1114e6")),
-            PlayClockVisualState.ActiveWarning => (new Color("#ffbe5c"), new Color("#ffae42"), new Color("#291c0ee6")),
-            PlayClockVisualState.ActiveNormal => (new Color("#ffd36e"), new Color("#ffd36e"), new Color("#111f2bd9")),
-            PlayClockVisualState.StoppedHolding => (new Color("#9cc2da"), new Color("#4f6b7d"), new Color("#0f1a24cc")),
-            _ => (new Color("#6c8698"), new Color("#2e4452"), new Color("#0c161fc0"))
+            PlayClockVisualState.ActiveUrgent => (UiTheme.TextPrimary, UiTheme.Danger),
+            PlayClockVisualState.ActiveWarning => (UiTheme.TextOnLight, UiTheme.Warning),
+            PlayClockVisualState.ActiveNormal => (UiTheme.Gold, new Color("#00000000")),
+            PlayClockVisualState.StoppedHolding => (UiTheme.TextSecondary, new Color("#00000000")),
+            _ => (UiTheme.TextMuted, new Color("#00000000"))
         };
         _playClockLabel.AddThemeColorOverride("font_color", clockFg);
-        _playClockStyle.BorderColor = clockBorder;
         _playClockStyle.BgColor = clockBg;
 
         _downDistanceLabel.Text = snapshot.Phase == ExhibitionPhase.Final
@@ -530,7 +565,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         bool show = snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap or
             ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall or ExhibitionPhase.BetweenPlays or
             ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak;
-        _matchStatsPanel.Visible = show;
+        _matchStatsWanted = show;
+        _matchStatsPanel.Visible = show && !_matchStatsSuppressed;
         if (!show)
         {
             _matchStatsLabel.Text = string.Empty;
@@ -555,7 +591,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         }
 
         _identityPanel.Visible = true;
-        _identityStyle.BorderColor = controllingDefense ? new Color("#ff9059") : new Color("#4ebaff");
+        _identityStyle.BorderColor = controllingDefense ? UiTheme.Defense : UiTheme.Offense;
         bool samePlayer = controlled is not null && carrier is not null &&
             controlled.SlotPlayerId == carrier.SlotPlayerId;
 
@@ -584,12 +620,13 @@ public sealed partial class ExhibitionHud : CanvasLayer
         int pct = Math.Clamp((int)MathF.Round(stamina * 100f), 0, 100);
         _identityStaminaBar.Value = pct;
         _identityStaminaLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{pct}%");
-        _identityStaminaLabel.AddThemeColorOverride("font_color",
-            pct <= 28 ? new Color("#ff6b6b") : pct <= 60 ? new Color("#ffd36e") : new Color("#9be8a6"));
+        Color staminaColor = pct <= 28 ? UiTheme.Danger : pct <= 60 ? UiTheme.Gold : UiTheme.Positive;
+        _identityStaminaLabel.AddThemeColorOverride("font_color", staminaColor);
+        _identityStaminaFill.BgColor = staminaColor;
         string condition = primary.FormatConditionDetail();
         _identityConditionLabel.Text = leverage.Length > 0 ? $"{condition}  ·  {leverage}" : condition;
         _identityConditionLabel.AddThemeColorOverride("font_color",
-            primary.Substitution is not null || pct <= 28 ? new Color("#ffd36e") : new Color("#9cc2da"));
+            primary.Substitution is not null || pct <= 28 ? UiTheme.Gold : UiTheme.TextSecondary);
     }
 
     internal void ShowResultCue(ExhibitionResultCue cue)
@@ -627,6 +664,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         LastDisplayedCue = null;
         _identityPanel.Visible = false;
         _matchStatsPanel.Visible = false;
+        _matchStatsWanted = false;
         _matchStatsLabel.Text = string.Empty;
         _homeFieldPressureCue.Hide();
     }
@@ -714,22 +752,18 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
         _halftimeScoreLabel.Text = string.Create(CultureInfo.InvariantCulture,
             $"{away.City} {away.Name}  {snapshot.Score.AwayScore}   —   {snapshot.Score.HomeScore}  {home.City} {home.Name}");
-        var sb = new StringBuilder();
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{"Stat",-22} {away.Abbreviation,8} {home.Abbreviation,8}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{"Total Yards",-22} {boxScore.Away.TotalYards,8:0} {boxScore.Home.TotalYards,8:0}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{"Passing Yards",-22} {boxScore.Away.NetPassingYards,8:0} {boxScore.Home.NetPassingYards,8:0}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{"Rushing Yards",-22} {boxScore.Away.RushingYards,8:0} {boxScore.Home.RushingYards,8:0}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{"First Downs",-22} {boxScore.Away.FirstDowns,8} {boxScore.Home.FirstDowns,8}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{"Turnovers",-22} {boxScore.Away.Turnovers,8} {boxScore.Home.Turnovers,8}"));
-        sb.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"{"Penalties",-22} {boxScore.Away.Penalties,8} {boxScore.Home.Penalties,8}"));
-        _halftimeStatsLabel.Text = sb.ToString();
+        _halftimeStatsLabel.Text = FormatStatTable(away.Abbreviation, home.Abbreviation,
+        [
+            ("TOTAL YARDS", Whole(boxScore.Away.TotalYards), Whole(boxScore.Home.TotalYards)),
+            ("PASSING YARDS", Whole(boxScore.Away.NetPassingYards), Whole(boxScore.Home.NetPassingYards)),
+            ("RUSHING YARDS", Whole(boxScore.Away.RushingYards), Whole(boxScore.Home.RushingYards)),
+            ("FIRST DOWNS", boxScore.Away.FirstDowns.ToString(CultureInfo.InvariantCulture),
+                boxScore.Home.FirstDowns.ToString(CultureInfo.InvariantCulture)),
+            ("TURNOVERS", boxScore.Away.Turnovers.ToString(CultureInfo.InvariantCulture),
+                boxScore.Home.Turnovers.ToString(CultureInfo.InvariantCulture)),
+            ("PENALTIES", boxScore.Away.Penalties.ToString(CultureInfo.InvariantCulture),
+                boxScore.Home.Penalties.ToString(CultureInfo.InvariantCulture))
+        ]);
         _halftimeRoot.Visible = true;
         if (IsInsideTree())
         {
@@ -770,47 +804,77 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
     public void SetExportStatus(string message) => _exportStatusLabel.Text = message;
 
-    private static (ColorRect Accent, Label PossDot, Label Abbr, Label Score, Label Timeouts)
-        BuildTeamBugSlot(HBoxContainer parent, string abbr)
+    private static (ColorRect Accent, Label PossDot, Label Abbr, Label Score)
+        BuildTeamBugSlot(HBoxContainer parent, string abbr, bool mirrored)
     {
-        var box = new HBoxContainer();
-        box.AddThemeConstantOverride("separation", 6);
-        parent.AddChild(box);
-
-        var accent = new ColorRect { CustomMinimumSize = new Vector2(6, 32), Color = new Color("#4ebaff") };
-        box.AddChild(accent);
-
-        var possDot = new Label { Text = " ", VerticalAlignment = VerticalAlignment.Center };
-        possDot.AddThemeFontSizeOverride("font_size", 14);
-        possDot.AddThemeColorOverride("font_color", new Color("#ffd36e"));
-        box.AddChild(possDot);
-
-        var nameAndTo = new VBoxContainer();
-        nameAndTo.AddThemeConstantOverride("separation", 0);
-        box.AddChild(nameAndTo);
-
-        var abbrLabel = new Label { Text = abbr };
-        abbrLabel.AddThemeFontSizeOverride("font_size", 16);
-        abbrLabel.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
-        nameAndTo.AddChild(abbrLabel);
-
-        var toLabel = new Label { Text = "▪ ▪ ▪" };
-        toLabel.AddThemeFontSizeOverride("font_size", 10);
-        toLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
-        nameAndTo.AddChild(toLabel);
-
-        var scoreLabel = new Label
+        // Team-color block carrying the abbreviation and possession marker.
+        var block = new Control
         {
-            Text = "0",
-            CustomMinimumSize = new Vector2(36, 0),
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center
+            CustomMinimumSize = new Vector2(92, 36),
+            MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        scoreLabel.AddThemeFontSizeOverride("font_size", 24);
-        scoreLabel.AddThemeColorOverride("font_color", new Color("#ffffff"));
-        box.AddChild(scoreLabel);
+        var accent = new ColorRect
+        {
+            AnchorRight = 1,
+            AnchorBottom = 1,
+            Color = new Color("#4ebaff"),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        block.AddChild(accent);
+        // Soft inner shade keeps bright team colors from overpowering the bug.
+        block.AddChild(new ColorRect
+        {
+            AnchorRight = 1,
+            AnchorBottom = 1,
+            Color = new Color(0, 0, 0, 0.22f),
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        });
 
-        return (accent, possDot, abbrLabel, scoreLabel, toLabel);
+        var inner = new HBoxContainer
+        {
+            AnchorRight = 1,
+            AnchorBottom = 1,
+            OffsetLeft = 8,
+            OffsetRight = -8,
+            Alignment = mirrored ? BoxContainer.AlignmentMode.End : BoxContainer.AlignmentMode.Begin,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        inner.AddThemeConstantOverride("separation", 4);
+        block.AddChild(inner);
+
+        Label possDot = UiTheme.Text(" ", UiTheme.Heading, 11, UiTheme.Gold);
+        possDot.VerticalAlignment = VerticalAlignment.Center;
+        possDot.CustomMinimumSize = new Vector2(10, 0);
+        Label abbrLabel = UiTheme.Text(abbr, UiTheme.Heading, 17, UiTheme.TextPrimary);
+        abbrLabel.VerticalAlignment = VerticalAlignment.Center;
+        if (mirrored)
+        {
+            inner.AddChild(abbrLabel);
+            inner.AddChild(possDot);
+        }
+        else
+        {
+            inner.AddChild(possDot);
+            inner.AddChild(abbrLabel);
+        }
+
+        Label scoreLabel = UiTheme.Text("0", UiTheme.Display, 26, UiTheme.TextPrimary);
+        scoreLabel.CustomMinimumSize = new Vector2(58, 0);
+        scoreLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        scoreLabel.VerticalAlignment = VerticalAlignment.Center;
+
+        if (mirrored)
+        {
+            parent.AddChild(scoreLabel);
+            parent.AddChild(block);
+        }
+        else
+        {
+            parent.AddChild(block);
+            parent.AddChild(scoreLabel);
+        }
+
+        return (accent, possDot, abbrLabel, scoreLabel);
     }
 
     private (Control Root, Label Title, Button Heads, Button Tails, Button Receive, Button Defer, Button Kick)
@@ -827,28 +891,28 @@ public sealed partial class ExhibitionHud : CanvasLayer
         };
         AddChild(center);
 
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(480, 0) };
-        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e")));
+        var card = new PanelContainer { CustomMinimumSize = new Vector2(520, 0) };
+        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreatePanelStyle(UiTheme.Gold));
         center.AddChild(card);
 
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 12);
         card.AddChild(vbox);
 
+        vbox.AddChild(ModalKicker("PREGAME"));
         var title = new Label { Text = "OPENING COIN TOSS", HorizontalAlignment = HorizontalAlignment.Center };
-        title.AddThemeFontSizeOverride("font_size", 20);
-        title.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(title, UiTheme.Display, 24, UiTheme.TextPrimary, uppercase: true);
         vbox.AddChild(title);
 
-        var callLabel = new Label { Text = "1. Call the Coin:", HorizontalAlignment = HorizontalAlignment.Center };
-        callLabel.AddThemeFontSizeOverride("font_size", 14);
+        var callLabel = new Label { Text = "1 · Call the coin", HorizontalAlignment = HorizontalAlignment.Center };
+        UiTheme.Style(callLabel, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
         vbox.AddChild(callLabel);
 
         var callRow = new HBoxContainer();
         callRow.AddThemeConstantOverride("separation", 10);
         vbox.AddChild(callRow);
 
-        Button heads = ExhibitionMenuUi.CreateMenuButton("HEADS", primary: true);
+        Button heads = ExhibitionMenuUi.CreateMenuButton("HEADS");
         heads.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         heads.Pressed += () =>
         {
@@ -866,8 +930,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         };
         callRow.AddChild(tails);
 
-        var choiceLabel = new Label { Text = "2. If You Win, Choose:", HorizontalAlignment = HorizontalAlignment.Center };
-        choiceLabel.AddThemeFontSizeOverride("font_size", 14);
+        var choiceLabel = new Label { Text = "2 · If you win, choose", HorizontalAlignment = HorizontalAlignment.Center };
+        UiTheme.Style(choiceLabel, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
         vbox.AddChild(choiceLabel);
 
         var choiceRow = new HBoxContainer();
@@ -894,8 +958,39 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
     private void UpdateCoinTossCallHighlight()
     {
-        _headsBtn.Text = _selectedCall == CoinTossCall.Heads ? "[ HEADS ]" : "HEADS";
-        _tailsBtn.Text = _selectedCall == CoinTossCall.Tails ? "[ TAILS ]" : "TAILS";
+        _headsBtn.Text = _selectedCall == CoinTossCall.Heads ? "● HEADS" : "HEADS";
+        _tailsBtn.Text = _selectedCall == CoinTossCall.Tails ? "● TAILS" : "TAILS";
+        ApplySelectedChoiceStyle(_headsBtn, _selectedCall == CoinTossCall.Heads);
+        ApplySelectedChoiceStyle(_tailsBtn, _selectedCall == CoinTossCall.Tails);
+    }
+
+    /// <summary>Selected choice reads as a white broadcast selector with ink text.</summary>
+    private static void ApplySelectedChoiceStyle(Button button, bool selected)
+    {
+        if (selected)
+        {
+            button.AddThemeStyleboxOverride("normal", UiTheme.ButtonFill(UiTheme.TextPrimary));
+            button.AddThemeStyleboxOverride("hover", UiTheme.ButtonFill(UiTheme.TextPrimary));
+            button.AddThemeColorOverride("font_color", UiTheme.TextOnLight);
+            button.AddThemeColorOverride("font_hover_color", UiTheme.TextOnLight);
+            button.AddThemeColorOverride("font_focus_color", UiTheme.TextOnLight);
+        }
+        else
+        {
+            button.RemoveThemeStyleboxOverride("normal");
+            button.RemoveThemeStyleboxOverride("hover");
+            button.RemoveThemeColorOverride("font_color");
+            button.RemoveThemeColorOverride("font_hover_color");
+            button.RemoveThemeColorOverride("font_focus_color");
+        }
+    }
+
+    /// <summary>Small tracked caps line above a modal title.</summary>
+    private static Label ModalKicker(string text)
+    {
+        Label kicker = UiTheme.Text(text, UiTheme.Label, 10, UiTheme.Accent, uppercase: true);
+        kicker.HorizontalAlignment = HorizontalAlignment.Center;
+        return kicker;
     }
 
     private (PanelContainer Panel, Label Title, Label Detail, HBoxContainer ButtonsRow, Button AcceptBtn, Button DeclineBtn)
@@ -913,8 +1008,10 @@ public sealed partial class ExhibitionHud : CanvasLayer
             OffsetTop = 148,
             Visible = false
         };
-        var style = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd000"));
-        style.BgColor = new Color("#2b2308f0");
+        StyleBoxFlat style = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd400"));
+        style.BorderWidthTop = 5;
+        style.ContentMarginTop = 14;
+        style.ContentMarginBottom = 14;
         panel.AddThemeStyleboxOverride("panel", style);
         AddChild(panel);
 
@@ -923,13 +1020,11 @@ public sealed partial class ExhibitionHud : CanvasLayer
         panel.AddChild(vbox);
 
         var title = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        title.AddThemeFontSizeOverride("font_size", 18);
-        title.AddThemeColorOverride("font_color", new Color("#ffd93d"));
+        UiTheme.Style(title, UiTheme.Display, 20, new Color("#ffd400"), uppercase: true);
         vbox.AddChild(title);
 
         var detail = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        detail.AddThemeFontSizeOverride("font_size", 13);
-        detail.AddThemeColorOverride("font_color", new Color("#f7f1d0"));
+        UiTheme.Style(detail, UiTheme.Body, 13, UiTheme.TextPrimary);
         vbox.AddChild(detail);
 
         var row = new HBoxContainer();
@@ -979,7 +1074,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
             AnchorRight = 1,
             AnchorTop = 0,
             AnchorBottom = 1,
-            Color = new Color("#050a10cc"),
+            Color = new Color(UiTheme.Ink, 0.82f),
             MouseFilter = Control.MouseFilterEnum.Stop
         });
 
@@ -993,16 +1088,17 @@ public sealed partial class ExhibitionHud : CanvasLayer
         };
         overlayRoot.AddChild(center);
 
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(380, 0) };
-        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreatePanelStyle(new Color("#4ebaff")));
+        var card = new PanelContainer { CustomMinimumSize = new Vector2(400, 0) };
+        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreatePanelStyle(UiTheme.Accent));
         center.AddChild(card);
 
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 12);
         card.AddChild(vbox);
 
+        vbox.AddChild(ModalKicker("EXHIBITION"));
         var title = new Label { Text = "GAME PAUSED", HorizontalAlignment = HorizontalAlignment.Center };
-        title.AddThemeFontSizeOverride("font_size", 24);
+        UiTheme.Style(title, UiTheme.Display, 30, UiTheme.TextPrimary, uppercase: true);
         vbox.AddChild(title);
 
         Button resume = ExhibitionMenuUi.CreateMenuButton("Resume", primary: true);
@@ -1062,35 +1158,37 @@ public sealed partial class ExhibitionHud : CanvasLayer
         };
         AddChild(center);
 
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(560, 0) };
-        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e")));
+        var card = new PanelContainer { CustomMinimumSize = new Vector2(600, 0) };
+        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreateModalStyle(UiTheme.Gold));
         center.AddChild(card);
 
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 12);
         card.AddChild(vbox);
 
+        vbox.AddChild(ModalKicker("END OF 2ND QUARTER"));
         var title = new Label { Text = "HALFTIME SUMMARY", HorizontalAlignment = HorizontalAlignment.Center };
-        title.AddThemeFontSizeOverride("font_size", 24);
-        title.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(title, UiTheme.Display, 30, UiTheme.TextPrimary, uppercase: true);
         vbox.AddChild(title);
 
         var score = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        score.AddThemeFontSizeOverride("font_size", 20);
+        UiTheme.Style(score, UiTheme.Heading, 18, UiTheme.TextPrimary, uppercase: true);
         vbox.AddChild(score);
 
-        var monoFont = new SystemFont
-        {
-            FontNames = ["Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier New", "monospace"]
-        };
         var stats = new RichTextLabel
         {
-            CustomMinimumSize = new Vector2(0, 180),
+            Name = "HalftimeStatTable",
+            CustomMinimumSize = new Vector2(0, 200),
             FitContent = true,
-            ScrollActive = false
+            ScrollActive = false,
+            BbcodeEnabled = true
         };
-        stats.AddThemeFontOverride("normal_font", monoFont);
+        stats.AddThemeFontOverride("normal_font", UiTheme.Body);
+        stats.AddThemeFontOverride("bold_font", UiTheme.Display);
         stats.AddThemeFontSizeOverride("normal_font_size", 14);
+        stats.AddThemeFontSizeOverride("bold_font_size", 18);
+        stats.AddThemeConstantOverride("table_h_separation", 18);
+        stats.AddThemeConstantOverride("table_v_separation", 6);
         vbox.AddChild(stats);
 
         Button cont = ExhibitionMenuUi.CreateMenuButton("Start 2nd Half", primary: true);
@@ -1114,17 +1212,17 @@ public sealed partial class ExhibitionHud : CanvasLayer
         };
         AddChild(center);
 
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(760, 560) };
-        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreatePanelStyle(new Color("#4ebaff")));
+        var card = new PanelContainer { CustomMinimumSize = new Vector2(820, 580) };
+        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreateModalStyle(UiTheme.Accent));
         center.AddChild(card);
 
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 10);
         card.AddChild(vbox);
 
+        vbox.AddChild(ModalKicker("POSTGAME · BOX SCORE"));
         var title = new Label { Text = "FINAL", HorizontalAlignment = HorizontalAlignment.Center };
-        title.AddThemeFontSizeOverride("font_size", 24);
-        title.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(title, UiTheme.Display, 26, UiTheme.TextPrimary, uppercase: true);
         vbox.AddChild(title);
 
         var scoreRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
@@ -1133,19 +1231,19 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
         var awayLogo = new TextureRect
         {
-            CustomMinimumSize = new Vector2(56, 56),
+            CustomMinimumSize = new Vector2(72, 72),
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
         };
         scoreRow.AddChild(awayLogo);
 
         var score = new Label { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        score.AddThemeFontSizeOverride("font_size", 28);
+        UiTheme.Style(score, UiTheme.Display, 40, UiTheme.TextPrimary);
         scoreRow.AddChild(score);
 
         var homeLogo = new TextureRect
         {
-            CustomMinimumSize = new Vector2(56, 56),
+            CustomMinimumSize = new Vector2(72, 72),
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
         };
@@ -1162,12 +1260,14 @@ public sealed partial class ExhibitionHud : CanvasLayer
             SelectionEnabled = true
         };
         report.AddThemeFontOverride("normal_font", reportFont);
-        report.AddThemeFontSizeOverride("normal_font_size", 12);
+        report.AddThemeFontSizeOverride("normal_font_size", 13);
+        report.AddThemeColorOverride("default_color", UiTheme.TextSecondary);
+        var reportStyle = UiTheme.Tile(new Color("#ffffff08"), UiTheme.Hairline, borderWidth: 1, margin: 12);
+        report.AddThemeStyleboxOverride("normal", reportStyle);
         vbox.AddChild(report);
 
         var exportStatus = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        exportStatus.AddThemeFontSizeOverride("font_size", 12);
-        exportStatus.AddThemeColorOverride("font_color", new Color("#8fe3a1"));
+        UiTheme.Style(exportStatus, UiTheme.Label, 11, UiTheme.Positive, uppercase: true);
         vbox.AddChild(exportStatus);
 
         var actions = new HBoxContainer();
@@ -1190,6 +1290,30 @@ public sealed partial class ExhibitionHud : CanvasLayer
         actions.AddChild(menu);
 
         return (center, title, awayLogo, homeLogo, score, report, exportStatus, rematch);
+    }
+
+    private static string Whole(float yards) =>
+        MathF.Round(yards).ToString("0", CultureInfo.InvariantCulture);
+
+    /// <summary>Three-column BBCode stat table: label, away value, home value; header row in team abbreviations.</summary>
+    internal static string FormatStatTable(string awayAbbr, string homeAbbr, IReadOnlyList<(string Label, string Away, string Home)> rows)
+    {
+        string muted = UiTheme.TextMuted.ToHtml(false);
+        string secondary = UiTheme.TextSecondary.ToHtml(false);
+        var sb = new StringBuilder();
+        sb.Append("[table=3]");
+        sb.Append(CultureInfo.InvariantCulture, $"[cell expand=3][color=#{muted}]STAT[/color][/cell]");
+        sb.Append(CultureInfo.InvariantCulture, $"[cell expand=1][right][b]{awayAbbr}[/b][/right][/cell]");
+        sb.Append(CultureInfo.InvariantCulture, $"[cell expand=1][right][b]{homeAbbr}[/b][/right][/cell]");
+        foreach ((string label, string away, string home) in rows)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"[cell][color=#{secondary}]{label}[/color][/cell]");
+            sb.Append(CultureInfo.InvariantCulture, $"[cell][right]{away}[/right][/cell]");
+            sb.Append(CultureInfo.InvariantCulture, $"[cell][right]{home}[/right][/cell]");
+        }
+
+        sb.Append("[/table]");
+        return sb.ToString();
     }
 
     private static string FormatTimeoutPips(int remaining, int maxTimeouts = 3)

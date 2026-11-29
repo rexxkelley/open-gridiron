@@ -52,6 +52,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     // Previous-down matchup strip and the defense's legal pre-call information (#8, #10)
     private readonly PanelContainer _matchupPanel;
+    private bool _matchupWanted;
     private readonly Label _matchupHeader;
     private readonly Label _matchupResult;
     private readonly PlayDiagramControl _matchupOffenseDiagram;
@@ -86,6 +87,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     // #37 receiving-team return strip. It sits beside the kicking team's caller so both sides can call in hotseat.
     private readonly PanelContainer _returnPanel;
     private const float ReturnPanelBottomOffset = 146f;
+    private const float CallerSheetTopOffset = -500f;
+    private const float CompactSheetTopOffset = -330f;
     internal const float ReturnPanelBottomOffsetForCheck = ReturnPanelBottomOffset;
     private readonly Label _returnTitle;
     private readonly Label _returnStatus;
@@ -140,12 +143,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         Name = "ExhibitionPlayCallerUi";
         Layer = 18;
 
-        _callerStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#4ebaff"));
-        _callerStyle.BgColor = new Color("#0b151ef2");
-        _callerStyle.ContentMarginLeft = 16;
-        _callerStyle.ContentMarginRight = 16;
+        UiTheme.EnsureInstalled();
+        // Bottom sheet: deep glass with the calling team's color as a heavy top rule.
+        _callerStyle = UiTheme.Panel(UiTheme.Accent, accentWidth: 4, background: new Color("#070b11f0"));
+        _callerStyle.ContentMarginLeft = 18;
+        _callerStyle.ContentMarginRight = 18;
         _callerStyle.ContentMarginTop = 12;
-        _callerStyle.ContentMarginBottom = 12;
+        _callerStyle.ContentMarginBottom = 10;
 
         _callerPanel = new PanelContainer
         {
@@ -154,13 +158,19 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AnchorRight = 0.5f,
             AnchorTop = 1f,
             AnchorBottom = 1f,
-            OffsetLeft = -530,
-            OffsetRight = 530,
-            OffsetTop = -556,
-            OffsetBottom = -12,
+            OffsetLeft = -600,
+            OffsetRight = 600,
+            OffsetTop = -500,
+            OffsetBottom = -10,
+            GrowVertical = Control.GrowDirection.Begin,
             Visible = false
         };
         _callerPanel.AddThemeStyleboxOverride("panel", _callerStyle);
+        _callerPanel.VisibilityChanged += () =>
+        {
+            SyncMatchupVisibility();
+            CallerSheetVisibilityChanged?.Invoke(_callerPanel.Visible);
+        };
         AddChild(_callerPanel);
 
         var vbox = new VBoxContainer();
@@ -175,20 +185,29 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _callerHeader = new Label
         {
             Text = "OFFENSE PLAY CALLER",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        _callerHeader.AddThemeFontSizeOverride("font_size", 18);
-        _callerHeader.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(_callerHeader, UiTheme.Display, 22, UiTheme.TextPrimary, uppercase: true);
         topRow.AddChild(_callerHeader);
 
+        // Slanted broadcast situation tag.
+        var situationTag = new PanelContainer
+        {
+            Name = "SituationTag",
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        situationTag.AddThemeStyleboxOverride("panel", UiTheme.Slanted(UiTheme.TextPrimary, skew: 0.25f, marginX: 16, marginY: 3));
+        topRow.AddChild(situationTag);
         _situationLabel = new Label
         {
             Text = "1ST & 10 · OWN 25",
-            HorizontalAlignment = HorizontalAlignment.Right
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
         };
-        _situationLabel.AddThemeFontSizeOverride("font_size", 14);
-        _situationLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
-        topRow.AddChild(_situationLabel);
+        UiTheme.Style(_situationLabel, UiTheme.Display, 15, UiTheme.TextOnLight, uppercase: true);
+        situationTag.AddChild(_situationLabel);
 
         _lastSecondKickButton = ExhibitionMenuUi.CreateMenuButton(string.Empty);
         _lastSecondKickButton.AddThemeFontSizeOverride("font_size", 13);
@@ -205,6 +224,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _timeoutButton = ExhibitionMenuUi.CreateMenuButton("Timeout (T)");
         _timeoutButton.CustomMinimumSize = new Vector2(124, 30);
         _timeoutButton.AddThemeFontSizeOverride("font_size", 13);
+        _timeoutButton.SizeFlagsVertical = Control.SizeFlags.ShrinkCenter;
         _timeoutButton.Pressed += () =>
         {
             if (!_isSuspendedForPause)
@@ -226,8 +246,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _statsSummaryLabel.AddThemeFontSizeOverride("font_size", 11);
-        _statsSummaryLabel.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        UiTheme.Style(_statsSummaryLabel, UiTheme.Label, 10, UiTheme.TextMuted, uppercase: true);
         infoRow.AddChild(_statsSummaryLabel);
 
         _conditionLabel = new Label
@@ -237,8 +256,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Right,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _conditionLabel.AddThemeFontSizeOverride("font_size", 11);
-        _conditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+        UiTheme.Style(_conditionLabel, UiTheme.Label, 10, UiTheme.Positive, uppercase: true);
         infoRow.AddChild(_conditionLabel);
 
         _opponentInfoLabel = new Label
@@ -248,32 +266,50 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Visible = false,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        _opponentInfoLabel.AddThemeFontSizeOverride("font_size", 12);
-        _opponentInfoLabel.AddThemeColorOverride("font_color", new Color("#ffb86b"));
+        UiTheme.Style(_opponentInfoLabel, UiTheme.Label, 11, UiTheme.Warning, uppercase: true);
         vbox.AddChild(_opponentInfoLabel);
 
         // Previous down: both executed calls side by side with the official result (read-only).
-        _matchupPanel = new PanelContainer { Name = "PreviousMatchupStrip", Visible = false };
-        var matchupStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#2d4759"));
-        matchupStyle.BgColor = new Color("#101d28f0");
-        matchupStyle.ContentMarginLeft = 8;
-        matchupStyle.ContentMarginRight = 8;
-        matchupStyle.ContentMarginTop = 4;
-        matchupStyle.ContentMarginBottom = 4;
+        // Previous down: a floating "previous play" card in the top-left band, shown only with the caller.
+        _matchupPanel = new PanelContainer
+        {
+            Name = "PreviousMatchupStrip",
+            AnchorLeft = 0f,
+            AnchorRight = 0f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetLeft = 16,
+            OffsetRight = 360,
+            OffsetTop = 12,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        StyleBoxFlat matchupStyle = UiTheme.SidePanel(UiTheme.HairlineStrong, accentWidth: 2);
+        matchupStyle.ContentMarginTop = 6;
+        matchupStyle.ContentMarginBottom = 6;
         _matchupPanel.AddThemeStyleboxOverride("panel", matchupStyle);
-        vbox.AddChild(_matchupPanel);
+        AddChild(_matchupPanel);
+
+        var matchupStack = new VBoxContainer();
+        matchupStack.AddThemeConstantOverride("separation", 4);
+        _matchupPanel.AddChild(matchupStack);
+        matchupStack.AddChild(UiTheme.Text("PREVIOUS PLAY", UiTheme.Label, 9, UiTheme.TextMuted));
 
         var matchupRow = new HBoxContainer();
-        matchupRow.AddThemeConstantOverride("separation", 10);
-        _matchupPanel.AddChild(matchupRow);
+        matchupRow.AddThemeConstantOverride("separation", 8);
 
         var matchupText = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        matchupText.AddThemeConstantOverride("separation", 2);
-        matchupRow.AddChild(matchupText);
+        matchupText.AddThemeConstantOverride("separation", 1);
+        matchupStack.AddChild(matchupText);
+        matchupStack.AddChild(matchupRow);
 
-        _matchupHeader = new Label { Name = "PreviousMatchupHeader", Text = string.Empty };
-        _matchupHeader.AddThemeFontSizeOverride("font_size", 12);
-        _matchupHeader.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        _matchupHeader = new Label
+        {
+            Name = "PreviousMatchupHeader",
+            Text = string.Empty,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        UiTheme.Style(_matchupHeader, UiTheme.Heading, 12, UiTheme.TextPrimary, uppercase: true);
         matchupText.AddChild(_matchupHeader);
 
         _matchupResult = new Label
@@ -282,8 +318,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = string.Empty,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _matchupResult.AddThemeFontSizeOverride("font_size", 11);
-        _matchupResult.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        UiTheme.Style(_matchupResult, UiTheme.Body, 11, UiTheme.TextSecondary);
         matchupText.AddChild(_matchupResult);
 
         (_matchupOffenseDiagram, _matchupOffenseLabel) = AddMatchupSide(matchupRow, "PreviousOffense");
@@ -291,12 +326,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         // Top-level Category Tabs row (visible on BOTH offense and defense)
         _tabsRow = new HBoxContainer { Name = "CategoryTabsRow" };
-        _tabsRow.AddThemeConstantOverride("separation", 6);
+        _tabsRow.AddThemeConstantOverride("separation", 2);
         vbox.AddChild(_tabsRow);
 
         // Secondary Sub-Filter pill row (visible on Formation and Concept tabs)
         _subFiltersRow = new HBoxContainer { Name = "SubFiltersRow", Visible = false };
-        _subFiltersRow.AddThemeConstantOverride("separation", 5);
+        _subFiltersRow.AddThemeConstantOverride("separation", 4);
         vbox.AddChild(_subFiltersRow);
 
         // Main Split: Play Cards Grid (left) + Live Focused Play Inspector (right)
@@ -324,8 +359,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Visible = false
         };
-        _emptyStateLabel.AddThemeFontSizeOverride("font_size", 14);
-        _emptyStateLabel.AddThemeColorOverride("font_color", new Color("#9bb6c9"));
+        UiTheme.Style(_emptyStateLabel, UiTheme.Heading, 14, UiTheme.TextSecondary);
         gridColumn.AddChild(_emptyStateLabel);
 
         _gridScroll = new ScrollContainer
@@ -351,15 +385,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorPanel = new PanelContainer
         {
             Name = "FocusedPlayInspector",
-            CustomMinimumSize = new Vector2(280, 0),
+            CustomMinimumSize = new Vector2(300, 0),
             SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
-        var inspectorStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#2d4759"));
-        inspectorStyle.BgColor = new Color("#101d28f0");
-        inspectorStyle.ContentMarginLeft = 10;
-        inspectorStyle.ContentMarginRight = 10;
-        inspectorStyle.ContentMarginTop = 8;
-        inspectorStyle.ContentMarginBottom = 8;
+        StyleBoxFlat inspectorStyle = UiTheme.Tile(new Color("#ffffff08"), UiTheme.Hairline, borderWidth: 1, margin: 10);
         _inspectorPanel.AddThemeStyleboxOverride("panel", inspectorStyle);
         bodyRow.AddChild(_inspectorPanel);
 
@@ -370,7 +399,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorDiagram = new PlayDiagramControl
         {
             Name = "InspectorDiagram",
-            CustomMinimumSize = new Vector2(256, 104),
+            CustomMinimumSize = new Vector2(276, 86),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         inspBox.AddChild(_inspectorDiagram);
@@ -378,10 +407,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorTitle = new Label
         {
             Text = "Select a Play",
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            CustomMinimumSize = new Vector2(1, 0)
         };
-        _inspectorTitle.AddThemeFontSizeOverride("font_size", 15);
-        _inspectorTitle.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(_inspectorTitle, UiTheme.Display, 18, UiTheme.TextPrimary, uppercase: true);
         inspBox.AddChild(_inspectorTitle);
 
         var badgeRow = new HBoxContainer();
@@ -393,11 +422,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = string.Empty,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
-        _inspectorFormation.AddThemeFontSizeOverride("font_size", 11);
-        _inspectorFormation.AddThemeColorOverride("font_color", new Color("#9cc2da"));
+        UiTheme.Style(_inspectorFormation, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         badgeRow.AddChild(_inspectorFormation);
 
-        _inspectorBadgeStyle = CreatePillStyle(new Color("#1c4a6b"), new Color("#58bfff"));
+        _inspectorBadgeStyle = CreatePillStyle(UiTheme.Info, UiTheme.Info);
         var badgeWrap = new PanelContainer();
         badgeWrap.AddThemeStyleboxOverride("panel", _inspectorBadgeStyle);
         badgeRow.AddChild(badgeWrap);
@@ -407,8 +435,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = string.Empty,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        _inspectorBadge.AddThemeFontSizeOverride("font_size", 10);
-        _inspectorBadge.AddThemeColorOverride("font_color", new Color("#ffffff"));
+        UiTheme.Style(_inspectorBadge, UiTheme.Label, 9, UiTheme.TextOnLight, uppercase: true);
         badgeWrap.AddChild(_inspectorBadge);
 
         _inspectorCoachReason = new Label
@@ -416,8 +443,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = string.Empty,
             Visible = false
         };
-        _inspectorCoachReason.AddThemeFontSizeOverride("font_size", 11);
-        _inspectorCoachReason.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(_inspectorCoachReason, UiTheme.Label, 10, UiTheme.Accent, uppercase: true);
         inspBox.AddChild(_inspectorCoachReason);
 
         _inspectorConditionLabel = new Label
@@ -427,8 +453,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Visible = false
         };
-        _inspectorConditionLabel.AddThemeFontSizeOverride("font_size", 11);
-        _inspectorConditionLabel.AddThemeColorOverride("font_color", new Color("#9be8a6"));
+        UiTheme.Style(_inspectorConditionLabel, UiTheme.Body, 11, UiTheme.Positive);
         inspBox.AddChild(_inspectorConditionLabel);
 
         _inspectorUsageLabel = new Label
@@ -438,8 +463,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Visible = false
         };
-        _inspectorUsageLabel.AddThemeFontSizeOverride("font_size", 11);
-        _inspectorUsageLabel.AddThemeColorOverride("font_color", new Color("#b9d7ff"));
+        UiTheme.Style(_inspectorUsageLabel, UiTheme.Body, 11, UiTheme.TextSecondary);
         inspBox.AddChild(_inspectorUsageLabel);
 
         _inspectorSummary = new Label
@@ -448,8 +472,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
-        _inspectorSummary.AddThemeFontSizeOverride("font_size", 11);
-        _inspectorSummary.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        UiTheme.Style(_inspectorSummary, UiTheme.Body, 11, UiTheme.TextSecondary);
         inspBox.AddChild(_inspectorSummary);
 
         _inspectorFavoriteButton = ExhibitionMenuUi.CreateMenuButton("☆ Favorite (F / Y)");
@@ -462,6 +485,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         // Footer Row
         _footerRow = new HBoxContainer();
         _footerRow.AddThemeConstantOverride("separation", 10);
+        vbox.AddChild(new HSeparator());
         vbox.AddChild(_footerRow);
 
         _hintLabel = new Label
@@ -469,12 +493,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite  |  R/R3: Flip pre-snap",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
-        _hintLabel.AddThemeFontSizeOverride("font_size", 11);
-        _hintLabel.AddThemeColorOverride("font_color", new Color("#9bb6c9"));
+        UiTheme.Style(_hintLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         _footerRow.AddChild(_hintLabel);
 
         // Compact Pre-Snap Audible & Action bar (bottom-center, thin strip).
-        _preSnapStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#4ebaff"));
+        _preSnapStyle = UiTheme.Panel(UiTheme.Accent, accentWidth: 3, background: new Color("#070b11e8"));
         _preSnapStyle.ContentMarginLeft = 14;
         _preSnapStyle.ContentMarginRight = 14;
         _preSnapStyle.ContentMarginTop = 8;
@@ -507,8 +530,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = "PRE-SNAP · AUDIBLES & SNAP",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        _preSnapTitle.AddThemeFontSizeOverride("font_size", 12);
-        _preSnapTitle.AddThemeColorOverride("font_color", new Color("#a8c2d4"));
+        UiTheme.Style(_preSnapTitle, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         preVbox.AddChild(_preSnapTitle);
 
         _preSnapConditionLabel = new Label
@@ -518,8 +540,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Center,
             Visible = false
         };
-        _preSnapConditionLabel.AddThemeFontSizeOverride("font_size", 11);
-        _preSnapConditionLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(_preSnapConditionLabel, UiTheme.Label, 10, UiTheme.Gold, uppercase: true);
         preVbox.AddChild(_preSnapConditionLabel);
 
         // Persistent #23 hint: the controller fills it from the committed snapshot and pending step each tick.
@@ -531,8 +552,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Visible = false
         };
-        _preSnapRepositionLabel.AddThemeFontSizeOverride("font_size", 11);
-        _preSnapRepositionLabel.AddThemeColorOverride("font_color", new Color("#8fd0ff"));
+        UiTheme.Style(_preSnapRepositionLabel, UiTheme.Body, 11, UiTheme.Info);
         preVbox.AddChild(_preSnapRepositionLabel);
 
         var preRow = new HBoxContainer();
@@ -588,8 +608,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         preRow.AddChild(_preSnapSnapButton);
 
         // #37 return strip, anchored top-right so it never covers the kicking team's caller or kick meter.
-        var returnStyle = ExhibitionMenuUi.CreatePanelStyle(new Color("#ffd36e"));
-        returnStyle.BgColor = new Color("#0b151ef2");
+        StyleBoxFlat returnStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 3, background: UiTheme.SurfaceSolid);
         returnStyle.ContentMarginLeft = 12;
         returnStyle.ContentMarginRight = 12;
         returnStyle.ContentMarginTop = 6;
@@ -625,8 +644,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = "RETURN",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
-        _returnTitle.AddThemeFontSizeOverride("font_size", 13);
-        _returnTitle.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(_returnTitle, UiTheme.Heading, 13, UiTheme.Gold, uppercase: true);
         returnHeader.AddChild(_returnTitle);
 
         var returnRow = new HBoxContainer();
@@ -659,8 +677,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = "CALL A RETURN",
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        _returnStatus.AddThemeFontSizeOverride("font_size", 11);
-        _returnStatus.AddThemeColorOverride("font_color", new Color("#c5dae8"));
+        UiTheme.Style(_returnStatus, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         returnHeader.AddChild(_returnStatus);
     }
 
@@ -682,6 +699,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     /// <summary>Raised with the team whose caller is displayed, so the charged timeout matches the shown count.</summary>
     public event Action<TeamSide>? TimeoutRequested;
     public event Action? SnapRequested;
+    /// <summary>Raised when the caller sheet shows or hides, so the HUD can yield the top-left slot.</summary>
+    public event Action<bool>? CallerSheetVisibilityChanged;
 
     public bool IsPlayCallerVisible => _callerPanel.Visible;
     public bool IsPreSnapBarVisible => _preSnapPanel.Visible;
@@ -704,6 +723,22 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal string InspectorUsageText => _inspectorUsageLabel.Text;
     internal string OpponentInfoText => _opponentInfoLabel.Visible ? _opponentInfoLabel.Text : string.Empty;
     internal bool IsPreviousMatchupVisible => _matchupPanel.Visible;
+
+    /// <summary>Visible caller-layer surfaces and their screen rects, for the review overlap audit.</summary>
+    internal IEnumerable<(string Name, Rect2 Rect)> VisibleSurfacesForCheck()
+    {
+        foreach ((string name, Control control) in new (string, Control)[]
+                 {
+                     ("caller", _callerPanel), ("presnap", _preSnapPanel), ("previous-play", _matchupPanel),
+                     ("return-strip", _returnPanel)
+                 })
+        {
+            if (control.IsVisibleInTree())
+            {
+                yield return (name, control.GetGlobalRect());
+            }
+        }
+    }
     internal PreviousMatchupView? PreviousMatchup => _previousMatchup;
     internal PlayDiagramModel? PreviousOffenseDiagramModel => _matchupOffenseDiagram.Model;
     internal PlayDiagramModel? PreviousDefenseDiagramModel => _matchupDefenseDiagram.Model;
@@ -1051,7 +1086,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapPanel.AnchorRight = 1f;
         _preSnapPanel.OffsetLeft = -912;
         _preSnapPanel.OffsetRight = -16;
-        _preSnapPanel.OffsetTop = humanOffense ? -148 : -100;
+        _preSnapPanel.OffsetTop = humanOffense ? -124 : -84;
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
         {
             bool flipped = snapshot.OffenseFlip is { } flip &&
@@ -1098,8 +1133,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     // One row label instead of an "Audible:" prefix per button keeps the bar inside its 896-unit
                     // design width (right of the identity card) with four audibles, flip, timeout and snap.
                     var audibleLabel = new Label { Text = "AUDIBLE", VerticalAlignment = VerticalAlignment.Center };
-                    audibleLabel.AddThemeFontSizeOverride("font_size", 11);
-                    audibleLabel.AddThemeColorOverride("font_color", new Color("#a8c2d4"));
+                    UiTheme.Style(audibleLabel, UiTheme.Label, 10, UiTheme.TextMuted);
                     _audibleRow.AddChild(audibleLabel);
                     audibleLabelAdded = true;
                 }
@@ -1923,10 +1957,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     (_showingOffense ? "  |  R/R3: Flip pre-snap" : string.Empty);
 
                 // Bumper hint left
-                var lbHint = new Label { Text = "[Q/LB]", VerticalAlignment = VerticalAlignment.Center };
-                lbHint.AddThemeFontSizeOverride("font_size", 11);
-                lbHint.AddThemeColorOverride("font_color", new Color("#7ea3bd"));
-                _tabsRow.AddChild(lbHint);
+                _tabsRow.AddChild(CreateKeyGlyph("Q/LB"));
 
                 foreach (PlayCallerCategory category in Enum.GetValues<PlayCallerCategory>())
                 {
@@ -1939,10 +1970,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     };
                     string label = PlayCallerCatalog.CategoryLabel(category, countHint);
                     _visibleCategoryLabels.Add(label);
-                    Button tabBtn = ExhibitionMenuUi.CreateMenuButton(label, primary: category == ActiveCategory);
-                    tabBtn.CustomMinimumSize = new Vector2(0, 28);
-                    tabBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-                    tabBtn.AddThemeFontSizeOverride("font_size", 12);
+                    Button tabBtn = CreateTabButton(label, category == ActiveCategory);
                     tabBtn.FocusMode = Control.FocusModeEnum.None; // Cycled with Q/E or LB/RB or mouse click so D-pad stays in grid.
                     tabBtn.Pressed += () =>
                     {
@@ -1957,10 +1985,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     _tabsRow.AddChild(tabBtn);
                 }
 
-                var rbHint = new Label { Text = "[E/RB]", VerticalAlignment = VerticalAlignment.Center };
-                rbHint.AddThemeFontSizeOverride("font_size", 11);
-                rbHint.AddThemeColorOverride("font_color", new Color("#7ea3bd"));
-                _tabsRow.AddChild(rbHint);
+                _tabsRow.AddChild(CreateKeyGlyph("E/RB"));
 
                 // Sub-filters row for Formation & Concept tabs
                 bool includeSt = _showingOffense && !_snapshot.DownDistance.IsTryAttempt && !_snapshot.DownDistance.IsKickoff;
@@ -1975,10 +2000,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                         SetCurrentSubFilter(activeFilter);
                     }
 
-                    var filterHint = new Label { Text = "[Z/C]", VerticalAlignment = VerticalAlignment.Center };
-                    filterHint.AddThemeFontSizeOverride("font_size", 11);
-                    filterHint.AddThemeColorOverride("font_color", new Color("#7ea3bd"));
-                    _subFiltersRow.AddChild(filterHint);
+                    _subFiltersRow.AddChild(CreateKeyGlyph("Z/C"));
 
                     foreach (string filter in subFilters)
                     {
@@ -1992,9 +2014,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                             PlayCallerCategory.Package => PlayCallerCatalog.PersonnelPackageLabel(filter, _showingOffense),
                             _ => filter
                         };
-                        Button pill = ExhibitionMenuUi.CreateMenuButton(pillText, primary: selected);
-                        pill.CustomMinimumSize = new Vector2(0, 24);
-                        pill.AddThemeFontSizeOverride("font_size", 11);
+                        Button pill = CreateFilterChip(pillText, selected);
                         pill.FocusMode = Control.FocusModeEnum.None;
                         pill.Pressed += () =>
                         {
@@ -2053,6 +2073,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
 
         WireGridFocusNeighbors();
+        // Two-card special-teams and try choices use a compact sheet; full play books use the tall one. The panel
+        // grows upward if its content ever needs more room.
+        _callerPanel.OffsetTop = _tabsRow.Visible ? CallerSheetTopOffset : CompactSheetTopOffset;
 
         if (!_isSuspendedForPause && focusTarget is not null && IsInsideTree())
         {
@@ -2072,11 +2095,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             ClipText = true
         };
 
-        btn.AddThemeStyleboxOverride("normal", CreateCardStyle(new Color("#13222f"), new Color("#2e485c"), 1));
-        btn.AddThemeStyleboxOverride("hover", CreateCardStyle(new Color("#1a3144"), new Color("#64c8ff"), 2));
-        btn.AddThemeStyleboxOverride("focus", CreateCardStyle(new Color("#1c384f"), new Color("#ffd36e"), 2));
-        btn.AddThemeStyleboxOverride("pressed", CreateCardStyle(new Color("#144261"), new Color("#ffd36e"), 2));
-        btn.AddThemeStyleboxOverride("disabled", CreateCardStyle(new Color("#111920"), new Color("#253440"), 1));
+        // Broadcast play card: dark tile, white focus frame, no chrome when idle.
+        btn.AddThemeStyleboxOverride("normal", CreateCardStyle(new Color("#ffffff0a"), new Color("#ffffff12"), 1));
+        btn.AddThemeStyleboxOverride("hover", CreateCardStyle(new Color("#ffffff14"), new Color("#ffffff40"), 1));
+        btn.AddThemeStyleboxOverride("focus", CreateCardStyle(new Color("#ffffff00"), UiTheme.TextPrimary, 2));
+        btn.AddThemeStyleboxOverride("pressed", CreateCardStyle(new Color("#ffffff1f"), UiTheme.Accent, 2));
+        btn.AddThemeStyleboxOverride("disabled", CreateCardStyle(new Color("#ffffff05"), new Color("#ffffff0a"), 1));
 
         var cardVbox = new VBoxContainer
         {
@@ -2105,8 +2129,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        titleLabel.AddThemeFontSizeOverride("font_size", 12);
-        titleLabel.AddThemeColorOverride("font_color", disabled ? new Color("#6e8291") : new Color("#f3f8fc"));
+        UiTheme.Style(titleLabel, UiTheme.Heading, 13, disabled ? UiTheme.TextMuted : UiTheme.TextPrimary, uppercase: true);
         titleRow.AddChild(titleLabel);
 
         bool isFav = !_showingTryDefense && item.Play is not null && _catalog.IsFavorite(_showingOffense, item.Play.Id);
@@ -2117,8 +2140,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Text = "★",
                 MouseFilter = Control.MouseFilterEnum.Ignore
             };
-            starLabel.AddThemeFontSizeOverride("font_size", 12);
-            starLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+            UiTheme.Style(starLabel, UiTheme.Heading, 12, UiTheme.Gold);
             titleRow.AddChild(starLabel);
         }
 
@@ -2132,6 +2154,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         };
         diagram.SetModel(diagramModel, accent, largeMode: tallCard);
         cardVbox.AddChild(diagram);
+        // Diagram leads the card; the name and metadata sit beneath it.
+        cardVbox.MoveChild(diagram, 0);
 
         // Bottom metadata row: Formation + Concept/Shell Badge
         var metaRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
@@ -2145,8 +2169,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        formLabel.AddThemeFontSizeOverride("font_size", 10);
-        formLabel.AddThemeColorOverride("font_color", new Color("#9bb6c9"));
+        UiTheme.Style(formLabel, UiTheme.Label, 9, UiTheme.TextMuted, uppercase: true);
         metaRow.AddChild(formLabel);
 
         (Color badgeBg, Color badgeBorder) = BadgeColorsFor(item);
@@ -2159,8 +2182,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Text = item.ConceptBadge,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        badgeLabel.AddThemeFontSizeOverride("font_size", 9);
-        badgeLabel.AddThemeColorOverride("font_color", new Color("#ffffff"));
+        UiTheme.Style(badgeLabel, UiTheme.Label, 8, UiTheme.TextOnLight, uppercase: true);
         badgePanel.AddChild(badgeLabel);
 
         PlayCallerCardItem captured = item;
@@ -2322,10 +2344,17 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     private static (Color Bg, Color Border) BadgeColorsFor(PlayCallerCardItem item)
     {
+        Color chip = BadgeChipColor(item);
+        return (chip, chip);
+    }
+
+    /// <summary>Solid type-chip color: run, pass, clock, special teams and each coverage family read at a glance.</summary>
+    private static Color BadgeChipColor(PlayCallerCardItem item)
+    {
         if (item.ActionKind is PlayCardActionKind.SpecialTeamsKick or PlayCardActionKind.SpecialTeamsDefense or
             PlayCardActionKind.TryOption)
         {
-            return (new Color("#1e4a35"), new Color("#4ee476"));
+            return new Color("#5ee08b");
         }
 
         if (item.Metadata is { } m)
@@ -2334,38 +2363,36 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             {
                 if (m.IsClockPlay)
                 {
-                    return (new Color("#3c3d47"), new Color("#a8c2d4"));
+                    return new Color("#c3ccd8");
                 }
 
-                return m.ConceptGroup == "Run"
-                    ? (new Color("#5c3317"), new Color("#ff922b"))
-                    : (new Color("#184261"), new Color("#58bfff"));
+                return m.ConceptGroup == "Run" ? new Color("#ff9f43") : new Color("#59a8ff");
             }
 
             if (m.IsPrevent)
             {
-                return (new Color("#1e2e5c"), new Color("#60a5fa"));
+                return new Color("#7fb2ff");
             }
 
             if (m.IsBlitz)
             {
-                return (new Color("#5e1c2b"), new Color("#ff4d6d"));
+                return new Color("#ff5468");
             }
 
             if (m.IsMatchCoverage)
             {
-                return (new Color("#3c245e"), new Color("#c084fc"));
+                return new Color("#c79bff");
             }
 
             if (m.IsManCoverage)
             {
-                return (new Color("#592246"), new Color("#f472b6"));
+                return new Color("#ff7fc4");
             }
 
-            return (new Color("#15474a"), new Color("#2dd4bf"));
+            return new Color("#26e0bd");
         }
 
-        return (new Color("#1d3b52"), new Color("#4ebaff"));
+        return new Color("#59a8ff");
     }
 
     private static (PlayDiagramControl Diagram, Label Label) AddMatchupSide(HBoxContainer row, string name)
@@ -2376,7 +2403,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         var diagram = new PlayDiagramControl
         {
             Name = name + "Diagram",
-            CustomMinimumSize = new Vector2(156, 46)
+            CustomMinimumSize = new Vector2(150, 44)
         };
         column.AddChild(diagram);
         var label = new Label
@@ -2384,13 +2411,22 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Name = name + "Label",
             Text = string.Empty,
             HorizontalAlignment = HorizontalAlignment.Center,
-            CustomMinimumSize = new Vector2(156, 0),
+            CustomMinimumSize = new Vector2(150, 0),
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        label.AddThemeFontSizeOverride("font_size", 10);
-        label.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(label, UiTheme.Label, 9, UiTheme.TextSecondary, uppercase: true);
         column.AddChild(label);
         return (diagram, label);
+    }
+
+    /// <summary>The floating previous-play card lives outside the caller sheet, so it follows the sheet's visibility.</summary>
+    private void SyncMatchupVisibility()
+    {
+        bool show = _matchupWanted && _callerPanel.Visible;
+        if (_matchupPanel.Visible != show)
+        {
+            _matchupPanel.Visible = show;
+        }
     }
 
     private void ApplyMatchupAndOpponentInfo()
@@ -2418,13 +2454,15 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         if (_previousMatchup is not { } view)
         {
-            _matchupPanel.Visible = false;
+            _matchupWanted = false;
+            SyncMatchupVisibility();
             _matchupOffenseDiagram.SetModel(null, new Color("#4ebaff"));
             _matchupDefenseDiagram.SetModel(null, new Color("#4ebaff"));
             return;
         }
 
-        _matchupPanel.Visible = true;
+        _matchupWanted = true;
+        SyncMatchupVisibility();
         _matchupHeader.Text = view.Header;
         _matchupResult.Text = view.Result;
         _matchupOffenseDiagram.SetModel(view.Offense.Diagram, new Color("#58bfff"));
@@ -2827,37 +2865,84 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _ => variant.ToString().ToUpperInvariant()
     };
 
-    private static StyleBoxFlat CreateCardStyle(Color bg, Color border, int borderWidth) => new()
-    {
-        BgColor = bg,
-        BorderColor = border,
-        BorderWidthLeft = borderWidth,
-        BorderWidthRight = borderWidth,
-        BorderWidthTop = borderWidth,
-        BorderWidthBottom = borderWidth,
-        CornerRadiusTopLeft = 7,
-        CornerRadiusTopRight = 7,
-        CornerRadiusBottomLeft = 7,
-        CornerRadiusBottomRight = 7
-    };
+    private static StyleBoxFlat CreateCardStyle(Color bg, Color border, int borderWidth) =>
+        UiTheme.Tile(bg, border, borderWidth, margin: 0);
 
-    private static StyleBoxFlat CreatePillStyle(Color bg, Color border) => new()
+    private static StyleBoxFlat CreatePillStyle(Color bg, Color border)
     {
-        BgColor = bg,
-        BorderColor = border,
-        BorderWidthLeft = 1,
-        BorderWidthRight = 1,
-        BorderWidthTop = 1,
-        BorderWidthBottom = 1,
-        CornerRadiusTopLeft = 4,
-        CornerRadiusTopRight = 4,
-        CornerRadiusBottomLeft = 4,
-        CornerRadiusBottomRight = 4,
-        ContentMarginLeft = 5,
-        ContentMarginRight = 5,
-        ContentMarginTop = 1,
-        ContentMarginBottom = 1
-    };
+        StyleBoxFlat chip = UiTheme.Chip(bg);
+        chip.BorderColor = border;
+        return chip;
+    }
+
+    /// <summary>Text tab; the active category is a white selector with ink text.</summary>
+    private static Button CreateTabButton(string label, bool active)
+    {
+        var tab = new Button
+        {
+            Text = label,
+            CustomMinimumSize = new Vector2(0, 28),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        tab.AddThemeFontOverride("font", UiTheme.Heading);
+        tab.AddThemeFontSizeOverride("font_size", 12);
+        Color idle = new("#00000000");
+        tab.AddThemeStyleboxOverride("normal", UiTheme.ButtonFill(active ? UiTheme.TextPrimary : idle));
+        tab.AddThemeStyleboxOverride("hover", UiTheme.ButtonFill(active ? UiTheme.TextPrimary : new Color("#ffffff14")));
+        tab.AddThemeStyleboxOverride("pressed", UiTheme.ButtonFill(UiTheme.TextPrimary));
+        Color text = active ? UiTheme.TextOnLight : UiTheme.TextSecondary;
+        tab.AddThemeColorOverride("font_color", text);
+        tab.AddThemeColorOverride("font_hover_color", active ? UiTheme.TextOnLight : UiTheme.TextPrimary);
+        tab.AddThemeColorOverride("font_pressed_color", UiTheme.TextOnLight);
+        return tab;
+    }
+
+    /// <summary>Secondary filter chip under the tabs.</summary>
+    private static Button CreateFilterChip(string label, bool selected)
+    {
+        var chip = new Button { Text = label, CustomMinimumSize = new Vector2(0, 22) };
+        chip.AddThemeFontOverride("font", UiTheme.Label);
+        chip.AddThemeFontSizeOverride("font_size", 10);
+        StyleBoxFlat normal = UiTheme.ButtonFill(selected ? new Color("#ffffff26") : new Color("#ffffff0a"));
+        normal.ContentMarginTop = 3;
+        normal.ContentMarginBottom = 3;
+        normal.ContentMarginLeft = 10;
+        normal.ContentMarginRight = 10;
+        if (selected)
+        {
+            normal.BorderColor = UiTheme.Accent;
+            normal.BorderWidthBottom = 2;
+        }
+
+        StyleBoxFlat hover = (StyleBoxFlat)normal.Duplicate();
+        hover.BgColor = new Color("#ffffff21");
+        chip.AddThemeStyleboxOverride("normal", normal);
+        chip.AddThemeStyleboxOverride("hover", hover);
+        chip.AddThemeColorOverride("font_color", selected ? UiTheme.TextPrimary : UiTheme.TextSecondary);
+        return chip;
+    }
+
+    /// <summary>Controller/key glyph chip (e.g. "Q/LB") used beside tab rows and in legends.</summary>
+    internal static Control CreateKeyGlyph(string keys)
+    {
+        var glyph = new PanelContainer
+        {
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        StyleBoxFlat style = UiTheme.Tile(new Color("#00000000"), UiTheme.HairlineStrong, borderWidth: 1, margin: 0);
+        style.ContentMarginLeft = 5;
+        style.ContentMarginRight = 5;
+        style.ContentMarginTop = 1;
+        style.ContentMarginBottom = 1;
+        style.CornerRadiusTopLeft = 3;
+        style.CornerRadiusTopRight = 3;
+        style.CornerRadiusBottomLeft = 3;
+        style.CornerRadiusBottomRight = 3;
+        glyph.AddThemeStyleboxOverride("panel", style);
+        glyph.AddChild(UiTheme.Text(keys, UiTheme.Label, 9, UiTheme.TextSecondary));
+        return glyph;
+    }
 
     private static void ClearChildren(Node parent)
     {

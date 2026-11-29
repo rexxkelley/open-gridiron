@@ -17,7 +17,7 @@ namespace OpenGridiron.Client;
     "Godot owns the attached node tree and reference-counts its controls.")]
 internal sealed class HomeFieldPressureCue
 {
-    private static readonly Color Accent = new("#ffb35c");
+    private static readonly Color Accent = UiTheme.Warning;
     private readonly PanelContainer _panel;
     private readonly Label _title;
     private readonly Label _detail;
@@ -26,8 +26,8 @@ internal sealed class HomeFieldPressureCue
     {
         ArgumentNullException.ThrowIfNull(parent);
 
-        StyleBoxFlat style = ExhibitionMenuUi.CreatePanelStyle(Accent);
-        style.BgColor = new Color("#2a1a0ee6");
+        UiTheme.EnsureInstalled();
+        StyleBoxFlat style = UiTheme.SidePanel(Accent, accentWidth: 4);
         style.ContentMarginLeft = 12;
         style.ContentMarginRight = 12;
         style.ContentMarginTop = 7;
@@ -42,8 +42,9 @@ internal sealed class HomeFieldPressureCue
             AnchorBottom = 0f,
             OffsetLeft = -360,
             OffsetRight = -16,
-            OffsetTop = 74,
-            OffsetBottom = 140,
+            // Below the top-right return strip (74-146), which can share a punt pre-snap with this cue.
+            OffsetTop = 154,
+            OffsetBottom = 220,
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
@@ -60,8 +61,7 @@ internal sealed class HomeFieldPressureCue
             Text = string.Empty,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _title.AddThemeFontSizeOverride("font_size", 13);
-        _title.AddThemeColorOverride("font_color", Accent);
+        UiTheme.Style(_title, UiTheme.Heading, 13, Accent, uppercase: true);
         vbox.AddChild(_title);
 
         _detail = new Label
@@ -71,12 +71,13 @@ internal sealed class HomeFieldPressureCue
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _detail.AddThemeFontSizeOverride("font_size", 11);
-        _detail.AddThemeColorOverride("font_color", new Color("#f3e5d2"));
+        UiTheme.Style(_detail, UiTheme.Body, 11, UiTheme.TextSecondary);
         vbox.AddChild(_detail);
     }
 
     public bool Visible => _panel.Visible;
+
+    internal Control Panel => _panel;
 
     public string Text => Visible ? $"{_title.Text}\n{_detail.Text}" : string.Empty;
 

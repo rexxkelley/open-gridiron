@@ -73,23 +73,12 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         Layer = 25;
         Visible = false;
 
-        _panelStyle = new StyleBoxFlat
-        {
-            BgColor = new Color("#0e1821f2"),
-            BorderColor = new Color("#f7cc1c"),
-            BorderWidthLeft = 2,
-            BorderWidthRight = 2,
-            BorderWidthTop = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 10,
-            CornerRadiusTopRight = 10,
-            CornerRadiusBottomLeft = 10,
-            CornerRadiusBottomRight = 10,
-            ContentMarginLeft = 20,
-            ContentMarginRight = 20,
-            ContentMarginTop = 12,
-            ContentMarginBottom = 12
-        };
+        UiTheme.EnsureInstalled();
+        _panelStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: new Color("#070b11f0"));
+        _panelStyle.ContentMarginLeft = 18;
+        _panelStyle.ContentMarginRight = 18;
+        _panelStyle.ContentMarginTop = 12;
+        _panelStyle.ContentMarginBottom = 12;
 
         // Docked bottom-right like a broadcast kick panel: the kicker, holder, tee and protection stay visible in
         // the center of the frame, and the 3D aim guide carries the on-field read.
@@ -104,6 +93,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             OffsetRight = -PanelSideMargin,
             OffsetTop = PanelTopOffsetForCheck,
             OffsetBottom = PanelBottomOffset,
+            GrowVertical = Control.GrowDirection.Begin,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         _panel.AddThemeStyleboxOverride("panel", _panelStyle);
@@ -121,8 +111,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             Text = "FIELD GOAL",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
-        _titleLabel.AddThemeFontSizeOverride("font_size", 18);
-        _titleLabel.AddThemeColorOverride("font_color", new Color("#f7cc1c"));
+        UiTheme.Style(_titleLabel, UiTheme.Display, 22, UiTheme.TextPrimary, uppercase: true);
         header.AddChild(_titleLabel);
 
         _profileLabel = new Label
@@ -130,25 +119,27 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             Text = "PLACEMENT",
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        _profileLabel.AddThemeFontSizeOverride("font_size", 13);
-        _profileLabel.AddThemeColorOverride("font_color", new Color("#8fe3ff"));
+        UiTheme.Style(_profileLabel, UiTheme.Label, 10, UiTheme.Accent, uppercase: true);
         header.AddChild(_profileLabel);
 
         var info = new HBoxContainer();
         vbox.AddChild(info);
 
-        _attemptLabel = new Label { Text = "43 YD ATTEMPT", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _attemptLabel.AddThemeFontSizeOverride("font_size", 13);
-        _attemptLabel.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        _attemptLabel = new Label
+        {
+            Text = "43 YD ATTEMPT",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        UiTheme.Style(_attemptLabel, UiTheme.Heading, 13, UiTheme.TextPrimary, uppercase: true);
         info.AddChild(_attemptLabel);
 
         _weatherLabel = new Label
         {
-            Text = "WEATHER PROFILE: CLEAR",
+            Text = "WEATHER: CLEAR",
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        _weatherLabel.AddThemeFontSizeOverride("font_size", 12);
-        _weatherLabel.AddThemeColorOverride("font_color", new Color("#a8c2d4"));
+        UiTheme.Style(_weatherLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         info.AddChild(_weatherLabel);
 
         var aimHeader = new HBoxContainer();
@@ -159,8 +150,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             Text = "AIM CENTER",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
-        _aimLabel.AddThemeFontSizeOverride("font_size", 14);
-        _aimLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(_aimLabel, UiTheme.Heading, 14, UiTheme.Gold, uppercase: true);
         aimHeader.AddChild(_aimLabel);
 
         _windLabel = new Label
@@ -168,8 +158,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             Text = "WIND: CALM",
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        _windLabel.AddThemeFontSizeOverride("font_size", 12);
-        _windLabel.AddThemeColorOverride("font_color", new Color("#9fd8ff"));
+        UiTheme.Style(_windLabel, UiTheme.Label, 10, UiTheme.Info, uppercase: true);
         aimHeader.AddChild(_windLabel);
 
         _aimTrack = new KickAimTrack
@@ -191,8 +180,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         };
         foreach (Label edge in new[] { leftEdge, centerEdge, rightEdge })
         {
-            edge.AddThemeFontSizeOverride("font_size", 10);
-            edge.AddThemeColorOverride("font_color", new Color("#7f9bb0"));
+            UiTheme.Style(edge, UiTheme.Label, 9, UiTheme.TextMuted);
             aimEdges.AddChild(edge);
         }
 
@@ -201,16 +189,14 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             Text = "CROSSES CENTER",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _aimDetailLabel.AddThemeFontSizeOverride("font_size", 12);
-        _aimDetailLabel.AddThemeColorOverride("font_color", new Color("#cde0ee"));
+        UiTheme.Style(_aimDetailLabel, UiTheme.Body, 12, UiTheme.TextSecondary);
         vbox.AddChild(_aimDetailLabel);
 
         var powerHeader = new HBoxContainer();
         vbox.AddChild(powerHeader);
 
         _powerHeader = new Label { Text = "1. POWER", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _powerHeader.AddThemeFontSizeOverride("font_size", 13);
-        _powerHeader.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        UiTheme.Style(_powerHeader, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
         powerHeader.AddChild(_powerHeader);
 
         _powerValueLabel = new Label
@@ -219,8 +205,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Right,
             CustomMinimumSize = new Vector2(64, 0)
         };
-        _powerValueLabel.AddThemeFontSizeOverride("font_size", 14);
-        _powerValueLabel.AddThemeColorOverride("font_color", new Color("#7ee787"));
+        UiTheme.Style(_powerValueLabel, UiTheme.Display, 18, UiTheme.Positive);
         powerHeader.AddChild(_powerValueLabel);
 
         _powerBar = new ProgressBar
@@ -229,24 +214,10 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             MaxValue = 100,
             Value = 0,
             ShowPercentage = false,
-            CustomMinimumSize = new Vector2(0, 18)
+            CustomMinimumSize = new Vector2(0, 14)
         };
-        var powerBg = new StyleBoxFlat
-        {
-            BgColor = new Color("#1a2b38"),
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4
-        };
-        var powerFill = new StyleBoxFlat
-        {
-            BgColor = new Color("#2ea043"),
-            CornerRadiusTopLeft = 4,
-            CornerRadiusTopRight = 4,
-            CornerRadiusBottomLeft = 4,
-            CornerRadiusBottomRight = 4
-        };
+        StyleBoxFlat powerBg = UiTheme.Fill(new Color("#ffffff14"), radius: 1);
+        StyleBoxFlat powerFill = UiTheme.Fill(UiTheme.Positive, radius: 1);
         _powerBar.AddThemeStyleboxOverride("background", powerBg);
         _powerBar.AddThemeStyleboxOverride("fill", powerFill);
         vbox.AddChild(_powerBar);
@@ -256,16 +227,14 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             Text = "EXPECTED CARRY -- YD",
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _powerDetailLabel.AddThemeFontSizeOverride("font_size", 12);
-        _powerDetailLabel.AddThemeColorOverride("font_color", new Color("#a8c2d4"));
+        UiTheme.Style(_powerDetailLabel, UiTheme.Body, 12, UiTheme.TextSecondary);
         vbox.AddChild(_powerDetailLabel);
 
         var accuracyHeader = new HBoxContainer();
         vbox.AddChild(accuracyHeader);
 
         _accuracyHeader = new Label { Text = "2. STRIKE TIMING", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _accuracyHeader.AddThemeFontSizeOverride("font_size", 13);
-        _accuracyHeader.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        UiTheme.Style(_accuracyHeader, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
         accuracyHeader.AddChild(_accuracyHeader);
 
         _accuracyDetailLabel = new Label
@@ -273,8 +242,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             Text = "CENTER IS TRUE",
             HorizontalAlignment = HorizontalAlignment.Right
         };
-        _accuracyDetailLabel.AddThemeFontSizeOverride("font_size", 12);
-        _accuracyDetailLabel.AddThemeColorOverride("font_color", new Color("#7ee787"));
+        UiTheme.Style(_accuracyDetailLabel, UiTheme.Label, 10, UiTheme.Positive, uppercase: true);
         accuracyHeader.AddChild(_accuracyDetailLabel);
 
         _accuracyTrack = new KickTimingTrack
@@ -290,8 +258,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Center,
             Visible = false
         };
-        _noticeLabel.AddThemeFontSizeOverride("font_size", 12);
-        _noticeLabel.AddThemeColorOverride("font_color", new Color("#ffd36e"));
+        UiTheme.Style(_noticeLabel, UiTheme.Heading, 12, UiTheme.Gold, uppercase: true);
         vbox.AddChild(_noticeLabel);
 
         _hintLabel = new Label
@@ -300,8 +267,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             HorizontalAlignment = HorizontalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        _hintLabel.AddThemeFontSizeOverride("font_size", 11);
-        _hintLabel.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        UiTheme.Style(_hintLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         vbox.AddChild(_hintLabel);
     }
 
@@ -600,20 +566,20 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         _powerBar.Value = shownPower * 100f;
         _powerValueLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{shownPower * 100f:0}%");
         _powerValueLabel.AddThemeColorOverride("font_color",
-            readout.PowerReaches ? new Color("#7ee787") : new Color("#ffd36e"));
+            readout.PowerReaches ? UiTheme.Positive : UiTheme.Gold);
         _attemptLabel.Text = readout.Attempt;
         _profileLabel.Text = $"{readout.Profile} · {readout.Style}";
         _weatherLabel.Text = readout.Weather;
         _windLabel.Text = readout.Wind;
         _aimLabel.Text = readout.Aim;
         _aimLabel.AddThemeColorOverride("font_color",
-            readout.AimOnTarget ? new Color("#ffd36e") : new Color("#ff8a80"));
+            readout.AimOnTarget ? UiTheme.Gold : UiTheme.Danger);
         _aimDetailLabel.Text = readout.AimDetail;
         _aimDetailLabel.AddThemeColorOverride("font_color",
-            readout.AimOnTarget ? new Color("#cde0ee") : new Color("#ffb0a8"));
+            readout.AimOnTarget ? UiTheme.TextSecondary : new Color("#ffb0a8"));
         _powerDetailLabel.Text = $"{readout.Distance}\n{readout.Verdict}";
         _powerDetailLabel.AddThemeColorOverride("font_color",
-            readout.PowerReaches ? new Color("#9fe3b0") : new Color("#ffd36e"));
+            readout.PowerReaches ? UiTheme.Positive : UiTheme.Gold);
         _accuracyTrack.Value = _accuracyValue;
         float absolute = MathF.Abs(_accuracyValue);
         string timing = absolute <= 0.18f ? "CENTER · TRUE"
@@ -622,9 +588,9 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         _accuracyDetailLabel.Text = string.Create(CultureInfo.InvariantCulture,
             $"{timing} · {absolute * 100f:0}%");
         _accuracyDetailLabel.AddThemeColorOverride("font_color",
-            absolute <= 0.18f ? new Color("#7ee787")
-            : absolute <= 0.5f ? new Color("#ffd36e")
-            : new Color("#ff8a80"));
+            absolute <= 0.18f ? UiTheme.Positive
+            : absolute <= 0.5f ? UiTheme.Gold
+            : UiTheme.Danger);
     }
 
     private void ShowNotice(string text)
@@ -693,7 +659,7 @@ internal sealed partial class KickAimTrack : Control
         float center = (left + right) * 0.5f;
         float y = size.Y * 0.5f;
         float half = (right - left) * 0.5f;
-        DrawRect(new Rect2(left, y - 9f, right - left, 18f), new Color("#142531"));
+        DrawRect(new Rect2(left, y - 9f, right - left, 18f), new Color("#ffffff12"));
 
         if (_goalKick)
         {
@@ -718,7 +684,7 @@ internal sealed partial class KickAimTrack : Control
         // The map is from the kicker's perspective: positive lateral is his left, drawn on the left.
         float lateral = Math.Clamp(_direction * _lateralMeters, -_extentMeters, _extentMeters);
         float x = center - lateral / _extentMeters * half;
-        Color needle = _onTarget ? new Color("#7ee787") : new Color("#ff6b6b");
+        Color needle = _onTarget ? UiTheme.Positive : UiTheme.Danger;
         DrawLine(new Vector2(x, y - 14f), new Vector2(x, y + 14f), needle, 3f);
         DrawCircle(new Vector2(x, y), 4f, needle, filled: true, width: -1f, antialiased: true);
         DrawLine(new Vector2(left, y + 16f), new Vector2(right, y + 16f),
@@ -756,16 +722,16 @@ internal sealed partial class KickTimingTrack : Control
         float center = (left + right) * 0.5f;
         float half = (right - left) * 0.5f;
         float y = size.Y * 0.5f;
-        DrawRect(new Rect2(left, y - 7f, right - left, 14f), new Color("#142531"));
+        DrawRect(new Rect2(left, y - 7f, right - left, 14f), new Color("#ffffff12"));
         DrawRect(new Rect2(center - EdgeWindow * half, y - 7f, EdgeWindow * 2f * half, 14f),
             new Color("#ffd36e33"));
         DrawRect(new Rect2(center - SweetWindow * half, y - 7f, SweetWindow * 2f * half, 14f),
             new Color("#2ea04399"));
         DrawLine(new Vector2(center, y - 9f), new Vector2(center, y + 9f), new Color("#ffffffbb"), 1f);
         float x = center + _value * half;
-        Color needle = MathF.Abs(_value) <= SweetWindow ? new Color("#7ee787")
-            : MathF.Abs(_value) <= EdgeWindow ? new Color("#ffd36e")
-            : new Color("#ff6b6b");
+        Color needle = MathF.Abs(_value) <= SweetWindow ? UiTheme.Positive
+            : MathF.Abs(_value) <= EdgeWindow ? UiTheme.Gold
+            : UiTheme.Danger;
         DrawLine(new Vector2(x, y - 11f), new Vector2(x, y + 11f), needle, 3f);
     }
 }

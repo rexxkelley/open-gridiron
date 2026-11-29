@@ -397,6 +397,7 @@ internal sealed class FieldScrimmageMarkers
         });
         _downBoxLabel = new Label3D
         {
+            Font = UiTheme.Heading,
             Name = "DownBoxLabel",
             Text = "1 & 10",
             Position = new Vector3(0f, 1.35f, 0f),

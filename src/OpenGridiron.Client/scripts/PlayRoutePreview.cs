@@ -382,6 +382,7 @@ internal sealed class PlayRoutePreview
         {
             var label = new Label3D
             {
+                Font = UiTheme.Heading,
                 Name = $"OffenseArtLabel{_labels.Count}",
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 NoDepthTest = true,

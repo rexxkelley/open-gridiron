@@ -77,7 +77,7 @@ internal static class KickMeterModel
 
         return new KickMeterReadout(profile, style, attempt, distance, verdict, reaches, aim, aimDetail,
             aimOnTarget, "WIND: CALM",
-            $"WEATHER PROFILE: {FormatWeather(snapshot.Config.WeatherProfile)}", false,
+            $"WEATHER: {FormatWeather(snapshot.Config.WeatherProfile)}", false,
             expectedCarryYards, attemptYards);
     }
 

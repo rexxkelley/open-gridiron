@@ -97,7 +97,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             AnchorRight = 1,
             AnchorTop = 0,
             AnchorBottom = 1,
-            Color = new Color("#09111999"),
+            Color = new Color(UiTheme.Ink, 0.4f),
             MouseFilter = Control.MouseFilterEnum.Ignore
         });
 
@@ -327,7 +327,9 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
 
     private (Control Panel, Button PlayButton) BuildMainMenu(Control parent)
     {
-        var center = new CenterContainer
+        UiTheme.EnsureInstalled();
+        // Front-end layout: left-docked hero wordmark and menu over a fading ink gradient, live field on the right.
+        var screen = new Control
         {
             Name = "MainMenuCenter",
             AnchorLeft = 0,
@@ -335,62 +337,146 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             AnchorTop = 0,
             AnchorBottom = 1
         };
-        parent.AddChild(center);
+        parent.AddChild(screen);
 
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(460, 0) };
-        card.AddThemeStyleboxOverride("panel", CreatePanelStyle(new Color("#4ebaff")));
-        center.AddChild(card);
-
-        var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 14);
-        card.AddChild(vbox);
-
-        var title = new Label
+        var fade = new Gradient();
+        fade.SetColor(0, new Color(UiTheme.Ink, 0.97f));
+        fade.SetColor(1, new Color(UiTheme.Ink, 0f));
+        fade.AddPoint(0.45f, new Color(UiTheme.Ink, 0.85f));
+        screen.AddChild(new TextureRect
         {
-            Text = "OPENGRIDIRON",
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        title.AddThemeFontSizeOverride("font_size", 36);
-        title.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
-        vbox.AddChild(title);
+            Name = "MainMenuFade",
+            AnchorLeft = 0,
+            AnchorRight = 0.75f,
+            AnchorTop = 0,
+            AnchorBottom = 1,
+            Texture = new GradientTexture2D { Gradient = fade, Width = 256, Height = 4 },
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.Scale,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        });
 
-        var subtitle = new Label
+        var column = new VBoxContainer
         {
-            Text = "AUTHORITATIVE 11v11 FOOTBALL SIMULATION",
-            HorizontalAlignment = HorizontalAlignment.Center
+            Name = "MainMenuColumn",
+            AnchorLeft = 0,
+            AnchorRight = 0,
+            AnchorTop = 0.5f,
+            AnchorBottom = 0.5f,
+            OffsetLeft = 80,
+            OffsetRight = 560,
+            OffsetTop = -250,
+            OffsetBottom = 250,
+            Alignment = BoxContainer.AlignmentMode.Center
         };
-        subtitle.AddThemeFontSizeOverride("font_size", 13);
-        subtitle.AddThemeColorOverride("font_color", new Color("#7ec8f2"));
-        vbox.AddChild(subtitle);
+        column.AddThemeConstantOverride("separation", 8);
+        screen.AddChild(column);
 
-        vbox.AddChild(new HSeparator());
+        column.AddChild(UiTheme.Text("11v11 · AUTHORITATIVE SIMULATION", UiTheme.Label, 12, UiTheme.Accent));
 
-        Button exhibitionBtn = CreateMenuButton("Exhibition Match", primary: true);
+        var wordmark = new HBoxContainer();
+        wordmark.AddThemeConstantOverride("separation", 0);
+        column.AddChild(wordmark);
+        wordmark.AddChild(UiTheme.Text("OPEN", UiTheme.Display, 64, UiTheme.TextPrimary));
+        wordmark.AddChild(UiTheme.Text("GRIDIRON", UiTheme.Display, 64, UiTheme.Accent));
+
+        column.AddChild(new ColorRect
+        {
+            CustomMinimumSize = new Vector2(96, 4),
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin,
+            Color = UiTheme.TextPrimary,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        });
+        column.AddChild(new Control { CustomMinimumSize = new Vector2(0, 18) });
+
+        Label description = UiTheme.Text(string.Empty, UiTheme.Body, 14, UiTheme.TextSecondary);
+        description.Name = "MainMenuDescription";
+        description.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        description.CustomMinimumSize = new Vector2(420, 40);
+
+        Button exhibitionBtn = AddFrontEndItem(column, description, "Exhibition Match",
+            "Four quarters, coin toss to final whistle. Human or AI on either sideline.", primary: true);
         exhibitionBtn.Pressed += ShowSetupScreen;
-        vbox.AddChild(exhibitionBtn);
 
-        Button practiceBtn = CreateMenuButton("11v11 Practice Mode");
+        Button practiceBtn = AddFrontEndItem(column, description, "11v11 Practice Mode",
+            "Run plays against a live defense with no clock and no score.");
         practiceBtn.Pressed += () => StartPracticeRequested?.Invoke();
-        vbox.AddChild(practiceBtn);
 
-        Button settingsBtn = CreateMenuButton("Controls, Audio & Feel");
+        Button settingsBtn = AddFrontEndItem(column, description, "Controls, Audio & Feel",
+            "Volume, haptics, camera shake and on-field overlays.");
         settingsBtn.Pressed += () => ShowSettingsModal();
-        vbox.AddChild(settingsBtn);
 
-        Button quitBtn = CreateMenuButton("Quit");
+        Button quitBtn = AddFrontEndItem(column, description, "Quit", "Exit to desktop.");
         quitBtn.Pressed += () => QuitRequested?.Invoke();
-        vbox.AddChild(quitBtn);
 
-        var footer = new Label
+        column.AddChild(new Control { CustomMinimumSize = new Vector2(0, 10) });
+        column.AddChild(description);
+        description.Text = "Four quarters, coin toss to final whistle. Human or AI on either sideline.";
+
+        var footer = new HBoxContainer
         {
-            Text = "Keyboard & Gamepad Supported   ·   Enter/A Select   ·   Esc/B Back",
-            HorizontalAlignment = HorizontalAlignment.Center
+            Name = "MainMenuLegend",
+            AnchorLeft = 0,
+            AnchorRight = 1,
+            AnchorTop = 1,
+            AnchorBottom = 1,
+            OffsetLeft = 80,
+            OffsetTop = -44,
+            OffsetBottom = -20
         };
-        footer.AddThemeFontSizeOverride("font_size", 11);
-        footer.AddThemeColorOverride("font_color", new Color("#8ba7ba"));
-        vbox.AddChild(footer);
+        footer.AddThemeConstantOverride("separation", 8);
+        screen.AddChild(footer);
+        AddLegendItem(footer, "ENTER/A", "SELECT");
+        AddLegendItem(footer, "ESC/B", "BACK");
+        footer.AddChild(UiTheme.Text("KEYBOARD & GAMEPAD SUPPORTED", UiTheme.Label, 10, UiTheme.TextMuted));
 
-        return (center, exhibitionBtn);
+        return (screen, exhibitionBtn);
+    }
+
+    /// <summary>Large left-aligned front-end item; focusing it updates the shared description line.</summary>
+    private static Button AddFrontEndItem(VBoxContainer column, Label description, string text, string blurb,
+        bool primary = false)
+    {
+        var button = new Button
+        {
+            Text = text.ToUpperInvariant(),
+            Alignment = HorizontalAlignment.Left,
+            FocusMode = Control.FocusModeEnum.All,
+            CustomMinimumSize = new Vector2(420, 50),
+            SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin
+        };
+        button.AddThemeFontOverride("font", UiTheme.Display);
+        button.AddThemeFontSizeOverride("font_size", 22);
+        StyleBoxFlat idle = UiTheme.ButtonFill(new Color("#00000000"));
+        idle.ContentMarginLeft = 18;
+        StyleBoxFlat hot = UiTheme.ButtonFill(UiTheme.TextPrimary);
+        hot.ContentMarginLeft = 18;
+        hot.BorderColor = UiTheme.Accent;
+        hot.BorderWidthLeft = 6;
+        StyleBoxFlat hover = UiTheme.ButtonFill(new Color("#ffffff1a"));
+        hover.ContentMarginLeft = 18;
+        button.AddThemeStyleboxOverride("normal", idle);
+        button.AddThemeStyleboxOverride("hover", hover);
+        button.AddThemeStyleboxOverride("pressed", hot);
+        button.AddThemeStyleboxOverride("focus", hot);
+        button.AddThemeColorOverride("font_color", primary ? UiTheme.TextPrimary : UiTheme.TextSecondary);
+        button.AddThemeColorOverride("font_hover_color", UiTheme.TextPrimary);
+        button.AddThemeColorOverride("font_focus_color", UiTheme.TextOnLight);
+        button.AddThemeColorOverride("font_pressed_color", UiTheme.TextOnLight);
+        button.FocusEntered += () => description.Text = blurb;
+        button.MouseEntered += () => description.Text = blurb;
+        column.AddChild(button);
+        return button;
+    }
+
+    /// <summary>Key glyph plus caption for screen legends.</summary>
+    internal static void AddLegendItem(HBoxContainer row, string keys, string caption)
+    {
+        row.AddChild(ExhibitionPlayCallerUi.CreateKeyGlyph(keys));
+        Label label = UiTheme.Text(caption, UiTheme.Label, 10, UiTheme.TextSecondary);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        row.AddChild(label);
+        row.AddChild(new Control { CustomMinimumSize = new Vector2(10, 0) });
     }
 
     private (Control Panel, PanelContainer AwayCard, StyleBoxFlat AwayStyle, TextureRect AwayLogo, Label AwayName,
@@ -409,30 +495,36 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         };
         parent.AddChild(center);
 
-        var outer = new PanelContainer { CustomMinimumSize = new Vector2(880, 0) };
-        outer.AddThemeStyleboxOverride("panel", CreatePanelStyle(new Color("#4ebaff")));
+        var outer = new PanelContainer { CustomMinimumSize = new Vector2(920, 0) };
+        outer.AddThemeStyleboxOverride("panel", CreatePanelStyle(UiTheme.Accent));
         center.AddChild(outer);
 
         var vbox = new VBoxContainer();
         vbox.AddThemeConstantOverride("separation", 14);
         outer.AddChild(vbox);
 
+        Label kicker = UiTheme.Text("EXHIBITION", UiTheme.Label, 11, UiTheme.Accent);
+        kicker.HorizontalAlignment = HorizontalAlignment.Center;
+        vbox.AddChild(kicker);
         var header = new Label
         {
             Text = "EXHIBITION MATCH SETUP",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        header.AddThemeFontSizeOverride("font_size", 24);
-        header.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(header, UiTheme.Display, 32, UiTheme.TextPrimary);
         vbox.AddChild(header);
 
         var teamsRow = new HBoxContainer();
-        teamsRow.AddThemeConstantOverride("separation", 18);
+        teamsRow.AddThemeConstantOverride("separation", 14);
         vbox.AddChild(teamsRow);
 
         (PanelContainer awayCard, StyleBoxFlat awayStyle, TextureRect awayLogo, Label awayName, Label awayIdentity,
             Button awayControl) = BuildTeamCard("AWAY TEAM", isHome: false);
         teamsRow.AddChild(awayCard);
+
+        Label versus = UiTheme.Text("VS", UiTheme.Display, 28, UiTheme.TextMuted);
+        versus.VerticalAlignment = VerticalAlignment.Center;
+        teamsRow.AddChild(versus);
 
         (PanelContainer homeCard, StyleBoxFlat homeStyle, TextureRect homeLogo, Label homeName, Label homeIdentity,
             Button homeControl) = BuildTeamCard("HOME TEAM", isHome: true);
@@ -488,12 +580,15 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     private (PanelContainer Card, StyleBoxFlat Style, TextureRect Logo, Label Name, Label Identity, Button ControlBtn)
         BuildTeamCard(string sideTitle, bool isHome)
     {
-        StyleBoxFlat style = CreatePanelStyle(new Color("#3f5a66"));
-        style.BgColor = new Color("#12202ce8");
+        StyleBoxFlat style = UiTheme.Panel(UiTheme.HairlineStrong, accentWidth: 6, background: UiTheme.SurfaceRaised);
+        style.ContentMarginLeft = 16;
+        style.ContentMarginRight = 16;
+        style.ContentMarginTop = 14;
+        style.ContentMarginBottom = 14;
         var card = new PanelContainer
         {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(390, 0)
+            CustomMinimumSize = new Vector2(380, 0)
         };
         card.AddThemeStyleboxOverride("panel", style);
 
@@ -506,15 +601,14 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             Text = sideTitle,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        sideLabel.AddThemeFontSizeOverride("font_size", 13);
-        sideLabel.AddThemeColorOverride("font_color", new Color("#8fb4cc"));
+        UiTheme.Style(sideLabel, UiTheme.Label, 11, UiTheme.TextSecondary);
         vbox.AddChild(sideLabel);
 
         var selectorRow = new HBoxContainer();
         selectorRow.AddThemeConstantOverride("separation", 10);
         vbox.AddChild(selectorRow);
 
-        Button prevBtn = CreateMenuButton("<");
+        Button prevBtn = CreateMenuButton("◀");
         prevBtn.CustomMinimumSize = new Vector2(44, 44);
         prevBtn.Pressed += () => CycleTeam(isHome, -1);
         selectorRow.AddChild(prevBtn);
@@ -535,11 +629,10 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             VerticalAlignment = VerticalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
-        nameLabel.AddThemeFontSizeOverride("font_size", 19);
-        nameLabel.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(nameLabel, UiTheme.Display, 22, UiTheme.TextPrimary, uppercase: true);
         selectorRow.AddChild(nameLabel);
 
-        Button nextBtn = CreateMenuButton(">");
+        Button nextBtn = CreateMenuButton("▶");
         nextBtn.CustomMinimumSize = new Vector2(44, 44);
         nextBtn.Pressed += () => CycleTeam(isHome, 1);
         selectorRow.AddChild(nextBtn);
@@ -549,8 +642,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        identityLabel.AddThemeFontSizeOverride("font_size", 12);
-        identityLabel.AddThemeColorOverride("font_color", new Color("#bfd4e3"));
+        UiTheme.Style(identityLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         vbox.AddChild(identityLabel);
 
         Button controlBtn = CreateMenuButton(isHome ? "Control: HUMAN" : "Control: AI");
@@ -587,8 +679,8 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         };
         parent.AddChild(center);
 
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(540, 0) };
-        card.AddThemeStyleboxOverride("panel", CreatePanelStyle(new Color("#ffd36e")));
+        var card = new PanelContainer { CustomMinimumSize = new Vector2(580, 0) };
+        card.AddThemeStyleboxOverride("panel", CreateModalStyle(UiTheme.Accent));
         center.AddChild(card);
 
         var vbox = new VBoxContainer();
@@ -600,8 +692,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             Text = "CONTROLS, AUDIO & GAMEPLAY FEEL",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        title.AddThemeFontSizeOverride("font_size", 20);
-        title.AddThemeColorOverride("font_color", new Color("#f3f8fc"));
+        UiTheme.Style(title, UiTheme.Display, 24, UiTheme.TextPrimary);
         vbox.AddChild(title);
 
         HSlider master = AddSliderRow(vbox, "Master Volume");
@@ -638,8 +729,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        controlsInfo.AddThemeFontSizeOverride("font_size", 11);
-        controlsInfo.AddThemeColorOverride("font_color", new Color("#a8c2d4"));
+        UiTheme.Style(controlsInfo, UiTheme.Body, 11, UiTheme.TextSecondary);
         vbox.AddChild(controlsInfo);
 
         Button closeBtn = CreateMenuButton("Done", primary: true);
@@ -760,7 +850,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         var row = new HBoxContainer();
         row.AddThemeConstantOverride("separation", 12);
         var label = new Label { Text = labelText, CustomMinimumSize = new Vector2(180, 0) };
-        label.AddThemeFontSizeOverride("font_size", 14);
+        UiTheme.Style(label, UiTheme.Heading, 14, UiTheme.TextPrimary, uppercase: true);
         row.AddChild(label);
 
         var slider = new HSlider
@@ -780,66 +870,61 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     {
         var toggle = new CheckButton
         {
-            Text = labelText,
+            Text = labelText.ToUpperInvariant(),
             FocusMode = Control.FocusModeEnum.All
         };
         toggle.AddThemeFontSizeOverride("font_size", 14);
+        toggle.AddThemeFontOverride("font", UiTheme.Heading);
         parent.AddChild(toggle);
         return toggle;
     }
 
-    internal static StyleBoxFlat CreatePanelStyle(Color borderColor) => new()
+    internal static StyleBoxFlat CreatePanelStyle(Color borderColor)
     {
-        BgColor = new Color("#0e1821e8"),
-        BorderColor = borderColor,
-        BorderWidthLeft = 2,
-        BorderWidthRight = 2,
-        BorderWidthTop = 2,
-        BorderWidthBottom = 2,
-        CornerRadiusTopLeft = 10,
-        CornerRadiusTopRight = 10,
-        CornerRadiusBottomLeft = 10,
-        CornerRadiusBottomRight = 10,
-        ContentMarginLeft = 24,
-        ContentMarginRight = 24,
-        ContentMarginTop = 20,
-        ContentMarginBottom = 20
-    };
+        UiTheme.EnsureInstalled();
+        StyleBoxFlat style = UiTheme.Panel(borderColor, accentWidth: 3, background: UiTheme.SurfaceSolid);
+        style.ContentMarginLeft = 22;
+        style.ContentMarginRight = 22;
+        style.ContentMarginTop = 18;
+        style.ContentMarginBottom = 18;
+        return style;
+    }
+
+    /// <summary>Panel style for a modal card; its wide soft shadow dims everything behind the card.</summary>
+    internal static StyleBoxFlat CreateModalStyle(Color accent)
+    {
+        StyleBoxFlat style = CreatePanelStyle(accent);
+        style.ShadowColor = new Color(UiTheme.Ink, 0.72f);
+        style.ShadowSize = 1400;
+        return style;
+    }
 
     internal static Button CreateMenuButton(string text, bool primary = false)
     {
+        UiTheme.EnsureInstalled();
         var button = new Button
         {
             Text = text,
             FocusMode = Control.FocusModeEnum.All,
             CustomMinimumSize = new Vector2(0, 40)
         };
+        button.AddThemeFontOverride("font", UiTheme.Heading);
         button.AddThemeFontSizeOverride("font_size", 16);
-        Color baseBg = primary ? new Color("#1d5f8a") : new Color("#162634");
-        Color hoverBg = primary ? new Color("#2677ac") : new Color("#1f3548");
-        Color border = primary ? new Color("#64c8ff") : new Color("#385266");
-        button.AddThemeStyleboxOverride("normal", ButtonStyle(baseBg, border));
-        button.AddThemeStyleboxOverride("hover", ButtonStyle(hoverBg, new Color("#7ed4ff")));
-        button.AddThemeStyleboxOverride("focus", ButtonStyle(hoverBg, new Color("#ffd36e"), borderWidth: 2));
-        button.AddThemeStyleboxOverride("pressed", ButtonStyle(new Color("#144261"), new Color("#ffd36e")));
+        if (primary)
+        {
+            // Primary actions read as the signal color; text flips to ink for contrast.
+            button.AddThemeStyleboxOverride("normal", UiTheme.ButtonFill(UiTheme.Accent));
+            button.AddThemeStyleboxOverride("hover", UiTheme.ButtonFill(UiTheme.Accent.Lightened(0.12f)));
+            button.AddThemeStyleboxOverride("pressed", UiTheme.ButtonFill(UiTheme.Accent.Darkened(0.15f)));
+            button.AddThemeStyleboxOverride("disabled", UiTheme.ButtonFill(UiTheme.AccentDeep.Darkened(0.4f)));
+            button.AddThemeColorOverride("font_color", UiTheme.TextOnLight);
+            button.AddThemeColorOverride("font_hover_color", UiTheme.TextOnLight);
+            button.AddThemeColorOverride("font_focus_color", UiTheme.TextOnLight);
+            button.AddThemeColorOverride("font_pressed_color", UiTheme.TextOnLight);
+            button.AddThemeColorOverride("font_hover_pressed_color", UiTheme.TextOnLight);
+        }
+
+        button.AddThemeStyleboxOverride("focus", UiTheme.FocusRing());
         return button;
     }
-
-    private static StyleBoxFlat ButtonStyle(Color bg, Color border, int borderWidth = 1) => new()
-    {
-        BgColor = bg,
-        BorderColor = border,
-        BorderWidthLeft = borderWidth,
-        BorderWidthRight = borderWidth,
-        BorderWidthTop = borderWidth,
-        BorderWidthBottom = borderWidth,
-        CornerRadiusTopLeft = 6,
-        CornerRadiusTopRight = 6,
-        CornerRadiusBottomLeft = 6,
-        CornerRadiusBottomRight = 6,
-        ContentMarginLeft = 14,
-        ContentMarginRight = 14,
-        ContentMarginTop = 8,
-        ContentMarginBottom = 8
-    };
 }

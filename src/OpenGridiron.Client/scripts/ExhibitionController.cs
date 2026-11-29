@@ -697,6 +697,8 @@ public sealed partial class ExhibitionController : Node3D
             SyncUiAndWorld(snap, force: true);
         };
 
+        _playCaller.CallerSheetVisibilityChanged += visible => _hud.SetMatchStatsSuppressed(visible);
+
         _playCaller.TimeoutRequested += caller =>
         {
             // The caller reports the team it is showing; in human-vs-human the defense caller must charge the

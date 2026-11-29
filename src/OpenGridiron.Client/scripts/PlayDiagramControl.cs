@@ -580,17 +580,16 @@ public sealed partial class PlayDiagramControl : Control
             return;
         }
 
-        // Field chalkboard background with subtle alternating turf bands.
-        DrawRect(new Rect2(Vector2.Zero, size), new Color("#0c1d24"), filled: true);
+        // Broadcast chalkboard: near-black slate with faint bands, hash ticks and yard lines.
+        DrawRect(new Rect2(Vector2.Zero, size), new Color("#080c12"), filled: true);
         const int bands = 5;
         float bandH = size.Y / bands;
         for (int i = 0; i < bands; i += 2)
         {
-            DrawRect(new Rect2(0f, i * bandH, size.X, bandH), new Color("#102730"), filled: true);
+            DrawRect(new Rect2(0f, i * bandH, size.X, bandH), new Color("#0c1119"), filled: true);
         }
 
-        // Faint horizontal yard lines and hash ticks.
-        var yardColor = new Color("#ffffff18");
+        var yardColor = new Color("#ffffff14");
         for (int i = 1; i < bands; i++)
         {
             float y = i * bandH;
@@ -606,7 +605,7 @@ public sealed partial class PlayDiagramControl : Control
 
         // Line of scrimmage.
         float losY = _model.LineOfScrimmageY * size.Y;
-        DrawLine(new Vector2(4f, losY), new Vector2(size.X - 4f, losY), new Color("#5fc4ff99"), _largeMode ? 2f : 1.5f);
+        DrawLine(new Vector2(4f, losY), new Vector2(size.X - 4f, losY), new Color("#ffffff66"), _largeMode ? 1.6f : 1.2f);
 
         // 1. Defensive coverage zone ovals (drawn beneath stems & players).
         foreach (DiagramZoneBubble zone in _model.Zones)
@@ -718,9 +717,12 @@ public sealed partial class PlayDiagramControl : Control
             }
         }
 
-        // Subtle frame border.
-        Color border = _highlighted ? new Color("#ffd36e") : _accentColor with { A = 0.45f };
-        DrawRect(new Rect2(Vector2.Zero, size), border, filled: false, width: _highlighted ? 2f : 1f);
+        // Hairline frame; a focused card's diagram gets the signal-color underline.
+        DrawRect(new Rect2(Vector2.Zero, size), new Color("#ffffff14"), filled: false, width: 1f);
+        if (_highlighted)
+        {
+            DrawRect(new Rect2(0f, size.Y - 3f, size.X, 3f), UiTheme.Accent, filled: true);
+        }
     }
 
     private void DrawEllipse(Vector2 center, float rx, float ry, Color fill, Color outline, float outlineWidth)

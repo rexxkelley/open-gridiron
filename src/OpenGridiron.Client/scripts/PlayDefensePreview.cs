@@ -269,6 +269,7 @@ internal sealed class PlayDefensePreview
         {
             var label = new Label3D
             {
+                Font = UiTheme.Heading,
                 Name = $"DefenseArtLabel{_labels.Count}",
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 NoDepthTest = true,

@@ -221,6 +221,7 @@ internal sealed class PlayView
 
         _passProfileCue = new Label3D
         {
+            Font = UiTheme.Heading,
             Name = "PassProfileCue",
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             PixelSize = 0.011f,
@@ -235,6 +236,7 @@ internal sealed class PlayView
         {
             var label = new Label3D
             {
+                Font = UiTheme.Heading,
                 Name = $"AssignmentP{actor.PlayerId.Value}",
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 PixelSize = 0.010f,
@@ -252,6 +254,7 @@ internal sealed class PlayView
 
         _quarterbackLabel = new Label3D
         {
+            Font = UiTheme.Heading,
             Name = "QuarterbackRead",
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
             PixelSize = 0.011f,
@@ -277,20 +280,12 @@ internal sealed class PlayView
         scene.AddChild(hud);
 
         // Top-left broadcast scorebug-style status bar.
-        _statusStyle = new StyleBoxFlat
-        {
-            BgColor = new Color("#0e1821e6"),
-            BorderColor = OffenseAccent,
-            BorderWidthLeft = 3,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 14,
-            ContentMarginRight = 16,
-            ContentMarginTop = 9,
-            ContentMarginBottom = 9
-        };
+        UiTheme.EnsureInstalled();
+        _statusStyle = UiTheme.SidePanel(OffenseAccent, accentWidth: 4);
+        _statusStyle.ContentMarginLeft = 14;
+        _statusStyle.ContentMarginRight = 16;
+        _statusStyle.ContentMarginTop = 9;
+        _statusStyle.ContentMarginBottom = 9;
         _statusPanel = new PanelContainer
         {
             Name = "PlayStatusPanel",
@@ -301,29 +296,17 @@ internal sealed class PlayView
         _statusPanel.AddThemeStyleboxOverride("panel", _statusStyle);
         hud.AddChild(_statusPanel);
         _status = new Label { Name = "PlayStatus", Text = string.Empty };
-        _status.AddThemeFontSizeOverride("font_size", 17);
+        UiTheme.Style(_status, UiTheme.Heading, 16, UiTheme.TextPrimary);
         _status.AddThemeColorOverride("font_outline_color", new Color("#0c141a"));
         _status.AddThemeConstantOverride("outline_size", 4);
         _statusPanel.AddChild(_status);
 
         // Centered color-coded outcome / impact banner.
-        _bannerStyle = new StyleBoxFlat
-        {
-            BgColor = new Color("#102a1be8"),
-            BorderColor = new Color("#2ea043"),
-            BorderWidthLeft = 3,
-            BorderWidthRight = 3,
-            BorderWidthTop = 2,
-            BorderWidthBottom = 2,
-            CornerRadiusTopLeft = 8,
-            CornerRadiusTopRight = 8,
-            CornerRadiusBottomLeft = 8,
-            CornerRadiusBottomRight = 8,
-            ContentMarginLeft = 22,
-            ContentMarginRight = 22,
-            ContentMarginTop = 10,
-            ContentMarginBottom = 10
-        };
+        _bannerStyle = UiTheme.Panel(new Color("#2ea043"), accentWidth: 4, background: UiTheme.SurfaceSolid);
+        _bannerStyle.ContentMarginLeft = 26;
+        _bannerStyle.ContentMarginRight = 26;
+        _bannerStyle.ContentMarginTop = 8;
+        _bannerStyle.ContentMarginBottom = 9;
         _bannerPanel = new PanelContainer
         {
             Name = "OutcomeBanner",
@@ -342,7 +325,7 @@ internal sealed class PlayView
             Name = "OutcomeBannerLabel",
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        _banner.AddThemeFontSizeOverride("font_size", 22);
+        UiTheme.Style(_banner, UiTheme.Display, 26, UiTheme.TextPrimary, uppercase: true);
         _banner.AddThemeColorOverride("font_outline_color", new Color("#0a1218"));
         _banner.AddThemeConstantOverride("outline_size", 5);
         _bannerPanel.AddChild(_banner);
@@ -364,23 +347,10 @@ internal sealed class PlayView
             GrowVertical = Control.GrowDirection.End,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _sessionPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color("#0f1c26d8"),
-            BorderColor = new Color("#3f5a66"),
-            BorderWidthLeft = 2,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 11,
-            ContentMarginRight = 11,
-            ContentMarginTop = 7,
-            ContentMarginBottom = 7
-        });
+        _sessionPanel.AddThemeStyleboxOverride("panel", UiTheme.SidePanel(UiTheme.HairlineStrong, accentWidth: 2));
         hud.AddChild(_sessionPanel);
         _session = new Label { Name = "PlaySession" };
-        _session.AddThemeFontSizeOverride("font_size", 11);
+        UiTheme.Style(_session, UiTheme.Label, 10, UiTheme.TextSecondary);
         _session.AddThemeConstantOverride("line_spacing", -2);
         _session.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         _sessionPanel.AddChild(_session);
@@ -396,27 +366,10 @@ internal sealed class PlayView
             OffsetBottom = -12,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        _helpPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
-        {
-            BgColor = new Color("#0e1821cc"),
-            BorderColor = new Color("#2e4452"),
-            BorderWidthLeft = 1,
-            BorderWidthRight = 1,
-            BorderWidthTop = 1,
-            BorderWidthBottom = 1,
-            CornerRadiusTopLeft = 6,
-            CornerRadiusTopRight = 6,
-            CornerRadiusBottomLeft = 6,
-            CornerRadiusBottomRight = 6,
-            ContentMarginLeft = 12,
-            ContentMarginRight = 14,
-            ContentMarginTop = 5,
-            ContentMarginBottom = 5
-        });
+        _helpPanel.AddThemeStyleboxOverride("panel", UiTheme.Tile(UiTheme.Surface, UiTheme.Hairline, borderWidth: 1, margin: 8));
         hud.AddChild(_helpPanel);
         _help = new Label { Name = "PlayHelp", Text = string.Empty };
-        _help.AddThemeFontSizeOverride("font_size", 13);
-        _help.AddThemeColorOverride("font_color", new Color("#dce9f2"));
+        UiTheme.Style(_help, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
         _helpPanel.AddChild(_help);
 
         RebuildReceiverBadges(initial);
@@ -1344,6 +1297,7 @@ internal sealed class PlayView
 
             var badge = new Label3D
             {
+                Font = UiTheme.Heading,
                 Name = $"ReceiverBadge{index + 1}",
                 Text = PlayControls.ReceiverBadgeLabel(index, gamepadConnected),
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,

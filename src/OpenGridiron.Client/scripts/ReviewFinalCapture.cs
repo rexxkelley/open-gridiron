@@ -10,7 +10,7 @@ using OpenGridiron.Simulation.Teams;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// Review capture (<c>--review-final-capture &lt;dir&gt; --group &lt;1|2|3&gt;</c>). Every frame is reached through the
+/// Review capture (<c>--review-final-capture &lt;dir&gt; --group &lt;1|2|3|4&gt;</c>). Every frame is reached through the
 /// authority: commands go through <see cref="ExhibitionController.TrySubmitGameCommand"/>, caller cards and the
 /// kick meter are activated through their production handlers, and live kicks run on the controller's own
 /// fixed-tick loop. Nothing here synthesizes a snapshot, so the frames show what a player would see.
@@ -36,6 +36,9 @@ public sealed partial class MainMenuRouter
                     break;
                 case "3":
                     await CaptureGroupThree();
+                    break;
+                case "4":
+                    await CaptureGroupFour();
                     break;
                 default:
                     throw new ArgumentException($"Unknown review group '{group}'.");
@@ -119,6 +122,34 @@ public sealed partial class MainMenuRouter
         ExhibitionSnapshot last = controller.Match.Snapshot;
         throw new InvalidOperationException(
             $"Review step '{what}' did not finish (phase={last.Phase}, poss={last.Possession}, down={last.DownDistance.Down}).");
+    }
+
+    /// <summary>
+    /// Geometric audit: any two visible HUD, caller or meter surfaces whose screen rects intersect. Two-pixel slack
+    /// absorbs shadows and rounding.
+    /// </summary>
+    private static IEnumerable<string> OverlappingSurfaces(ExhibitionController controller)
+    {
+        var surfaces = controller.Hud.VisibleSurfacesForCheck()
+            .Concat(controller.PlayCaller.VisibleSurfacesForCheck())
+            .ToList();
+        if (controller.KickMeter.IsActive && controller.KickMeter.Visible)
+        {
+            surfaces.Add(("kick-meter", controller.KickMeter.PanelRectForCheck));
+        }
+
+        for (int i = 0; i < surfaces.Count; i++)
+        {
+            for (int j = i + 1; j < surfaces.Count; j++)
+            {
+                Rect2 a = surfaces[i].Rect.Grow(-2f);
+                Rect2 b = surfaces[j].Rect.Grow(-2f);
+                if (a.Intersects(b))
+                {
+                    yield return $"overlap {surfaces[i].Name}{surfaces[i].Rect}/{surfaces[j].Name}{surfaces[j].Rect}";
+                }
+            }
+        }
     }
 
     private static void Require(bool condition, string message)
@@ -469,7 +500,8 @@ public sealed partial class MainMenuRouter
             string overlays = string.Create(CultureInfo.InvariantCulture,
                 $"caller={ui.IsPlayCallerVisible} presnap={ui.IsPreSnapBarVisible} strip={ui.IsReturnSelectionVisible} " +
                 $"meter={c.KickMeter.IsActive} pen={c.Hud.IsPenaltyPromptVisible} half={c.Hud.IsHalftimeVisible} " +
-                $"post={c.Hud.IsPostgameVisible} toss={c.Hud.IsCoinTossVisible}");
+                $"post={c.Hud.IsPostgameVisible} toss={c.Hud.IsCoinTossVisible} banner={c.Hud.BannerVisible} " +
+                $"card={c.Hud.IsIdentityCueVisible} ticker={c.Hud.IsMatchStatsVisible} prev={ui.IsPreviousMatchupVisible}");
             string state = $"{s.Phase}|{kind}|{s.Possession}|{overlays}";
             if (state != lastState)
             {
@@ -486,6 +518,9 @@ public sealed partial class MainMenuRouter
                     c.Hud.IsHalftimeVisible, c.Hud.IsPostgameVisible, c.Hud.IsCoinTossVisible }.Count(static v => v);
                 if (modals > 1) problems.Add($"{modals} modal surfaces stacked");
                 if (ui.IsPlayCallerVisible && c.Hud.IsIdentityCueVisible) problems.Add("identity card under the caller");
+                // Measure after a layout pass; rects read in the same tick as a visibility change are stale.
+                await WaitFramesAsync(2);
+                problems.AddRange(OverlappingSurfaces(c));
                 if (problems.Count > 0 && audits < 12)
                 {
                     audits++;
