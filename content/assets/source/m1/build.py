@@ -16,6 +16,8 @@ EXPORT = SOURCE.parents[1] / "export" / "m1"
 SIDES = (("L", 1), ("R", -1))
 # Modern short, tight sleeve: fraction of the shoulder-to-wrist line the jersey covers.
 SLEEVE_END = .215
+# Relaxation passes along garment edge loops (hems, cuffs, collar).
+EDGE_SMOOTHING = 12
 
 
 def material(name, rgb, roughness, metal=0):
@@ -448,6 +450,19 @@ def body(rig, athlete):
         interior = [v for v in fabric.verts if not v.is_boundary]
         for _ in range(smooth):
             bmesh.ops.smooth_vert(fabric, verts=interior, factor=.5, use_axis_x=True, use_axis_y=True,
+                                  use_axis_z=True)
+        # Hems, cuffs and the collar follow the body's face boundaries; relax each edge loop into a clean line.
+        rim = [v for v in fabric.verts if v.is_boundary]
+        neighbours = {v: [e.other_vert(v) for e in v.link_edges if e.is_boundary] for v in rim}
+        for _ in range(EDGE_SMOOTHING):
+            moved = {v: v.co * .5 + sum((n.co for n in near), Vector()) * (.5 / len(near))
+                     for v, near in neighbours.items() if len(near) == 2}
+            for v, co in moved.items():
+                v.co = co
+        # Carry the edge relaxation one ring inward so the hem does not pinch.
+        inner_ring = list({e.other_vert(v) for v in rim for e in v.link_edges if not e.other_vert(v).is_boundary})
+        for _ in range(2):
+            bmesh.ops.smooth_vert(fabric, verts=inner_ring, factor=.5, use_axis_x=True, use_axis_y=True,
                                   use_axis_z=True)
         result = [v.co.copy() for v in fabric.verts]
         fabric.free()
