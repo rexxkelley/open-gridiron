@@ -339,17 +339,38 @@ def print_uv(obj):
             layer.data[loop].uv = (x + (10 if back else 0), z)
 
 
-def textile_uv(obj, faces=None, tile=.058):
+def textile_uv(obj, chart_of, tile=.058):
+    """Weave coordinates (TEXCOORD_0) as cylindrical charts around the torso and limb axes. Each chart wraps a
+    whole number of seamless tiles, so the weave and its tangents are continuous all the way around: a box
+    projection would leave a UV seam wherever a face's dominant axis changes, and the normal map catches light
+    along those seams as thin bright lines."""
     data = obj.data
     uv = data.uv_layers.get("Textile UV") or data.uv_layers.new(name="Textile UV")
     for poly in data.polygons:
-        n = poly.normal
+        origin, axis, reference, repeats = chart_of(poly.center)
+        side = axis.cross(reference)
+        first = None
         for loop in poly.loop_indices:
-            x, y, z = data.vertices[data.loops[loop].vertex_index].co
-            if abs(n.z) > .7:
-                uv.data[loop].uv = (x / tile, y / tile)
-            else:
-                uv.data[loop].uv = ((x if abs(n.y) > abs(n.x) else y) / tile, z / tile)
+            r = data.vertices[data.loops[loop].vertex_index].co - origin
+            angle = atan2(r.dot(side), r.dot(reference))
+            if first is None:
+                first = angle
+            angle += 2 * pi * round((first - angle) / (2 * pi))  # unwrap within the face
+            uv.data[loop].uv = (angle / (2 * pi) * repeats, r.dot(axis) / tile)
+
+
+def cut(obj, plane_co, plane_no, keep=lambda face, fabric: True):
+    """Split faces along a plane so a trim band ends on a clean line instead of stepping across triangles.
+    Shape keys, weights and face attributes are interpolated onto the new vertices and faces."""
+    fabric = bmesh.new()
+    fabric.from_mesh(obj.data)
+    faces = [f for f in fabric.faces if keep(f, fabric)]
+    verts = list({v for f in faces for v in f.verts})
+    edges = list({e for f in faces for e in f.edges})
+    bmesh.ops.bisect_plane(fabric, geom=verts + edges + faces, dist=1e-6, plane_co=plane_co, plane_no=plane_no)
+    fabric.to_mesh(obj.data)
+    fabric.free()
+    obj.data.update()
 
 
 def normalize_weights(obj):
@@ -385,15 +406,40 @@ def body(rig, athlete):
     hip = head_of("Pelvis").z
     neck = head_of("Head").z
 
+    def arm_axis(side):
+        a = head_of(f"UpperArm.{side}")
+        return a, bones[f"Forearm.{side}"].tail_local - a
+
+    def leg_axis(side):
+        a = head_of(f"Thigh.{side}")
+        return a, head_of(f"Shin.{side}") - a  # 0 at hip, 1 at knee
+
+    def along(p, axis):
+        a, d = axis
+        return (p - a).dot(d) / d.length_squared
+
     def arm_t(i):
-        side = "L" if co[i].x > 0 else "R"
-        a, w = head_of(f"UpperArm.{side}"), bones[f"Forearm.{side}"].tail_local
-        return (co[i] - a).dot(w - a) / (w - a).length_squared
+        return along(co[i], arm_axis("L" if co[i].x > 0 else "R"))
 
     def leg_t(i):
-        side = "L" if co[i].x > 0 else "R"
-        a, k = head_of(f"Thigh.{side}"), head_of(f"Shin.{side}")
-        return (co[i] - a).dot(k - a) / (k - a).length_squared  # 0 at hip, 1 at knee
+        return along(co[i], leg_axis("L" if co[i].x > 0 else "R"))
+
+    def chart(p):
+        """Textile chart for a point: an arm or leg cylinder beyond the shoulder and crotch, else the torso."""
+        side = "L" if p.x > 0 else "R"
+        arm = arm_axis(side)
+        if along(p, arm) > .04 and abs(p.x) > abs(arm[0].x) - .02:
+            a, d = arm
+            radius = .052
+        elif p.z < hip - .085:
+            a = head_of(f"Thigh.{side}")
+            d = bones[f"Shin.{side}"].tail_local - a
+            radius = .075
+        else:
+            a, d, radius = Vector((0, 0, hip)), Vector((0, 0, 1)), .165
+        d = d.normalized()
+        reference = (d.cross(Vector((1, 0, 0))) if abs(d.x) < .7 else d.cross(Vector((0, 0, 1)))).normalized()
+        return a, d, reference, max(4, round(2 * pi * radius / .058))
 
     # Classify each vertex: what covers it and which surface it shows. The jersey tucks into the pants.
     jersey_v, pants_v, foot_v = set(), set(), set()
@@ -402,7 +448,7 @@ def body(rig, athlete):
         if region == 4:
             foot_v.add(i)
         elif region == 1 or (region == 2 and z > hip + .02):
-            if z > hip + .035:
+            if z > hip + .065:
                 jersey_v.add(i)
             if z < hip + .118:
                 pants_v.add(i)
@@ -437,7 +483,7 @@ def body(rig, athlete):
         thigh = head_of(f"Thigh.{side}").lerp(head_of(f"Shin.{side}"), .55)
         knee = head_of(f"Shin.{side}")
         front = max(0, -n.y) ** .7
-        belt = .02 * min(1, max(0, (p.z - (hip + .03)) / .04))
+        belt = .02 * min(1, max(0, (p.z - hip) / .05))  # the tucked jersey stays inside the waistband
         return .007 + belt + front * (.026 * exp(-((p - thigh).length / .09) ** 4) +
                                       .022 * exp(-((p - knee).length / .06) ** 4))
 
@@ -504,27 +550,59 @@ def body(rig, athlete):
         jersey_obj.data.materials.append(mat)
         pants_obj.data.materials.append(mat)
 
-    # Trim bands: sleeve cuffs, a sleeve stripe, the collar, the waistband, a pant stripe and knee hems.
-    for poly in jersey_obj.data.polygons:
-        src = [jersey_src[v] for v in poly.vertices]
-        if all(regions[v] == 6 for v in src):
-            t = sum(arm_t(v) for v in src) / len(src)
-            poly.material_index = 1 if t > SLEEVE_END - .028 else 2 if SLEEVE_END - .075 < t < SLEEVE_END - .058 else 0
-        elif sum(co[v].z for v in src) / len(src) > neck - .045:
+    # Trim bands: sleeve cuffs, a sleeve stripe, the collar, the waistband and knee hems. Each band is cut along
+    # its own plane first, so its edges are straight lines on the fabric rather than steps across triangles.
+    sleeve = jersey_obj.data.attributes.new("og_sleeve", "INT", "FACE")
+    sleeve.data.foreach_set("value", [(1 if co[jersey_src[poly.vertices[0]]].x > 0 else 2)
+                                      if all(regions[jersey_src[v]] == 6 for v in poly.vertices) else 0
+                                      for poly in jersey_obj.data.polygons])
+    sleeve_bands = (SLEEVE_END - .028, SLEEVE_END - .075, SLEEVE_END - .058)
+    for side, code in (("L", 1), ("R", 2)):
+        a, d = arm_axis(side)
+        for t in sleeve_bands:
+            cut(jersey_obj, a + d * t, d.normalized(),
+                lambda f, b, code=code: f[b.faces.layers.int["og_sleeve"]] == code)
+    # Collar: a band parallel to the neckline, fitted to the jersey's neck opening.
+    fabric = bmesh.new()
+    fabric.from_mesh(jersey_obj.data)
+    neckline = [v.co.copy() for v in fabric.verts if v.is_boundary and v.co.z > neck - .16 and abs(v.co.x) < .14]
+    fabric.free()
+    centre = sum(neckline, Vector()) / len(neckline)
+    sxx = sum((p.x - centre.x) ** 2 for p in neckline)
+    syy = sum((p.y - centre.y) ** 2 for p in neckline)
+    sxy = sum((p.x - centre.x) * (p.y - centre.y) for p in neckline)
+    sxz = sum((p.x - centre.x) * (p.z - centre.z) for p in neckline)
+    syz = sum((p.y - centre.y) * (p.z - centre.z) for p in neckline)
+    det = sxx * syy - sxy * sxy
+    slope_x, slope_y = (sxz * syy - syz * sxy) / det, (syz * sxx - sxz * sxy) / det
+    collar_no = Vector((-slope_x, -slope_y, 1)).normalized()
+    collar_co = centre - collar_no * .025
+    cut(jersey_obj, collar_co, collar_no,
+        lambda f, b: f[b.faces.layers.int["og_sleeve"]] == 0 and f.calc_center_median().z > neck - .3)
+    jersey_parts = [d.value for d in jersey_obj.data.attributes["og_sleeve"].data]
+    for poly, part in zip(jersey_obj.data.polygons, jersey_parts):
+        p = poly.center
+        if part:
+            t = along(p, arm_axis("L" if part == 1 else "R"))
+            poly.material_index = 1 if t > sleeve_bands[0] else 2 if sleeve_bands[1] < t < sleeve_bands[2] else 0
+        elif (p - collar_co).dot(collar_no) > 0:
             poly.material_index = 1
+    jersey_obj.data.attributes.remove(jersey_obj.data.attributes["og_sleeve"])
+
+    belt_z = hip + .088
+    cut(pants_obj, Vector((0, 0, belt_z)), Vector((0, 0, 1)), lambda f, b: f.calc_center_median().z > hip - .05)
+    for side, sign in SIDES:
+        a, d = leg_axis(side)
+        cut(pants_obj, a + d * 1.04, d.normalized(),
+            lambda f, b, sign=sign: f.calc_center_median().x * sign > 0 and f.calc_center_median().z < hip - .2)
     for poly in pants_obj.data.polygons:
-        src = [pants_src[v] for v in poly.vertices]
-        z = sum(co[v].z for v in src) / len(src)
-        x = sum(co[v].x for v in src) / len(src)
-        legs = [leg_t(v) for v in src if regions[v] in (2, 3)]
-        if z > hip + .088:
+        p = poly.center
+        if p.z > belt_z:
             poly.material_index = 1
-        elif legs and sum(legs) / len(legs) > 1.04:
+        elif p.z < hip - .2 and along(p, leg_axis("L" if p.x > 0 else "R")) > 1.04:
             poly.material_index = 1
-        elif abs(poly.normal.x) > .82 and poly.normal.x * x > 0 and z < hip - .02:
-            poly.material_index = 2
     for obj in (jersey_obj, pants_obj):
-        textile_uv(obj)
+        textile_uv(obj, chart)
         for poly in obj.data.polygons:
             poly.use_smooth = True
     print_uv(jersey_obj)
@@ -561,7 +639,7 @@ def body(rig, athlete):
     mesh_data.free()
     for layer in list(data.uv_layers):
         data.uv_layers.remove(layer)
-    textile_uv(athlete)
+    textile_uv(athlete, chart)
     # Feet belong to the cleats alone: fold remaining foot weights into the shins.
     for side, _ in SIDES:
         foot_group = athlete.vertex_groups.get(f"Foot.{side}")

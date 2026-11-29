@@ -78,9 +78,15 @@ internal static class StadiumPresentation
             LightColor = new Color("#fff4e6"),
             LightEnergy = 1.2f,
             ShadowEnabled = true,
-            ShadowBlur = 1.4f,
+            ShadowBlur = 1.6f,
+            ShadowNormalBias = 1.4f,
             DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits,
-            DirectionalShadowMaxDistance = 150f
+            // Tighter cascades keep player self-shadows (helmet on chest, arms on jersey) from stair-stepping.
+            DirectionalShadowMaxDistance = 100f,
+            DirectionalShadowSplit1 = 0.06f,
+            DirectionalShadowSplit2 = 0.18f,
+            DirectionalShadowSplit3 = 0.45f,
+            DirectionalShadowBlendSplits = true
         });
         parent.AddChild(new DirectionalLight3D
         {
@@ -430,7 +436,9 @@ internal static class StadiumPresentation
             // Viewer-facing reading direction: model +X reads right on the front and left on the back.
             vec2 p = vec2(back ? -x : x, y - (back ? back_center : front_center)) / h;
             float d = (abs(x) < 0.3 && abs(p.y) < 0.8) ? numeral(p, number) : 1e5;
-            float aa = max(fwidth(d), 1e-4);
+            // Clamp the AA width: d jumps to 1e5 outside the print box, and an unclamped fwidth there smears a
+            // half-strength ink line around the box (thin white dashes across the chest, back and sides).
+            float aa = clamp(fwidth(d), 1e-4, 0.08);
             float fill = 1.0 - smoothstep(-aa, aa, d);
             float rim = 1.0 - smoothstep(OUTLINE - aa, OUTLINE + aa, d);
             vec3 color = mix(jersey, edge, rim);
@@ -438,8 +446,8 @@ internal static class StadiumPresentation
             ALBEDO = color;
             ROUGHNESS = mix(0.8, 0.55, rim);
             SPECULAR = 0.4;
-            RIM = 0.35;
-            RIM_TINT = 0.65;
+            RIM = 0.12;
+            RIM_TINT = 0.85;
             vec3 weave = texture(textile, UV * uv_scale).rgb;
             NORMAL_MAP = mix(weave, vec3(0.5, 0.5, 1.0), rim * 0.7);
             NORMAL_MAP_DEPTH = textile_strength;
@@ -496,20 +504,20 @@ internal static class StadiumPresentation
                 m.Roughness = 0.3f;
                 break;
             case "Jersey":
-            case "JerseyTrim":
-            case "Markings":
-                // Mesh fabric: matte with a grazing-angle sheen.
+                // Mesh fabric: matte with a faint grazing-angle sheen. Rim light on light colors pushes silhouettes
+                // past the glow threshold and blooms into a white halo, so it stays subtle and tinted.
                 m.Roughness = 0.8f;
                 m.RimEnabled = true;
-                m.Rim = 0.35f;
-                m.RimTint = 0.65f;
+                m.Rim = 0.12f;
+                m.RimTint = 0.85f;
+                break;
+            case "JerseyTrim":
+            case "Markings":
+                m.Roughness = 0.8f;
                 break;
             case "Pants":
-                // Satin stretch fabric.
-                m.Roughness = 0.55f;
-                m.RimEnabled = true;
-                m.Rim = 0.3f;
-                m.RimTint = 0.5f;
+                // Satin stretch fabric; no rim (white pants would bloom at the silhouette).
+                m.Roughness = 0.6f;
                 break;
             case "Skin":
                 m.Roughness = 0.52f;

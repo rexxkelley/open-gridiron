@@ -40,6 +40,10 @@ public sealed partial class MainMenuRouter
                 case "4":
                     await CaptureGroupFour();
                     break;
+                case "5":
+                    _closeUps = true;
+                    await PlayFullGame("cu", ControlMode.Ai, ControlMode.Human, 61);
+                    break;
                 default:
                     throw new ArgumentException($"Unknown review group '{group}'.");
             }
@@ -467,6 +471,64 @@ public sealed partial class MainMenuRouter
         await Shot("12_defense_packages", c);
     }
 
+    private bool _closeUps;
+
+    /// <summary>
+    /// Group 5: player close-ups at the first scrimmage pre-snap. A temporary camera frames individual rigs from
+    /// the front, back and three-quarter so model, uniform and printed-number detail can be reviewed.
+    /// </summary>
+    private async Task CaptureCloseUps(ExhibitionController c)
+    {
+        Camera3D? previous = GetViewport().GetCamera3D();
+        var camera = new Camera3D { Name = "ReviewCloseUpCamera", Fov = 34f, Near = 0.05f, Far = 400f };
+        c.AddChild(camera);
+        camera.MakeCurrent();
+        var hud = c.FindChildren("*", "CanvasLayer", owned: false).OfType<CanvasLayer>().ToList();
+        foreach (CanvasLayer layer in hud)
+        {
+            layer.Visible = false;
+        }
+
+        List<Node3D> rigs = c.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>()
+            .Select(static skeleton => (Node3D)skeleton.GetParent())
+            .Where(static node => node.IsVisibleInTree())
+            .OrderBy(static node => node.GlobalPosition.X).ThenBy(static node => node.GlobalPosition.Z).ToList();
+        Vector3 center = rigs.Aggregate(Vector3.Zero, static (sum, node) => sum + node.GlobalPosition) /
+                         Math.Max(1, rigs.Count);
+        // Nearest rigs to the line of scrimmage (linemen) and the deepest (backs) give mixed builds.
+        var picks = rigs.OrderBy(node => node.GlobalPosition.DistanceTo(center)).Take(3)
+            .Concat(rigs.OrderByDescending(node => node.GlobalPosition.DistanceTo(center)).Take(1)).ToList();
+        int index = 0;
+        foreach (Node3D rig in picks)
+        {
+            Vector3 position = rig.GlobalPosition;
+            Vector3 facing = rig.GlobalBasis.Z.Normalized();
+            Vector3 side = facing.Cross(Vector3.Up).Normalized();
+            foreach ((string view, Vector3 offset) in new[]
+                     {
+                         ("front", facing * 3.0f), ("back", -facing * 3.0f),
+                         ("three-quarter", (facing + side).Normalized() * 3.0f)
+                     })
+            {
+                camera.LookAtFromPosition(position + offset + Vector3.Up * 1.45f, position + Vector3.Up * 1.05f,
+                    Vector3.Up);
+                await WaitFramesAsync(3);
+                SaveViewportPng(Path.Combine(_reviewDir, $"closeup_{index:00}_{rig.Name}_{view}.png"));
+                _reviewLog.Add($"closeup_{index:00}_{rig.Name}_{view}");
+            }
+
+            index++;
+        }
+
+        foreach (CanvasLayer layer in hud)
+        {
+            layer.Visible = true;
+        }
+
+        previous?.MakeCurrent();
+        camera.QueueFree();
+    }
+
     private async Task CaptureGroupThree()
     {
         await PlayFullGame("hva", ControlMode.Ai, ControlMode.Human, 61);
@@ -533,6 +595,11 @@ public sealed partial class MainMenuRouter
                     shots++;
                     c.PresentActivePlay(0);
                     await Shot($"{tag}_{shots:00}_{s.Phase}_{kind}_{side}".ToLowerInvariant(), c, overlays);
+                    if (_closeUps && s.Phase == ExhibitionPhase.PreSnap && kind == "scrimmage")
+                    {
+                        await CaptureCloseUps(c);
+                        return;
+                    }
                 }
             }
 
