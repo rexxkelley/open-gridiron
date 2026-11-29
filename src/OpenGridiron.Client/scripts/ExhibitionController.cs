@@ -81,6 +81,7 @@ public sealed partial class ExhibitionController : Node3D
     private DefensiveStrengthCue? _strengthCue;
     private Dictionary<PlayerId, ActorRosterIdentity> _activeRosterIdentities = [];
     private Dictionary<PlayerId, ContactActor> _activePlayActors = [];
+    private IReadOnlyList<SimulationEvent> _lastStepEventsForCheck = Array.Empty<SimulationEvent>();
     private TeamSide? _viewOffenseSide;
     private int _boundPlayIdentity = -1;
     private MatchSnapshot? _previousPlaySnapshot;
@@ -228,6 +229,7 @@ public sealed partial class ExhibitionController : Node3D
     internal ExhibitionKickPresentation? KickPresentationForCheck => _kickPresentation;
     internal FieldScrimmageMarkers ScrimmageMarkersForCheck => _scrimmageMarkers;
     internal IReadOnlyDictionary<PlayerId, ContactActor> ActivePlayActorsForCheck => _activePlayActors;
+    internal IReadOnlyList<SimulationEvent> LastStepEventsForCheck => _lastStepEventsForCheck;
     internal IReadOnlyDictionary<PlayerId, ActorRosterIdentity> ActiveRosterIdentitiesForCheck => _activeRosterIdentities;
     internal IReadOnlyList<ExhibitionResultCue> ResultCueHistoryForCheck => _resultCueHistoryForCheck;
     internal bool IsPresentingKickForCheck => IsPresentingKick;
@@ -799,6 +801,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private void HandleCommit(ExhibitionCommit commit, StepResult? playStep, bool presentTransitions)
     {
+        _lastStepEventsForCheck = playStep?.Events ?? Array.Empty<SimulationEvent>();
         ExhibitionSnapshot after = commit.After;
         if (presentTransitions && after.KickLive is { } live)
         {
