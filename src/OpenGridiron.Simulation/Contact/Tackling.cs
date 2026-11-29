@@ -55,6 +55,18 @@ internal static class Tackling
     private const float MaximumContactSpeedMetersPerSecond = 30f;
     private const float MaximumControlledClosingSpeedMetersPerSecond = 12f;
     private const float BrokenDominanceThreshold = 0.32f;
+
+    // In the open field a pursuer who gets his hands on a runner usually holds on and drags him: even a low-speed
+    // grab from the side or behind establishes a wrap unless the runner clearly overpowers it. Higher floors let
+    // almost every chase-down tackle bounce off, which turned short gains into long touchdowns.
+    private const float OpenFieldBrokenDominance = 0.18f;
+    private const float OpenFieldMomentumBrokenDominance = 0.26f;
+    private const float OpenFieldChaseDownDominance = 0.08f;
+
+    // The open-field wrap break is drawn every tick while the carrier is still too fast to go down, so the
+    // per-tick rate stays small enough that a typical half-second drag usually ends on the ground.
+    private const float OpenFieldBreakSlope = 0.11f;
+    private const float OpenFieldBreakCap = 0.18f;
     private const float MomentumBrokenDominanceThreshold = 0.46f;
     private const float CompletedDownScoreThreshold = 0.92f;
     private const float HighSpeedCarrierSpeedMetersPerSecond = 6f;
@@ -297,7 +309,7 @@ internal static class Tackling
 
         float breakPressure = carrierBreak / MathF.Max(hold, 0.03f);
         float breakChance = openFieldMode
-            ? Math.Clamp((breakPressure - 1.24f) * 0.28f, 0f, 0.45f)
+            ? Math.Clamp((breakPressure - 1.24f) * OpenFieldBreakSlope, 0f, OpenFieldBreakCap)
             : Math.Clamp((breakPressure - 1.06f) * 0.42f, 0f, 0.78f);
         if (roll < breakChance)
         {
@@ -539,11 +551,15 @@ internal static class Tackling
             ? 0.78f + 0.22f * angleFactor
             : 0.65f + 0.35f * angleFactor;
         float downScore = dominance * completionAuthority;
-        float brokenFloor = openFieldMode ? 0.28f : BrokenDominanceThreshold;
-        float momentumBrokenFloor = openFieldMode ? 0.38f : MomentumBrokenDominanceThreshold;
-        bool broken = dominance < brokenFloor ||
+        float brokenFloor = openFieldMode ? OpenFieldBrokenDominance : BrokenDominanceThreshold;
+        float momentumBrokenFloor = openFieldMode ? OpenFieldMomentumBrokenDominance : MomentumBrokenDominanceThreshold;
+        // A pursuer who has run the carrier down grabs from behind with little closing speed, which scores low
+        // dominance. In the open field that grab still holds and becomes a drag unless the carrier clearly
+        // overpowers it; the drag then decides whether he pulls free.
+        bool chaseDown = openFieldMode && facts.Frontality < -0.25f && dominance >= OpenFieldChaseDownDominance;
+        bool broken = !chaseDown && (dominance < brokenFloor ||
             (dominance < momentumBrokenFloor &&
-             carrierSpeed >= DraggingCarrierSpeedMetersPerSecond);
+             carrierSpeed >= DraggingCarrierSpeedMetersPerSecond));
         if (broken)
         {
             float tacklerDelta = BoundedBalanceDelta(tackler.Balance,

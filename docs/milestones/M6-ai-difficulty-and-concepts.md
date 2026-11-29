@@ -82,13 +82,15 @@ All runs are on macOS arm64 with .NET 10 and a Release build, using `exhibition-
 
 | Pairing | Wins | Points per game |
 |---|---:|---:|
-| Pro vs Rookie | 85–43 (66%) | 53.2 to 45.5 |
-| All-Pro vs Pro | 86–42 (67%) | 54.6 to 48.3 |
-| Legend vs All-Pro | 78–50 (61%) | 55.3 to 49.5 |
-| Legend vs Rookie | 121–7 (95%) | 61.5 to 37.6 |
-| Pro vs Pro (home/away) | 33–31 | 52.9 to 53.9 |
+| Pro vs Rookie | 83–45 (65%) | 46.0 to 40.2 |
+| All-Pro vs Pro | 69–59 (54%) | 44.8 to 41.7 |
+| Legend vs All-Pro | 78–50 (61%) | 45.3 to 41.7 |
+| Legend vs Rookie | 113–15 (88%) | 52.1 to 32.7 |
+| Pro vs Pro (home/away) | 33–31 | 46.8 to 44.7 |
 
-The Pro vs Pro batch line read: 53.38 points per team, 65.9% completions, a 15.6% sack rate, 1.26 turnovers and 108 plays. Every batch completed with zero deadlocks and zero errors.
+These are the numbers after the [football fidelity calibration](M6-football-fidelity-calibration.md). The Pro vs Pro batch line read: 45.73 points per team, 67.2% completions, a 7.0% sack rate, 1.20 turnovers and 109 plays. Every batch completed with zero deadlocks and zero errors.
+
+Before calibration, the same ladder read 85–43, 86–42, 78–50 and 121–7. Pro vs Pro then scored 53.4 points per team with a 15.6% sack rate. All-Pro over Pro narrowed because technique-driven sacks had carried much of that gap.
 
 ### How the ladder was found
 
@@ -103,7 +105,7 @@ The Pro vs Pro batch line read: 53.38 points per team, 65.9% completions, a 15.6
 
 ### Coverage evidence
 
-The fit-table evidence comes from 30,757 scrimmage snaps in 288 AI games, logged by an uncommitted harness. The games were 96 each of Pro vs Pro and Legend vs Rookie in both orders, under the first design. After excluding prevent, goal-line calls, kneels, spikes and distances outside 1–15 yards, 21,069 snaps remained. The coach's choices change which snaps appear, but outcomes come from the same engine. Each cell is a difference-in-differences of success rate. It shows how much a concept's success changes when the look is present, minus the same change for every other call.
+The fit-table evidence below comes from 30,757 scrimmage snaps in 288 AI games, logged by an uncommitted harness. The games were 96 each of Pro vs Pro and Legend vs Rookie in both orders, under the first design. After excluding prevent, goal-line calls, kneels, spikes and distances outside 1–15 yards, 21,069 snaps remained. The coach's choices change which snaps appear, but outcomes come from the same engine. Each cell is a difference-in-differences of success rate. It shows how much a concept's success changes when the look is present, minus the same change for every other call.
 
 | Concept | Man | Two-high | Single-high | Zero | Blitz | Sim |
 |---|---:|---:|---:|---:|---:|---:|
@@ -119,14 +121,16 @@ The fit-table evidence comes from 30,757 scrimmage snaps in 288 AI games, logged
 | Gap run | +0.182 | +0.025 | −0.014 | −0.044 | +0.057 | −0.262 |
 | Perimeter run | +0.091 | −0.079 | +0.020 | +0.279 | +0.081 | −0.067 |
 
+The calibration re-measured this table on 14,958 snaps from the calibrated engine ([table](M6-football-fidelity-calibration.md#coverage-evidence-after-calibration)). The excluded rules are still not reproduced, so the fit table is unchanged.
+
 ## Engine findings for gameplay owners
 
 These are engine behaviors that differ from football expectations. The coach does not compensate for them, and each is a candidate calibration ticket:
 
-- Crossers, slants and bunch releases do no better against man than against zone. The quick game does worse against five-man pressure, and simulated pressure does not slow it down.
+- Crossers, slants and bunch releases do no better against man than against zone. The quick game does worse against five-man pressure, and simulated pressure does not slow it down. Both are still true after calibration.
 - Prevent concedes about 42% of conversions on third and 12 or longer.
-- Scoring and sacks are high at every level. Pro vs Pro averages 53 points per team in 20-minute games with a 15.6% sack rate. Mismatched technique raises the sack rate to about 22%, as in Legend vs Rookie.
-- Single calls differ widely in success: `shotgun-drive` reached 64% and `singleback-post-corner` 27% in Pro play. Defensive calls range from 11% to 54% allowed, outside prevent.
+- Scoring is high at every level. After calibration, Pro vs Pro averages 46 points per team at NFL play counts, mainly because receivers are too open at intermediate depth. The sack rate is now 7.0%, and about 15% in Legend vs Rookie, down from 15.6% and about 22%. See the [calibration findings](M6-football-fidelity-calibration.md#findings-for-the-next-calibration).
+- Single calls differ widely in success: `shotgun-drive` reached 64% and `singleback-post-corner` 27% in Pro play. Defensive calls range from 11% to 54% allowed, outside prevent. These were measured before calibration.
 
 ## Compatibility
 

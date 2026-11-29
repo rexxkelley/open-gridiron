@@ -1831,7 +1831,11 @@ internal sealed class ContactRuntime(
         ContestResolution contest = ContestedCatching.Resolve(_candidates.AsSpan(0, count), participants,
             skills, contestBall, _eligibleImpaired.AsSpan(0, participants.Length), ref rng,
             simultaneousCatchToOffense: scrimmage.HasValue && !IsBackwardPass(passDiag),
-            fullFieldContest: scrimmage.HasValue, sweepStart: liveForwardPass ? step.SweepStart : null);
+            fullFieldContest: scrimmage.HasValue, sweepStart: liveForwardPass ? step.SweepStart : null,
+            nearestDefenderMeters: NearestDefenderToReceiver(participants, count),
+            throwDistanceMeters: Vector2.Distance(
+                new Vector2(passDiag.ReleasePositionMeters.X, passDiag.ReleasePositionMeters.Y),
+                new Vector2(step.SweepEnd.X, step.SweepEnd.Y)));
         diagnostics = diagnostics with
         {
             LastContestWinner = contest.Winner.Value > 0 ? contest.Winner : null,
@@ -1992,6 +1996,47 @@ internal sealed class ContactRuntime(
         }
 
         return passDiag with { Outcome = PassOutcome.Caught, Reason = CatchReason.None, CatchKind = opportunity.Kind };
+    }
+
+    /// <summary>Planar distance from the first offensive catch candidate to the nearest eligible defender.</summary>
+    private float NearestDefenderToReceiver(ReadOnlySpan<ContactBody> participants, int candidateCount)
+    {
+        int receiver = -1;
+        for (int i = 0; i < candidateCount; i++)
+        {
+            if (!_candidates[i].Defender)
+            {
+                receiver = _candidates[i].Slot;
+                break;
+            }
+        }
+
+        if (receiver < 0)
+        {
+            return float.PositiveInfinity;
+        }
+
+        Vector3 at = default;
+        for (int i = 0; i < participants.Length; i++)
+        {
+            if (participants[i].Slot == receiver)
+            {
+                at = participants[i].PositionMeters;
+                break;
+            }
+        }
+
+        float nearest = float.PositiveInfinity;
+        for (int i = 0; i < participants.Length; i++)
+        {
+            if (_eligibleDefenders[i])
+            {
+                Vector3 offset = participants[i].PositionMeters - at;
+                nearest = MathF.Min(nearest, MathF.Sqrt(offset.X * offset.X + offset.Y * offset.Y));
+            }
+        }
+
+        return nearest;
     }
 
     private int PopulateCatchSweepParticipants(

@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 using OpenGridiron.Contracts;
@@ -137,7 +138,7 @@ internal static class ExhibitionCli
             new HashSet<string>(StringComparer.Ordinal)
             {
                 "--games", "--seed-start", "--quarter-seconds", "--parallel", "--json", "--coach", "--difficulty",
-                "--home-difficulty", "--away-difficulty"
+                "--home-difficulty", "--away-difficulty", "--plays-csv"
             },
             new HashSet<string>(StringComparer.Ordinal));
         if (args.Positionals.Count != 0)
@@ -152,6 +153,7 @@ internal static class ExhibitionCli
             MaximumParallelism);
         string coachMode = CoachMode(args.Optional("--coach"));
         Difficulty difficulty = Difficulties(args);
+        string? playsCsv = args.Optional("--plays-csv");
         if (seedStart > ulong.MaxValue - (ulong)(games - 1))
         {
             throw new CliUsageException("--seed-start plus the game count overflows the seed range.");
@@ -165,7 +167,8 @@ internal static class ExhibitionCli
             {
                 (string home, string away) = Matchup(index);
                 runs[index] = RunGame(index, home, away, seedStart + (ulong)index, quarterSeconds,
-                    overtime: true, CreateCoach(coachMode, home, away), difficulty, collectTicks: false);
+                    overtime: true, CreateCoach(coachMode, home, away), difficulty, collectTicks: false,
+                    collectSnaps: playsCsv is not null);
             });
         }
         catch (AggregateException error)
@@ -185,6 +188,11 @@ internal static class ExhibitionCli
             string json = CliJson.SerializeResult(summary.Report);
             BoundedFile.WriteAtomic(path, Encoding.UTF8.GetBytes(json + Environment.NewLine));
             stdout.WriteLine($"EXHIBITION_BATCH_JSON path={path} bytes={Encoding.UTF8.GetByteCount(json)}");
+        }
+
+        if (playsCsv is not null)
+        {
+            WritePlaysCsv(playsCsv, runs, stdout);
         }
 
         return summary.Report.Ok ? CliExitCodes.Success : CliExitCodes.VerificationFailed;
@@ -286,10 +294,12 @@ internal static class ExhibitionCli
     [SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "One failed batch game is recorded and reported without hiding other completed games.")]
     private static GameRun RunGame(int index, string home, string away, ulong seed, int quarterSeconds,
-        bool overtime, ISituationalAiCoach? coach, Difficulty difficulty, bool collectTicks)
+        bool overtime, ISituationalAiCoach? coach, Difficulty difficulty, bool collectTicks,
+        bool collectSnaps = false)
     {
         var histogram = new LiveTickHistogram();
         var fieldGoals = new List<FieldGoalAttempt>();
+        List<string>? snaps = collectSnaps ? [] : null;
         ExhibitionSessionBundle? bundle = null;
         try
         {
@@ -314,6 +324,10 @@ internal static class ExhibitionCli
                 if (commit.Play is { } play)
                 {
                     CollectFieldGoal(play, fieldGoals);
+                    if (snaps is not null && SnapRow(index, seed, home, away, difficulty, commit.Before, play) is { } row)
+                    {
+                        snaps.Add(row);
+                    }
                 }
 
                 if (commit.After.Phase == ExhibitionPhase.Final)
@@ -340,6 +354,7 @@ internal static class ExhibitionCli
                 Bundle = collectTicks ? bundle : null,
                 Histogram = histogram,
                 FieldGoals = fieldGoals,
+                Snaps = snaps ?? [],
                 HomeStats = TeamTotals.From(box.Home),
                 AwayStats = TeamTotals.From(box.Away),
                 Drives = box.Drives.Length,
@@ -387,6 +402,157 @@ internal static class ExhibitionCli
         float distance = 100 - play.StartingSituation.LineOfScrimmageYardsFromOwnGoal + 10;
         bool made = play.Ruling.ScoringKind == ScoringKind.FieldGoal;
         fieldGoals.Add(new FieldGoalAttempt((int)MathF.Round(distance, MidpointRounding.AwayFromZero), made));
+    }
+
+    private const string PlaysCsvHeader =
+        "game,seed,offense,defense,offense_level,defense_level,offense_call,defense_call,offense_family," +
+        "offense_concepts,coverage_family,coverage_look,quarter,remaining_seconds,down,yards_to_gain," +
+        "line_of_scrimmage,yards,success,first_down,outcome,touchdown,turnover,sack,completion,pass_released," +
+        "release_ticks,sack_ticks,penalties,tackle_attempts,tackles_broken,tackles_missed,yards_after_catch,pass_depth,pass_result,catch_separation";
+
+    /// <summary>
+    /// One committed scrimmage snap as a CSV row, or null for kicks, tries and kickoffs. Success follows the
+    /// film ledger: 40% of the distance on first down, 60% on second, the line to gain on third or fourth; an
+    /// offensive touchdown always succeeds and a turnover never does. Every field is read from committed state.
+    /// </summary>
+    private static string? SnapRow(int index, ulong seed, string home, string away, Difficulty difficulty,
+        ExhibitionSnapshot before, ExhibitionPlayCommit play)
+    {
+        DownDistanceState start = play.StartingSituation;
+        if (play.Kick is not null || start.IsTryAttempt || start.IsKickoff ||
+            before.SelectedOffensePlayId is not { } offenseCall || before.SelectedDefensePlayId is not { } defenseCall)
+        {
+            return null;
+        }
+
+        CoachBook book = CoachBookCache.Value;
+        PlayDefinition? offensePlay = book.Offense.FirstOrDefault(p => string.Equals(p.Id, offenseCall, StringComparison.Ordinal));
+        PlayDefinition? defensePlay = book.Defense.FirstOrDefault(p => string.Equals(p.Id, defenseCall, StringComparison.Ordinal));
+        (string offenseFamily, string concepts) = offensePlay is null ? ("", "") : CallClassification.Offense(offensePlay);
+        (string coverageFamily, string look) = defensePlay is null ? ("", "") : CallClassification.Defense(defensePlay);
+
+        PlayRuling ruling = play.Ruling;
+        bool offenseHome = play.Offense == TeamSide.Home;
+        bool touchdown = ruling.ScoringKind == ScoringKind.Touchdown && ruling.ScoringTeam == play.Offense;
+        bool turnover = ruling.PossessionChanged && ruling.OutcomeKind is PlayOutcomeKind.Interception or
+            PlayOutcomeKind.Fumble;
+        float yards = ruling.YardsGained + 0f;
+        float need = start.Down switch { 1 => 0.4f, 2 => 0.6f, _ => 1f } * start.YardsToGain;
+        bool success = !turnover && (touchdown || ruling.FirstDownEarned || yards >= need);
+        // Scrimmage plays start with the ball in the quarterback's hands when no snap exchange is simulated, so
+        // the play's first committed snapshot is the snap unless a snap event says otherwise.
+        long snapTick = play.History.IsDefaultOrEmpty ? -1 : play.History[0].Tick.Value;
+        bool snapSeen = false;
+        long releaseTick = -1;
+        long sackTick = -1;
+        long catchTick = -1;
+        long arrivalTick = -1;
+        string passResult = "";
+        PlayerId catcher = default;
+        int tackleAttempts = 0;
+        int tacklesBroken = 0;
+        int tacklesMissed = 0;
+        foreach (SimulationEvent simulationEvent in play.SimulationEvents)
+        {
+            switch (simulationEvent.Kind)
+            {
+                case SimulationEventKind.SnapCompleted when !snapSeen:
+                    snapTick = simulationEvent.Tick.Value;
+                    snapSeen = true;
+                    break;
+                case SimulationEventKind.PassReleased when releaseTick < 0:
+                    releaseTick = simulationEvent.Tick.Value;
+                    break;
+                case SimulationEventKind.QuarterbackSacked when sackTick < 0:
+                    sackTick = simulationEvent.Tick.Value;
+                    break;
+                case SimulationEventKind.CatchCompleted when catchTick < 0:
+                    catchTick = simulationEvent.Tick.Value;
+                    catcher = simulationEvent.PlayerId;
+                    arrivalTick = arrivalTick < 0 ? catchTick : arrivalTick;
+                    passResult = passResult.Length == 0 ? nameof(SimulationEventKind.CatchCompleted) : passResult;
+                    break;
+                case SimulationEventKind.CatchFailed or SimulationEventKind.PassDefended or
+                    SimulationEventKind.Interception or SimulationEventKind.BallGrounded
+                    when passResult.Length == 0 && releaseTick >= 0:
+                    arrivalTick = arrivalTick < 0 ? simulationEvent.Tick.Value : arrivalTick;
+                    passResult = simulationEvent.Kind.ToString();
+                    break;
+                case SimulationEventKind.CatchOpportunity when arrivalTick < 0 && releaseTick >= 0:
+                    arrivalTick = simulationEvent.Tick.Value;
+                    break;
+                case SimulationEventKind.TackleAttempted:
+                    tackleAttempts++;
+                    break;
+                case SimulationEventKind.TackleBroken:
+                    tacklesBroken++;
+                    break;
+                case SimulationEventKind.TackleMissed:
+                    tacklesMissed++;
+                    break;
+            }
+        }
+
+        string afterCatch = "";
+        string catchSeparation = "";
+        if (catchTick >= 0 && !play.History.IsDefaultOrEmpty)
+        {
+            MatchSnapshot? atCatch = play.History.FirstOrDefault(h => h.Tick.Value == catchTick);
+            MatchSnapshot last = play.History[^1];
+            PlayerSnapshot? caught = atCatch?.Players.FirstOrDefault(p => p.PlayerId == catcher);
+            PlayerSnapshot? ended = last.Players.FirstOrDefault(p => p.PlayerId == catcher);
+            if (caught is not null && ended is not null)
+            {
+                float meters = start.AttackSign * (ended.PositionMeters.X - caught.PositionMeters.X);
+                afterCatch = (meters / FootballUnits.MetersPerYard).ToString("0.##", CultureInfo.InvariantCulture);
+                float nearest = atCatch!.Players.Where(p => p.TeamId != caught.TeamId)
+                    .Min(p => new Vector2(p.PositionMeters.X - caught.PositionMeters.X,
+                        p.PositionMeters.Y - caught.PositionMeters.Y).Length());
+                catchSeparation = nearest.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+        }
+
+        // Depth of the ball past the line when it reached a receiver, defender or the ground.
+        string passDepth = "";
+        if (arrivalTick >= 0 && play.History.FirstOrDefault(h => h.Tick.Value == arrivalTick)?.Passing?.Ball is { } ball)
+        {
+            float lineX = (start.LineOfScrimmageYardsFromOwnGoal - 50f) * (float)FootballUnits.MetersPerYard * start.AttackSign;
+            float depth = start.AttackSign * (ball.PositionMeters.X - lineX) / (float)FootballUnits.MetersPerYard;
+            passDepth = depth.ToString("0.#", CultureInfo.InvariantCulture);
+        }
+
+        static string Ticks(long snap, long tick) =>
+            snap >= 0 && tick >= 0 ? (tick - snap).ToString(CultureInfo.InvariantCulture) : "";
+        static int Bit(bool value) => value ? 1 : 0;
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{index},{seed},{(offenseHome ? home : away)},{(offenseHome ? away : home)}," +
+            $"{DifficultyName(offenseHome ? difficulty.Home : difficulty.Away)},{DifficultyName(offenseHome ? difficulty.Away : difficulty.Home)}," +
+            $"{offenseCall},{defenseCall},{offenseFamily},{concepts},{coverageFamily},{look}," +
+            $"{before.GameClock.Quarter},{before.GameClock.RemainingTicks / TickRate},{start.Down},{start.YardsToGain:0.#}," +
+            $"{start.LineOfScrimmageYardsFromOwnGoal:0.#},{yards:0.##},{Bit(success)},{Bit(ruling.FirstDownEarned)}," +
+            $"{ruling.OutcomeKind},{Bit(touchdown)},{Bit(turnover)},{Bit(sackTick >= 0)},{Bit(ruling.Completion)}," +
+            $"{Bit(releaseTick >= 0)},{Ticks(snapTick, releaseTick)},{Ticks(snapTick, sackTick)},{ruling.Penalties.Length}," +
+            $"{tackleAttempts},{tacklesBroken},{tacklesMissed},{afterCatch},{passDepth},{passResult},{catchSeparation}");
+    }
+
+    private static void WritePlaysCsv(string path, GameRun[] runs, TextWriter stdout)
+    {
+        var builder = new StringBuilder(PlaysCsvHeader).Append('\n');
+        int rows = 0;
+        foreach (GameRun run in runs)
+        {
+            foreach (string row in run.Snaps)
+            {
+                builder.Append(row).Append('\n');
+                rows++;
+            }
+        }
+
+        byte[] bytes = Encoding.UTF8.GetBytes(builder.ToString());
+        BoundedFile.WriteAtomic(path, bytes);
+        stdout.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"EXHIBITION_BATCH_PLAYS path={path} rows={rows} bytes={bytes.Length}"));
     }
 
     private static BatchSummary Summarize(GameRun[] runs, int games, ulong seedStart, int quarterSeconds,
@@ -792,6 +958,7 @@ internal static class ExhibitionCli
         public ExhibitionSessionBundle? Bundle { get; init; }
         public required LiveTickHistogram Histogram { get; init; }
         public required IReadOnlyList<FieldGoalAttempt> FieldGoals { get; init; }
+        public IReadOnlyList<string> Snaps { get; init; } = [];
         public TeamTotals HomeStats { get; init; } = new();
         public TeamTotals AwayStats { get; init; } = new();
         public int Drives { get; init; }

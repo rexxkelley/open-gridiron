@@ -14,6 +14,15 @@ namespace OpenGridiron.Simulation.Contact;
 /// </summary>
 internal static class ContestedCatching
 {
+    private const float OpenCatchMissExponent = 1.6f;
+    private const float TightWindowMeters = 2.5f;
+    private const float TightestWindowMeters = 0.5f;
+    private const float TightWindowPenalty = 0.45f;
+    private const float ShortThrowMeters = 12f;
+    private const float LongThrowMeters = 32f;
+    private const float DeepWindowExtraMeters = 1.5f;
+    private const float DeepWindowExtraPenalty = 0.35f;
+
     /// <summary>Contact is an 11v11 game; the cap keeps stack and shared buffers bounded.</summary>
     private const int MaximumParticipants = 64;
 
@@ -137,7 +146,9 @@ internal static class ContestedCatching
         ref SplitMix64 random,
         bool simultaneousCatchToOffense = false,
         bool fullFieldContest = false,
-        Vector3? sweepStart = null)
+        Vector3? sweepStart = null,
+        float nearestDefenderMeters = float.PositiveInfinity,
+        float throwDistanceMeters = 0f)
     {
         if (participants.Length != skills.Length)
         {
@@ -213,10 +224,11 @@ internal static class ContestedCatching
                     }
                     else
                     {
-                        float q = float.IsFinite(candidate.Opportunity.Quality)
-                            ? Math.Clamp(candidate.Opportunity.Quality, 0f, 1f)
-                            : 0f;
-                        chance *= 0.80f + 0.14f * q;
+                        // In a full game an uncontested receiver finishes most catches the drill execution roll
+                        // would miss (a receiver who cannot catch still cannot); how close the nearest defender
+                        // is at the catch point decides the rest.
+                        chance = (1f - MathF.Pow(1f - chance, OpenCatchMissExponent)) *
+                            TightWindowFactor(nearestDefenderMeters, throwDistanceMeters);
                     }
                 }
                 else
@@ -372,6 +384,27 @@ internal static class ContestedCatching
             ? Math.Clamp(opportunity.Quality, 0f, 1f)
             : 0f;
         return Catching.ExecutionChance(hands, tracking, quality);
+    }
+
+    /// <summary>
+    /// An open receiver almost always finishes the catch; a defender closing on him at the catch point, even one
+    /// not close enough to play the ball himself, makes the window tight and the catch harder. A longer throw
+    /// hangs longer, so a nearby defender has more time to find and play it: the window widens and the
+    /// penalty grows with throw distance.
+    /// </summary>
+    internal static float TightWindowFactor(float nearestDefenderMeters, float throwDistanceMeters = 0f)
+    {
+        float downfield = Math.Clamp(
+            (throwDistanceMeters - ShortThrowMeters) / (LongThrowMeters - ShortThrowMeters), 0f, 1f);
+        float window = TightWindowMeters + DeepWindowExtraMeters * downfield;
+        if (!float.IsFinite(nearestDefenderMeters) || nearestDefenderMeters >= window)
+        {
+            return 1f;
+        }
+
+        float closeness = Math.Clamp(
+            (window - nearestDefenderMeters) / (window - TightestWindowMeters), 0f, 1f);
+        return 1f - (TightWindowPenalty + DeepWindowExtraPenalty * downfield) * closeness;
     }
 
     private static float ResidualAfterFailure(double roll, float chance)

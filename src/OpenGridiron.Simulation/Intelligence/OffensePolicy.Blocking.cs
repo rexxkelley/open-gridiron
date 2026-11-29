@@ -19,6 +19,9 @@ internal static partial class OffensePolicy
     private const int ZoneClimbTick = 19;
     internal const int CheckReleaseTicks = 42;
 
+    // How long after the check window a back who has not released still picks up a delayed rusher.
+    private const int LateBlitzPickupTicks = 48;
+
     /// <summary>
     /// Assigns each eligible blocker a coordinated opponent (unique threat first, then intentional interior
     /// double-team/help on the highest-threat rusher, plus RB blitz pickup when an unblocked rusher threatens).
@@ -181,6 +184,12 @@ internal static partial class OffensePolicy
             }
         }
 
+        // Pass protection is assigned as a unit: the minimum total-cost matching of free protectors to rushers,
+        // so a tackle takes the edge rusher when the guard inside him can take the end instead of both
+        // linemen chasing the nearest man and leaving the widest rusher free.
+        AssignProtection(offense, previous, blockers, kinds, targets, claimed, costs, opponents, opponentPositions,
+            opponentVelocities, count, quarterbackPosition, reasons);
+
         // Greedy best-pair assignment for all remaining unique threats (ascending slot & player ID break ties)
         for (int pass = 1; pass < OffenseSlotCount; pass++)
         {
@@ -232,7 +241,9 @@ internal static partial class OffensePolicy
             }
 
             PlaySlot slotDef = FindSlot(offense, slot)!;
-            if (slotDef.Role is not (PositionRole.Center or PositionRole.Guard or PositionRole.Tackle) ||
+            // A spare pass protector of any position helps; in the run game only linemen double.
+            if (slotDef.Role is not (PositionRole.Center or PositionRole.Guard or PositionRole.Tackle) &&
+                kinds[slot] != AssignmentKind.PassProtect ||
                 IsPullGuard(slotDef, runLane, hasLead) ||
                 handoffRun && kinds[slot] == AssignmentKind.RunBlock && previous.Tick.Value >= ZoneClimbTick)
             {
@@ -259,6 +270,12 @@ internal static partial class OffensePolicy
 
                 float pressureDist = Vector2.Distance(quarterbackPosition, opp);
                 float score = dist + 0.45f * pressureDist;
+                // In protection, the rusher nobody has locked up yet is the one winning: help there first.
+                if (kinds[slot] == AssignmentKind.PassProtect && !IsEngagedDefender(previous, opponents[defender]))
+                {
+                    score -= UnblockedHelpBonus;
+                }
+
                 if (score < helpCost)
                 {
                     helpCost = score;
@@ -294,6 +311,11 @@ internal static partial class OffensePolicy
             }
 
             int rbSlot = assignment.Slot;
+            if (targets[rbSlot] != 0)
+            {
+                continue;
+            }
+
             int heldTarget = ExistingPickup(previous, rbSlot, opponents[..count], claimed);
             if (heldTarget > 0)
             {
@@ -303,8 +325,10 @@ internal static partial class OffensePolicy
 
             Vector2 rbPos = Planar(RequirePlayer(previous, rbSlot + 1));
             bool checkWindowEnded = previous.Tick.Value >= CheckReleaseTicks - 1;
+            // A back still in the backfield stays responsible for a late, delayed rusher; once released past the
+            // line, or well after the check window, the route belongs to the play again.
             if (previous.Passing?.Ball.Phase is BallPhase.InFlight or BallPhase.Loose ||
-                checkWindowEnded && (rbPos.X > 0.25f || previous.Tick.Value > CheckReleaseTicks + 17))
+                checkWindowEnded && (rbPos.X > 0.25f || previous.Tick.Value > CheckReleaseTicks + LateBlitzPickupTicks))
             {
                 continue;
             }
@@ -323,7 +347,8 @@ internal static partial class OffensePolicy
                 float closing = qbDist > 0.1f ? Vector2.Dot(oppVel, toQb / qbDist) : 0f;
 
                 float rbDist = Vector2.Distance(rbPos, opp);
-                if (claimed[defender])
+                if (claimed[defender] && !HasBeatenProtector(previous, targets, opponents[defender], opp, qbDist,
+                        quarterbackPosition, closing))
                 {
                     if (previous.Tick.Value < 28 && rbPos.Y * opp.Y > 0f && MathF.Abs(opp.Y) >= 2.6f &&
                         rbDist < chipDistance && closing > 0.8f)
@@ -336,7 +361,7 @@ internal static partial class OffensePolicy
                 }
 
                 if (!IsPocketThreat(opp, qbDist, closing) || qbDist > 9.5f || rbDist > 9.5f ||
-                    checkWindowEnded && (rbDist > 3.2f || oppVel.X > -0.75f))
+                    checkWindowEnded && (rbDist > 4.5f && qbDist > 5.5f || closing < 0.75f))
                 {
                     continue;
                 }
@@ -364,6 +389,372 @@ internal static partial class OffensePolicy
                 isDoubleTeamHelp[rbSlot] = true;
             }
         }
+    }
+
+    // Cost of leaving a protector without a rusher. Definite rushers carry a priority far larger than any
+    // pairing cost, so the matching blocks every man it can reach on the line or already rushing first; a spare
+    // protector then takes a possible rusher only when he is close enough to matter.
+    private const float UnassignedProtectorCost = 12f;
+    private const float BackPickupReachMeters = 9.5f;
+    private const float BackPickupPremium = 2f;
+    private const float DefiniteRusherDepthMeters = 2.2f;
+    private const float DefiniteRusherPriority = 30f;
+    private const float BigOnBigPremium = 1f;
+    private const float UnblockedHelpBonus = 1f;
+
+    private static void AssignProtection(
+        PlayDefinition offense,
+        MatchSnapshot previous,
+        ReadOnlySpan<bool> blockers,
+        ReadOnlySpan<AssignmentKind> kinds,
+        Span<int> targets,
+        Span<bool> claimed,
+        ReadOnlySpan<float> costs,
+        ReadOnlySpan<int> opponents,
+        ReadOnlySpan<Vector2> opponentPositions,
+        ReadOnlySpan<Vector2> opponentVelocities,
+        int count,
+        Vector2 quarterback,
+        Span<DecisionReason> reasons)
+    {
+        Span<int> rows = stackalloc int[OffenseSlotCount];
+        int rowCount = 0;
+        for (int slot = 1; slot < OffenseSlotCount; slot++)
+        {
+            if (blockers[slot] && targets[slot] == 0 && kinds[slot] == AssignmentKind.PassProtect)
+            {
+                rows[rowCount++] = slot;
+            }
+        }
+
+        if (rowCount == 0)
+        {
+            return;
+        }
+
+        // During the check window a back who is not yet blocking joins the count, so the line slides away from
+        // the side he can reach and he takes the rusher nearest him. The premium keeps linemen first.
+        int backSlot = 0;
+        if (previous.Tick.Value < CheckReleaseTicks - 1 && previous.Passing?.Ball.Phase is not
+                (BallPhase.InFlight or BallPhase.Loose))
+        {
+            foreach (PlayAssignment assignment in offense.Assignments)
+            {
+                if (assignment.Kind == AssignmentKind.CheckRelease && !IsEngagedBlocker(previous, assignment.Slot))
+                {
+                    backSlot = assignment.Slot;
+                    break;
+                }
+            }
+        }
+
+        Span<int> threats = stackalloc int[OpponentCount];
+        int threatCount = 0;
+        for (int defender = 0; defender < count; defender++)
+        {
+            if (claimed[defender])
+            {
+                continue;
+            }
+
+            for (int row = 0; row < rowCount; row++)
+            {
+                if (float.IsFinite(costs[rows[row] * OpponentCount + defender]))
+                {
+                    threats[threatCount++] = defender;
+                    break;
+                }
+            }
+        }
+
+        if (threatCount == 0)
+        {
+            return;
+        }
+
+        int lineRows = rowCount;
+        Vector2 back = default;
+        if (backSlot > 0)
+        {
+            back = Planar(RequirePlayer(previous, backSlot + 1));
+            rows[rowCount++] = backSlot;
+        }
+
+        // Men on the line or already rushing are counted first, as a unit. Only the protectors that count leaves
+        // free are then matched to linebackers at depth who may still drop, so a possible rusher can never pull a
+        // lineman off the down man he fits best.
+        Span<bool> definite = stackalloc bool[OpponentCount];
+        for (int column = 0; column < threatCount; column++)
+        {
+            Vector2 threat = opponentPositions[threats[column]];
+            Vector2 toQuarterback = quarterback - threat;
+            float closing = toQuarterback.LengthSquared() > 0.01f
+                ? Vector2.Dot(opponentVelocities[threats[column]], Vector2.Normalize(toQuarterback))
+                : 0f;
+            definite[column] = threat.X <= DefiniteRusherDepthMeters || closing > 1.5f;
+        }
+
+        Span<bool> rowFree = stackalloc bool[OffenseSlotCount];
+        rowFree[..rowCount].Fill(true);
+        Span<int> stageRows = stackalloc int[OffenseSlotCount];
+        Span<int> stageThreats = stackalloc int[OpponentCount];
+        Span<float> matrix = stackalloc float[OffenseSlotCount * (OpponentCount + OffenseSlotCount)];
+        Span<int> match = stackalloc int[OffenseSlotCount];
+        for (int stage = 0; stage < 2; stage++)
+        {
+            bool countingRushers = stage == 0;
+            int stageRowCount = 0;
+            for (int row = 0; row < rowCount; row++)
+            {
+                if (rowFree[row])
+                {
+                    stageRows[stageRowCount++] = row;
+                }
+            }
+
+            int stageThreatCount = 0;
+            for (int column = 0; column < threatCount; column++)
+            {
+                if (definite[column] == countingRushers)
+                {
+                    stageThreats[stageThreatCount++] = column;
+                }
+            }
+
+            if (stageRowCount == 0 || stageThreatCount == 0)
+            {
+                continue;
+            }
+
+            // Columns are the stage's threats followed by one "unassigned" column per protector. Every reachable
+            // definite rusher is worth a protector; a possible rusher only when he is close enough to matter.
+            float priority = countingRushers ? DefiniteRusherPriority : 0f;
+            int columns = stageThreatCount + stageRowCount;
+            for (int stageRow = 0; stageRow < stageRowCount; stageRow++)
+            {
+                int row = stageRows[stageRow];
+                for (int column = 0; column < columns; column++)
+                {
+                    if (column >= stageThreatCount)
+                    {
+                        matrix[stageRow * columns + column] = UnassignedProtectorCost;
+                        continue;
+                    }
+
+                    int threat = threats[stageThreats[column]];
+                    float cost;
+                    if (row < lineRows)
+                    {
+                        cost = costs[rows[row] * OpponentCount + threat];
+                        // Big on big: when a lineman and a tight end can reach the same down rusher about equally,
+                        // the lineman takes him, so a near tie cannot flip the plan from one tick to the next.
+                        if (countingRushers && !IsLineman(offense, rows[row]))
+                        {
+                            cost += BigOnBigPremium;
+                        }
+                    }
+                    else
+                    {
+                        float reach = Vector2.Distance(back, opponentPositions[threat]);
+                        cost = reach <= BackPickupReachMeters
+                            ? reach + 0.30f * Vector2.Distance(quarterback, opponentPositions[threat]) + BackPickupPremium
+                            : float.PositiveInfinity;
+                    }
+
+                    matrix[stageRow * columns + column] = float.IsFinite(cost)
+                        ? MathF.Min(cost, UnassignedProtectorCost) - priority
+                        : 2f * UnassignedProtectorCost;
+                }
+            }
+
+            MinimumCostMatching(matrix, stageRowCount, columns, match);
+            for (int stageRow = 0; stageRow < stageRowCount; stageRow++)
+            {
+                int column = match[stageRow];
+                if (column < 0 || column >= stageThreatCount ||
+                    matrix[stageRow * columns + column] >= UnassignedProtectorCost)
+                {
+                    continue;
+                }
+
+                int row = stageRows[stageRow];
+                int slot = rows[row];
+                int defender = threats[stageThreats[column]];
+                rowFree[row] = false;
+                targets[slot] = opponents[defender];
+                claimed[defender] = true;
+                if (!reasons.IsEmpty)
+                {
+                    reasons[slot] = row < lineRows ? DecisionReason.PassSetAnchor : DecisionReason.BlitzPickup;
+                }
+            }
+        }
+    }
+
+    private static bool IsLineman(PlayDefinition offense, int slot)
+    {
+        foreach (PlaySlot slotDef in offense.Slots)
+        {
+            if (slotDef.Slot == slot)
+            {
+                return slotDef.Role is PositionRole.Center or PositionRole.Guard or PositionRole.Tackle;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsEngagedDefender(MatchSnapshot previous, int defenderId)
+    {
+        if (previous.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                if (engagement.Defender.Value == defenderId)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsEngagedBlocker(MatchSnapshot previous, int slot)
+    {
+        if (previous.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                if (engagement.Blocker.Value == slot + 1)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Hungarian minimum-cost assignment of every row to a distinct column (rows &lt;= columns). Iteration order is
+    /// fixed, so equal-cost ties always resolve to the same lower row and column indices.
+    /// </summary>
+    private static void MinimumCostMatching(ReadOnlySpan<float> cost, int rows, int columns, Span<int> rowMatch)
+    {
+        const int MaximumColumns = OpponentCount + OffenseSlotCount + 1;
+        Span<float> u = stackalloc float[OffenseSlotCount + 1];
+        Span<float> v = stackalloc float[MaximumColumns];
+        Span<int> columnRow = stackalloc int[MaximumColumns];
+        Span<int> way = stackalloc int[MaximumColumns];
+        Span<float> minimum = stackalloc float[MaximumColumns];
+        Span<bool> used = stackalloc bool[MaximumColumns];
+        u.Clear();
+        v.Clear();
+        columnRow.Clear();
+        way.Clear();
+        for (int row = 1; row <= rows; row++)
+        {
+            columnRow[0] = row;
+            int column0 = 0;
+            minimum[..(columns + 1)].Fill(float.PositiveInfinity);
+            used[..(columns + 1)].Clear();
+            do
+            {
+                used[column0] = true;
+                int row0 = columnRow[column0];
+                float delta = float.PositiveInfinity;
+                int column1 = 0;
+                for (int column = 1; column <= columns; column++)
+                {
+                    if (used[column])
+                    {
+                        continue;
+                    }
+
+                    float reduced = cost[(row0 - 1) * columns + column - 1] - u[row0] - v[column];
+                    if (reduced < minimum[column])
+                    {
+                        minimum[column] = reduced;
+                        way[column] = column0;
+                    }
+
+                    if (minimum[column] < delta)
+                    {
+                        delta = minimum[column];
+                        column1 = column;
+                    }
+                }
+
+                for (int column = 0; column <= columns; column++)
+                {
+                    if (used[column])
+                    {
+                        u[columnRow[column]] += delta;
+                        v[column] -= delta;
+                    }
+                    else
+                    {
+                        minimum[column] -= delta;
+                    }
+                }
+
+                column0 = column1;
+            }
+            while (columnRow[column0] != 0);
+
+            do
+            {
+                int column1 = way[column0];
+                columnRow[column0] = columnRow[column1];
+                column0 = column1;
+            }
+            while (column0 != 0);
+        }
+
+        rowMatch[..rows].Fill(-1);
+        for (int column = 1; column <= columns; column++)
+        {
+            if (columnRow[column] > 0)
+            {
+                rowMatch[columnRow[column] - 1] = column - 1;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A rusher claimed by a lineman has beaten that block when nobody is engaged with him, he is past the line,
+    /// closing on the quarterback, and nearer the quarterback than his assigned blocker.
+    /// </summary>
+    private static bool HasBeatenProtector(MatchSnapshot previous, ReadOnlySpan<int> targets, int defenderId,
+        Vector2 opponent, float quarterbackDistance, Vector2 quarterback, float closing)
+    {
+        if (opponent.X > -0.5f || closing < 1.5f)
+        {
+            return false;
+        }
+
+        if (previous.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                if (engagement.Defender.Value == defenderId)
+                {
+                    return false;
+                }
+            }
+        }
+
+        for (int slot = 1; slot < OffenseSlotCount; slot++)
+        {
+            if (targets[slot] == defenderId &&
+                Vector2.Distance(Planar(RequirePlayer(previous, slot + 1)), quarterback) < quarterbackDistance + 0.5f)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static int ExistingPickup(MatchSnapshot previous, int slot, ReadOnlySpan<int> opponents,
@@ -524,8 +915,10 @@ internal static partial class OffensePolicy
             }
             else if (blitzPickup)
             {
-                // RB steps up aggressively to meet the unblocked blitzer before he reaches QB
-                desiredPoint = opponent + oppVel * 0.14f + leverageDir * 0.55f;
+                // RB steps into the blitzer's path to the quarterback rather than chasing where he is now.
+                float pathDepth = Math.Clamp(Vector2.Distance(position, opponent) * 0.6f, 0.55f,
+                    MathF.Max(0.55f, Vector2.Distance(qbPos, opponent) - 1.2f));
+                desiredPoint = opponent + oppVel * 0.14f + leverageDir * pathDepth;
                 blockEffort = BlitzPickupEffort;
                 reason = DecisionReason.BlitzPickup;
             }

@@ -15,6 +15,7 @@ namespace OpenGridiron.Simulation.Intelligence;
 /// </summary>
 internal static class DefenseCoordination
 {
+    private const float BreakReactionLagSeconds = 0.12f;
     private const int OffenseCount = 11;
     private const int QuarterbackSlot = 0;
     private const float TackleCommitRadiusMeters = 2.45f;
@@ -515,9 +516,11 @@ internal static class DefenseCoordination
         bool cutting = MathF.Abs(recVel.Y) > 3.2f && recPos.X > 2.5f;
         if (cutting)
         {
-            // Realistic slight human reaction lag on sudden break (better ReactionSpeed recovers faster)
-            float lagScale = Math.Clamp(1.05f - 0.45f * profile.ReactionSpeed, 0.55f, 0.95f);
-            projectedRec = recPos + new Vector2(recVel.X * reactionLead, recVel.Y * (reactionLead * lagScale));
+            // A man defender reacts to a break after it happens: across the field he chases where the receiver
+            // was rather than where he is going, so crossers, slants and drags gain a step. Better reaction
+            // speed shortens the lag.
+            float breakLag = BreakReactionLagSeconds * (1.4f - profile.ReactionSpeed);
+            projectedRec = recPos + new Vector2(recVel.X * reactionLead, -recVel.Y * breakLag);
         }
 
         Vector2 leverageTarget = ClampField(new Vector2(

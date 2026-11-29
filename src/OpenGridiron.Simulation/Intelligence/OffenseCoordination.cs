@@ -18,6 +18,11 @@ internal static class OffenseCoordination
     private const int DrawSellTicks = 14;
     private const float BasePressureAlertMeters = 2.85f;
     private const float HeavyPressureMeters = 1.75f;
+    private const float FreeRusherScanMeters = 9f;
+    private const float FreeRusherClosingSpeed = 2f;
+    private const float FreeRusherLaneMeters = 1.1f;
+    private const float FreeRusherBaseMeters = 0.5f;
+    private const float FreeRusherAwarenessMeters = 2.75f;
     private const float CriticalSackTrapMeters = 1.50f;
     private const float ThrowingLaneHalfWidthMeters = 1.35f;
     private const int PlayActionShotgunSellTicks = 10;
@@ -184,8 +189,12 @@ internal static class OffenseCoordination
         {
             firstReadTick += 14;
         }
+        // A rusher coming clean is a hot read: an aware quarterback sees him early and gets the ball out before he
+        // arrives. Recognition distance grows with awareness, so a slow read still ends in a sack.
+        float freeRusher = FreeRusherDistance(previous, qb);
+        bool hotRusher = freeRusher < FreeRusherBaseMeters + FreeRusherAwarenessMeters * qbProfile.Awareness;
         bool urgentPressure = effectivePressure < HeavyPressureMeters ||
-            (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f);
+            (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f) || hotRusher;
 
         MoveIntent drop = DropbackMove(offense, qbPos, tick, dropTicks, dropDepth);
         if (drop != default && (!urgentPressure || !offense.Shotgun &&
@@ -1365,8 +1374,9 @@ internal static class OffenseCoordination
             }
 
             Vector2 backPos = Planar(back);
-            // Back must have separated slightly from the pocket/protection area to be a valid checkdown
-            if (!urgentPressure && Vector2.Distance(qbPos, backPos) < 2.2f)
+            // Back must have separated slightly from the pocket/protection area to be a valid checkdown, and a back
+            // still locked on a blitzer is not an outlet at all.
+            if (!urgentPressure && Vector2.Distance(qbPos, backPos) < 2.2f || IsEngagedBlocker(previous, back.PlayerId))
             {
                 continue;
             }
@@ -1473,6 +1483,92 @@ internal static class OffenseCoordination
         }
 
         trapped = closeRushers >= 2 || (leftBlocked && rightBlocked && interiorThreat > 0.55f);
+    }
+
+    /// <summary>
+    /// Distance to the nearest defender who is closing on the quarterback with no blocker engaged on him and no
+    /// offensive player in his lane; 100 m when there is none. Reads only committed positions and engagements.
+    /// </summary>
+    private static float FreeRusherDistance(MatchSnapshot previous, PlayerSnapshot qb)
+    {
+        Vector2 qbPos = Planar(qb);
+        float nearest = 100f;
+        foreach (PlayerSnapshot defender in previous.Players)
+        {
+            if (defender.TeamId == qb.TeamId)
+            {
+                continue;
+            }
+
+            Vector2 position = Planar(defender);
+            Vector2 toQb = qbPos - position;
+            float distance = toQb.Length();
+            if (distance >= nearest || distance > FreeRusherScanMeters || distance < 0.05f ||
+                Vector2.Dot(PlanarVel(defender), toQb / distance) < FreeRusherClosingSpeed ||
+                IsEngagedDefender(previous, defender.PlayerId) || HasBlockerInLane(previous, qb, position, qbPos))
+            {
+                continue;
+            }
+
+            nearest = distance;
+        }
+
+        return nearest;
+    }
+
+    private static bool IsEngagedDefender(MatchSnapshot previous, PlayerId defender)
+    {
+        if (previous.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                if (engagement.Defender == defender)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsEngagedBlocker(MatchSnapshot previous, PlayerId blocker)
+    {
+        if (previous.Contact is { } contact)
+        {
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                if (engagement.Blocker == blocker)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HasBlockerInLane(MatchSnapshot previous, PlayerSnapshot qb, Vector2 rusher, Vector2 qbPos)
+    {
+        Vector2 lane = qbPos - rusher;
+        float lengthSquared = lane.LengthSquared();
+        foreach (PlayerSnapshot teammate in previous.Players)
+        {
+            if (teammate.TeamId != qb.TeamId || teammate.PlayerId == qb.PlayerId)
+            {
+                continue;
+            }
+
+            Vector2 offset = Planar(teammate) - rusher;
+            float along = Math.Clamp(Vector2.Dot(offset, lane) / lengthSquared, 0f, 1f);
+            if (Vector2.DistanceSquared(Planar(teammate), rusher + lane * along) <= FreeRusherLaneMeters * FreeRusherLaneMeters &&
+                along < 0.9f)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static MoveIntent PocketPresence(

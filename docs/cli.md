@@ -277,6 +277,27 @@ dotnet run --project src/OpenGridiron.Cli -c Release -- exhibition-batch --games
 
 [Difficulty levels, coaching knowledge and measured ladder](milestones/M6-ai-difficulty-and-concepts.md).
 
+### Play-by-play export
+
+`exhibition-batch --plays-csv <path>` also writes one row for every scrimmage snap in the batch. Kicks, tries and kickoffs are left out. The file is written atomically, and the batch prints `EXHIBITION_BATCH_PLAYS path=<path> rows=<n> bytes=<n>`. Rows follow game order, then snap order, so a fixed seed range always produces the same file.
+
+| Columns | Meaning |
+|---|---|
+| `game`, `seed`, `offense`, `defense`, `offense_level`, `defense_level` | Batch game index, its seed, the team on offense and defense, and each side's difficulty |
+| `offense_call`, `defense_call` | Call IDs |
+| `offense_family`, `offense_concepts`, `coverage_family`, `coverage_look` | The coach's classification of each call. Concepts and look traits are separated by `\|` |
+| `quarter`, `remaining_seconds`, `down`, `yards_to_gain`, `line_of_scrimmage` | Situation before the snap. The line is in yards from the offense's own goal line |
+| `yards`, `success`, `first_down`, `outcome`, `touchdown`, `turnover` | Result. Success uses the film rule: 40% of the distance on first down, 60% on second, all of it on third and fourth. A touchdown always succeeds and a turnover never does |
+| `sack`, `completion`, `pass_released`, `release_ticks`, `sack_ticks` | Passing events. Ticks count from the snap at 60 Hz |
+| `penalties`, `tackle_attempts`, `tackles_broken`, `tackles_missed` | Penalty and tackle counts |
+| `yards_after_catch`, `pass_depth`, `pass_result`, `catch_separation` | The catcher's forward progress after the catch (yards), the ball's depth past the line at arrival (yards), the first arrival event, and the distance from the catcher to the nearest defender at the catch (meters) |
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- exhibition-batch --games 32 --seed-start 6000 --quarter-seconds 300 --parallel 10 --coach situational --plays-csv $env:TEMP/plays.csv
+```
+
+[Football fidelity calibration measured with this export](milestones/M6-football-fidelity-calibration.md).
+
 ## Limitations and integration needs
 
 - The scenario can use the seeded drill or an installed authored roster. Formation changes and other football actions are future work.
