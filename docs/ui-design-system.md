@@ -69,25 +69,38 @@ cover special teams, the caller and a full game with the overlay audit.
 
 ## 3D presentation (stadium pass)
 
-`src/OpenGridiron.Client/scripts/StadiumPresentation.cs` builds the night-game look procedurally.
-It uses no imported meshes, textures or downloads, so it adds no asset provenance entries.
+The broadcast look is built procedurally in `StadiumPresentation.cs`, `StadiumShaders.cs`, `StadiumBowl.cs`,
+`SidelineTeams.cs` and `PracticeField.cs`. It uses no imported textures, fonts beyond the engine fallback,
+or downloads. The only mesh it reuses is the project's own athlete (`m1.practice-player`), so it adds no
+asset provenance entries. See [M7 broadcast graphics](milestones/M7-broadcast-graphics.md) for the
+measurements and the review capture.
 
 - **Environment.**
-  - Procedural night sky as the ambient and reflection source.
-  - Filmic tonemap, SSAO and bloom tuned so only floodlights and LEDs glow.
-  - Light distance fog and a mild contrast grade.
-- **Floodlights.** A warm key light with 4-split shadows, plus an unshadowed cool fill.
-- **Turf.** A spatial shader with three noise octaves (patches, clumps, blade grain), worn-patch
-  yellowing and a micro normal. The non-practice `Turf` plane gets 5-yard mowing stripes, and end
-  zones reuse the shader tinted to team colors. Node names, sizes and counts are unchanged, so the
-  field checks still hold.
+  - A night sky lit from below by the stadium glow, used for reflections only. Ambient light is a fixed
+    bowl-bounce color, so the bright floodlight band does not flatten the scene.
+  - AgX tonemap, SSAO and half-resolution SSIL (green bounce from the turf onto players), restrained
+    bloom, light haze and a mild grade.
+- **Floodlights.** A high key light with a wide angular size (soft penumbra) and 4-split shadows, plus
+  three unshadowed fills from the other light banks.
+- **Turf.** Blades of one mowing pass lean one way, so each 5-yard band brightens or darkens with the view
+  direction, as real mowing does. Grain octaves fade by pixel footprint (no moire), with rubber infill
+  flecks, traffic wear between the hashes and blade relief from pixel derivatives. Field paint is lit
+  latex that lets the grain show through, not an unshaded plane.
+- **Markings.** Painted yard numerals with goal-direction arrows, the team names in the end zones, and the
+  home abbreviation in a midfield disc, all from the team catalog (no third-party marks). Node names,
+  sizes and counts used by the field checks are unchanged; the branding is new, separately named nodes.
 - **Bowl.**
-  - Rounded-rectangle perimeter with padded team-color wall.
-  - Lower bowl, LED ribbon and lit suite glass, then the upper bowl.
-  - Roof fascia with emissive floodlight panels.
-  - Crowd and steps are MultiMeshes (one draw each per tier). Crowd color leans home, with the
-    away section behind the east end zone.
-  - Layout uses a fixed local seed and is independent of simulation random streams.
+  - Seating, walls, suite level and roof are continuous sweeps of a cross-section around the
+    rounded-rectangle footprint, so corners have no gaps. Aisles run radially every 15.5 m.
+  - About 40,000 fans are instanced quads drawn by a shader: head with hair or a team cap, skin tone,
+    shirt, arms down or raised, idle bounce. Dark neutral clothing dominates; team color leans home,
+    with the away section behind the east end zone.
+  - Animated team-color LED boards on the field wall and the suite fascia (patterns only, no text),
+    lit suite glass with mullions, and floodlight banks under the canopy.
+  - Layout uses fixed local seeds and is independent of simulation random streams.
+- **Sidelines.** Thirty reserves per team in their team area, with benches. The athlete is posed from its
+  Idle clip and baked once per team, then instanced, with soft contact shadows instead of shadow casting.
+  Skipped in headless runs.
 - **Players.** `PolishPlayer` runs after uniform tinting and adds:
   - clearcoat helmets and metallic facemasks;
   - rim-sheened jersey mesh and satin pants;

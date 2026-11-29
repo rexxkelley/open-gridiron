@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using Godot;
+using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Teams;
+
+namespace OpenGridiron.Client;
+
+/// <summary>
+/// Graphics review (<c>-- --graphics-review &lt;dir&gt;</c>): runs a fixed exhibition snap and saves the same set
+/// of framed shots on every run (gameplay camera, sideline close-up, broadcast wide, stadium overview, end-zone
+/// ground level) with the HUD hidden, so lighting, turf, stadium and material changes can be compared like for
+/// like. Presentation only: the fixture submits ordinary game commands and the cameras only read snapshots.
+/// </summary>
+public sealed partial class MainMenuRouter
+{
+    private async void RunGraphicsReviewCapture(string outputDir)
+    {
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+            var config = new ExhibitionConfig(catalog.Teams[0].Id, catalog.Teams[1].Id,
+                ControlMode.Human, ControlMode.Human, RulesetCatalog.Pro2025, 42, 900, false);
+            StartExhibition(config, GameplayFeelConfig.Default);
+            ExhibitionController controller = _exhibition!;
+            controller.SetProcess(false);
+            PlayCallerChecks.AdvanceToFirstScrimmagePlaySelection(controller, CoinTossChoice.Receive);
+            TeamSide attack = controller.Match.Snapshot.Possession;
+            TeamSide defend = attack == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+
+            void Submit(TeamSide side, ExhibitionCommandKind kind, string? play = null)
+            {
+                if (!controller.TrySubmitGameCommand(side, kind, playId: play))
+                {
+                    throw new InvalidOperationException($"Graphics review command {kind} was rejected.");
+                }
+
+                controller.AdvanceOneAuthoritativeTick();
+                controller.PresentActivePlay(0.5);
+            }
+
+            void HideInterface()
+            {
+                foreach (Node node in GetTree().Root.FindChildren("*", "CanvasLayer", owned: false))
+                {
+                    ((CanvasLayer)node).Visible = false;
+                }
+
+                // Floating name tags and play-art labels are overlays, not part of the rendered scene.
+                foreach (Node node in GetTree().Root.FindChildren("*", "Label3D", owned: false))
+                {
+                    if (node is Label3D { Billboard: not BaseMaterial3D.BillboardModeEnum.Disabled } tag)
+                    {
+                        tag.Visible = false;
+                    }
+                }
+            }
+
+            // Frame time on a fixed, static frame with vsync off (GPU bound), so render cost can be compared
+            // between builds without simulation noise. Metal does not report GPU timestamps here.
+            async Task MeasureGpu(string label)
+            {
+                await WaitFramesAsync(30);
+                var samples = new List<double>();
+                ulong last = Time.GetTicksUsec();
+                for (int i = 0; i < 300; i++)
+                {
+                    await WaitFramesAsync(1);
+                    ulong now = Time.GetTicksUsec();
+                    samples.Add((now - last) / 1000.0);
+                    last = now;
+                }
+
+                samples.Sort();
+                GD.Print(FormattableString.Invariant(
+                    $"OPENGRIDIRON_GRAPHICS_FRAME_MS shot={label} median={samples[samples.Count / 2]:F2} p90={samples[samples.Count * 9 / 10]:F2}"));
+            }
+
+            async Task Save(string name)
+            {
+                HideInterface();
+                await WaitFramesAsync(6);
+                SaveViewportPng(Path.Combine(outputDir, name + ".png"));
+            }
+
+            Submit(attack, ExhibitionCommandKind.SelectOffensePlay, "shotgun-outside-zone");
+            Submit(defend, ExhibitionCommandKind.SelectDefensePlay, "base-43-cover2");
+            controller.Hud.HideBanner();
+            await Save("01_gameplay_presnap");
+
+            Submit(attack, ExhibitionCommandKind.Snap);
+            for (int i = 0; i < 40; i++)
+            {
+                controller.AdvanceOneAuthoritativeTick();
+            }
+
+            controller.PresentActivePlay(0.5);
+            await Save("02_gameplay_live");
+            await MeasureGpu("gameplay_live");
+
+            Vector3 ball = controller.Match.Snapshot.ActivePlaySnapshot?.Passing?.Ball.PositionMeters is { } b
+                ? PracticeField.Point(b with { Z = 0 })
+                : Vector3.Zero;
+            var camera = new Camera3D { Name = "GraphicsReviewCamera", Far = 2000 };
+            controller.AddChild(camera);
+            camera.MakeCurrent();
+
+            async Task Shot(string name, Vector3 position, Vector3 target, float fov)
+            {
+                camera.Fov = fov;
+                camera.LookAtFromPosition(position, target, Vector3.Up);
+                camera.MakeCurrent();
+                await Save(name);
+            }
+
+            // Sideline close-up at chest height with a long lens, as a broadcast handheld would frame it.
+            await Shot("03_sideline_closeup", ball + new Vector3(-3f, 1.5f, 11f), ball + new Vector3(0, 1.0f, 0), 24f);
+            await MeasureGpu("sideline_closeup");
+            await Shot("04_broadcast_wide", new Vector3(ball.X, 16f, 52f), ball + new Vector3(0, 0, -2f), 34f);
+            await Shot("05_stadium_overview", new Vector3(-20f, 34f, 50f), new Vector3(6f, 0, 0), 55f);
+            await Shot("06_endzone_ground", new Vector3(-62f, 1.6f, 10f), new Vector3(-20f, 6f, -6f), 62f);
+            await Shot("07_player_portrait", ball + new Vector3(1.5f, 1.6f, 4.5f), ball + new Vector3(0, 1.2f, 0), 30f);
+            GD.Print($"OPENGRIDIRON_GRAPHICS_REVIEW_OK dir={outputDir}");
+            GetTree().Quit(0);
+        }
+        catch (Exception ex)
+        {
+            GD.PushError($"OPENGRIDIRON_GRAPHICS_REVIEW_FAIL {ex}");
+            GetTree().Quit(1);
+        }
+    }
+}

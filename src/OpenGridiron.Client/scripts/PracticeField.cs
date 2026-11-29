@@ -10,6 +10,10 @@ internal static class PracticeField
 {
     internal static readonly Color HomeColor = new("#4ebaff");
     internal static readonly Color AwayColor = new("#ff9059");
+    // Natural grass under lights, the runoff a little darker and unmown, and slightly warm latex field paint.
+    private static readonly Color Grass = new("#2b5a29");
+    private static readonly Color RunoffGrass = new("#244a25");
+    private static readonly Color PaintWhite = new("#eceee6");
 
     public static Vector3 Point(double x, double lateral = 0, double height = 0) =>
         Point(new System.Numerics.Vector3((float)x, (float)lateral, (float)height));
@@ -21,7 +25,8 @@ internal static class PracticeField
     }
 
     public static Node3D Create(FieldDimensions field, double runoffMeters, bool practicePresentation = false,
-        Color? homeEndZoneColor = null, Color? awayEndZoneColor = null, RulesetDefinition? ruleset = null)
+        Color? homeEndZoneColor = null, Color? awayEndZoneColor = null, RulesetDefinition? ruleset = null,
+        FieldBranding? branding = null)
     {
         var root = new Node3D { Name = "Field" };
         var layout = new FieldLayout(field);
@@ -38,7 +43,7 @@ internal static class PracticeField
         {
             var bounds = layout.PracticeHalfExtents(runoffMeters);
             AddPlane(root, "Runoff", Point(0, height: -0.025), bounds.X * 2, bounds.Y * 2,
-                StadiumPresentation.TurfMaterial(new Color("#2a5a3c")));
+                StadiumPresentation.TurfMaterial(RunoffGrass, lean: 1f, wear: 0f));
         }
         if (practicePresentation)
         {
@@ -51,28 +56,29 @@ internal static class PracticeField
                 (i % 2 == 0 ? darkBands : lightBands).Add(Point(-goal + (i + 0.5) * bandWidth));
             }
 
-            AddMarks(root, "TurfDark", darkBands, bandWidth, width, TurfMaterial(new Color("#2f6842")));
-            AddMarks(root, "TurfLight", lightBands, bandWidth, width, TurfMaterial(new Color("#376f49")));
+            // Alternate mowing passes: the same grass leaning opposite ways, so the bands swap with the view.
+            AddMarks(root, "TurfDark", darkBands, bandWidth, width, StadiumPresentation.TurfMaterial(Grass, lean: -1f));
+            AddMarks(root, "TurfLight", lightBands, bandWidth, width, StadiumPresentation.TurfMaterial(Grass, lean: 1f));
             var midfield = new Color("#9bcdcc");
             AddPlane(root, "PracticeLine", Point(0, height: 0.019), 0.11, width, midfield);
         }
         else
         {
             AddPlane(root, "Turf", Point(0), goal * 2, width,
-                StadiumPresentation.TurfMaterial(new Color("#2f6842"), stripeMeters: (float)(5 * yard)));
+                StadiumPresentation.TurfMaterial(Grass, stripeMeters: (float)(5 * yard)));
         }
         AddPlane(root, "HomeEndZone", Point(-goal - depth / 2), depth, width,
-            StadiumPresentation.TurfMaterial(homeEndZoneColor ?? new Color("#244f69")));
+            StadiumPresentation.TurfMaterial(homeEndZoneColor ?? new Color("#244f69"), lean: 1f, wear: 0f));
         AddPlane(root, "AwayEndZone", Point(goal + depth / 2), depth, width,
-            StadiumPresentation.TurfMaterial(awayEndZoneColor ?? new Color("#724936")));
+            StadiumPresentation.TurfMaterial(awayEndZoneColor ?? new Color("#724936"), lean: -1f, wear: 0f));
 
-        var paint = Material(new Color("#e1ebe3"));
+        var paint = StadiumPresentation.PaintMaterial(PaintWhite);
         foreach (int sign in new[] { -1, 1 })
         {
             string suffix = sign < 0 ? "Negative" : "Positive";
-            AddPlane(root, "GoalLine" + suffix, Point(sign * goal, height: 0.015), stripe * 2, width, paint.AlbedoColor);
-            AddPlane(root, "EndLine" + suffix, Point(sign * end, height: 0.015), stripe * 2, width, paint.AlbedoColor);
-            AddPlane(root, "Sideline" + suffix, Point(0, sign * side, 0.017), end * 2, stripe * 2, paint.AlbedoColor);
+            AddPlane(root, "GoalLine" + suffix, Point(sign * goal, height: 0.015), stripe * 2, width, paint);
+            AddPlane(root, "EndLine" + suffix, Point(sign * end, height: 0.015), stripe * 2, width, paint);
+            AddPlane(root, "Sideline" + suffix, Point(0, sign * side, 0.017), end * 2, stripe * 2, paint);
         }
 
         var yards = new List<Vector3>();
@@ -96,6 +102,11 @@ internal static class PracticeField
         if (field == FieldDimensions.Reference)
         {
             AddYardNumbers(root, layout, side);
+            if (branding is { } brand)
+            {
+                AddBranding(root, brand, goal, depth, layout.YardLineXMeters(50, 1));
+            }
+
             AddGoalposts(root, end, ruleset ?? new RulesetDefinition());
         }
 
@@ -240,6 +251,7 @@ internal static class PracticeField
 
     private static void AddYardNumbers(Node3D root, FieldLayout layout, double sideline)
     {
+        var arrows = new List<Transform3D>();
         // The number baselines face the nearest sideline with their feet 12 yards inbounds.
         double lateral = sideline - 12 * FootballUnits.MetersPerYard - FootballUnits.MetersPerYard;
         for (int yards = 10; yards < 100; yards += 10)
@@ -254,20 +266,148 @@ internal static class PracticeField
                     PixelSize = 0.023f,
                     FontSize = 96,
                     OutlineSize = 0,
-                    Modulate = new Color("#c9dacd"),
+                    Font = YardNumberFont,
+                    Modulate = new Color("#e6e9e1"),
+                    Shaded = true,
+                    AlphaCut = Label3D.AlphaCutMode.OpaquePrepass,
+                    TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
                     DoubleSided = false
                 });
+                if (yards != 50)
+                {
+                    // Direction arrows on the goal side of each number, near its top (toward the field center).
+                    float x = (float)layout.YardLineXMeters(yards, 1);
+                    float toward = MathF.Sign(x);
+                    Vector3 number = Point(x, sign * lateral, 0.018);
+                    var at = new Vector3(x + toward * 1.95f, number.Y, number.Z + sign * 0.62f);
+                    arrows.Add(new Transform3D(toward > 0 ? Basis.Identity : new Basis(Vector3.Up, Mathf.Pi), at));
+                }
             }
         }
+
+        var mesh = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            Mesh = ArrowMesh(StadiumPresentation.PaintMaterial(PaintWhite)),
+            InstanceCount = arrows.Count
+        };
+        for (int i = 0; i < arrows.Count; i++)
+        {
+            mesh.SetInstanceTransform(i, arrows[i]);
+        }
+
+        root.AddChild(new MultiMeshInstance3D { Name = "YardArrows", Multimesh = mesh });
     }
+
+    /// <summary>Painted end-zone wordmarks and a midfield disc, from the teams' own names and colors.</summary>
+    internal readonly record struct FieldBranding(string HomeWordmark, string AwayWordmark, Color HomeTrim,
+        Color AwayTrim, string MidfieldMark, Color MidfieldColor);
+
+    private static void AddBranding(Node3D root, FieldBranding brand, double goal, double depth, double midfieldX)
+    {
+        foreach (int sign in new[] { -1, 1 })
+        {
+            string wordmark = sign < 0 ? brand.HomeWordmark : brand.AwayWordmark;
+            if (string.IsNullOrWhiteSpace(wordmark))
+            {
+                continue;
+            }
+
+            // Letters run across the end zone, reading upright from the field of play.
+            root.AddChild(new Label3D
+            {
+                Name = sign < 0 ? "HomeEndZoneWordmark" : "AwayEndZoneWordmark",
+                Text = wordmark.ToUpperInvariant(),
+                Position = Point(sign * (goal + depth / 2), height: 0.016),
+                RotationDegrees = new Vector3(-90, sign < 0 ? 90 : -90, 0),
+                Font = YardNumberFont,
+                FontSize = 192,
+                PixelSize = 0.027f,
+                OutlineSize = 22,
+                OutlineModulate = sign < 0 ? brand.HomeTrim : brand.AwayTrim,
+                Modulate = new Color("#f1f2ec"),
+                Shaded = true,
+                AlphaCut = Label3D.AlphaCutMode.OpaquePrepass,
+                TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+                DoubleSided = false
+            });
+        }
+
+        Vector3 center = Point(midfieldX, height: 0.012);
+        root.AddChild(new MeshInstance3D
+        {
+            Name = "MidfieldRing",
+            Position = center,
+            Mesh = new CylinderMesh
+            {
+                TopRadius = 4.4f,
+                BottomRadius = 4.4f,
+                Height = 0.002f,
+                RadialSegments = 96,
+                Rings = 1,
+                Material = StadiumPresentation.PaintMaterial(new Color("#eceee6"))
+            }
+        });
+        root.AddChild(new MeshInstance3D
+        {
+            Name = "MidfieldDisc",
+            Position = center + Vector3.Up * 0.002f,
+            Mesh = new CylinderMesh
+            {
+                TopRadius = 4.05f,
+                BottomRadius = 4.05f,
+                Height = 0.002f,
+                RadialSegments = 96,
+                Rings = 1,
+                Material = StadiumPresentation.PaintMaterial(brand.MidfieldColor)
+            }
+        });
+        root.AddChild(new Label3D
+        {
+            Name = "MidfieldMark",
+            Text = brand.MidfieldMark.ToUpperInvariant(),
+            Position = center + Vector3.Up * 0.006f,
+            RotationDegrees = new Vector3(-90, 0, 0),
+            Font = YardNumberFont,
+            FontSize = 160,
+            PixelSize = 0.024f,
+            OutlineSize = 0,
+            Modulate = new Color("#f1f2ec"),
+            Shaded = true,
+            AlphaCut = Label3D.AlphaCutMode.OpaquePrepass,
+            TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            DoubleSided = false
+        });
+    }
+
+    /// <summary>Flat painted triangle pointing along +X, about 0.9 m long.</summary>
+    private static ArrayMesh ArrowMesh(Material paint)
+    {
+        var tool = new SurfaceTool();
+        tool.Begin(Mesh.PrimitiveType.Triangles);
+        tool.SetNormal(Vector3.Up);
+        tool.AddVertex(new Vector3(0.45f, 0, 0));
+        tool.AddVertex(new Vector3(-0.45f, 0, 0.3f));
+        tool.AddVertex(new Vector3(-0.45f, 0, -0.3f));
+        tool.SetMaterial(paint);
+        return tool.Commit();
+    }
+
+    private static FontVariation? _yardNumberFont;
+
+    // Tall, heavy painted numerals.
+    private static FontVariation YardNumberFont => _yardNumberFont ??= new FontVariation
+    {
+        BaseFont = ThemeDB.FallbackFont,
+        VariationEmbolden = 0.9f,
+        VariationTransform = new Transform2D(new Vector2(0.92f, 0), new Vector2(0, 1.12f), Vector2.Zero)
+    };
 
     internal static StandardMaterial3D Material(Color color) => new()
     {
         AlbedoColor = color,
         ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
     };
-
-    private static ShaderMaterial TurfMaterial(Color color) => StadiumPresentation.TurfMaterial(color);
 
     private static void AddPlane(Node3D root, string name, Vector3 position, double length, double width, Color color) =>
         AddPlane(root, name, position, length, width, Material(color));

@@ -153,7 +153,10 @@ public sealed partial class ExhibitionController : Node3D
             practicePresentation: true,
             homeEndZoneColor: new Color(_bundle.HomeTeam.PrimaryColorHex).Darkened(0.32f),
             awayEndZoneColor: new Color(_bundle.AwayTeam.PrimaryColorHex).Darkened(0.32f),
-            ruleset: config.Ruleset));
+            ruleset: config.Ruleset,
+            branding: new PracticeField.FieldBranding(_bundle.HomeTeam.Name, _bundle.AwayTeam.Name,
+                new Color(_bundle.HomeTeam.SecondaryColorHex), new Color(_bundle.AwayTeam.SecondaryColorHex),
+                _bundle.HomeTeam.Abbreviation, new Color(_bundle.HomeTeam.PrimaryColorHex).Darkened(0.2f))));
 
         // Overview camera used when no active scrimmage PlayView is on field (coin toss, kickoff, halftime, final).
         _overviewCamera = new Camera3D
@@ -169,6 +172,8 @@ public sealed partial class ExhibitionController : Node3D
         StadiumPresentation.AddFloodlights(this);
         AddChild(StadiumPresentation.CreateStadium(new Color(_bundle.HomeTeam.PrimaryColorHex),
             new Color(_bundle.AwayTeam.PrimaryColorHex)));
+        AddChild(new SidelineTeams(new Color(_bundle.HomeTeam.PrimaryColorHex),
+            new Color(_bundle.AwayTeam.PrimaryColorHex), (float)FieldDimensions.Reference.SidelineYMeters));
 
         _hud = new ExhibitionHud();
         _playCaller = new ExhibitionPlayCallerUi();

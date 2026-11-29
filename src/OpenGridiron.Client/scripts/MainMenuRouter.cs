@@ -81,6 +81,13 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        string? graphicsDir = ReadOption(args, "--graphics-review");
+        if (!string.IsNullOrWhiteSpace(graphicsDir))
+        {
+            CallDeferred(nameof(RunGraphicsReviewCapture), graphicsDir);
+            return;
+        }
+
         string? reviewDir = ReadOption(args, "--presentation-review-capture");
         if (!string.IsNullOrWhiteSpace(reviewDir))
         {
