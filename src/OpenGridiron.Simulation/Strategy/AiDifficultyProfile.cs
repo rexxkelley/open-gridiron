@@ -43,13 +43,13 @@ public sealed record AiDifficultyProfile(
     float AdaptationWeight,
     float ResultsWeight)
 {
-    public static AiDifficultyProfile Rookie { get; } = new(AiDifficulty.Rookie, -0.45f, -0.07f, 0.18f, 0.1f, 0.2f, 0.35f, 0.2f);
+    public static AiDifficultyProfile Rookie { get; } = new(AiDifficulty.Rookie, -0.45f, -0.1f, 0.18f, 0.1f, 0.2f, 0.35f, 0.2f);
 
     /// <summary>The reference level: roster ratings unchanged and the full situational coach.</summary>
     public static AiDifficultyProfile Pro { get; } = new(AiDifficulty.Pro, 0f, 0f, 0f, 0.6f, 0.6f, 1f, 0.6f);
 
-    public static AiDifficultyProfile AllPro { get; } = new(AiDifficulty.AllPro, 0.3f, 0.12f, -0.04f, 0.9f, 0.85f, 1.15f, 0.9f);
-    public static AiDifficultyProfile Legend { get; } = new(AiDifficulty.Legend, 0.55f, 0.22f, -0.08f, 1.2f, 1f, 1.3f, 1.2f);
+    public static AiDifficultyProfile AllPro { get; } = new(AiDifficulty.AllPro, 0.45f, 0.3f, -0.04f, 0.9f, 0.85f, 1.15f, 0.9f);
+    public static AiDifficultyProfile Legend { get; } = new(AiDifficulty.Legend, 0.7f, 0.5f, -0.08f, 1.2f, 1f, 1.3f, 1.2f);
 
     public static AiDifficultyProfile For(AiDifficulty level) => level switch
     {

@@ -12,10 +12,12 @@ Exhibition has an adjustable difficulty for each computer-controlled team: Rooki
 
 | Level | Decision ratings | Technique ratings | Risk | Concept | Matchup | Scouting trust | Film results |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Rookie | −45% | −7% | +0.18 | 0.1 | 0.2 | 0.35 | 0.2 |
+| Rookie | −45% | −10% | +0.18 | 0.1 | 0.2 | 0.35 | 0.2 |
 | Pro | 0 | 0 | 0 | 0.6 | 0.6 | 1.0 | 0.6 |
-| All-Pro | +30% | +12% | −0.04 | 0.9 | 0.85 | 1.15 | 0.9 |
-| Legend | +55% | +22% | −0.08 | 1.2 | 1.0 | 1.3 | 1.2 |
+| All-Pro | +45% | +30% | −0.04 | 0.9 | 0.85 | 1.15 | 0.9 |
+| Legend | +70% | +50% | −0.08 | 1.2 | 1.0 | 1.3 | 1.2 |
+
+The rating shifts are tuned so that each level beats the one below it 75–85% of the time ([ladder](M6-coverage-and-difficulty-ladder.md#difficulty-ladder)).
 
 - **Decision ratings** are awareness, reaction speed, vision and technique discipline. **Technique ratings** are:
   - Quarterback: accuracy, moving accuracy, mechanics, footwork and anticipation.
@@ -80,17 +82,16 @@ After the snap, the AI quarterback reads the shell from committed positions: zer
 
 All runs are on macOS arm64 with .NET 10 and a Release build, using `exhibition-batch --games 64 --seed-start 6000 --quarter-seconds 300 --parallel 10 --coach situational`. Each pairing runs once in each home/away order, so every row covers 128 games across the four-team rotation. Points per game is the average for each side.
 
-| Pairing | Wins | Points per game |
+The current ladder is in [M6 coverage and difficulty ladder](M6-coverage-and-difficulty-ladder.md#difficulty-ladder): each adjacent level wins 77% over 256 games. The history below records how the first design was found, with 128 games per pairing:
+
+| Pairing | First design | After fidelity calibration |
 |---|---:|---:|
-| Pro vs Rookie | 83–45 (65%) | 46.0 to 40.2 |
-| All-Pro vs Pro | 69–59 (54%) | 44.8 to 41.7 |
-| Legend vs All-Pro | 78–50 (61%) | 45.3 to 41.7 |
-| Legend vs Rookie | 113–15 (88%) | 52.1 to 32.7 |
-| Pro vs Pro (home/away) | 33–31 | 46.8 to 44.7 |
+| Pro vs Rookie | 85–43 (66%) | 83–45 (65%) |
+| All-Pro vs Pro | 86–42 (67%) | 69–59 (54%) |
+| Legend vs All-Pro | 78–50 (61%) | 78–50 (61%) |
+| Legend vs Rookie | 121–7 (95%) | 113–15 (88%) |
 
-These are the numbers after the [football fidelity calibration](M6-football-fidelity-calibration.md). The Pro vs Pro batch line read: 45.73 points per team, 67.2% completions, a 7.0% sack rate, 1.20 turnovers and 109 plays. Every batch completed with zero deadlocks and zero errors.
-
-Before calibration, the same ladder read 85–43, 86–42, 78–50 and 121–7. Pro vs Pro then scored 53.4 points per team with a 15.6% sack rate. All-Pro over Pro narrowed because technique-driven sacks had carried much of that gap.
+Every batch completed with zero deadlocks and zero errors.
 
 ### How the ladder was found
 

@@ -16,6 +16,12 @@ namespace OpenGridiron.Simulation.Intelligence;
 internal static class DefenseCoordination
 {
     private const float BreakReactionLagSeconds = 0.12f;
+    // While the break lag runs, the defender carries only part of the receiver's new lateral speed.
+    private const float BreakVelocityLagPerSecond = 4f;
+    private const float ShadowClosingPerSecond = 2.2f;
+    private const float ShadowStillMetersPerSecond = 0.15f;
+    private const float ZoneDepthReach = 0.6f;
+    private const float ManSpacingMeters = 0.9f;
     private const int OffenseCount = 11;
     private const int QuarterbackSlot = 0;
     private const float TackleCommitRadiusMeters = 2.45f;
@@ -130,12 +136,12 @@ internal static class DefenseCoordination
         {
             return PlanManCoverage(
                 assignment, slot, rosterSlots, rosterAssignments, initialOffenseAlignments,
-                previous, self, ball, shell, tick, seed, profile, fullField, out diagnostic);
+                previous, self, ball, shell, tick, seed, profile, physical, fullField, out diagnostic);
         }
 
         return PlanZoneCoverage(
-            assignment, slot, initialOffenseAlignments, previous, self, ball, shell, tick, seed, profile, fullField,
-            out diagnostic, deepZoneLane);
+            assignment, slot, initialOffenseAlignments, previous, self, ball, shell, tick, seed, profile, physical,
+            fullField, out diagnostic, deepZoneLane);
     }
 
     private static bool IsLiveRunOrYac(
@@ -479,6 +485,7 @@ internal static class DefenseCoordination
         int tick,
         ulong seed,
         PlayerIntelligenceProfile profile,
+        PlayerPhysicalProperties physical,
         bool fullField,
         out PlayerDecisionDiagnostic diagnostic)
     {
@@ -512,6 +519,7 @@ internal static class DefenseCoordination
         float seedMicroY = (SeedUnit(seed, slot.Slot, 0x404) - 0.5f) * 0.25f;
 
         Vector2 projectedRec = recPos + recVel * reactionLead;
+        Vector2 mirrorVelocity = recVel;
         // Detect sharp route cut (large lateral velocity relative to forward velocity)
         bool cutting = MathF.Abs(recVel.Y) > 3.2f && recPos.X > 2.5f;
         if (cutting)
@@ -521,11 +529,22 @@ internal static class DefenseCoordination
             // speed shortens the lag.
             float breakLag = BreakReactionLagSeconds * (1.4f - profile.ReactionSpeed);
             projectedRec = recPos + new Vector2(recVel.X * reactionLead, -recVel.Y * breakLag);
+            mirrorVelocity.Y *= Math.Clamp(1f - breakLag * BreakVelocityLagPerSecond, 0.3f, 1f);
         }
 
         Vector2 leverageTarget = ClampField(new Vector2(
             projectedRec.X + baseCushionX,
             projectedRec.Y + lateralLeverage + seedMicroY), fullField);
+
+        // Tight man is about a yard off the receiver's frame, never on it: running through him is interference.
+        Vector2 fromReceiver = leverageTarget - projectedRec;
+        float spacing = fromReceiver.Length();
+        if (spacing < ManSpacingMeters)
+        {
+            leverageTarget = projectedRec + (spacing > PlanarEpsilon
+                ? fromReceiver / spacing
+                : new Vector2(1f, 0f)) * ManSpacingMeters;
+        }
 
         // Maintain trail/cushion early before receiver reaches defender depth so defender pedals instead of diving forward
         if (tick < 22 && selfPos.X > recPos.X + 2.5f && recPos.X < 3.5f)
@@ -545,7 +564,7 @@ internal static class DefenseCoordination
             Vector2.Distance(Planar(ball.PositionMeters), recPos) <= 5.5f && sep <= 3.2f;
         MoveIntent move = contestClose
             ? DriveToward(selfPos, recPos)
-            : Seek(selfPos, leverageTarget, maximumMagnitude: 1f, allowSprint: sep > 2.2f || recVel.Length() > 5.5f);
+            : Shadow(selfPos, leverageTarget, mirrorVelocity, physical);
 
         DecisionReason reason = contestClose
             ? DecisionReason.BreakOnBall
@@ -569,6 +588,7 @@ internal static class DefenseCoordination
         int tick,
         ulong seed,
         PlayerIntelligenceProfile profile,
+        PlayerPhysicalProperties physical,
         bool fullField,
         out PlayerDecisionDiagnostic diagnostic,
         (float MinY, float MaxY)? deepZoneLane)
@@ -730,6 +750,7 @@ internal static class DefenseCoordination
             previous, initialOffenseAlignments, self.TeamId, zoneCenter, zoneRadius);
 
         Vector2 aim = new(zoneCenter.X + seedMicroX, zoneCenter.Y + seedMicroY);
+        Vector2? aimVelocity = null;
         DecisionReason underReason = DecisionReason.ZoneDropLandmark;
         PlayerId? matchedId = null;
         float threatSep = 0f;
@@ -776,7 +797,19 @@ internal static class DefenseCoordination
                 }
 
                 aim = ClampField(zoneCenter + offset, fullField);
+                // Stay on the zone side of the receiver, a yard off his frame.
+                Vector2 offReceiver = aim - leadPos;
+                if (offReceiver.Length() < ManSpacingMeters)
+                {
+                    Vector2 away = offReceiver.LengthSquared() > PlanarEpsilon ? offReceiver : zoneCenter - leadPos;
+                    aim = ClampField(leadPos + (away.LengthSquared() > PlanarEpsilon
+                        ? Vector2.Normalize(away)
+                        : new Vector2(1f, 0f)) * ManSpacingMeters, fullField);
+                }
+
                 underReason = DecisionReason.ZoneMatchThreat;
+                // Inside the leash the landmark moves with the receiver, so run with it rather than chase it.
+                aimVelocity = offset.Length() < maxLeash ? tVel * matchWeight : Vector2.Zero;
             }
         }
 
@@ -788,7 +821,9 @@ internal static class DefenseCoordination
 
         diagnostic = new PlayerDecisionDiagnostic(self.PlayerId, underReason, matchedId, aim, 0.85f, 0f, threatSep);
         return new DefenseIntent(
-            Seek(selfPos, aim, maximumMagnitude: 0.96f, allowSprint: Vector2.Distance(selfPos, aim) > 3.8f),
+            aimVelocity is { } aimMotion
+                ? Shadow(selfPos, aim, aimMotion, physical)
+                : Seek(selfPos, aim, maximumMagnitude: 0.96f, allowSprint: Vector2.Distance(selfPos, aim) > 3.8f),
             default);
     }
 
@@ -1018,7 +1053,7 @@ internal static class DefenseCoordination
             }
 
             Vector2 proj = pos + Planar(candidate.VelocityMetersPerSecond) * 0.22f;
-            float dist = MathF.Min(Vector2.Distance(zoneCenter, pos), Vector2.Distance(zoneCenter, proj));
+            float dist = MathF.Min(ZoneWindowDistance(zoneCenter, pos), ZoneWindowDistance(zoneCenter, proj));
             if (dist < bestDist)
             {
                 bestDist = dist;
@@ -1027,6 +1062,17 @@ internal static class DefenseCoordination
         }
 
         return best;
+    }
+
+    /// <summary>
+    /// Distance from a zone landmark with depth beyond it compressed: an underneath defender sinks under a route
+    /// that settles past his landmark, so an intermediate dig or curl still belongs to his window.
+    /// </summary>
+    private static float ZoneWindowDistance(Vector2 zoneCenter, Vector2 position)
+    {
+        float depth = position.X - zoneCenter.X;
+        Vector2 offset = new(depth > 0f ? depth * ZoneDepthReach : depth, position.Y - zoneCenter.Y);
+        return offset.Length();
     }
 
     private static PlayerSnapshot? FindPlayer(MatchSnapshot snapshot, int playerId)
@@ -1060,6 +1106,28 @@ internal static class DefenseCoordination
         float magnitude = MathF.Min(Math.Clamp(distance / 2.8f, 0.35f, 1f), maximumMagnitude);
         Vector2 dir = delta / distance;
         return new MoveIntent(dir.X * magnitude, dir.Y * magnitude, allowSprint && distance > 3.6f);
+    }
+
+    /// <summary>
+    /// Runs with a moving target: match its velocity and close the remaining gap at a fixed rate, sprinting only
+    /// when that pace is beyond the player's run speed. A distance-scaled seek settles metres behind a target that
+    /// keeps moving, which is how man defenders used to trail receivers they could physically stay with.
+    /// </summary>
+    private static MoveIntent Shadow(Vector2 from, Vector2 target, Vector2 targetVelocity,
+        PlayerPhysicalProperties physical)
+    {
+        Vector2 desired = targetVelocity + (target - from) * ShadowClosingPerSecond;
+        float speed = desired.Length();
+        if (speed <= ShadowStillMetersPerSecond)
+        {
+            return default;
+        }
+
+        bool sprint = speed > physical.MaxSpeedMetersPerSecond;
+        float cap = sprint ? physical.MaxSprintSpeedMetersPerSecond : physical.MaxSpeedMetersPerSecond;
+        float throttle = MathF.Min(1f, speed / cap);
+        Vector2 direction = desired / speed;
+        return new MoveIntent(direction.X * throttle, direction.Y * throttle, sprint);
     }
 
     private static MoveIntent DriveToward(Vector2 from, Vector2 target)
