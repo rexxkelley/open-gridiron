@@ -484,7 +484,8 @@ public sealed partial class ExhibitionController : Node3D
         RouteKind? hotRouteRoute = null,
         ProtectionSlide? protectionSlide = null,
         int? defenderPlayerId = null,
-        FieldDirection? defenderAlignmentMeters = null)
+        FieldDirection? defenderAlignmentMeters = null,
+        ReturnVariant? returnCall = null)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
         long nextSeq = checked(_gameCommandSeq[(int)team] + 1);
@@ -506,7 +507,8 @@ public sealed partial class ExhibitionController : Node3D
             HotRouteRoute = hotRouteRoute,
             ProtectionSlide = protectionSlide,
             DefenderPlayerId = defenderPlayerId,
-            DefenderAlignmentMeters = defenderAlignmentMeters
+            DefenderAlignmentMeters = defenderAlignmentMeters,
+            ReturnCall = returnCall
         };
 
         if (_bundle.Match.Submit(team, command))
@@ -616,6 +618,17 @@ public sealed partial class ExhibitionController : Node3D
                 _hud.ShowBanner("PROTECTION SLIDE", slide.ToString().ToUpperInvariant(),
                     new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
                 FinishHuddleBreak();
+            }
+        };
+
+        _playCaller.ReturnCallRequested += call =>
+        {
+            ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+            TeamSide receiving = ReturningTeam(snap);
+            if (TrySubmitGameCommand(receiving, ExhibitionCommandKind.ReturnCall, returnCall: call))
+            {
+                _hud.ShowBanner("RETURN CALL", ExhibitionPlayCallerUi.ReturnCallLabel(call),
+                    new Color(TeamFor(receiving).PrimaryColorHex), 1.2);
             }
         };
 
@@ -988,7 +1001,8 @@ public sealed partial class ExhibitionController : Node3D
             $"{_pendingHumanKick}|{_kickMeter.IsActive}|{snap.PendingPenalties.Length}|" +
             $"{snap.Score.HomeTimeouts}|{snap.Score.AwayTimeouts}|{snap.PlayNumber}|" +
             $"{snap.DefensiveStrength?.Call}|{snap.DefensiveStrength?.Eligible}|" +
-            $"{snap.ProtectionSlide}|{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}");
+            $"{snap.ProtectionSlide}|{snap.HotRoute?.Slot}|{snap.HotRoute?.Route}|{snap.HotRoute?.DepthMeters}|" +
+            $"{snap.ReturnCall}");
         if (!force && uiKey == _lastUiStateKey && snap.Phase == _lastPresentedPhase)
         {
             return;
@@ -1206,7 +1220,42 @@ public sealed partial class ExhibitionController : Node3D
                 _playCaller.HideAll();
                 break;
         }
+
+        SyncReturnCallPanel(snap);
     }
+
+    /// <summary>
+    /// Shows the #37 return strip independently of the kicking team's caller. The strip appears only while a
+    /// return can still be called: kickoff selection or pre-snap, and a fourth-down selection or pre-snap punt look.
+    /// </summary>
+    private void SyncReturnCallPanel(ExhibitionSnapshot snap)
+    {
+        if (snap.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) ||
+            snap.DownDistance.IsTryAttempt)
+        {
+            _playCaller.HideReturnSelection();
+            return;
+        }
+
+        bool kickoff = snap.DownDistance.IsKickoff;
+        if (!kickoff && snap.DownDistance.Down != 4)
+        {
+            _playCaller.HideReturnSelection();
+            return;
+        }
+
+        TeamSide receiving = ReturningTeam(snap);
+        if (ControlOf(receiving) != ControlMode.Human)
+        {
+            _playCaller.HideReturnSelection();
+            return;
+        }
+
+        _playCaller.ShowReturnSelection(snap, TeamFor(receiving), kickoff, snap.ReturnCall);
+    }
+
+    private static TeamSide ReturningTeam(ExhibitionSnapshot snap) =>
+        OtherTeam(snap.DownDistance.IsKickoff ? snap.KickingTeam ?? snap.Possession : snap.Possession);
 
     private void OpenKickMeterFor(ExhibitionSnapshot snap, KickKind kind)
     {

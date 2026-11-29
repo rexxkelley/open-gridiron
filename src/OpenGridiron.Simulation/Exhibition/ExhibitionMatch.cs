@@ -85,6 +85,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private bool _hotRouteUsed;
     private PlayDefinition? _preparedOffensePlay;
     private TryOption _tryOption;
+    private ReturnVariant? _returnCall;
     private MatchRunner? _runner;
     private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
     private ImmutableArray<RosterPlayerDefinition> _activeDefenseLineup = [];
@@ -616,6 +617,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                     defenderId, defenderAlignment,
                     ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign),
                     _down.AttackSign, out _),
+            ExhibitionCommandKind.ReturnCall => CanCallReturn(command),
             _ => false
         };
     }
@@ -729,6 +731,12 @@ public sealed partial class ExhibitionMatch : IDisposable
                     string.Create(System.Globalization.CultureInfo.InvariantCulture,
                         $"player={command.DefenderPlayerId.Value};x={command.DefenderAlignmentMeters.Value.X:R};y={command.DefenderAlignmentMeters.Value.Y:R}"));
                 PreparePlay();
+                break;
+            case ExhibitionCommandKind.ReturnCall:
+                // Admission validated the receiving team, phase and variant. The call is consumed only by the
+                // next kickoff or punt, and a scrimmage snap clears it without affecting the play.
+                _returnCall = command.ReturnCall!.Value;
+                Emit(ExhibitionEventKind.ReturnCall, command.Team, _returnCall.Value.ToString());
                 break;
             case ExhibitionCommandKind.Snap:
                 if (_down.IsKickoff)
@@ -1050,7 +1058,11 @@ public sealed partial class ExhibitionMatch : IDisposable
             }
         }
 
+        // A pre-snap return call belongs to the upcoming kick, not the scrimmage rebuild an audible or
+        // adjustment performs, so preserve it across this one-shot rebuild.
+        ReturnVariant? returnCall = _returnCall;
         ClearPlay();
+        _returnCall = returnCall;
         float los = ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign);
         // Manual motion is committed first; hot routes compose on that motion alignment. Admission already
         // validated the route against the prepared formation, so an accepted adjustment is never silently dropped.
@@ -1213,6 +1225,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         _motionUsedThisSnap = false;
         _defenderReposition = null;
         _repositionUsedThisSnap = false;
+        // A return call is only for a kickoff or punt. A scrimmage snap expires it without touching the play.
+        _returnCall = null;
         _gameClock = _gameClock with { Running = !_down.IsTryAttempt && _gameClock.RemainingTicks > 0 };
         _playClock = _playClock with { Running = false };
         Emit(ExhibitionEventKind.Snap, _possession);
@@ -1428,6 +1442,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _historyHash = null;
         _defensiveStrength = null;
         _preparedOffensePlay = null;
+        _returnCall = null;
     }
 
     private ControlMode Control(TeamSide team) => team == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
@@ -1448,7 +1463,8 @@ public sealed partial class ExhibitionMatch : IDisposable
             KickLive = _liveKickPlay?.Snapshot,
             DefensiveStrength = _defensiveStrength,
             ProtectionSlide = _protectionSlide,
-            HotRoute = _hotRoute
+            HotRoute = _hotRoute,
+            ReturnCall = _returnCall
         };
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {

@@ -449,6 +449,7 @@ internal static class ExhibitionChecks
         RepositionControlChecks.Run(host);
         ConditionAndStatsChecks.Run(host, snapshot);
         LiveKickChecks.Run(host);
+        ReturnCallChecks.Run(host);
         PlayAssignmentArtChecks.Run(host);
     }
 
