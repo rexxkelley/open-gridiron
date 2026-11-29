@@ -23,9 +23,17 @@ internal static partial class StadiumPresentation
     public static WorldEnvironment CreateEnvironment(string name = "BroadcastEnvironment")
     {
         _skyShader ??= new Shader { Code = SkyShaderCode };
-        return new WorldEnvironment
+        var environment = new WorldEnvironment
         {
             Name = name,
+            // A broadcast lens holds the field sharp and lets the far stands go soft.
+            CameraAttributes = new CameraAttributesPractical
+            {
+                DofBlurFarEnabled = true,
+                DofBlurFarDistance = 85f,
+                DofBlurFarTransition = 70f,
+                DofBlurAmount = 0.05f
+            },
             Environment = new Godot.Environment
             {
                 BackgroundMode = Godot.Environment.BGMode.Sky,
@@ -71,6 +79,41 @@ internal static partial class StadiumPresentation
                 AdjustmentContrast = 1.08f
             }
         };
+        environment.AddChild(Vignette());
+        return environment;
+    }
+
+    internal const string VignetteName = "BroadcastVignette";
+
+    /// <summary>
+    /// A gentle lens falloff toward the corners, drawn over the 3D view and under every interface layer. It never
+    /// takes input.
+    /// </summary>
+    private static CanvasLayer Vignette()
+    {
+        var layer = new CanvasLayer { Name = VignetteName, Layer = -1 };
+        var shade = new ColorRect
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Material = new ShaderMaterial
+            {
+                Shader = new Shader
+                {
+                    Code = """
+                        shader_type canvas_item;
+                        render_mode blend_mul;
+                        void fragment() {
+                            vec2 q = (UV - 0.5) * vec2(1.0, 0.78);
+                            float falloff = smoothstep(0.28, 0.75, length(q));
+                            COLOR = vec4(vec3(1.0 - 0.26 * falloff), 1.0);
+                        }
+                        """
+                }
+            }
+        };
+        shade.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        layer.AddChild(shade);
+        return layer;
     }
 
     /// <summary>

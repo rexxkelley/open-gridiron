@@ -18,6 +18,8 @@ SIDES = (("L", 1), ("R", -1))
 SLEEVE_END = .215
 # Relaxation passes along garment edge loops (hems, cuffs, collar).
 EDGE_SMOOTHING = 12
+# Collar band width from the neck opening, in meters.
+COLLAR_WIDTH = .028
 
 
 def material(name, rgb, roughness, metal=0):
@@ -373,6 +375,28 @@ def cut(obj, plane_co, plane_no, keep=lambda face, fabric: True):
     obj.data.update()
 
 
+def cut_level(obj, value, level, keep=lambda face, fabric: True):
+    """Split faces along the curve where value(rest position) == level, for band edges that are not straight.
+    Shape keys, weights and UVs are interpolated onto the new vertices; split faces keep their attributes."""
+    fabric = bmesh.new()
+    fabric.from_mesh(obj.data)
+    faces = [f for f in fabric.faces if keep(f, fabric)]
+    offset = {v: value(v.co) - level for f in faces for v in f.verts}
+    crossings = set()
+    for edge in sorted({e for f in faces for e in f.edges}, key=lambda e: e.index):
+        a, b = edge.verts
+        if offset[a] * offset[b] < 0 and min(abs(offset[a]), abs(offset[b])) > 1e-6:
+            crossings.add(bmesh.utils.edge_split(edge, a, offset[a] / (offset[a] - offset[b]))[1])
+    assert all(abs(value(v.co) - level) < .003 for v in crossings), "level cut landed off its curve"
+    for face in faces:
+        ends = [v for v in face.verts if v in crossings]
+        if len(ends) == 2:
+            bmesh.ops.connect_verts(fabric, verts=ends)
+    fabric.to_mesh(obj.data)
+    fabric.free()
+    obj.data.update()
+
+
 def normalize_weights(obj):
     for vertex in obj.data.vertices:
         total = sum(g.weight for g in vertex.groups)
@@ -562,30 +586,29 @@ def body(rig, athlete):
         for t in sleeve_bands:
             cut(jersey_obj, a + d * t, d.normalized(),
                 lambda f, b, code=code: f[b.faces.layers.int["og_sleeve"]] == code)
-    # Collar: a band parallel to the neckline, fitted to the jersey's neck opening.
+    # Collar: a band of even width around the jersey's neck opening, cut along a smooth line. (A plane under the
+    # neckline also caught the shoulder tops, whose stepped arm-region border then showed as a ragged yoke.)
     fabric = bmesh.new()
     fabric.from_mesh(jersey_obj.data)
-    neckline = [v.co.copy() for v in fabric.verts if v.is_boundary and v.co.z > neck - .16 and abs(v.co.x) < .14]
+    neckline = []
+    for edge in fabric.edges:
+        a, b = (v.co for v in edge.verts)
+        if edge.is_boundary and min(a.z, b.z) > neck - .16 and max(abs(a.x), abs(b.x)) < .14:
+            neckline += [a.lerp(b, i / 4) for i in range(4)]
     fabric.free()
-    centre = sum(neckline, Vector()) / len(neckline)
-    sxx = sum((p.x - centre.x) ** 2 for p in neckline)
-    syy = sum((p.y - centre.y) ** 2 for p in neckline)
-    sxy = sum((p.x - centre.x) * (p.y - centre.y) for p in neckline)
-    sxz = sum((p.x - centre.x) * (p.z - centre.z) for p in neckline)
-    syz = sum((p.y - centre.y) * (p.z - centre.z) for p in neckline)
-    det = sxx * syy - sxy * sxy
-    slope_x, slope_y = (sxz * syy - syz * sxy) / det, (syz * sxx - sxz * sxy) / det
-    collar_no = Vector((-slope_x, -slope_y, 1)).normalized()
-    collar_co = centre - collar_no * .025
-    cut(jersey_obj, collar_co, collar_no,
-        lambda f, b: f[b.faces.layers.int["og_sleeve"]] == 0 and f.calc_center_median().z > neck - .3)
+
+    def from_neckline(p):
+        return min((p - q).length for q in neckline)
+
+    near_neck = lambda f, b: f[b.faces.layers.int["og_sleeve"]] == 0 and f.calc_center_median().z > neck - .3
+    cut_level(jersey_obj, from_neckline, COLLAR_WIDTH, near_neck)
     jersey_parts = [d.value for d in jersey_obj.data.attributes["og_sleeve"].data]
     for poly, part in zip(jersey_obj.data.polygons, jersey_parts):
         p = poly.center
         if part:
             t = along(p, arm_axis("L" if part == 1 else "R"))
             poly.material_index = 1 if t > sleeve_bands[0] else 2 if sleeve_bands[1] < t < sleeve_bands[2] else 0
-        elif (p - collar_co).dot(collar_no) > 0:
+        elif p.z > neck - .3 and from_neckline(p) < COLLAR_WIDTH:
             poly.material_index = 1
     jersey_obj.data.attributes.remove(jersey_obj.data.attributes["og_sleeve"])
 

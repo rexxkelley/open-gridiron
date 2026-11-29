@@ -102,6 +102,7 @@ internal static class PracticeField
         if (field == FieldDimensions.Reference)
         {
             AddYardNumbers(root, layout, side);
+            AddBoundaryDetails(root, goal, end, side);
             if (branding is { } brand)
             {
                 AddBranding(root, brand, goal, depth, layout.YardLineXMeters(50, 1));
@@ -301,7 +302,7 @@ internal static class PracticeField
 
     /// <summary>Painted end-zone wordmarks and a midfield disc, from the teams' own names and colors.</summary>
     internal readonly record struct FieldBranding(string HomeWordmark, string AwayWordmark, Color HomeTrim,
-        Color AwayTrim, string MidfieldMark, Color MidfieldColor);
+        Color AwayTrim, string MidfieldMark, Color MidfieldColor, Texture2D? MidfieldLogo = null);
 
     private static void AddBranding(Node3D root, FieldBranding brand, double goal, double depth, double midfieldX)
     {
@@ -334,6 +335,18 @@ internal static class PracticeField
         }
 
         Vector3 center = Point(midfieldX, height: 0.012);
+        if (brand.MidfieldLogo is { } logo)
+        {
+            // The home emblem painted at midfield, reading upright from the main (+Z) sideline.
+            root.AddChild(new MeshInstance3D
+            {
+                Name = "MidfieldLogo",
+                Position = center,
+                Mesh = new PlaneMesh { Size = new Vector2(9.4f, 9.4f), Material = StadiumPresentation.PaintedLogo(logo) }
+            });
+            return;
+        }
+
         root.AddChild(new MeshInstance3D
         {
             Name = "MidfieldRing",
@@ -378,6 +391,53 @@ internal static class PracticeField
             TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
             DoubleSided = false
         });
+    }
+
+    /// <summary>
+    /// Regulation trim outside the field of play: the six-foot white border along the sidelines and end lines,
+    /// the yellow coaching-box line between the 32-yard lines, and orange pylons at the end-zone corners.
+    /// </summary>
+    private static void AddBoundaryDetails(Node3D root, double goal, double end, double side)
+    {
+        const double border = 6 * FootballUnits.MetersPerFoot;
+        var paint = StadiumPresentation.PaintMaterial(PaintWhite);
+        double outerLength = (end + border) * 2;
+        foreach (int sign in new[] { -1, 1 })
+        {
+            string suffix = sign < 0 ? "Negative" : "Positive";
+            AddPlane(root, "SidelineBorder" + suffix, Point(0, sign * (side + border / 2), 0.016), outerLength, border,
+                paint);
+            AddPlane(root, "EndLineBorder" + suffix, Point(sign * (end + border / 2), height: 0.016), border, side * 2,
+                paint);
+            double coachingLine = side + border * 2;
+            double coachingHalf = (50 - 32) * FootballUnits.MetersPerYard;
+            AddPlane(root, "CoachingBoxLine" + suffix, Point(0, sign * coachingLine, 0.016), coachingHalf * 2, 0.1,
+                StadiumPresentation.PaintMaterial(new Color("#f2c418")));
+        }
+
+        var pylon = new StandardMaterial3D { AlbedoColor = new Color("#ff5f12"), Roughness = 0.62f };
+        var pylons = new List<Vector3>();
+        foreach (int x in new[] { -1, 1 })
+        {
+            foreach (int y in new[] { -1, 1 })
+            {
+                pylons.Add(Point(x * goal, y * (side + 0.05), 0.23));
+                pylons.Add(Point(x * end, y * (side + 0.05), 0.23));
+            }
+        }
+
+        var mesh = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            Mesh = new BoxMesh { Size = new Vector3(0.1f, 0.46f, 0.1f), Material = pylon },
+            InstanceCount = pylons.Count
+        };
+        for (int i = 0; i < pylons.Count; i++)
+        {
+            mesh.SetInstanceTransform(i, new Transform3D(Basis.Identity, pylons[i]));
+        }
+
+        root.AddChild(new MultiMeshInstance3D { Name = "Pylons", Multimesh = mesh });
     }
 
     /// <summary>Flat painted triangle pointing along +X, about 0.9 m long.</summary>

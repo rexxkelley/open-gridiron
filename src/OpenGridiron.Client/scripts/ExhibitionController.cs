@@ -156,7 +156,13 @@ public sealed partial class ExhibitionController : Node3D
             ruleset: config.Ruleset,
             branding: new PracticeField.FieldBranding(_bundle.HomeTeam.Name, _bundle.AwayTeam.Name,
                 new Color(_bundle.HomeTeam.SecondaryColorHex), new Color(_bundle.AwayTeam.SecondaryColorHex),
-                _bundle.HomeTeam.Abbreviation, new Color(_bundle.HomeTeam.PrimaryColorHex).Darkened(0.2f))));
+                _bundle.HomeTeam.Abbreviation, new Color(_bundle.HomeTeam.PrimaryColorHex).Darkened(0.2f),
+                StadiumPresentation.TeamLogo(_bundle.HomeTeam, 4f))));
+        // Players wear their team's emblem on both sides of the helmet.
+        StadiumPresentation.RegisterHelmetLogo(new Color(_bundle.HomeTeam.PrimaryColorHex),
+            StadiumPresentation.TeamLogo(_bundle.HomeTeam, 2f));
+        StadiumPresentation.RegisterHelmetLogo(new Color(_bundle.AwayTeam.PrimaryColorHex),
+            StadiumPresentation.TeamLogo(_bundle.AwayTeam, 2f));
 
         // Overview camera used when no active scrimmage PlayView is on field (coin toss, kickoff, halftime, final).
         _overviewCamera = new Camera3D
@@ -170,8 +176,10 @@ public sealed partial class ExhibitionController : Node3D
 
         AddChild(StadiumPresentation.CreateEnvironment("ExhibitionEnvironment"));
         StadiumPresentation.AddFloodlights(this);
-        AddChild(StadiumPresentation.CreateStadium(new Color(_bundle.HomeTeam.PrimaryColorHex),
-            new Color(_bundle.AwayTeam.PrimaryColorHex)));
+        Node3D stadium = StadiumPresentation.CreateStadium(new Color(_bundle.HomeTeam.PrimaryColorHex),
+            new Color(_bundle.AwayTeam.PrimaryColorHex));
+        AddChild(stadium);
+        AddChild(new VideoBoards(_bundle.Match, _bundle.HomeTeam, _bundle.AwayTeam, stadium));
         AddChild(new SidelineTeams(new Color(_bundle.HomeTeam.PrimaryColorHex),
             new Color(_bundle.AwayTeam.PrimaryColorHex), (float)FieldDimensions.Reference.SidelineYMeters));
 

@@ -43,9 +43,10 @@ public sealed partial class MainMenuRouter
 
             void HideInterface()
             {
+                // The vignette is part of the camera look, not the interface.
                 foreach (Node node in GetTree().Root.FindChildren("*", "CanvasLayer", owned: false))
                 {
-                    ((CanvasLayer)node).Visible = false;
+                    ((CanvasLayer)node).Visible = node.Name == StadiumPresentation.VignetteName;
                 }
 
                 // Floating name tags and play-art labels are overlays, not part of the rendered scene.
@@ -122,6 +123,24 @@ public sealed partial class MainMenuRouter
             await Shot("05_stadium_overview", new Vector3(-20f, 34f, 50f), new Vector3(6f, 0, 0), 55f);
             await Shot("06_endzone_ground", new Vector3(-62f, 1.6f, 10f), new Vector3(-20f, 6f, -6f), 62f);
             await Shot("07_player_portrait", ball + new Vector3(1.5f, 1.6f, 4.5f), ball + new Vector3(0, 1.2f, 0), 30f);
+            // Helmet emblem, framed side-on from the first helmet decal in the scene.
+            if (GetTree().Root.FindChildren("LogoLeft", "Decal", owned: false).FirstOrDefault() is Decal emblem)
+            {
+                Vector3 at = emblem.GlobalPosition;
+                Vector3 outward = emblem.GlobalBasis.Y.Normalized();
+                await Shot("08_helmet_emblem", at + outward * 1.1f + Vector3.Up * 0.05f, at, 28f);
+            }
+
+            // The east end-zone video board from the field, then a home touchdown celebration with the crowd
+            // reacting, a second into it.
+            await Shot("09_video_board", new Vector3(20f, 3f, 14f), new Vector3(96f, 24f, 0f), 34f);
+            if (controller.GetNodeOrNull<VideoBoards>("VideoBoards") is { } boards)
+            {
+                boards.Celebrate(OpenGridiron.Contracts.TeamSide.Home, "TOUCHDOWN");
+                await ToSignal(GetTree().CreateTimer(1.1), SceneTreeTimer.SignalName.Timeout);
+                await Shot("10_score_celebration", new Vector3(20f, 3f, 14f), new Vector3(96f, 24f, 0f), 34f);
+            }
+
             GD.Print($"OPENGRIDIRON_GRAPHICS_REVIEW_OK dir={outputDir}");
             GetTree().Quit(0);
         }

@@ -238,25 +238,32 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     public static Texture2D LoadTeamLogoTexture(TeamDefinition team)
     {
         ArgumentNullException.ThrowIfNull(team);
+        return LoadTeamLogoImage(team, 2.0f) is { } image
+            ? ImageTexture.CreateFromImage(image)
+            : CreateFallbackEmblem(team);
+    }
+
+    /// <summary>Rasterizes the team's SVG emblem at <paramref name="scale"/> × 256 px, or null if unavailable.</summary>
+    public static Image? LoadTeamLogoImage(TeamDefinition team, float scale)
+    {
+        ArgumentNullException.ThrowIfNull(team);
         string? resolvedPath = ResolveLogoFilePath(team.LogoAssetPath);
-        if (resolvedPath is not null)
+        if (resolvedPath is null)
         {
-            try
-            {
-                byte[] bytes = File.ReadAllBytes(resolvedPath);
-                var image = new Image();
-                if (image.LoadSvgFromBuffer(bytes, 2.0f) == Error.Ok && !image.IsEmpty())
-                {
-                    return ImageTexture.CreateFromImage(image);
-                }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                // Fall back to geometric team emblem below.
-            }
+            return null;
         }
 
-        return CreateFallbackEmblem(team);
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(resolvedPath);
+            var image = new Image();
+            return image.LoadSvgFromBuffer(bytes, scale) == Error.Ok && !image.IsEmpty() ? image : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // Callers fall back to a geometric emblem or no decal.
+            return null;
+        }
     }
 
     private static string? ResolveLogoFilePath(string relativeAssetPath)

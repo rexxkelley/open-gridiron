@@ -48,9 +48,10 @@ internal sealed partial class SidelineTeams : Node3D
 
             for (int i = 0; i < PlayersPerTeam; i++)
             {
-                // Loose groups along the team area, two to seven meters off the sideline, mostly watching play.
+                // Loose groups along the team area, mostly watching play.
                 float x = ((float)rng.NextDouble() * 2f - 1f) * TeamAreaHalfLength;
-                float depth = 2.2f + (float)rng.NextDouble() * 4.8f;
+                // Behind the white border and the coaching box.
+                float depth = 4.4f + (float)rng.NextDouble() * 3.8f;
                 float yaw = (side > 0 ? Mathf.Pi : 0f) + ((float)rng.NextDouble() - 0.5f) * 1.6f;
                 float height = 0.96f + (float)rng.NextDouble() * 0.08f;
                 var basis = new Basis(Vector3.Up, yaw).Scaled(new Vector3(height, height, height));
@@ -126,7 +127,7 @@ internal sealed partial class SidelineTeams : Node3D
         var frame = new StandardMaterial3D { AlbedoColor = new Color("#2b2f35"), Metallic = 0.6f, Roughness = 0.4f };
         for (int i = -2; i <= 2; i++)
         {
-            var bench = new Node3D { Position = new Vector3(i * 6.4f, 0, side * (_sideline + 8.6f)) };
+            var bench = new Node3D { Position = new Vector3(i * 6.4f, 0, side * (_sideline + 9.6f)) };
             bench.AddChild(new MeshInstance3D
             {
                 Position = new Vector3(0, 0.45f, 0),

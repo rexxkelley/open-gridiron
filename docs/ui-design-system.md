@@ -70,9 +70,9 @@ cover special teams, the caller and a full game with the overlay audit.
 ## 3D presentation (stadium pass)
 
 The broadcast look is built procedurally in `StadiumPresentation.cs`, `StadiumShaders.cs`, `StadiumBowl.cs`,
-`SidelineTeams.cs` and `PracticeField.cs`. It uses no imported textures, fonts beyond the engine fallback,
-or downloads. The only mesh it reuses is the project's own athlete (`m1.practice-player`), so it adds no
-asset provenance entries. See [M7 broadcast graphics](milestones/M7-broadcast-graphics.md) for the
+`SidelineTeams.cs`, `TeamArt.cs`, `VideoBoards.cs` and `PracticeField.cs`. It uses no imported textures,
+fonts beyond the engine fallback, or downloads. It reuses only the project's own athlete
+(`m1.practice-player`) and fictional team emblems (`m6.team-logos`), so it adds no asset provenance entries. See [M7 broadcast graphics](milestones/M7-broadcast-graphics.md) for the
 measurements and the review capture.
 
 - **Environment.**
@@ -80,15 +80,32 @@ measurements and the review capture.
     bowl-bounce color, so the bright floodlight band does not flatten the scene.
   - AgX tonemap, SSAO and half-resolution SSIL (green bounce from the turf onto players), restrained
     bloom, light haze and a mild grade.
+  - A far depth of field (from 85 m) softens the distant stands the way a broadcast lens does, and a gentle
+    vignette (`BroadcastVignette`, a canvas layer under all interface layers that ignores input) darkens
+    the corners.
 - **Floodlights.** A high key light with a wide angular size (soft penumbra) and 4-split shadows, plus
-  three unshadowed fills from the other light banks.
+  three unshadowed fills from the other light banks. Each lamp under the canopy has a camera-facing
+  additive halo with a faint streak (fog disabled on the halo, so it never shows as a square).
 - **Turf.** Blades of one mowing pass lean one way, so each 5-yard band brightens or darkens with the view
-  direction, as real mowing does. Grain octaves fade by pixel footprint (no moire), with rubber infill
+  direction, as real mowing does, with a faint fixed tone difference so bands still read from the
+  sideline. Grain octaves fade by pixel footprint (no moire), with rubber infill
   flecks, traffic wear between the hashes and blade relief from pixel derivatives. Field paint is lit
   latex that lets the grain show through, not an unshaded plane.
 - **Markings.** Painted yard numerals with goal-direction arrows, the team names in the end zones, and the
-  home abbreviation in a midfield disc, all from the team catalog (no third-party marks). Node names,
-  sizes and counts used by the field checks are unchanged; the branding is new, separately named nodes.
+  home team's emblem painted at midfield (grain and wear show through; the abbreviation disc is the
+  fallback), all from the team catalog (no third-party marks). A six-foot white border, a yellow
+  coaching-box line and orange pylons finish the boundary. Node names, sizes and counts used by the field
+  checks are unchanged; the branding is new, separately named nodes.
+- **Team art.** Players wear their team's emblem on both sides of the helmet: two decals under a bone
+  attachment on the head, placed and sized from the model's own Helmet surface. The exhibition registers
+  each team's emblem against its uniform color.
+- **Video boards.** Two boards hang under the canopy over the end zones. A small 2D scene shows both
+  teams' emblems, scores, timeouts and possession, the period, game clock and down and distance. It is
+  rendered only when what it shows changes. The screen shader averages four taps across the pixel
+  footprint and shows the diode grid up close. On a touchdown, field goal or safety the board plays a
+  team-color celebration. That team's fans cheer: arms up, jumping and waving, keyed by each fan's
+  allegiance, which is stored in the instance color's alpha. Extra points, turnovers and first downs get
+  smaller cheers. The boards read committed snapshots and events only.
 - **Bowl.**
   - Seating, walls, suite level and roof are continuous sweeps of a cross-section around the
     rounded-rectangle footprint, so corners have no gaps. Aisles run radially every 15.5 m.
@@ -107,4 +124,5 @@ measurements and the review capture.
   - subsurface skin.
   Capsule fallbacks are untouched.
 
-All of this is presentation only. Nothing here reads or writes simulation state.
+All of this is presentation only. Nothing here writes simulation state; the video boards only read
+committed snapshots and events.

@@ -26,6 +26,7 @@ internal static partial class StadiumPresentation
     private static Shader? _crowdShader;
     private static Shader? _ledShader;
     private static Shader? _seatingShader;
+    private static Shader? _haloShader;
 
     private readonly record struct RingPoint(Vector3 Position, Vector3 Normal, float U);
 
@@ -85,6 +86,20 @@ internal static partial class StadiumPresentation
             (rimDistance - 16f, rimHeight + 9.5f), (rimDistance - 16f, rimHeight + 11f), (rimDistance + 1f, rimHeight + 8f),
             (rimDistance + 1f, 0f)], darkSteel);
         AddFloodlightPanels(root, rimDistance - 15.6f, rimHeight + 9.2f);
+
+        // Video boards hang over both end zones just under the canopy's leading edge, below the lamps and about
+        // two meters above the upper-deck fans. Each mount faces the field; VideoBoards builds the screens.
+        float boardOffset = BowlHalfLength + rimDistance - 15.2f;
+        foreach (float end in new[] { -1f, 1f })
+        {
+            root.AddChild(new Marker3D
+            {
+                Name = end < 0 ? "VideoBoardMountWest" : "VideoBoardMountEast",
+                Transform = new Transform3D(new Basis(Vector3.Up, -end * Mathf.Pi * 0.5f),
+                    new Vector3(end * boardOffset, rimHeight + 1.3f, 0))
+            });
+        }
+
         return root;
     }
 
@@ -258,10 +273,13 @@ internal static partial class StadiumPresentation
                         .Scaled(new Vector3(0.94f + (float)rng.NextDouble() * 0.16f, height, 1f));
                     transforms.Add(new Transform3D(basis, position + Vector3.Up * (h + 0.5f * height) +
                         Vector3.Up.Cross(facing).Normalized() * ((float)rng.NextDouble() - 0.5f) * 0.08f));
-                    shirts.Add(new Color(shirt.R * shade, shirt.G * shade, shirt.B * shade));
                     // Skin tone, hair or cap, pose (arms up when high), animation phase.
-                    traits.Add(new Color((float)rng.NextDouble(), (float)rng.NextDouble(),
-                        (float)rng.NextDouble(), (float)rng.NextDouble()));
+                    var trait = new Color((float)rng.NextDouble(), (float)rng.NextDouble(),
+                        (float)rng.NextDouble(), (float)rng.NextDouble());
+                    // Allegiance in alpha (1 home, 0 away): shirts say it; neutral shirts follow their section.
+                    bool homeFan = shirt == home || (shirt != away && trait.A * 13.7f % 1f >= awayShare + 0.03f);
+                    shirts.Add(new Color(shirt.R * shade, shirt.G * shade, shirt.B * shade, homeFan ? 1f : 0f));
+                    traits.Add(trait);
                 }
 
                 carry = SeatPitch - ((length - carry) % SeatPitch);
@@ -298,6 +316,23 @@ internal static partial class StadiumPresentation
         });
     }
 
+    /// <summary>
+    /// Sets how hard each team's fans are cheering, 0 (normal) to 1 (a score): arms up, jumping, waving. The
+    /// exhibition's video boards drive this from scoring events. Presentation only.
+    /// </summary>
+    public static void CheerCrowd(Node3D stadium, float home, float away)
+    {
+        foreach (string name in new[] { "LowerBowlCrowd", "UpperBowlCrowd" })
+        {
+            if (stadium.GetNodeOrNull<MultiMeshInstance3D>(name)?.Multimesh?.Mesh?.SurfaceGetMaterial(0)
+                is ShaderMaterial crowd)
+            {
+                crowd.SetShaderParameter("home_cheer", Mathf.Clamp(home, 0f, 1f));
+                crowd.SetShaderParameter("away_cheer", Mathf.Clamp(away, 0f, 1f));
+            }
+        }
+    }
+
     private static void AddFloodlightPanels(Node3D root, float distance, float height)
     {
         RingPoint[] ring = Ring(distance);
@@ -327,6 +362,26 @@ internal static partial class StadiumPresentation
         {
             Name = "RoofFloodlights",
             Multimesh = mm,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        });
+
+        // Each lamp blooms in the lens: a camera-facing halo with a faint horizontal streak.
+        _haloShader ??= new Shader { Code = HaloShaderCode };
+        var halos = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            Mesh = new QuadMesh { Size = Vector2.One, Material = new ShaderMaterial { Shader = _haloShader } },
+            InstanceCount = lights.Count
+        };
+        for (int i = 0; i < lights.Count; i++)
+        {
+            halos.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(Vector3.One * 12f), lights[i].Origin));
+        }
+
+        root.AddChild(new MultiMeshInstance3D
+        {
+            Name = "FloodlightHalos",
+            Multimesh = halos,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
     }
@@ -470,25 +525,57 @@ internal static partial class StadiumPresentation
         }
         """;
 
+    private const string HaloShaderCode = """
+        shader_type spatial;
+        render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
+
+        uniform vec3 tint : source_color = vec3(1.0, 0.94, 0.82);
+        uniform float strength = 0.5;
+
+        void vertex() {
+            // Billboard at the instance position and size, pulled a few meters toward the camera so the canopy
+            // around the lamp does not cut the halo off.
+            float size = length(MODEL_MATRIX[0].xyz);
+            MODELVIEW_MATRIX = VIEW_MATRIX * mat4(INV_VIEW_MATRIX[0] * size, INV_VIEW_MATRIX[1] * size,
+                INV_VIEW_MATRIX[2] * size, MODEL_MATRIX[3]);
+            vec3 center = MODELVIEW_MATRIX[3].xyz;
+            MODELVIEW_MATRIX[3].xyz = center - normalize(center) * min(4.0, length(center) * 0.5);
+        }
+
+        void fragment() {
+            vec2 q = UV - 0.5;
+            float r2 = dot(q, q) * 4.0;
+            float halo = exp(-r2 * 34.0) * 0.7 + exp(-r2 * 6.0) * 0.22;
+            float streak = exp(-abs(q.y) * 90.0) * (1.0 - smoothstep(0.0, 0.5, abs(q.x))) * 0.18;
+            ALBEDO = tint * (halo + streak) * strength;
+        }
+        """;
+
     private const string CrowdShaderCode = """
         shader_type spatial;
         render_mode cull_disabled, diffuse_burley, specular_disabled;
 
         uniform vec3 cap_color : source_color = vec3(0.2, 0.3, 0.6);
         uniform float excitement : hint_range(0.0, 1.0) = 0.45;
+        // Per-team cheering after a score, 0..1; fans pick theirs from the allegiance in COLOR.a.
+        uniform float home_cheer : hint_range(0.0, 1.0) = 0.0;
+        uniform float away_cheer : hint_range(0.0, 1.0) = 0.0;
 
         varying vec4 traits;
         varying vec3 shirt;
         varying float raise;
+        varying float cheer;
 
         void vertex() {
             traits = INSTANCE_CUSTOM;
             shirt = COLOR.rgb;
+            cheer = COLOR.a > 0.5 ? home_cheer : away_cheer;
             float phase = traits.w * 6.2832;
             float rate = 2.2 + traits.w * 1.6;
-            // Some fans bounce; excitement raises arms across more of the crowd.
+            // Some fans bounce; excitement raises arms across more of the crowd, and a cheer makes them jump.
             VERTEX.y += sin(TIME * rate + phase) * 0.025 * (0.3 + excitement);
-            raise = step(1.0 - excitement * 0.5, traits.z);
+            VERTEX.y += max(sin(TIME * rate * 2.4 + phase), 0.0) * 0.16 * cheer * step(0.25, traits.z);
+            raise = step(1.0 - excitement * 0.5 - cheer * 0.72, traits.z);
         }
 
         float capsule(vec2 p, vec2 a, vec2 b, float r) {
@@ -512,7 +599,7 @@ internal static partial class StadiumPresentation
             float torso = rbox(p, vec2(0.0, 0.33), vec2(0.18, 0.34), 0.08);
             float arms;
             if (raise > 0.5) {
-                float wave = sin(TIME * 3.0 + traits.w * 9.0) * 0.04;
+                float wave = sin(TIME * (3.0 + cheer * 6.0) + traits.w * 9.0) * (0.04 + cheer * 0.05);
                 arms = min(capsule(p, vec2(-0.15, 0.6), vec2(-0.25 + wave, 0.98), 0.045),
                            capsule(p, vec2(0.15, 0.6), vec2(0.25 - wave, 0.98), 0.045));
             } else {

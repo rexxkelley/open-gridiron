@@ -106,6 +106,8 @@ internal static partial class StadiumPresentation
             col *= 0.84 + 0.3 * blades;
             col *= 0.9 + 0.18 * fine;
             col *= 1.0 + sheen * band;
+            // Cut height and clipping density differ slightly between passes, so bands read faintly from any angle.
+            col *= 1.0 + 0.065 * dir;
             // Yellower tips and darker, bluer thatch.
             col = mix(col, col * vec3(1.18, 1.1, 0.72), smoothstep(0.55, 0.9, blades) * 0.35);
             // Rubber infill flecks between blades, only where they can resolve.

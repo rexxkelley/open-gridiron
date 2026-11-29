@@ -110,6 +110,11 @@ internal sealed class ContactActor
         _rig = allowRig ? ContactRig.Attach(_contactPivot, uniform, initial.PlayerId.Value) : null;
         _rig?.SetDimensions(_height, collisionRadius);
         AttachRigJerseyNumbers();
+        if (_rig is not null)
+        {
+            StadiumPresentation.AttachHelmetLogos(_rig.Model, uniform);
+        }
+
         foreach (Label3D label in _frontJerseyLabels.Concat(_backJerseyLabels))
         {
             StadiumPresentation.StyleJerseyNumber(label, uniform);
