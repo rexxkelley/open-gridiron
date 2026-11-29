@@ -51,6 +51,7 @@ internal static class RepositionControlChecks
             controller.HandleUnhandledInputForCheck(KeyPress(Key.Tab));
             Require(controller.ControlledDefenderForCheck != beforeSwitch,
                 "Tab must still cycle to a different defender on human defense.");
+            PlayerId selectedDefender = controller.ControlledDefenderForCheck;
             Require(controller.RepositionPendingForCheck is null,
                 "Switching the selected defender must clear the pending step.");
             Require(DefenderRepositionControl.TryCommittedAlignment(snap, controller.ControlledDefenderForCheck,
@@ -72,6 +73,8 @@ internal static class RepositionControlChecks
             ExhibitionSnapshot rebuilt = controller.Match.Snapshot;
             Require(rebuilt.Phase == ExhibitionPhase.PreSnap,
                 "A strength call must keep the defense in PreSnap.");
+            Require(controller.ControlledDefenderForCheck == selectedDefender,
+                "A strength rebuild must keep the selected defender.");
             Require(controller.RepositionPendingForCheck is null,
                 "A prepared-play rebuild must clear the pending step.");
             NumericsVector2 calledAlignment = ExpectedAlignedAlignment(controller, rebuilt,
@@ -102,6 +105,8 @@ internal static class RepositionControlChecks
                 "The audible must rebuild the prepared play in PreSnap.");
             Require(controller.RepositionPendingForCheck is null,
                 "An offensive audible must clear the pending defender step.");
+            Require(controller.ControlledDefenderForCheck == selectedDefender,
+                "An audible must keep the selected defender.");
             DefensiveStrengthCall audibleStrength = afterAudible.DefensiveStrength?.Call ?? DefensiveStrengthCall.Auto;
             NumericsVector2 audibleAlignment = ExpectedAlignedAlignment(controller, afterAudible,
                 controller.ControlledDefenderForCheck, audibleStrength);
@@ -112,11 +117,11 @@ internal static class RepositionControlChecks
             Require(caller.DefenderRepositionHintForCheck.Contains("STEP DEFENDER", StringComparison.Ordinal),
                 $"The hint must reset after an audible, got '{caller.DefenderRepositionHintForCheck}'.");
 
-            // Legal keyboard nudge: Right arrow arms +1 m lateral, Enter commits it, and the next tick publishes
+            // Legal keyboard nudge: Right arrow moves toward negative play-frame Y, and the next tick publishes
             // the moved defender in the committed snapshot.
             PlayerId defender = controller.ControlledDefenderForCheck;
             controller.HandleUnhandledInputForCheck(KeyPress(Key.Right));
-            NumericsVector2 target = currentAlignment + new NumericsVector2(0, DefenderRepositionControl.StepMeters);
+            NumericsVector2 target = currentAlignment - new NumericsVector2(0, DefenderRepositionControl.StepMeters);
             Require(controller.RepositionPendingForCheck is { } pending &&
                 NumericsVector2.Distance(pending, target) < 0.001f,
                 $"The pending target must be {target}, got {controller.RepositionPendingForCheck}.");
@@ -129,6 +134,8 @@ internal static class RepositionControlChecks
                 "Enter with a pending step must commit the step instead of snapping.");
             Require(controller.RepositionPendingForCheck is null,
                 "An accepted step must clear the pending target.");
+            Require(!controller.IsRepositionUsedThisSnapForCheck,
+                "The UI must wait for an authoritative commit before marking a step used.");
             ExhibitionCommit commit = controller.AdvanceOneAuthoritativeTick();
             Require(commit.Events.Any(static e => e.Kind == ExhibitionEventKind.RepositionDefender),
                 "The tick after a legal step must publish a RepositionDefender event.");
@@ -138,6 +145,8 @@ internal static class RepositionControlChecks
                     out NumericsVector2 committed) &&
                 NumericsVector2.Distance(committed, target) < 0.01f,
                 $"The committed defender must move to {target}, got {committed}.");
+            Require(controller.ControlledDefenderForCheck == defender,
+                "The adjusted defender must stay selected when the move commits.");
             Require(caller.DefenderRepositionHintForCheck.Contains("STEP USED", StringComparison.Ordinal),
                 $"The hint must announce the one-shot rule, got '{caller.DefenderRepositionHintForCheck}'.");
 
@@ -205,6 +214,8 @@ internal static class RepositionControlChecks
             controller.HandleUnhandledInputForCheck(KeyPress(Key.Right));
             Require(controller.RepositionPendingForCheck is not null,
                 "The control must re-arm after a refused step on the same snap.");
+            Require(!controller.Hud.BannerVisible,
+                "A fresh pending step must dismiss the previous refusal.");
             for (int tick = 0; tick < 1200 && controller.Match.Snapshot.Phase == ExhibitionPhase.PreSnap; tick++)
             {
                 controller.AdvanceOneAuthoritativeTick();
@@ -247,7 +258,7 @@ internal static class RepositionControlChecks
 
             controller.HandleUnhandledInputForCheck(Stick(JoyAxis.RightX, 0.9f));
             controller.HandleUnhandledInputForCheck(Stick(JoyAxis.RightX, 0f));
-            NumericsVector2 target = baseline + new NumericsVector2(0, DefenderRepositionControl.StepMeters);
+            NumericsVector2 target = baseline - new NumericsVector2(0, DefenderRepositionControl.StepMeters);
             Require(controller.RepositionPendingForCheck is { } pending &&
                 NumericsVector2.Distance(pending, target) < 0.001f,
                 $"A right-stick flick must arm {target}, got {controller.RepositionPendingForCheck}.");

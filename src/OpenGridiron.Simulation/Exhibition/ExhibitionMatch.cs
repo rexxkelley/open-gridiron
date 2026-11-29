@@ -153,7 +153,12 @@ public sealed partial class ExhibitionMatch : IDisposable
             {
                 ArgumentNullException.ThrowIfNull(play);
                 play.Validate();
-                if (!_kickDefense.TryAdd(play.Id, play))
+                PlayDefinition frozen = play with
+                {
+                    Slots = play.Slots.ToImmutableArray(),
+                    Assignments = play.Assignments.ToImmutableArray()
+                };
+                if (!_kickDefense.TryAdd(frozen.Id, frozen))
                 {
                     throw new ArgumentException("Kick-defense play IDs must be unique.", nameof(kickDefense));
                 }
@@ -178,6 +183,9 @@ public sealed partial class ExhibitionMatch : IDisposable
     public ImmutableArray<string> DefensePlayIds => _defenseIds;
     public IReadOnlyDictionary<string, PlayDefinition> OffensePlaybook => _offense;
     public IReadOnlyDictionary<string, PlayDefinition> DefensePlaybook => _defense;
+
+    /// <summary>Gets the frozen place-kick defense used to validate a kicked try selection.</summary>
+    public PlayDefinition GetPlaceKickDefense(string id) => _kickDefense[id];
     public TeamDefinition? HomeTeam => _homeTeam;
     public TeamDefinition? AwayTeam => _awayTeam;
     public ImmutableArray<RosterPlayerDefinition> ActiveOffenseLineup => _activeOffenseLineup;
