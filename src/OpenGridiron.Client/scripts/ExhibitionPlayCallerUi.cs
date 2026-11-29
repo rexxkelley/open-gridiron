@@ -1084,6 +1084,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
             _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {playName}{adjustment} · {controls}";
             IEnumerable<string> quickAudibles = audiblePlayIds ?? [];
+            bool audibleLabelAdded = false;
             foreach (string playId in quickAudibles.Take(4))
             {
                 if (!offenseBook.ContainsKey(playId) ||
@@ -1092,8 +1093,20 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     continue;
                 }
 
+                if (!audibleLabelAdded)
+                {
+                    // One row label instead of an "Audible:" prefix per button keeps the bar inside its 896-unit
+                    // design width (right of the identity card) with four audibles, flip, timeout and snap.
+                    var audibleLabel = new Label { Text = "AUDIBLE", VerticalAlignment = VerticalAlignment.Center };
+                    audibleLabel.AddThemeFontSizeOverride("font_size", 11);
+                    audibleLabel.AddThemeColorOverride("font_color", new Color("#a8c2d4"));
+                    _audibleRow.AddChild(audibleLabel);
+                    audibleLabelAdded = true;
+                }
+
                 string captured = playId;
-                Button btn = ExhibitionMenuUi.CreateMenuButton("Audible: " + ShortPlayName(playId));
+                Button btn = ExhibitionMenuUi.CreateMenuButton(ShortPlayName(playId));
+                btn.TooltipText = "Audible to " + ShortPlayName(playId);
                 btn.Name = "PreSnapAudible" + playId;
                 btn.CustomMinimumSize = new Vector2(0, 32);
                 btn.AddThemeFontSizeOverride("font_size", 12);
@@ -1166,7 +1179,24 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapTimeoutButton.Visible = ExhibitionTimeouts.IsAvailable(snapshot, _callingTeam);
         _preSnapSnapButton.Visible = humanOffense;
         _preSnapPanel.OffsetBottom = -14;
+        FitPreSnapPanelWidth();
     }
+
+    /// <summary>
+    /// The bar is re-anchored on every rebuild, but a container only grows when its minimum size changes. A rebuild
+    /// that keeps the same content width (for example FLIP → FLIPPED) would otherwise leave the reset width in place
+    /// and push SNAP past the panel edge, so the width is sized from the content explicitly.
+    /// </summary>
+    private void FitPreSnapPanelWidth()
+    {
+        float width = MathF.Max(PreSnapPanelDesignWidth, _preSnapPanel.GetCombinedMinimumSize().X);
+        _preSnapPanel.OffsetLeft = _preSnapPanel.OffsetRight - width;
+    }
+
+    private const float PreSnapPanelDesignWidth = 896f;
+    internal float PreSnapPanelWidthForCheck => _preSnapPanel.OffsetRight - _preSnapPanel.OffsetLeft;
+    internal float PreSnapContentWidthForCheck => _preSnapPanel.GetCombinedMinimumSize().X;
+    internal const float PreSnapPanelDesignWidthForCheck = PreSnapPanelDesignWidth;
 
     private static string ReceiverLabel(int slot, IReadOnlyList<RosterPlayerDefinition>? lineup) =>
         lineup is not null && slot >= 0 && slot < lineup.Count
@@ -1395,6 +1425,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal string FlipControlTextForCheck => _preSnapFlipButton.Text;
     internal bool IsTimeoutControlVisibleForCheck => _timeoutButton.Visible;
     internal string CallerHeaderForCheck => _callerHeader.Text;
+    internal string CallerHintForCheck => _hintLabel.Text;
     internal bool IsPreSnapTimeoutControlVisibleForCheck => _preSnapTimeoutButton.Visible;
 
     internal bool ActivateStrengthControlForCheck() => PressPreSnapControlForCheck(_preSnapStrengthButton);
@@ -1886,8 +1917,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             {
                 _tabsRow.Visible = true;
                 _playGrid.Columns = 3;
+                // Only the offense can flip (the authority rejects a defensive flip), so the defense hint omits it.
                 _hintLabel.Text =
-                    "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite  |  R/R3: Flip pre-snap";
+                    "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite" +
+                    (_showingOffense ? "  |  R/R3: Flip pre-snap" : string.Empty);
 
                 // Bumper hint left
                 var lbHint = new Label { Text = "[Q/LB]", VerticalAlignment = VerticalAlignment.Center };

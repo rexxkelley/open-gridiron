@@ -373,7 +373,68 @@ public sealed partial class MainMenuRouter
         await Shot("21b_kneel_whistle", c);
     }
 
-    private Task CaptureGroupTwo() => throw new NotImplementedException("Group 2 capture is added with its review.");
+    private async Task CaptureGroupTwo()
+    {
+        ExhibitionPlayCallerUi.ResetSharedPreferencesForCheck();
+
+        // 1. Human (visitor) offense vs AI: suggestions, Packages, favorite toggle, Favorites tab.
+        ExhibitionController c = StartReview(ControlMode.Ai, ControlMode.Human, 52);
+        ResolveToss(c, CoinTossChoice.Receive);
+        KickOffToFirstSeries(c);
+        c.PresentActivePlay(0);
+        await Shot("01_offense_caller_suggestions", c,
+            $"timeout={c.PlayCaller.IsTimeoutControlVisibleForCheck}");
+        c.PlayCaller.SelectCategoryForCheck(PlayCallerCategory.Package);
+        await Shot("02_offense_packages", c);
+        Require(c.PlayCaller.FocusCardByKeyForCheck("shotgun-slants"), "shotgun-slants must be in Packages/All");
+        c.PlayCaller.HandleInputForCheck(new InputEventKey { PhysicalKeycode = Key.F, Pressed = true });
+        await Shot("03_favorite_toggled", c);
+        c.PlayCaller.SelectCategoryForCheck(PlayCallerCategory.Favorites);
+        await Shot("04_favorites_tab", c);
+
+        // 2. Flip: select the play, flip pre-snap, then compare art with the executed routes after the snap.
+        Require(Activate(c.PlayCaller, "shotgun-slants"), "shotgun-slants did not activate from Favorites");
+        Step(c, static s => s.Phase == ExhibitionPhase.PreSnap, 240, "scrimmage presnap");
+        c.PresentActivePlay(0);
+        await Shot("05_presnap_unflipped", c, $"timeout={c.PlayCaller.IsPreSnapTimeoutControlVisibleForCheck}");
+        Require(c.PlayCaller.ActivateFlipControlForCheck(), "flip control did not activate");
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("06_presnap_flipped", c, $"flip={c.Match.Snapshot.OffenseFlip is not null}");
+        Require(c.TrySubmitGameCommand(c.Match.Snapshot.Possession, ExhibitionCommandKind.Snap), "snap rejected");
+        await RunLive(c, 1.1);
+        await Shot("07_flipped_routes_live", c);
+        Step(c, static s => s.Phase == ExhibitionPhase.PlaySelection && !s.DownDistance.IsKickoff, 1200,
+            "next play selection");
+        c.PresentActivePlay(0);
+        await Shot("08_next_caller_after_flip", c, $"flip={c.Match.Snapshot.OffenseFlip is not null}");
+
+        // 3. Timeout from the caller: count drops, banner, caller state after.
+        int before = c.Match.Snapshot.Score.AwayTimeouts;
+        c.PlayCaller.HandleInputForCheck(new InputEventKey { PhysicalKeycode = Key.T, Pressed = true });
+        c.AdvanceOneAuthoritativeTick();
+        c.PresentActivePlay(0);
+        await Shot("09_timeout_called", c, $"timeouts {before}->{c.Match.Snapshot.Score.AwayTimeouts}");
+
+        // 4. Rematch: a fresh controller and caller still show the favorite.
+        c = StartReview(ControlMode.Ai, ControlMode.Human, 53);
+        ResolveToss(c, CoinTossChoice.Receive);
+        KickOffToFirstSeries(c);
+        c.PresentActivePlay(0);
+        c.PlayCaller.SelectCategoryForCheck(PlayCallerCategory.Favorites);
+        await Shot("10_favorites_after_rematch", c);
+
+        // 5. Defense caller (human defense vs AI offense): Packages and timeout.
+        c = StartReview(ControlMode.Ai, ControlMode.Human, 54);
+        ResolveToss(c, CoinTossChoice.Kick);
+        KickOffToFirstSeries(c);
+        Step(c, static s => s.SelectedOffensePlayId is not null || s.Phase != ExhibitionPhase.PlaySelection, 600,
+            "AI offense call");
+        c.PresentActivePlay(0);
+        await Shot("11_defense_caller", c, $"timeout={c.PlayCaller.IsTimeoutControlVisibleForCheck}");
+        c.PlayCaller.SelectCategoryForCheck(PlayCallerCategory.Package);
+        await Shot("12_defense_packages", c);
+    }
 
     private Task CaptureGroupThree() => throw new NotImplementedException("Group 3 capture is added with its review.");
 

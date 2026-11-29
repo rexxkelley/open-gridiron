@@ -1286,6 +1286,13 @@ internal static class PlayCallerChecks
                     "Published flip slots must equal the deterministic mirror.");
                 Require(caller.FlipControlTextForCheck == "FLIPPED" && !caller.HasFlipControlForCheck,
                     "After one flip the control must be disabled and read FLIPPED.");
+                // Review regression: after the flip rebuild SNAP ran past the bar's right edge (and off-screen).
+                Require(caller.PreSnapContentWidthForCheck <= caller.PreSnapPanelWidthForCheck + 0.5f,
+                    $"Pre-snap content ({caller.PreSnapContentWidthForCheck:F0}) must fit the bar " +
+                    $"({caller.PreSnapPanelWidthForCheck:F0}) after a flip.");
+                Require(caller.PreSnapPanelWidthForCheck <= ExhibitionPlayCallerUi.PreSnapPanelDesignWidthForCheck + 0.5f,
+                    $"With four audibles the pre-snap bar must stay within its design width, beside the identity card " +
+                    $"(width {caller.PreSnapPanelWidthForCheck:F0}).");
                 Require(caller.PreSnapTitleForCheck.Contains("FLIPPED", StringComparison.Ordinal),
                     $"PreSnap title must announce the flip, got '{caller.PreSnapTitleForCheck}'.");
 
@@ -1393,6 +1400,8 @@ internal static class PlayCallerChecks
             Require(snap.Phase == ExhibitionPhase.PlaySelection && snap.SelectedDefensePlayId is null &&
                     controller.PlayCaller.IsPlayCallerVisible && controller.PlayCaller.IsTimeoutControlVisibleForCheck,
                 "The human defense caller must be open with its timeout control.");
+            Require(!controller.PlayCaller.CallerHintForCheck.Contains("Flip", StringComparison.Ordinal),
+                $"The defense caller must not advertise the offense-only flip: '{controller.PlayCaller.CallerHintForCheck}'.");
             int offenseBefore = offense == TeamSide.Home ? snap.Score.HomeTimeouts : snap.Score.AwayTimeouts;
             int defenseBefore = defense == TeamSide.Home ? snap.Score.HomeTimeouts : snap.Score.AwayTimeouts;
             controller.PlayCaller.HandleInputForCheck(KeyPress(Key.T));
