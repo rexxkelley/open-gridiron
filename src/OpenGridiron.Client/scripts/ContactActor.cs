@@ -53,6 +53,7 @@ internal sealed class ContactActor
     private bool _showControlledGroundRing;
     private bool _debugVisible;
     private bool _downed;
+    private string _downedClip = ContactAnimationPlan.Grounded;
     private bool _finishingTackle;
     private bool _pairedFinish;
     private bool _physicsTackle;
@@ -509,6 +510,7 @@ internal sealed class ContactActor
         _capsule.Transform = Transform3D.Identity;
         _stumbleLatch = false;
         _wasWrapped = false;
+        _downedClip = ContactAnimationPlan.Grounded;
         _status = ContactStatus.Open;
         _balance = 1;
         _lastDebugStatus = (ContactStatus)(-1);
@@ -542,7 +544,7 @@ internal sealed class ContactActor
 
             if (!_pairedFinish && !_physicsTackle)
             {
-                _rig?.SetState(ContactAnimationPlan.Grounded);
+                _rig?.SetState(_downedClip);
             }
         }
         else if (!_finishingTackle)
@@ -550,6 +552,7 @@ internal sealed class ContactActor
             if (_downed)
             {
                 _downed = false;
+                _downedClip = ContactAnimationPlan.Grounded;
                 _rig?.PlayOneShot(ContactAnimationPlan.GetUp, 0, 0.12f);
             }
 
@@ -631,10 +634,22 @@ internal sealed class ContactActor
 
     public void SetVisualYawTarget(float radians) => _rig?.SetVisualYawTarget(radians);
 
-    public void PlayTackle(bool dive, bool protectFullClip = false) =>
-        _rig?.PlayOneShot(ContactAnimationPlan.TackleClip(dive),
-            ContactAnimationPlan.TackleStartSeconds(dive), 0.08f,
-            allowEarlyExit: !protectFullClip);
+    public void PlayTackle(bool dive, bool protectFullClip = false, bool missed = false, bool power = false)
+    {
+        if (_rig is not { } rig)
+        {
+            return;
+        }
+
+        string clip = ContactAnimationPlan.TackleClip(dive, missed, power);
+        if (!rig.HasClip(clip))
+        {
+            clip = ContactAnimationPlan.TackleClip(dive);
+        }
+
+        rig.PlayOneShot(clip, clip == ContactAnimationPlan.TackleMiss ? 0 : ContactAnimationPlan.TackleStartSeconds(dive),
+            0.08f, restart: clip == ContactAnimationPlan.TackleMiss, allowEarlyExit: !protectFullClip);
+    }
 
     public void PlayTackleFinish()
     {
@@ -787,12 +802,19 @@ internal sealed class ContactActor
         }
     }
 
-    /// <summary>
-    /// Presentation cue for a committed carrier move. Reuses authored contact clips (no move-specific clips exist yet)
-    /// and the procedural lean; the capsule fallback shows the lean and the authoritative path only.
-    /// </summary>
-    public void PlayCarrierMove(ContactActionKind move, Vector3 cutDirection)
+    public void PlayCarrierMove(ContactActionKind move, float side, Vector3 cutDirection)
     {
+        if (ContactAnimationPlan.CarrierMoveClip(move, side) is { } clip && _rig?.HasClip(clip) == true)
+        {
+            _rig.PlayOneShot(clip, blend: 0.045, restart: true, allowEarlyExit: false);
+            if (!ShowingRig && move is ContactActionKind.Juke or ContactActionKind.Spin)
+            {
+                ApplyContactImpulse(cutDirection, move == ContactActionKind.Juke ? 3f : 2f);
+            }
+
+            return;
+        }
+
         switch (move)
         {
             case ContactActionKind.Juke:
@@ -816,8 +838,34 @@ internal sealed class ContactActor
         }
     }
 
-    public void PlayBrokenTackle() => _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
-        ContactAnimationPlan.BrokenTackleBreakSeconds, 0.06f, restart: true);
+    public void PlayCarrierGiveUp(ContactActionKind move)
+    {
+        if (move == ContactActionKind.Slide && _rig?.HasClip(ContactAnimationPlan.CarrierSlideDown) == true &&
+            _rig.HasClip(ContactAnimationPlan.CarrierSlide))
+        {
+            _downedClip = ContactAnimationPlan.CarrierSlideDown;
+        }
+        else if (move != ContactActionKind.Dive || _rig?.HasClip(ContactAnimationPlan.CarrierDive) != true)
+        {
+            PlayTakedownFall();
+            return;
+        }
+
+        // The committed slide/dive already started. Let its landing finish into the downed loop.
+        _downed = true;
+        _rig?.SetState(_downedClip);
+    }
+
+    public void PlayBrokenTackle(bool completedPowerMove = false)
+    {
+        if (completedPowerMove && PlayingClip is ContactAnimationPlan.CarrierStiffArm or ContactAnimationPlan.CarrierTruck)
+        {
+            return;
+        }
+
+        _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
+            ContactAnimationPlan.BrokenTackleBreakSeconds, 0.06f, restart: true);
+    }
 
     public void PlayTackleRecoil()
     {
@@ -862,7 +910,13 @@ internal sealed class ContactActor
         Hands?.StartHandoffTuck(handoffPoint);
     }
 
-    public void PlayHandoffGive() => _rig?.CancelOneShot("Throw");
+    public void PlayHandoffGive()
+    {
+        if (_rig?.ActiveOneShot is { } clip && PassAnimationPlan.IsThrow(clip))
+        {
+            _rig.CancelOneShot(clip);
+        }
+    }
 
     public void AdvanceAnimation(double delta)
     {
@@ -902,17 +956,37 @@ internal sealed class ContactActor
         }
     }
 
-    public void PrepareThrow(float seconds) => _rig?.PlayOneShot("Throw", blend: 0.06,
-        playbackScale: Mathf.Clamp(0.60f / Math.Max(seconds, 0.016f), 0.5f, 3.0f));
-
-    public void ReleaseThrow()
+    private string ThrowClip(PassStyle style, string? movingClip)
     {
-        if (_rig?.TryContinueThrow(releaseSeconds: 0.60f, earlyExitSeconds: 0.86f) == true)
+        if (movingClip is not null && _rig?.HasClip(movingClip) == true)
+        {
+            return movingClip;
+        }
+
+        string clip = PassAnimationPlan.Clip(style);
+        return _rig?.HasClip(clip) == true ? clip : PassAnimationPlan.Touch;
+    }
+
+    public void PrepareThrow(float seconds, PassStyle style = PassStyle.Touch, string? movingClip = null)
+    {
+        string clip = ThrowClip(style, movingClip);
+        _rig?.PlayOneShot(clip, blend: 0.06,
+            playbackScale: Mathf.Clamp(PassAnimationPlan.ReleaseSeconds(clip) / Math.Max(seconds, 0.016f), 0.5f, 3.0f));
+    }
+
+    public void ReleaseThrow(PassStyle style = PassStyle.Touch, string? movingClip = null)
+    {
+        string clip = _rig?.ActiveOneShot is { } windup && PassAnimationPlan.IsThrow(windup)
+            ? windup
+            : ThrowClip(style, movingClip);
+        float release = PassAnimationPlan.ReleaseSeconds(clip);
+        float exit = PassAnimationPlan.ExitSeconds(clip);
+        if (_rig?.TryContinueThrow(clip, release, exit) == true)
         {
             return;
         }
 
-        _rig?.PlayOneShot("Throw", 0.60f, 0.06, playbackScale: 1.0f, restart: true);
+        _rig?.PlayOneShot(clip, release, 0.06, restart: true, earlyExitSeconds: exit);
     }
 
     public void PlayPassBreakup() => _rig?.PlayOneShot(ContactAnimationPlan.PassBreakup,
@@ -1020,18 +1094,19 @@ internal sealed class ContactRig
     private const string BorrowedLibraryName = "og_borrowed";
     private static readonly string[] TransitionClips = ["Brake", "CutLeft", "CutRight"];
     private static readonly string[] PassingClips =
-        ["Throw", "CatchRun", "CatchHigh", "CatchLow", "PreSnap", "ReceiveSnap", "Dropback"];
+        [PassAnimationPlan.Touch, PassAnimationPlan.Bullet, PassAnimationPlan.Lob,
+            PassAnimationPlan.RunLeft, PassAnimationPlan.RunRight,
+            "CatchRun", "CatchHigh", "CatchLow", "PreSnap", "ReceiveSnap", "Dropback"];
     private static readonly string[] RequiredGait = ["Idle", "Walk", "Jog"];
     private static readonly string[] LoopClips =
     [
         "Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal", "PreSnap",
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
-        ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive
+        ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive, ContactAnimationPlan.CarrierSlideDown
     ];
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {
-        ["Throw"] = 0.86f,
         ["CatchRun"] = 0.58f,
         ["CatchLow"] = 0.75f,
         ["CatchHigh"] = 0.75f,
@@ -1041,6 +1116,7 @@ internal sealed class ContactRig
         [ContactAnimationPlan.BullRush] = 0.65f,
         [ContactAnimationPlan.PassBreakup] = 0.65f,
         [ContactAnimationPlan.TackleWrap] = 0.65f,
+        [ContactAnimationPlan.TackleDrive] = 0.65f,
         [ContactAnimationPlan.TackleDive] = 0.883f
     };
 
@@ -1370,7 +1446,7 @@ internal sealed class ContactRig
 
     public void SetWrappingSustain(bool wrapping)
     {
-        if (_wrappingSustain && !wrapping && _oneShot == ContactAnimationPlan.TackleWrap && _player.IsPlaying())
+        if (_wrappingSustain && !wrapping && ContactAnimationPlan.IsWrap(_oneShot) && _player.IsPlaying())
         {
             _player.SpeedScale = 1f;
         }
@@ -1429,10 +1505,10 @@ internal sealed class ContactRig
         }
 
         // While actively wrapping/dragging a carrier, hold the wrap squeeze segment instead of dropping to walk/run.
-        if (_wrappingSustain && _oneShot == ContactAnimationPlan.TackleWrap &&
+        if (_wrappingSustain && ContactAnimationPlan.IsWrap(_oneShot) &&
             (!_player.IsPlaying() || _player.CurrentAnimationPosition >= 0.62f))
         {
-            if (!_player.IsPlaying() && _clips.TryGetValue(ContactAnimationPlan.TackleWrap, out StringName? wrapAnim))
+            if (!_player.IsPlaying() && _clips.TryGetValue(_oneShot, out StringName? wrapAnim))
             {
                 _player.Play(wrapAnim, 0.08);
             }
@@ -1464,23 +1540,19 @@ internal sealed class ContactRig
         }
     }
 
-    public bool TryContinueThrow(float releaseSeconds, float earlyExitSeconds)
+    public bool TryContinueThrow(string clip, float releaseSeconds, float earlyExitSeconds)
     {
-        if (_playing != "Throw" || !_player.IsPlaying())
+        if (_playing != clip || !_player.IsPlaying())
         {
             return false;
         }
 
-        if (_player.CurrentAnimationPosition < releaseSeconds)
-        {
-            _player.Seek(releaseSeconds, update: false);
-        }
-
+        _player.Seek(releaseSeconds, update: false);
         _player.SpeedScale = 1.0f;
-        _oneShot = "Throw";
+        _oneShot = clip;
         _oneShotExitSeconds = earlyExitSeconds;
         _oneShotAllowEarlyExit = true;
-        LastStartedClip = "Throw";
+        LastStartedClip = clip;
         return true;
     }
 
@@ -1504,7 +1576,7 @@ internal sealed class ContactRig
                 return;
             }
 
-            if (_wrappingSustain && _oneShot is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive)
+            if (_wrappingSustain && ContactAnimationPlan.IsTackleContact(_oneShot))
             {
                 return;
             }

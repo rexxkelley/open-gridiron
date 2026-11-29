@@ -34,6 +34,7 @@ internal static class ContactChecks
         CheckContinuousLocomotion(riggedActor);
         CheckFootPlant(riggedActor);
         CheckBallGrip(view.Ball, riggedActor);
+        CheckCarrierAnimations(riggedActor);
         CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
         CheckImpactMotion(riggedActor);
         CheckPairedPoseSampling(riggedActor);
@@ -328,23 +329,65 @@ internal static class ContactChecks
             "A carried ball should stay against the throwing palm.");
         Require(oldCarryGap > 0.04f, "The carry fixture should separate the skeletal grip from the body proxy.");
 
-        actor.PrepareThrow(0.6f);
-        player.Advance(0);
-        player.Advance(0.50);
-        actor.ReleaseThrow();
-        player.Seek(0.60, update: true);
         var preparing = BallAt(BallPhase.Preparing, actor.PlayerId, proxy, 2);
-        football.Update(possessed, preparing, new SimulationTick(2), 1, step, hands, "Throw", actor.Height);
         Vector3 releasePoint = proxy + Vector3.Up * (actor.Height * 0.24f);
-        Evaluate();
-        float launchGap = football.Root.GlobalPosition.DistanceTo(releasePoint);
-        Require(launchGap < 0.09f, $"The QB should bring the ball to the release point. Gap={launchGap}.");
+        float launchGap = 0;
+        (PassStyle Style, string? MovingClip)[] throws =
+        [
+            (PassStyle.Touch, null), (PassStyle.Bullet, null), (PassStyle.Lob, null),
+            (PassStyle.Touch, PassAnimationPlan.RunLeft), (PassStyle.Bullet, PassAnimationPlan.RunRight)
+        ];
+        foreach ((PassStyle style, string? movingClip) in throws)
+        {
+            actor.Reset();
+            football.Reset();
+            string clip = movingClip ?? PassAnimationPlan.Clip(style);
+            float marker = PassAnimationPlan.ReleaseSeconds(clip);
+            actor.PrepareThrow(0.35f, style, movingClip);
+            Require(actor.PlayingClip == clip, $"{clip} plays its authored windup.");
+            player.Advance(0);
+            player.Advance(0.28);
+            actor.ReleaseThrow(style); // The windup owns the clip even when the QB slows before release.
+            player.Advance(0);
+            Require(actor.PlayingClip == clip && Math.Abs(player.CurrentAnimationPosition - marker) < 0.001,
+                $"{clip} reaches its release marker on the committed release.");
+            football.Update(possessed, preparing, new SimulationTick(2), 1, step, hands, clip, actor.Height);
+            Evaluate();
+            float gap = football.Root.GlobalPosition.DistanceTo(releasePoint);
+            Require(gap < 0.09f, $"{clip} should bring the ball to the release point. Gap={gap}.");
+            int shoulder = hands.Skeleton.FindBone("UpperArm.R");
+            Vector3 shoulderWorld = hands.Skeleton.ToGlobal(hands.Skeleton.GetBoneGlobalPose(shoulder).Origin);
+            float palmLead = (hands.Palm(right: true) - shoulderWorld).Dot(actor.Root.GlobalBasis.Z);
+            Require(palmLead > 0.08f, $"The release fit keeps {clip}'s palm ahead of the shoulder. Lead={palmLead}.");
+            launchGap = Math.Max(launchGap, gap);
+        }
+
         Vector3 firstFlight = releasePoint + actor.Root.GlobalBasis.Z * 0.26f;
         var released = BallAt(BallPhase.InFlight, null, firstFlight, 3, releasePoint);
         football.Update(preparing, released, new SimulationTick(3), 0.5f, step, null, null, 0);
         Evaluate();
         Require(football.Root.GlobalPosition.DistanceTo(releasePoint.Lerp(firstFlight, 0.5f)) < 0.001f,
             "The first flight frame should interpolate from the authoritative launch point.");
+
+        actor.Reset();
+        football.Reset();
+        actor.PlayCarrierMove(ContactActionKind.Spin, -1, Vector3.Left);
+        player.Advance(0);
+        player.Advance(0.06);
+        player.Seek(0.01, update: true);
+        football.Update(possessed, possessed, new SimulationTick(4), 1, step, hands, actor.PlayingClip, actor.Height);
+        Evaluate();
+        Vector3 initialAxis = HeldAxis();
+        player.Seek(0.25, update: true);
+        Evaluate();
+        Vector3 spinAxis = HeldAxis();
+        int wrist = hands.Skeleton.FindBone("HandSocket.R");
+        Vector3 forearm = (hands.Skeleton.GlobalTransform * hands.Skeleton.GetBoneGlobalPose(wrist)).Basis.Y.Normalized();
+        float match = spinAxis.Dot(forearm);
+        float turn = spinAxis.Dot(initialAxis);
+        float palmGap = football.Root.GlobalPosition.DistanceTo(hands.Palm(right: true));
+        Require(match > 0.999f && turn < 0.95f && palmGap < 0.065f,
+            $"The secured ball turns with the carrier's forearm during a spin. Axis={match} turn={turn} gap={palmGap}.");
 
         actor.Reset();
         actor.PlayCatch(actor.Height * 0.73f);
@@ -379,12 +422,66 @@ internal static class ContactChecks
             hands.Skeleton.EmitSignal(Skeleton3D.SignalName.SkeletonUpdated);
         }
 
+        Vector3 HeldAxis() => (football.Root.GlobalBasis * new Basis(PassingVisualMath.BallCorrection)).Z.Normalized();
+
         static PassingSnapshot BallAt(BallPhase phase, PlayerId? owner, Vector3 point, long tick, Vector3 release = default) =>
             new(new BallSnapshot(new FootballId(1), phase, owner, ToSimulation(point), NumVector3.Zero,
                 System.Numerics.Quaternion.Identity, NumVector3.Zero), new SimulationTick(tick),
                 default(PassDiagnostics) with { ReleasePositionMeters = ToSimulation(release) });
 
         static NumVector3 ToSimulation(Vector3 point) => new(point.X, -point.Z, point.Y);
+    }
+
+    private static void CheckCarrierAnimations(ContactActor actor)
+    {
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        Transform3D root = actor.Root.Transform;
+        (ContactActionKind Move, float Side, string Clip)[] moves =
+        [
+            (ContactActionKind.Juke, -1, ContactAnimationPlan.CarrierJukeLeft),
+            (ContactActionKind.Juke, 1, ContactAnimationPlan.CarrierJukeRight),
+            (ContactActionKind.Spin, -1, ContactAnimationPlan.CarrierSpinLeft),
+            (ContactActionKind.Spin, 1, ContactAnimationPlan.CarrierSpinRight),
+            (ContactActionKind.StiffArm, 0, ContactAnimationPlan.CarrierStiffArm),
+            (ContactActionKind.Truck, 0, ContactAnimationPlan.CarrierTruck),
+            (ContactActionKind.Dive, 0, ContactAnimationPlan.CarrierDive),
+            (ContactActionKind.Slide, 0, ContactAnimationPlan.CarrierSlide)
+        ];
+        foreach ((ContactActionKind move, float side, string clip) in moves)
+        {
+            actor.Reset();
+            actor.PlayCarrierMove(move, side, Vector3.Right);
+            Require(actor.PlayingClip == clip, $"The committed carrier move {move} side={side} plays {clip}.");
+            player.Advance(0);
+            if (move is ContactActionKind.Slide or ContactActionKind.Dive)
+            {
+                actor.PlayCarrierGiveUp(move);
+                actor.ApplyState(new PlayerContactSnapshot(actor.PlayerId, ContactStatus.Downed, 0),
+                    false, false, null, false, false, 0);
+                Require(actor.PlayingClip == clip, "The downed state lets the authored landing finish.");
+                player.Advance(player.CurrentAnimationLength + 0.1);
+                actor.AdvanceAnimation(1.0 / 60);
+                string downed = move == ContactActionKind.Slide
+                    ? ContactAnimationPlan.CarrierSlideDown
+                    : ContactAnimationPlan.Grounded;
+                Require(actor.PlayingClip == downed, $"The completed {move} transitions to {downed}.");
+            }
+            else if (move is ContactActionKind.StiffArm or ContactActionKind.Truck)
+            {
+                actor.PlayBrokenTackle(completedPowerMove: true);
+                Require(actor.PlayingClip == clip, "A successful power move keeps its authored follow-through.");
+            }
+
+            Require(actor.Root.Transform == root, "Cosmetic carrier moves leave the actor root unchanged.");
+        }
+
+        actor.Reset();
+        actor.PlayTackle(dive: false, protectFullClip: true, power: true);
+        Require(actor.PlayingClip == ContactAnimationPlan.TackleDrive, "A power wrap has its own clip.");
+        actor.PlayTackle(dive: true, missed: true);
+        Require(actor.PlayingClip == ContactAnimationPlan.TackleMiss, "A missed tackle plays a reach and recovery.");
+        actor.Reset();
+        GD.Print("OPENGRIDIRON_FOOTBALL_ACTIONS_OK");
     }
 
     private static void CheckPairedHands(ContactActor attacker, ContactActor target)
@@ -563,9 +660,9 @@ internal static class ContactChecks
             ContactAnimationPlan.ContestClip(SimulationEventKind.Interception) == ContactAnimationPlan.CatchElevated &&
             ContactAnimationPlan.ContestClip(SimulationEventKind.PassDefended) == ContactAnimationPlan.PassBreakup,
             "Contest events select the elevated catch or pass-breakup clip.");
-        Require(ContactAnimationPlan.AllClips.Length == 19 &&
-            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 19,
-            "The priority clip set includes the three distinct paired tackle poses.");
+        Require(ContactAnimationPlan.AllClips.Length == 31 &&
+            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 31,
+            "The contact library includes distinct paired tackles and carrier moves.");
 
         var carrier = Pose(1, 1, 1, 0, 0, 9);
         var ahead = Pose(2, 2, 2, 2, 0, 0);
@@ -577,6 +674,18 @@ internal static class ContactChecks
             "A trailing tackler selects the dive.");
         Require(ContactAnimationPlan.UseDiveTackle(Snapshot(carrier, side), side.PlayerId, carrier.PlayerId),
             "A side approach selects the dive.");
+
+        PlayerSnapshot leftRollout = QuarterbackMoving(0.6f, 4);
+        PlayerSnapshot rightRollout = QuarterbackMoving(0.6f, -4);
+        PlayerSnapshot dropping = QuarterbackMoving(-4, 0.2f);
+        Require(PassAnimationPlan.MovingClip(Snapshot(leftRollout, ahead), leftRollout.PlayerId) == PassAnimationPlan.RunLeft &&
+            PassAnimationPlan.MovingClip(Snapshot(rightRollout, ahead), rightRollout.PlayerId) == PassAnimationPlan.RunRight &&
+            PassAnimationPlan.MovingClip(Snapshot(dropping, ahead), dropping.PlayerId) is null,
+            "Committed lateral speed selects the matching rollout and a straight dropback keeps its throw profile.");
+
+        static PlayerSnapshot QuarterbackMoving(float forward, float lateral) =>
+            new(new EntityId(1), new PlayerId(1), new TeamId(1), NumVector3.Zero,
+                new NumVector3(forward, lateral, 0), 0);
     }
 
     private static MatchSnapshot Snapshot(PlayerSnapshot first, PlayerSnapshot second) =>

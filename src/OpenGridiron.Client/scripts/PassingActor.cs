@@ -25,7 +25,6 @@ internal sealed class PassingActor
     private int _jerseyNumber;
     private readonly Color _uniform;
     private const float ReceiveSnapSecureSeconds = 0.56f;
-    private const float ThrowReleaseSeconds = 0.60f;
     private const float CatchRunContactSeconds = 0.37f;
     private const float CatchHighContactSeconds = 0.37f;
     private const float CatchLowContactSeconds = 0.53f;
@@ -232,14 +231,15 @@ internal sealed class PassingActor
         _rig?.Reset();
     }
 
-    public void OnEvent(SimulationEvent simulationEvent, PassingSnapshot? passing, SimulationTick tick,
-        double stepSeconds)
+    public void OnEvent(SimulationEvent simulationEvent, MatchSnapshot snapshot, double stepSeconds)
     {
         if (_rig is null)
         {
             return;
         }
 
+        PassingSnapshot? passing = snapshot.Passing;
+        SimulationTick tick = snapshot.Tick;
         switch (simulationEvent.Kind)
         {
             case SimulationEventKind.SnapStarted:
@@ -254,10 +254,13 @@ internal sealed class PassingActor
                 _rig.PlayOneShot("Dropback");
                 break;
             case SimulationEventKind.PassPreparing when simulationEvent.PlayerId.Value == 1:
-                _rig.PlayOneShot("Throw", SpeedUntil(passing, tick, stepSeconds, ThrowReleaseSeconds));
+                string throwClip = _rig.ThrowClip(passing?.Diagnostics.Style ?? PassStyle.Touch,
+                    PassAnimationPlan.MovingClip(snapshot, PlayerId));
+                _rig.PlayOneShot(throwClip, SpeedUntil(passing, tick, stepSeconds, PassAnimationPlan.ReleaseSeconds(throwClip)));
                 break;
             case SimulationEventKind.PassReleased when simulationEvent.PlayerId.Value == 1:
-                _rig.ReleaseThrow(ThrowReleaseSeconds);
+                _rig.ReleaseThrow(passing?.Diagnostics.Style ?? PassStyle.Touch,
+                    PassAnimationPlan.MovingClip(snapshot, PlayerId));
                 break;
             case SimulationEventKind.CatchOpportunity:
             case SimulationEventKind.CatchCompleted:
@@ -321,6 +324,75 @@ internal sealed class PassingActor
 }
 
 /// <summary>Optional M2 player-actions rig with the M1 rig as its visual fallback.</summary>
+internal static class PassAnimationPlan
+{
+    public const string Touch = "Throw";
+    public const string Bullet = "ThrowBullet";
+    public const string Lob = "ThrowLob";
+    public const string RunLeft = "ThrowRunLeft";
+    public const string RunRight = "ThrowRunRight";
+
+    public static string Clip(PassStyle style) => style switch
+    {
+        PassStyle.Bullet => Bullet,
+        PassStyle.Lob => Lob,
+        _ => Touch
+    };
+
+    public static bool IsThrow(string? clip) => clip is Touch or Bullet or Lob or RunLeft or RunRight;
+
+    public static float ReleaseSeconds(string? clip) => clip switch
+    {
+        Bullet => 0.40f,
+        RunLeft or RunRight => 10f / 30f,
+        _ => 0.60f
+    };
+
+    public static float ExitSeconds(string clip) => clip switch
+    {
+        Bullet => 0.68f,
+        Lob => 0.96f,
+        RunLeft or RunRight => 0.56f,
+        _ => 0.86f
+    };
+
+    public static string? MovingClip(MatchSnapshot snapshot, PlayerId throwerId)
+    {
+        PlayerSnapshot? thrower = snapshot.Players.FirstOrDefault(player => player.PlayerId == throwerId);
+        if (thrower is null)
+        {
+            return null;
+        }
+
+        var velocity = thrower.VelocityMetersPerSecond;
+        Vector2 travel = new(velocity.X, velocity.Y);
+        if (travel.LengthSquared() < 2.5f * 2.5f)
+        {
+            return null;
+        }
+
+        Vector2 lane = new((float)Math.Cos(thrower.HeadingRadians), (float)Math.Sin(thrower.HeadingRadians));
+        if (snapshot.Passing?.Diagnostics.Target is { } targetId &&
+            snapshot.Players.FirstOrDefault(player => player.PlayerId == targetId) is { } target)
+        {
+            var offset = target.PositionMeters - thrower.PositionMeters;
+            Vector2 toTarget = new(offset.X, offset.Y);
+            if (toTarget.LengthSquared() > 0.25f)
+            {
+                lane = toTarget.Normalized();
+            }
+        }
+
+        float lateral = lane.Cross(travel);
+        if (Math.Abs(lateral) < 1.25f && lane.Dot(travel) < -1.5f)
+        {
+            return null;
+        }
+
+        return lateral < -0.55f ? RunRight : RunLeft;
+    }
+}
+
 internal sealed class PassingRig
 {
     private static readonly string[] TransitionClips = ["Brake", "CutLeft", "CutRight"];
@@ -552,19 +624,30 @@ internal sealed class PassingRig
 
     public void AdvanceLean(double seconds) => _locomotion.AdvanceLean(seconds);
 
-    public void ReleaseThrow(float releaseSeconds)
+    public string ThrowClip(PassStyle style, string? movingClip)
     {
-        if (_playing != "Throw" || !_player.IsPlaying())
+        if (movingClip is not null && _clips.ContainsKey(movingClip))
         {
-            PlayOneShot("Throw", seekSeconds: releaseSeconds);
+            return movingClip;
+        }
+
+        string clip = PassAnimationPlan.Clip(style);
+        return _clips.ContainsKey(clip) ? clip : PassAnimationPlan.Touch;
+    }
+
+    public void ReleaseThrow(PassStyle style, string? movingClip)
+    {
+        string clip = _oneShot is { } windup && PassAnimationPlan.IsThrow(windup)
+            ? windup
+            : ThrowClip(style, movingClip);
+        float releaseSeconds = PassAnimationPlan.ReleaseSeconds(clip);
+        if (_playing != clip || !_player.IsPlaying())
+        {
+            PlayOneShot(clip, seekSeconds: releaseSeconds);
             return;
         }
 
-        if (_player.CurrentAnimationPosition < releaseSeconds)
-        {
-            _player.Seek(releaseSeconds, update: false);
-        }
-
+        _player.Seek(releaseSeconds, update: false);
         _player.SpeedScale = 1;
     }
 

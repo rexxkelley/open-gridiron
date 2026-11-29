@@ -188,7 +188,7 @@ internal sealed class PassingView
         {
             if (_actors.TryGetValue(simulationEvent.PlayerId, out PassingActor? actor))
             {
-                actor.OnEvent(simulationEvent, result.Snapshot.Passing, result.Snapshot.Tick, _stepSeconds);
+                actor.OnEvent(simulationEvent, result.Snapshot, _stepSeconds);
             }
         }
 

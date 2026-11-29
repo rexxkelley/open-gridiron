@@ -13,6 +13,8 @@ internal static class ContactAnimationPlan
 {
     public const string TackleWrap = "TackleWrap";
     public const string TackleDive = "TackleDive";
+    public const string TackleDrive = "TackleDrive";
+    public const string TackleMiss = "TackleMiss";
     public const string WrapDriveFinish = "WrapDriveFinish";
     public const string WrapDrivenDown = "WrapDrivenDown";
     public const string WrapDrivenDownRight = "WrapDrivenDownRight";
@@ -31,6 +33,15 @@ internal static class ContactAnimationPlan
     public const string CatchElevated = "CatchElevated";
     public const string PassBreakup = "PassBreakup";
     public const string CarryProtect = "CarryProtect";
+    public const string CarrierJukeLeft = "CarrierJukeLeft";
+    public const string CarrierJukeRight = "CarrierJukeRight";
+    public const string CarrierSpinLeft = "CarrierSpinLeft";
+    public const string CarrierSpinRight = "CarrierSpinRight";
+    public const string CarrierStiffArm = "CarrierStiffArm";
+    public const string CarrierTruck = "CarrierTruck";
+    public const string CarrierDive = "CarrierDive";
+    public const string CarrierSlide = "CarrierSlide";
+    public const string CarrierSlideDown = "CarrierSlideDown";
 
     // Authored contact phase markers from docs/milestones/M3-assets.md.
     public const float TackleWrapStartSeconds = 0.06f;
@@ -48,12 +59,34 @@ internal static class ContactAnimationPlan
 
     public static readonly string[] AllClips =
     [
-        TackleWrap, TackleDive, WrapDriveFinish, WrapDrivenDown, WrapDrivenDownRight, Stumble, BrokenTackle,
+        TackleWrap, TackleDive, TackleDrive, TackleMiss, WrapDriveFinish, WrapDrivenDown, WrapDrivenDownRight, Stumble, BrokenTackle,
         FallForward, Grounded, GetUp, OffensiveLineStance,
-        DefensiveLineStance, BlockEngage, BlockDrive, BullRush, BlockShed, CatchElevated, PassBreakup, CarryProtect
+        DefensiveLineStance, BlockEngage, BlockDrive, BullRush, BullRushDrive, BlockShed, CatchElevated, PassBreakup,
+        CarryProtect, CarrierJukeLeft, CarrierJukeRight, CarrierSpinLeft, CarrierSpinRight, CarrierStiffArm, CarrierTruck,
+        CarrierDive, CarrierSlide, CarrierSlideDown
     ];
 
-    public static string TackleClip(bool dive) => dive ? TackleDive : TackleWrap;
+    public static string TackleClip(bool dive, bool missed = false, bool power = false) =>
+        missed ? TackleMiss : dive ? TackleDive : power ? TackleDrive : TackleWrap;
+
+    public static bool IsWrap(string? clip) => clip is TackleWrap or TackleDrive;
+
+    public static bool IsTackleContact(string? clip) => IsWrap(clip) || clip == TackleDive;
+
+    public static bool IsCarrierAction(string? clip) => clip is
+        CarrierJukeLeft or CarrierJukeRight or CarrierSpinLeft or CarrierSpinRight or CarrierStiffArm or
+        CarrierTruck or CarrierDive or CarrierSlide or CarrierSlideDown;
+
+    public static string? CarrierMoveClip(ContactActionKind move, float side) => move switch
+    {
+        ContactActionKind.Juke => side < 0 ? CarrierJukeLeft : CarrierJukeRight,
+        ContactActionKind.Spin => side < 0 ? CarrierSpinLeft : CarrierSpinRight,
+        ContactActionKind.StiffArm => CarrierStiffArm,
+        ContactActionKind.Truck => CarrierTruck,
+        ContactActionKind.Dive => CarrierDive,
+        ContactActionKind.Slide => CarrierSlide,
+        _ => null
+    };
 
     /// <summary>Playback start time for live tackle clips so the lunge/dive windup visibly drives into contact.</summary>
     public static float TackleStartSeconds(bool dive) => dive ? TackleDiveStartSeconds : TackleWrapStartSeconds;

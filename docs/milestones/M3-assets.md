@@ -39,6 +39,8 @@ Tool versions actually used: Blender 5.3.0 build `02f0899d78e3`; Khronos glTF Bl
 
 ## Clip inventory
 
+The [M7 football actions follow-up](M7-football-actions.md) adds carrier moves, a slide-down loop and two tackle variations. The current library contains 31 clips, including the three paired wrap finish and landing clips from #36.
+
 The action name is the clip name in both the `.blend` and the GLB. Frame numbers are 1-based baked frames at 60 FPS; time from the start of the action is `(frame − 1) / 60`. The same markers are stored as action pose markers in the `.blend`. glTF does not export markers, so use this table for runtime event alignment.
 
 | Clip | Duration | Frames | Loop | Contact phase markers (frame @ time) | Intended presentation use |
@@ -186,7 +188,7 @@ I inspected these PNGs at full size. The required evidence is present: the tackl
 - Paired contact is cosmetic and approximate. Clips contain no opponent; the client must align partners from committed contact orientation/facing/fraction. The evidence pair uses fixed staging offsets and is not a gameplay assertion. Extreme pairings can put hands through pads or helmets; the intended use is a short, close contact pose.
 - No ball or equipment is animated. Ball attachment, held orientation and catch/deflection handoff are runtime presentation responsibilities.
 - `DLStance` and `BullRush` are two-point power poses, not a hand-on-ground three-point stance. A three-point variant would need a new authoring pass and a lower hand target than the current arm reach allows comfortably.
-- The deep prone poses have minor floor penetration from pads/socks: −1.6 mm in `Grounded`, −2.2 mm in `FallForward` and −6.7 mm in `TackleDive`. The authoring deliberately lifts the prone boot sole by 3 cm in `Grounded`/the prone settles so the sock cuff does not cut through the floor; the boot lies on its top. This is a visual approximation.
+- The original prone poses had minor turf penetration at the pads and socks. The current prone set and its reference-build mesh sweep are documented in the [M7 football actions follow-up](M7-football-actions.md).
 - Arm targets occasionally approach the two-bone reach limit: the measured maximum target error is 1.06 cm in `FallForward` and 0.28 cm in `CatchElevated`; the other fourteen clips are 0.0000 m. The arms are clamped to the reach, not stretched.
 - The library is right-handed, following the M1 convention; the right hand is the ball/carry/swat anchor. A left-handed mirror is not included.
 - The `.blend` and GLB are regenerated artifacts. GLB bytes can differ between Blender runs while the parsed structure, clip names, durations and playback assertions remain the gate. The committed files are the reviewed artifacts.

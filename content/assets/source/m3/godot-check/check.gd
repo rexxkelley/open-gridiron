@@ -5,8 +5,13 @@ const DURATIONS := {
 	"FallForward": 0.75, "Grounded": 1.2, "GetUp": 1.3, "OLStance": 1.0,
 	"DLStance": 1.0, "BlockEngage": 0.6, "BlockDrive": 0.8, "BullRush": 0.8,
 	"BullRushDrive": 0.8, "BlockShed": 0.7, "CatchElevated": 0.9, "PassBreakup": 0.8, "CarryProtect": 0.8,
+	"WrapDriveFinish": 0.85, "WrapDrivenDown": 0.85, "WrapDrivenDownRight": 0.85,
+	"TackleDrive": 0.8, "TackleMiss": 34.0 / 60.0,
+	"CarrierJukeLeft": 0.4, "CarrierJukeRight": 0.4, "CarrierSpinLeft": 0.5, "CarrierSpinRight": 0.5,
+	"CarrierStiffArm": 0.6, "CarrierTruck": 0.45, "CarrierDive": 34.0 / 60.0,
+	"CarrierSlide": 0.5, "CarrierSlideDown": 1.0,
 }
-const LOOPS := ["Grounded", "OLStance", "DLStance", "CarryProtect", "BlockDrive", "BullRushDrive"]
+const LOOPS := ["Grounded", "OLStance", "DLStance", "CarryProtect", "BlockDrive", "BullRushDrive", "CarrierSlideDown"]
 
 var failures: int
 
@@ -85,6 +90,7 @@ func check_player() -> void:
 	var hand_index := skeleton.find_bone("HandSocket.R")
 	var left_index := skeleton.find_bone("HandSocket.L")
 	var pelvis_index := skeleton.find_bone("Pelvis")
+	var wrap_impact_height := 0.0
 	for name: String in DURATIONS:
 		require(player.has_animation(name), "Imported clip " + name)
 		if not player.has_animation(name):
@@ -126,7 +132,19 @@ func check_player() -> void:
 			require(first_pelvis.is_equal_approx(skeleton.get_bone_global_pose(pelvis_index)),
 					"Pelvis cycle endpoint continuity " + name)
 		if name == "TackleWrap":
-			require(min_hand > 1.15 and max_hand < 1.45, "Wrap hands stay at chest height")
+			player.seek(0.25, true)
+			var right_wrist := skeleton.get_bone_global_pose(hand_index).origin
+			var left_wrist := skeleton.get_bone_global_pose(left_index).origin
+			require(right_wrist.distance_to(Vector3(-0.095, 1.02, 0.51)) < 0.02 and
+					left_wrist.distance_to(Vector3(0.095, 1.02, 0.51)) < 0.02,
+					"Wrap closes both wrists around the authored waist-height impact anchors")
+			wrap_impact_height = pose_height(skeleton, "Pelvis")
+		if name == "TackleDrive":
+			player.seek(0.25, true)
+			require(pose_height(skeleton, "Pelvis") < wrap_impact_height - 0.05,
+					"Power-wrap impact drives from a lower pad level")
+		if name == "CarrierSlideDown":
+			require(max_pelvis < 0.25, "The settled slide stays against the turf")
 		if name == "TackleDive":
 			player.seek(0.9, true)
 			require(pose_height(skeleton, "Pelvis") < 0.45, "Dive settles near the ground")

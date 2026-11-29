@@ -22,6 +22,10 @@ CLIPS = {
     "Dropback": (36, False, 1.2),
     "Carry": (24, True, 0.8),
     "Throw": (30, False, 1.0),
+    "ThrowBullet": (24, False, 0.8),
+    "ThrowLob": (33, False, 1.1),
+    "ThrowRunLeft": (21, False, 0.7),
+    "ThrowRunRight": (21, False, 0.7),
     "CatchRun": (36, False, 1.2),
     "CatchHigh": (27, False, 0.9),
     "CatchLow": (27, False, 0.9),
@@ -239,10 +243,27 @@ def action_check():
         heights = [point.z for point in hand_path]
         if action_name == "ReceiveSnap":
             assert travel > .15
-        if action_name in ("Throw", "CatchRun"):
+        if action_name.startswith("Throw") or action_name == "CatchRun":
             assert travel > .25
-        if action_name == "Throw":
-            assert max(heights) > 1.58
+        if action_name.startswith("Throw"):
+            release = {"ThrowBullet": 13, "ThrowRunLeft": 11, "ThrowRunRight": 11}.get(action_name, 19)
+            assert action.pose_markers["Release"].frame == release
+            point = hand_path[release - 1]
+            scene.frame_set(release)
+            shoulder = rig.pose.bones["UpperArm.R"]
+            forearm = rig.pose.bones["Forearm.R"]
+            extension = (shoulder.tail - shoulder.head).normalized().dot((forearm.tail - forearm.head).normalized())
+            assert shoulder.head.y - point.y > .33, (action_name, shoulder.head.y - point.y)
+            assert extension > .15, (action_name, extension)
+            plant = "R" if action_name == "ThrowRunRight" else "L"
+            foot = rig.pose.bones[f"Foot.{plant}"]
+            deform = foot.matrix @ foot.bone.matrix_local.inverted()
+            assert abs(min((deform @ vertex).z for vertex in boots[plant])) < .005, action_name
+            assert point.z > (1.77 if action_name == "ThrowLob" else 1.55)
+            if action_name.startswith("ThrowRun"):
+                scene.frame_set(6)
+                assert rig.pose.bones["HandSocket.R"].head.z > forearm.head.z + .08, action_name
+            print(f"M2_RELEASE {action_name}: frame {release}, wrist height {point.z:.3f} m")
         if action_name == "CatchHigh":
             assert max(heights) > 1.75
         if action_name == "CatchLow":
@@ -255,7 +276,7 @@ def action_check():
     assert len(document["meshes"]) == 1 and len(document["meshes"][0]["primitives"]) == 8
     triangles = check_surfaces(document)
     assert len(document["buffers"]) == 1 and "uri" not in document["buffers"][0]
-    assert len(document["animations"]) == 8
+    assert len(document["animations"]) == len(CLIPS)
     nodes = document["nodes"]
     node_by_name = {node.get("name"): index for index, node in enumerate(nodes)}
     assert set(JOINTS) <= set(node_by_name)
@@ -285,7 +306,8 @@ def action_check():
                 assert deviation < 1e-5, (name, target_name, path, deviation)
                 if path == "translation" and target_name == "Root":
                     assert max(Vector(value).length for value in values) < 1e-6
-    print(f"M2_ACTIONS_GLB_PASS: M1 19-joint hierarchy, 8 clips, 5 stationary sockets, {triangles} triangles, embedded textile map")
+    print(f"M2_ACTIONS_GLB_PASS: M1 19-joint hierarchy, {len(CLIPS)} clips, 5 stationary sockets, "
+          f"{triangles} triangles, embedded textile map")
     print("M2_CHECKS_PASS")
 
 

@@ -250,6 +250,7 @@ internal sealed class ContactView
         _repEnded = initial.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         _protectPlayer = null;
         _confirmedTackle = null;
+        _gaveUp = null;
         _tackleFinish = null;
         _handoffFollowThrough = null;
         _lastReleasedOwner = null;
@@ -764,16 +765,18 @@ internal sealed class ContactView
         {
             case SimulationEventKind.PassPreparing:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? preparing) &&
-                    snapshot.Passing?.ScheduledTransitionTick is { } release)
+                    snapshot.Passing is { ScheduledTransitionTick: { } release } passing)
                 {
-                    preparing.PrepareThrow((float)(release.Value - simulationEvent.Tick.Value) / _tickRate);
+                    preparing.PrepareThrow((float)(release.Value - simulationEvent.Tick.Value) / _tickRate,
+                        passing.Diagnostics.Style, PassAnimationPlan.MovingClip(snapshot, simulationEvent.PlayerId));
                 }
 
                 break;
             case SimulationEventKind.PassReleased:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? thrower))
                 {
-                    thrower.ReleaseThrow();
+                    thrower.ReleaseThrow(snapshot.Passing?.Diagnostics.Style ?? PassStyle.Touch,
+                        PassAnimationPlan.MovingClip(snapshot, simulationEvent.PlayerId));
                 }
 
                 break;
@@ -783,12 +786,11 @@ internal sealed class ContactView
                     PlayerId? tackleCarrier = snapshot.Passing?.Ball.Owner ?? _lastReleasedOwner;
                     bool dive = ContactAnimationPlan.UseDiveTackle(snapshot, simulationEvent.PlayerId,
                         tackleCarrier);
-                    bool missed = snapshot.Contact?.Diagnostics is
-                    {
-                        LastTackler: { } lastTackler,
-                        LastTackleOutcome: TackleOutcome.Missed
-                    } && lastTackler == simulationEvent.PlayerId;
-                    tackler.PlayTackle(dive, protectFullClip: !missed);
+                    ContactDiagnostics? diagnostics = snapshot.Contact?.Diagnostics;
+                    bool hasAttempt = diagnostics?.LastTackler == simulationEvent.PlayerId;
+                    bool missed = hasAttempt && diagnostics?.LastTackleOutcome == TackleOutcome.Missed;
+                    bool power = hasAttempt && diagnostics?.LastClosingSpeedMetersPerSecond >= 4f;
+                    tackler.PlayTackle(dive, protectFullClip: !missed, missed: missed, power: power);
                     if (tackleCarrier is { } target && !missed && _confirmedTackle == (tackler.PlayerId, target))
                     {
                         ApplyTackleImpulse(tackler.PlayerId, target, broken: false);
@@ -796,10 +798,25 @@ internal sealed class ContactView
                 }
 
                 break;
+            case SimulationEventKind.TackleMissed:
+                if (ActorFor(simulationEvent.PlayerId) is { } missedTackler &&
+                    missedTackler.Clips.Contains(ContactAnimationPlan.TackleMiss) &&
+                    missedTackler.PlayingClip != ContactAnimationPlan.TackleMiss)
+                {
+                    missedTackler.PlayTackle(dive: false, missed: true);
+                }
+
+                break;
             case SimulationEventKind.TackleBroken:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? carrier))
                 {
-                    carrier.PlayBrokenTackle();
+                    bool completedPowerMove = snapshot.Contact?.CarrierMove is
+                    {
+                        Outcome: CarrierMoveOutcome.Broke,
+                        Move: ContactActionKind.StiffArm or ContactActionKind.Truck,
+                        Carrier: var moveCarrier
+                    } && moveCarrier == carrier.PlayerId;
+                    carrier.PlayBrokenTackle(completedPowerMove);
                     PlayerId? brokenTackler = preceding is { Kind: SimulationEventKind.TackleAttempted } attempt
                         ? attempt.PlayerId
                         : snapshot.Contact?.Diagnostics is { LastTackleOutcome: TackleOutcome.BrokenByCarrier } broken
@@ -818,9 +835,10 @@ internal sealed class ContactView
                 break;
             case SimulationEventKind.CarrierMoveStarted:
                 if (ActorFor(simulationEvent.PlayerId) is { } mover &&
-                    snapshot.Contact?.CarrierMove is { } started && started.Carrier == simulationEvent.PlayerId)
+                    snapshot.Contact?.CarrierMove is { } started && started.Carrier == simulationEvent.PlayerId &&
+                    started.StartedTick == simulationEvent.Tick)
                 {
-                    mover.PlayCarrierMove(started.Move, CutDirection(simulationEvent.PlayerId, started.Side));
+                    mover.PlayCarrierMove(started.Move, started.Side, CutDirection(simulationEvent.PlayerId, started.Side));
                 }
 
                 break;
@@ -828,9 +846,10 @@ internal sealed class ContactView
                 ActorFor(simulationEvent.PlayerId)?.PlayTackleRecoil();
                 break;
             case SimulationEventKind.CarrierGaveUp:
-                // A dive or slide has no tackler: skip the paired tackle finish and fall where the authority spots it.
+                // A dive or slide has no tackler. Let the authored landing finish at the committed spot.
                 _gaveUp = (simulationEvent.Tick, simulationEvent.PlayerId);
-                ActorFor(simulationEvent.PlayerId)?.PlayTakedownFall();
+                ActorFor(simulationEvent.PlayerId)?.PlayCarrierGiveUp(snapshot.Contact?.CarrierMove?.Move ??
+                    ContactActionKind.None);
                 break;
             case SimulationEventKind.CarrierDowned when _gaveUp == (simulationEvent.Tick, simulationEvent.PlayerId):
                 break;
@@ -1297,7 +1316,7 @@ internal sealed class ContactView
 
             ContactStatus status = ContactStatusFor(actor.PlayerId);
             bool isConfirmedTackler = _confirmedTackle is { } tackle && tackle.Tackler == actor.PlayerId &&
-                (actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive ||
+                (ContactAnimationPlan.IsTackleContact(actor.PlayingClip) ||
                  status == ContactStatus.Wrapping);
             ContactActor? tackleTarget = isConfirmedTackler
                 ? ActorFor(_confirmedTackle!.Value.Carrier)
@@ -1314,8 +1333,7 @@ internal sealed class ContactView
                     ContactGrip grip = actor.PlayingClip == ContactAnimationPlan.TackleDive
                         ? ContactGrip.Dive
                         : ContactGrip.Wrap;
-                    hands.SetContact(tackleTarget, grip,
-                        fitTacklePose: actor.PlayingClip is ContactAnimationPlan.TackleWrap or ContactAnimationPlan.TackleDive);
+                    hands.SetContact(tackleTarget, grip, fitTacklePose: ContactAnimationPlan.IsTackleContact(actor.PlayingClip));
                 }
 
                 continue;
@@ -1383,7 +1401,7 @@ internal sealed class ContactView
 
             // 3. Active tackler wrap: square shoulders and keep eyes on the carrier.
             if (_confirmedTackle is { } tackle && tackle.Tackler == actor.PlayerId &&
-                (actor.PlayingClip == ContactAnimationPlan.TackleWrap ||
+                (ContactAnimationPlan.IsWrap(actor.PlayingClip) ||
                  ContactStatusFor(actor.PlayerId) == ContactStatus.Wrapping) &&
                 ActorFor(tackle.Carrier) is { } carrierActor)
             {

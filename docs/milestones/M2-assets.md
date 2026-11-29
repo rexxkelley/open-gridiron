@@ -16,7 +16,7 @@ M2-06 art package, implemented from the frozen [M2 passing contract](M2-passing-
 - Source: [player-actions.blend](../../content/assets/source/m2/player-actions.blend), rebuilt by [build_actions.py](../../content/assets/source/m2/build_actions.py) from [animation.py](../../content/assets/source/m2/animation.py).
 - Canonical runtime asset: [player-actions.glb](../../content/assets/export/m2/player-actions.glb), rebuilt with the [M7 shared player model](M7-player-model.md).
 - Rig reuse: the builder appends all objects from `content/assets/source/m1/player.blend`, removes the M1 action datablocks, and authors the M2 actions on the same 19-joint `PracticeHumanoid` hierarchy. `Root` stays at the ground origin. The five sockets keep identity local transforms. The M1 source/exports are read-only inputs and are not edited.
-- The `.blend` keeps the editable M1 mesh parts and every action. The GLB joins the parts into one skinned mesh with eight material primitives and one 19-joint skin, then embeds the eight sampled actions. The GLB includes the M1 mesh and embedded textile map so the library is self-contained; it contains no football and no authority data.
+- The `.blend` keeps the editable M1 mesh parts and every action. The GLB joins the parts into one skinned mesh with eight material primitives and one 19-joint skin, then embeds the twelve sampled actions. The M1 mesh and textile map are embedded in the action library.
 - All clips are sampled at 30 FPS. `Root` translation and rotation are zero in every sample. The pelvis carries crouch and weight shift, and feet are solved against the actual cleat vertices. The right-hand socket stays in the forearm's local frame; only the shoulder, upper arm and forearm are animated.
 - The character is right-handed. Left/right follows M1: model-left is +X in Blender, and `HandSocket.R` is the throwing and ball-carry anchor.
 
@@ -35,6 +35,8 @@ Loop seams for `PreSnap` and `Carry` match all 19 bone matrices within 1e-5. One
 
 The [M7 animation pass](M7-animation-polish.md) updates pose interpolation and elbow tracking across these actions. The table retains the original timing markers.
 
+The [M7 football actions follow-up](M7-football-actions.md) adds `ThrowBullet`, `ThrowLob`, `ThrowRunLeft` and `ThrowRunRight` and revises the original delivery. The action library now contains twelve clips.
+
 ### Right-hand placement reference
 
 Approximate `HandSocket.R` positions in Blender armature space at M1 reference height (1.912 m). Scale positions with the runtime athlete height. These are wrist targets, not ball centres.
@@ -44,8 +46,12 @@ Approximate `HandSocket.R` positions in Blender armature space at M1 reference h
 | Chest hold (`PreSnap`, `Dropback`) | 1 | (−0.058, −0.162, 1.242) |
 | Snap secured (`ReceiveSnap`) | 18 | (−0.055, −0.171, 1.245) |
 | Carry contact (`Carry`) | 1 | (−0.210, −0.090, 1.140) |
-| Throw windup (`Throw`) | 13 | (−0.154, 0.172, 1.588) |
-| Throw release (`Throw`) | 19 | (−0.039, −0.373, 1.624) |
+| Touch windup (`Throw`) | 13 | (−0.348, 0.121, 1.656) |
+| Touch release (`Throw`) | 19 | (−0.240, −0.352, 1.670) |
+| Bullet release (`ThrowBullet`) | 13 | (−0.244, −0.363, 1.585) |
+| Lob release (`ThrowLob`) | 19 | (−0.235, −0.318, 1.806) |
+| Left rollout release (`ThrowRunLeft`) | 11 | (−0.217, −0.364, 1.630) |
+| Right rollout release (`ThrowRunRight`) | 11 | (−0.277, −0.364, 1.630) |
 | Catch extension (`CatchRun`) | 12 | (−0.053, −0.400, 1.488) |
 | Catch tuck (`CatchRun`) | 21 | (−0.211, −0.083, 1.160) |
 | High reach (`CatchHigh`) | 7 | (−0.089, −0.189, 1.882) |

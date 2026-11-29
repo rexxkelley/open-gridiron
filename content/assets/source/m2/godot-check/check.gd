@@ -3,6 +3,8 @@ extends SceneTree
 const DURATIONS := {
 	"PreSnap": 2.0, "ReceiveSnap": 0.8, "Dropback": 1.2, "Carry": 0.8,
 	"Throw": 1.0, "CatchRun": 1.2, "CatchHigh": 0.9, "CatchLow": 0.9,
+	"ThrowBullet": 0.8, "ThrowLob": 1.1,
+	"ThrowRunLeft": 0.7, "ThrowRunRight": 0.7,
 }
 const LOOPS := ["PreSnap", "Carry"]
 
@@ -144,7 +146,7 @@ func check_player() -> void:
 					"Cycle endpoint continuity " + name)
 		if name == "ReceiveSnap":
 			require(travel > 0.1, "Snap reception hand travel")
-		if name == "Throw":
+		if name.begins_with("Throw"):
 			require(travel > 0.2 and max_height > 1.5, "Throw hand extension")
 		if name == "CatchRun":
 			require(travel > 0.2, "Catch-and-run hand travel")

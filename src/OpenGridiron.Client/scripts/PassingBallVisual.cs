@@ -250,11 +250,12 @@ internal sealed class PassingBallVisual
     private void ConfigureGrip(PlayerHands hands, string? clip, BallPhase phase, Vector3 snapshotPoint,
         float height, float gatherAge)
     {
-        if (phase == BallPhase.Preparing && clip == "Throw")
+        if (phase == BallPhase.Preparing && PassAnimationPlan.IsThrow(clip))
         {
             // The preparation snapshot has the proxy carry point. The release tick supplies its exact origin.
             Vector3 releaseHint = snapshotPoint + Vector3.Up * (0.24f * height);
-            float weight = Mathf.SmoothStep(0.42f, 0.60f, (float)hands.ClipSeconds);
+            float release = PassAnimationPlan.ReleaseSeconds(clip);
+            float weight = Mathf.SmoothStep(release * 0.7f, release, (float)hands.ClipSeconds);
             hands.SetBallGrip(BallGrip.Throw, releaseHint, weight);
         }
         else if (clip is "ReceiveSnap" or "Dropback" or "PreSnap")
@@ -274,6 +275,10 @@ internal sealed class PassingBallVisual
             float settle = Mathf.SmoothStep(0.035f, 0.18f, gatherAge);
             Vector3 tucked = hands.CarryPalm() + hands.Skeleton.GlobalBasis.X.Normalized() * 0.07f;
             hands.SetBallGrip(BallGrip.TwoHands, arrival.Lerp(tucked, settle), twoHandMix: 1 - settle);
+        }
+        else if (ContactAnimationPlan.IsCarrierAction(clip))
+        {
+            hands.SetBallGrip(BallGrip.CarrierAction);
         }
         else
         {

@@ -290,7 +290,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         _skeleton.SetBonePoseRotation(bone, local);
     }
 
-    private static bool IsSuppressedClip(string? clip) => clip is
+    private static bool IsSuppressedClip(string? clip) => PassAnimationPlan.IsThrow(clip) || clip is
         ContactAnimationPlan.FallForward or
         ContactAnimationPlan.Grounded or
         ContactAnimationPlan.GetUp or
@@ -299,7 +299,12 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         ContactAnimationPlan.PassBreakup or
         ContactAnimationPlan.BrokenTackle or
         ContactAnimationPlan.Stumble or
-        "Throw" or "CatchHigh" or "CatchLow";
+        ContactAnimationPlan.CarrierSpinLeft or
+        ContactAnimationPlan.CarrierSpinRight or
+        ContactAnimationPlan.CarrierDive or
+        ContactAnimationPlan.CarrierSlide or
+        ContactAnimationPlan.CarrierSlideDown or
+        "CatchHigh" or "CatchLow";
 
     private static bool IsLocomotionClip(string? clip) =>
         clip is null || LocomotionPlayback.IsGait(clip) || clip == ContactAnimationPlan.CarryProtect;

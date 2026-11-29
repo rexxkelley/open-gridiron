@@ -17,6 +17,7 @@ from mathutils import Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from action_curves import elbow_plane, sample, smooth_band
+from action_limbs import arm_rotations, hinge_rotations, track_direction
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",
@@ -33,8 +34,11 @@ DEFAULT_POSE = {
     "head_yaw": 0.0,
     "foot_L": (0.195, -0.064, 0.0, 0.0),
     "foot_R": (-0.195, 0.064, 0.0, 0.0),
+    "foot_yaw": (0.0, 0.0),
     "hand_L": (0.058, -0.228, 1.232),
     "hand_R": (-0.058, -0.162, 1.242),
+    "elbows": ((.45, .08, -.90), (-.48, .10, -.88)),
+    "palms": ((-.86, -.30, -.08), (.83, -.35, -.06)),
 }
 
 CLIPS = {
@@ -43,6 +47,10 @@ CLIPS = {
     "Dropback": (36, False),
     "Carry": (24, True),
     "Throw": (30, False),
+    "ThrowBullet": (24, False),
+    "ThrowLob": (33, False),
+    "ThrowRunLeft": (21, False),
+    "ThrowRunRight": (21, False),
     "CatchRun": (36, False),
     "CatchHigh": (27, False),
     "CatchLow": (27, False),
@@ -73,7 +81,7 @@ def world_rotation(rig, name, delta):
     bpy.context.view_layer.update()
 
 
-def leg(rig, side, target, foot_delta):
+def leg(rig, side, target, foot_delta, fit, history):
     names = [f"{part}.{side}" for part in ("Thigh", "Shin", "Foot")]
     thigh, shin, foot = (rig.pose.bones[name] for name in names)
     hip = thigh.head.copy()
@@ -82,25 +90,34 @@ def leg(rig, side, target, foot_delta):
     length = min(upper + lower - .0001, direction.length)
     direction.normalize()
     along = (upper * upper - lower * lower + length * length) / (2 * length)
-    forward = Vector((0, -1, 0))
+    forward = (foot_delta @ Vector((0, -1, 0))) if fit else Vector((0, -1, 0))
+    forward.z = 0
     bend = (forward - direction * forward.dot(direction)).normalized()
+    if fit:
+        bend = elbow_plane(direction, forward, history.get("knee"), radians(600 / FPS))
+        history["knee"] = (direction.copy(), bend)
     knee = hip + direction * along + bend * sqrt(max(0, upper * upper - along * along))
     ankle = hip + direction * length
     upper_rest = shin.bone.head_local - thigh.bone.head_local
     lower_rest = foot.bone.head_local - shin.bone.head_local
-    world_rotation(rig, names[0], upper_rest.rotation_difference(knee - hip))
-    world_rotation(rig, names[1], lower_rest.rotation_difference(ankle - knee))
+    if fit:
+        thigh_delta, shin_delta = hinge_rotations(upper_rest, lower_rest, knee - hip, ankle - knee, bend, direction)
+    else:
+        thigh_delta = upper_rest.rotation_difference(knee - hip)
+        shin_delta = lower_rest.rotation_difference(ankle - knee)
+    world_rotation(rig, names[0], thigh_delta)
+    world_rotation(rig, names[1], shin_delta)
     world_rotation(rig, names[2], foot_delta)
 
 
-def boot(boot_vertices, side, x, forward, lift, angle):
-    rotation = pitch(angle)
+def boot(boot_vertices, side, x, forward, lift, angle, toe_yaw):
+    rotation = yaw(toe_yaw) @ pitch(angle)
     points = boot_vertices[side]
     sole = min((rotation @ point).z for point in points)
     return side, Vector((x, -forward, lift - sole)), rotation
 
 
-def plant_feet(rig, targets):
+def plant_feet(rig, targets, fit, bend_history):
     trim = 0
     for side, target, _ in targets:
         thigh = rig.pose.bones[f"Thigh.{side}"]
@@ -113,7 +130,7 @@ def plant_feet(rig, targets):
     pelvis.location -= pelvis.bone.matrix_local.to_quaternion().inverted() @ Vector((0, 0, trim))
     bpy.context.view_layer.update()
     for side, target, rotation in targets:
-        leg(rig, side, target, rotation)
+        leg(rig, side, target, rotation, fit, bend_history.setdefault(side, {}))
 
 
 def pole_for(side, target, shoulder):
@@ -126,7 +143,7 @@ def pole_for(side, target, shoulder):
     pole = tucked.lerp(backswing, smooth_band(reach, -.04, .20))
     return pole.lerp(overhead, smooth_band(rise, .05, .36))
 
-def arm(rig, side, target, bend_history):
+def arm(rig, side, target, history, elbow_pole, palm):
     upper = rig.pose.bones[f"UpperArm.{side}"]
     fore = rig.pose.bones[f"Forearm.{side}"]
     shoulder = upper.head.copy()
@@ -137,17 +154,27 @@ def arm(rig, side, target, bend_history):
     length = max(abs(upper_length - lower_length) + .0001, min(direction.length, maximum))
     if direction.length < 1e-5:
         return error
-    direction.normalize()
+    if elbow_pole is not None:
+        direction = track_direction(direction, history.get("axis"), radians(780 / FPS))
+        history["axis"] = direction.copy()
+    else:
+        direction.normalize()
     along = (upper_length * upper_length - lower_length * lower_length + length * length) / (2 * length)
-    pole = pole_for(side, Vector(target), shoulder)
-    bend = elbow_plane(direction, pole, bend_history.get(side), radians(480 / FPS))
-    bend_history[side] = (direction.copy(), bend)
+    pole = Vector(elbow_pole) if elbow_pole is not None else pole_for(side, Vector(target), shoulder)
+    bend = elbow_plane(direction, pole, history.get("elbow"), radians(480 / FPS))
+    history["elbow"] = (direction.copy(), bend)
     elbow = shoulder + direction * along + bend * sqrt(max(0, upper_length * upper_length - along * along))
     wrist = shoulder + direction * length
     upper_rest = fore.bone.head_local - upper.bone.head_local
     lower_rest = fore.bone.tail_local - fore.bone.head_local
-    world_rotation(rig, upper.name, upper_rest.rotation_difference(elbow - shoulder))
-    world_rotation(rig, fore.name, lower_rest.rotation_difference(wrist - elbow))
+    if elbow_pole is not None:
+        upper_delta, fore_delta = arm_rotations(upper_rest, lower_rest, elbow - shoulder, wrist - elbow, bend,
+                                                direction, palm, 1 if side == "L" else -1, history, FPS)
+    else:
+        upper_delta = upper_rest.rotation_difference(elbow - shoulder)
+        fore_delta = lower_rest.rotation_difference(wrist - elbow)
+    world_rotation(rig, upper.name, upper_delta)
+    world_rotation(rig, fore.name, fore_delta)
     return error
 
 
@@ -160,7 +187,7 @@ def body_pose(rig, values):
     world_rotation(rig, "Head", pitch(values["head_pitch"]) @ yaw(values["head_yaw"]))
 
 
-def apply_pose(rig, boot_vertices, values, bend_history):
+def apply_pose(rig, boot_vertices, values, bend_history, fit):
     root = rig.pose.bones["Root"]
     root.location = (0, 0, 0)
     root.rotation_quaternion = Quaternion()
@@ -171,13 +198,14 @@ def apply_pose(rig, boot_vertices, values, bend_history):
     body_pose(rig, values)
     targets = [
         boot(boot_vertices, side, values[f"foot_{side}"][0], -values[f"foot_{side}"][1],
-             max(0.0, values[f"foot_{side}"][2]), values[f"foot_{side}"][3])
-        for side, _ in SIDES
+             max(0.0, values[f"foot_{side}"][2]), values[f"foot_{side}"][3], values["foot_yaw"][index])
+        for index, (side, _) in enumerate(SIDES)
     ]
-    plant_feet(rig, targets)
+    plant_feet(rig, targets, fit, bend_history)
     errors = []
-    for side, _ in SIDES:
-        errors.append(arm(rig, side, values[f"hand_{side}"], bend_history))
+    for index, (side, _) in enumerate(SIDES):
+        errors.append(arm(rig, side, values[f"hand_{side}"], bend_history.setdefault(side, {}),
+                          values["elbows"][index] if fit else None, values["palms"][index]))
     return max(errors)
 
 
@@ -274,37 +302,136 @@ def carry():
     ]
 
 
+def pass_set():
+    return pose(pelvis=(-.012, .012, -.102), pelvis_yaw=-12, chest_pitch=8, chest_yaw=-16,
+                foot_L=(.165, -.15, 0, 0), foot_R=(-.202, .125, 0, 0),
+                foot_yaw=(7, -16),
+                hand_R=(-.18, -.23, 1.34), hand_L=(.005, -.33, 1.33))
+
+
+def throw_finish():
+    return pose(pelvis=(.022, -.034, -.11), pelvis_yaw=9, chest_pitch=14, chest_yaw=14,
+                foot_L=(.168, -.28, 0, 0), foot_R=(-.187, .092, .02, 12),
+                foot_yaw=(9, 9), hand_R=(-.16, -.24, 1.15), hand_L=(.185, -.29, 1.19))
+
+
 def throw():
-    # Full athletic QB throwing mechanics: eyes locked straight downfield (world head_yaw ~ 0),
-    # coil onto rear leg, lead stride, hip-shoulder separation, high 3/4 release at t=0.60, follow-through.
     return [
-        (0.0, pose(pelvis=(.005, .015, -.135), pelvis_yaw=-8, chest_pitch=13, chest_yaw=-14, head_pitch=1, head_yaw=-2,
-                   foot_L=(.210, -.120, 0, 0), foot_R=(-.220, .140, 0, 2),
-                   hand_R=(-.100, -.180, 1.290), hand_L=(.050, -.245, 1.280))),
-        (0.18, pose(pelvis=(-.032, .068, -.150), pelvis_yaw=-22, chest_pitch=9, chest_yaw=-44, chest_bank=-4,
-                    head_pitch=-1, head_yaw=-6,
-                    foot_L=(.215, -.220, .045, -8), foot_R=(-.240, .210, 0, 4),
-                    hand_R=(-.300, .120, 1.500), hand_L=(.235, -.410, 1.380))),
-        (0.36, pose(pelvis=(-.045, .085, -.168), pelvis_yaw=-28, chest_pitch=10, chest_yaw=-54, chest_bank=-7,
-                    head_pitch=-2, head_yaw=-8,
-                    foot_L=(.220, -.340, .055, -12), foot_R=(-.245, .240, 0, 6),
-                    hand_R=(-.285, .225, 1.590), hand_L=(.260, -.475, 1.400))),
-        (0.50, pose(pelvis=(-.010, -.010, -.158), pelvis_yaw=8, chest_pitch=13, chest_yaw=-12, chest_bank=6,
-                    head_pitch=-1, head_yaw=-2,
-                    foot_L=(.220, -.380, 0, 0), foot_R=(-.240, .240, .020, 16),
-                    hand_R=(-.200, -.010, 1.710), hand_L=(.320, -.220, 1.220))),
-        (0.60, pose(pelvis=(.024, -.068, -.148), pelvis_yaw=18, chest_pitch=17, chest_yaw=24, chest_bank=10,
-                    head_pitch=1, head_yaw=2,
-                    foot_L=(.220, -.380, 0, 0), foot_R=(-.215, .240, .050, 32),
-                    hand_R=(-.085, -.380, 1.630), hand_L=(.300, -.040, 1.120))),
-        (0.76, pose(pelvis=(.036, -.055, -.162), pelvis_yaw=24, chest_pitch=26, chest_yaw=42, chest_bank=8,
-                    head_pitch=4, head_yaw=6,
-                    foot_L=(.220, -.380, 0, 0), foot_R=(-.200, .200, .055, 36),
-                    hand_R=(.165, -.360, 1.090), hand_L=(.225, .130, 1.060))),
-        (1.0, pose(pelvis=(.016, -.010, -.126), pelvis_yaw=6, chest_pitch=15, chest_yaw=10,
-                   head_pitch=2, head_yaw=2,
-                   foot_L=(.210, -.210, 0, 0), foot_R=(-.210, .150, 0, 0),
-                   hand_R=(.080, -.275, 1.170), hand_L=(.150, -.120, 1.140))),
+        (0, pass_set()),
+        (.20, pose(pelvis=(-.035, .04, -.123), pelvis_yaw=-22, chest_yaw=-37, chest_pitch=7,
+                   foot_L=(.173, -.20, .07, -10), foot_R=(-.202, .125, 0, 0), foot_yaw=(8, -16),
+                   hand_R=(-.31, -.045, 1.48), hand_L=(.19, -.41, 1.34),
+                   elbows=((.38, 0, -.92), (-.90, .20, .03)))),
+        (.37, pose(pelvis=(-.052, .055, -.139), pelvis_yaw=-23, chest_yaw=-51, chest_pitch=8,
+                   foot_L=(.19, -.32, .04, -9), foot_R=(-.202, .125, 0, 2), foot_yaw=(10, -15),
+                   hand_R=(-.34, .15, 1.62), hand_L=(.22, -.45, 1.32),
+                   elbows=((.45, 0, -.90), (-.82, .50, .16)),
+                   palms=((-.42, 0, -.91), (.25, -.95, .18)))),
+        (.50, pose(pelvis=(-.023, -.018, -.132), pelvis_yaw=3, chest_yaw=-16, chest_pitch=12,
+                   foot_L=(.19, -.35, 0, 0), foot_R=(-.202, .125, 0, 20), foot_yaw=(13, -5),
+                   hand_R=(-.37, -.15, 1.76), hand_L=(.18, -.34, 1.29),
+                   elbows=((.45, .04, -.89), (-.86, -.30, .08)),
+                   palms=((-.88, -.06, -.46), (-.05, -.76, -.56)))),
+        (.60, pose(pelvis=(.026, .029, -.136), pelvis_yaw=13, chest_pitch=9, chest_yaw=-29, chest_bank=5,
+                   foot_L=(.19, -.35, 0, 0), foot_R=(-.192, .13, 0, 31), foot_yaw=(13, 20),
+                   hand_R=(-.24, -.352, 1.67), hand_L=(.20, -.32, 1.24),
+                   elbows=((.47, .03, -.87), (-.64, -.10, -.65)),
+                   palms=((-.86, -.16, -.31), (-.23, -.10, -.97)))),
+        (.75, pose(pelvis=(.041, -.09, -.142), pelvis_yaw=28, chest_pitch=26, chest_yaw=41, chest_bank=9,
+                   foot_L=(.19, -.35, 0, 0), foot_R=(-.164, .08, .06, 25), foot_yaw=(13, 32),
+                   hand_R=(.043, -.55, 1.13), hand_L=(.17, -.26, 1.19),
+                   elbows=((.47, .03, -.87), (-.57, -.38, -.71)),
+                   palms=((-.89, -.20, -.32), (-.14, -.74, -.52)))),
+        (1, throw_finish()),
+    ]
+
+
+def throw_bullet():
+    return [
+        (0, pass_set()),
+        (.21, pose(pelvis=(-.03, .035, -.126), pelvis_yaw=-17, chest_pitch=10, chest_yaw=-30,
+                   foot_L=(.18, -.22, .05, -9), foot_R=(-.202, .125, 0, 0), foot_yaw=(7, -16),
+                   hand_R=(-.32, .02, 1.49), hand_L=(.12, -.34, 1.29),
+                   elbows=((.44, 0, -.9), (-.9, .38, .01)))),
+        (.375, pose(pelvis=(-.025, .016, -.129), pelvis_yaw=-9, chest_pitch=12, chest_yaw=-24,
+                    foot_L=(.18, -.28, 0, 0), foot_R=(-.202, .125, 0, 7), foot_yaw=(7, -14),
+                    hand_R=(-.458, -.235, 1.65), hand_L=(.12, -.37, 1.26),
+                    elbows=((.40, .0, -.90), (-.94, -.30, .02)),
+                    palms=((-.72, -.06, -.52), (.16, -.82, -.50)))),
+        (.50, pose(pelvis=(.029, .037, -.142), pelvis_yaw=12, chest_pitch=10, chest_yaw=-31, chest_bank=6,
+                   foot_L=(.18, -.28, 0, 0), foot_R=(-.194, .13, 0, 29), foot_yaw=(7, 18),
+                   hand_R=(-.244, -.363, 1.585), hand_L=(.18, -.34, 1.22),
+                   elbows=((.40, .04, -.90), (-.44, -.22, -.85)),
+                   palms=((-.90, 0, -.37), (-.30, -.13, -.92)))),
+        (.67, pose(pelvis=(.048, -.075, -.147), pelvis_yaw=30, chest_pitch=31, chest_yaw=46, chest_bank=10,
+                   foot_L=(.18, -.28, 0, 0), foot_R=(-.171, .084, .075, 20), foot_yaw=(7, 31),
+                   hand_R=(.06, -.512, 1.08), hand_L=(.163, -.29, 1.19),
+                   elbows=((.40, .04, -.90), (-.55, -.27, -.78)),
+                   palms=((-.88, .06, -.31), (-.16, -.78, -.60)))),
+        (1, throw_finish()),
+    ]
+
+
+def throw_lob():
+    return [
+        (0, pass_set()),
+        (.23, pose(pelvis=(-.024, .047, -.105), pelvis_yaw=-18, chest_pitch=5, chest_yaw=-31, head_pitch=-6,
+                   foot_L=(.168, -.203, .047, -8), foot_R=(-.202, .125, 0, 0), foot_yaw=(5, -16),
+                   hand_R=(-.32, .06, 1.56), hand_L=(.17, -.37, 1.37),
+                   elbows=((.42, .02, -.90), (-.84, .44, .24)))),
+        (.39, pose(pelvis=(-.025, .03, -.106), pelvis_yaw=-14, chest_pitch=4, chest_yaw=-43, head_pitch=-9,
+                   foot_L=(.17, -.31, 0, 0), foot_R=(-.202, .125, 0, 4), foot_yaw=(6, -11),
+                   hand_R=(-.37, .03, 1.73), hand_L=(.19, -.41, 1.37),
+                   elbows=((.42, 0, -.90), (-.86, .20, .39)),
+                   palms=((-.60, -.13, -.65), (.06, -.88, -.29)))),
+        (18 / 33, pose(pelvis=(.018, .028, -.106), pelvis_yaw=13, chest_pitch=5, chest_yaw=-24, head_pitch=-11,
+                       foot_L=(.17, -.31, 0, 0), foot_R=(-.192, .129, 0, 28), foot_yaw=(6, 19),
+                       hand_R=(-.236, -.328, 1.817), hand_L=(.18, -.31, 1.26),
+                       elbows=((.43, 0, -.88), (-.72, -.25, .15)),
+                       palms=((-.82, 0, -.50), (-.07, -.28, -.93)))),
+        (.69, pose(pelvis=(.035, -.07, -.091), pelvis_yaw=25, chest_pitch=13, chest_yaw=36, head_pitch=-6,
+                   foot_L=(.17, -.31, 0, 0), foot_R=(-.177, .075, .059, 20), foot_yaw=(6, 31),
+                   hand_R=(-.025, -.568, 1.55), hand_L=(.19, -.27, 1.21),
+                   elbows=((.44, 0, -.89), (-.52, -.24, -.76)),
+                   palms=((-.85, 0, -.45), (-.12, -.39, -.90)))),
+        (1, throw_finish()),
+    ]
+
+
+def throw_on_run(side):
+    # Both rollouts release with the right hand. Only the stride and weight transfer change side.
+    lead, trail = ("L", "R") if side > 0 else ("R", "L")
+
+    def feet(leading, trailing):
+        return {f"foot_{lead}": (side * leading[0], *leading[1:]),
+                f"foot_{trail}": (-side * trailing[0], *trailing[1:])}
+
+    return [
+        (0, pose(pelvis=(0, -.02, -.115), pelvis_yaw=side * 7, chest_pitch=20, chest_yaw=-8,
+                 foot_yaw=(8, -8), hand_R=(-.21, -.24, 1.29), hand_L=(.13, -.30, 1.26),
+                 **feet((.16, -.18, .145, -13), (.18, .15, 0, 17)))),
+        (5 / 21, pose(pelvis=(side * .046, -.025, -.098), pelvis_yaw=side * 13, chest_pitch=16,
+                      chest_yaw=-30 - side * 6, chest_bank=side * 10, foot_yaw=(12 + side * 7, -12 + side * 7),
+                      hand_R=(-.410, .005, 1.655), hand_L=(.19, -.41, 1.31),
+                      elbows=((.44, 0, -.89), (-.86, .23, -.19)),
+                      palms=((-.72, -.10, -.64), (.15, -.91, -.22)),
+                      **feet((.27, -.31, .055, -11), (.15, .33, .06, 37)))),
+        (10 / 21, pose(pelvis=(side * .074, .033, -.132), pelvis_yaw=side * 11 + 10, chest_pitch=10,
+                       chest_yaw=-29 + side * 6, chest_bank=side * 8,
+                       foot_yaw=(13 + side * 10, -11 + side * 10), hand_R=(-.247 + side * .03, -.364, 1.63),
+                       hand_L=(.23 + side * .04, -.325, 1.24),
+                       elbows=((.42, 0, -.90), (-.65, -.13, -.65)),
+                       palms=((-.84, .0, -.49), (-.22, -.12, -.97)),
+                       **feet((.27, -.34, 0, 0), (.17, .29, .155, 25)))),
+        (15 / 21, pose(pelvis=(side * .062, -.074, -.103), pelvis_yaw=side * 12 + 11, chest_pitch=25,
+                       chest_yaw=40, chest_bank=side * 8, foot_yaw=(11 + side * 9, -9 + side * 9),
+                       hand_R=(.075 + side * .033, -.528, 1.15), hand_L=(.17 + side * .045, -.28, 1.20),
+                       elbows=((.43, 0, -.90), (-.55, -.30, -.77)),
+                       palms=((-.90, .0, -.43), (-.15, -.75, -.42)),
+                       **feet((.27, -.34, 0, 14), (.172, -.18, .14, -8)))),
+        (1, pose(pelvis=(side * .039, -.043, -.115), pelvis_yaw=side * 10, chest_pitch=24, chest_yaw=-4,
+                 foot_yaw=(8, -8), hand_R=(-.206, -.22, 1.17), hand_L=(.21, -.28, 1.29),
+                 **feet((.16, .18, .135, 18), (.17, -.30, 0, -4)))),
     ]
 
 
@@ -387,6 +514,10 @@ KEYS = {
     "Dropback": dropback,
     "Carry": carry,
     "Throw": throw,
+    "ThrowBullet": throw_bullet,
+    "ThrowLob": throw_lob,
+    "ThrowRunLeft": lambda: throw_on_run(1),
+    "ThrowRunRight": lambda: throw_on_run(-1),
     "CatchRun": catch_run,
     "CatchHigh": catch_high,
     "CatchLow": catch_low,
@@ -398,6 +529,10 @@ def bake_action(rig, boot_vertices, name, frame_count, cyclic):
     action = bpy.data.actions.new(name)
     action.use_fake_user = True
     action.use_cyclic = cyclic
+    release_frames = {"Throw": 19, "ThrowBullet": 13, "ThrowLob": 19, "ThrowRunLeft": 11, "ThrowRunRight": 11}
+    fit_limbs = name in release_frames
+    if fit_limbs:
+        action.pose_markers.new("Release").frame = release_frames[name]
     rig.animation_data.action = action
     previous = {}
     maximum_error = 0.0
@@ -405,12 +540,12 @@ def bake_action(rig, boot_vertices, name, frame_count, cyclic):
     if cyclic:
         # Seed the bend from a preceding loop so the first frame has the same history as the last.
         for step in range(frame_count):
-            apply_pose(rig, boot_vertices, sample(keys, step / frame_count, cyclic), bend_history)
+            apply_pose(rig, boot_vertices, sample(keys, step / frame_count, cyclic), bend_history, fit_limbs)
     for step in range(frame_count + 1):
         frame = step + 1
         t = step / frame_count
         values = sample(keys, t, cyclic)
-        maximum_error = max(maximum_error, apply_pose(rig, boot_vertices, values, bend_history))
+        maximum_error = max(maximum_error, apply_pose(rig, boot_vertices, values, bend_history, fit_limbs))
         for bone in rig.pose.bones:
             bone.rotation_mode = "QUATERNION"
             rotation = bone.rotation_quaternion.copy()

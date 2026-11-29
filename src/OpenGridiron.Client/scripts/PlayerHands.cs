@@ -4,7 +4,7 @@ using Godot;
 
 namespace OpenGridiron.Client;
 
-internal enum BallGrip { None, Carry, AuthoredTuck, TwoHands, Throw }
+internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw }
 internal enum ContactGrip { None, Block, Wrap, Dive }
 
 /// <summary>Cosmetic arm alignment on the shared PracticeHumanoid rig.</summary>
@@ -201,7 +201,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     public Transform3D HeldBallPose()
     {
         Vector3 position = Palm(right: !LeftTuck);
-        if (InPhysicsTackle)
+        if (InPhysicsTackle || _ballGrip == BallGrip.CarrierAction)
         {
             Transform3D foreWorld = _skeleton.GlobalTransform * _skeleton.GetBoneGlobalPose(LeftTuck ? _left.End : _right.End);
             Transform3D chestWorld = _skeleton.GlobalTransform * _skeleton.GetBoneGlobalPose(_chest);

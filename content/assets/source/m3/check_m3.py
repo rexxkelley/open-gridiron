@@ -1,13 +1,13 @@
 """Verify the M3 contact sources and the canonical GLB.
 
-Checks the unchanged M1 hierarchy, all sixteen action names and ranges, phase
+Checks the shared M1 hierarchy, all action names and ranges, phase
 markers, root stationarity, socket stability, cleat grounding, loop seams,
 contact-point measurements and the raw GLB structure.  Prints the measured
 contact anchors used by the client and in the M3 asset document.
 """
 
 import json
-from math import isclose
+from math import atan2, cos, isclose, pi, radians
 from pathlib import Path
 import struct
 import sys
@@ -126,6 +126,8 @@ def source_check(animation):
         root_drift = 0.0
         socket_motion = 0.0
         marker_data = {}
+        dive_limbs = [f"{joint}.{side}" for joint in ("UpperArm", "Forearm", "Thigh", "Shin") for side, _ in SIDES]
+        previous_rotation = {}
         for step in range(frames + 1):
             scene.frame_set(step + 1)
             root = rig.pose.bones["Root"]
@@ -140,6 +142,13 @@ def source_check(animation):
                 foot = rig.pose.bones[f"Foot.{side}"]
                 transform = foot.matrix @ foot.bone.matrix_local.inverted()
                 ground_min = min(ground_min, min((transform @ vertex).z for vertex in boots[side]))
+            if action_name in ("CarrierDive", "TackleDive"):
+                for joint in dive_limbs:
+                    rotation = rig.pose.bones[joint].rotation_quaternion.copy()
+                    if joint in previous_rotation:
+                        assert abs(rotation.dot(previous_rotation[joint])) > cos(radians(38 / 2)), (
+                            action_name, joint, step + 1)
+                    previous_rotation[joint] = rotation
             if step + 1 in spec["phases"].values():
                 marker_data[step + 1] = {
                     "pelvis": rig.pose.bones["Pelvis"].head.copy(),
@@ -185,28 +194,80 @@ def source_check(animation):
     print(f"M3_CONTACT_ANCHOR PassBreakup right wrist: "
           f"({swat_hand.x:.3f}, {swat_hand.y:.3f}, {swat_hand.z:.3f}) m")
 
-    # Report the whole evaluated mesh floor clearance at the most grounded poses.
+    for clip, sign in (("CarrierSpinLeft", 1), ("CarrierSpinRight", -1)):
+        action = bpy.data.actions[clip]
+        rig.animation_data.action = action
+        rig.animation_data.action_slot = action.slots[0]
+        pelvis = rig.pose.bones["Pelvis"]
+        rest_inverse = pelvis.bone.matrix_local.to_quaternion().inverted()
+        previous = None
+        total = 0.0
+        phases = animation.CLIPS[clip]["phases"]
+        pivot = rig.pose.bones["Foot.L" if sign > 0 else "Foot.R"]
+        pivot_start = None
+        for frame in range(1, animation.CLIPS[clip]["frames"] + 2):
+            scene.frame_set(frame)
+            forward = (pelvis.matrix.to_quaternion() @ rest_inverse) @ Vector((0, -1, 0))
+            if previous is not None:
+                total += atan2(previous.cross(forward).z, previous.dot(forward))
+            previous = forward
+            if frame == phases["Pivot"]:
+                pivot_start = pivot.tail.copy()
+            if phases["Pivot"] <= frame <= phases["Back"]:
+                assert (pivot.tail - pivot_start).length < .065, (clip, frame)
+        assert abs(total - sign * 2 * pi) < .01, (clip, total)
+
+    for clip, phase, minimum_reach in (("CarrierDive", "Reach", .18), ("TackleDive", "Impact", .05)):
+        action = bpy.data.actions[clip]
+        rig.animation_data.action = action
+        rig.animation_data.action_slot = action.slots[0]
+        scene.frame_set(animation.CLIPS[clip]["phases"][phase])
+        helmet = rig.pose.bones["HelmetSocket"].head
+        wrist = rig.pose.bones["HandSocket.R"].head
+        assert helmet.y - wrist.y > minimum_reach, (clip, helmet.y - wrist.y)
+
+    # Check whole-mesh turf clearance as the runner lands and at the lowest poses.
     depsgraph = bpy.context.evaluated_depsgraph_get()
     for clip, marker in (("Grounded", "Settle"), ("FallForward", "Settle"),
                          ("TackleDive", "Settle"), ("GetUp", "Push"),
                          ("WrapDriveFinish", "KneeDown"), ("WrapDriveFinish", "Settle"),
                          ("WrapDrivenDown", "HipDown"), ("WrapDrivenDown", "Settle"),
-                         ("WrapDrivenDownRight", "HipDown"), ("WrapDrivenDownRight", "Settle")):
+                         ("WrapDrivenDownRight", "HipDown"), ("WrapDrivenDownRight", "Settle"),
+                         ("CarrierDive", "Land"), ("CarrierDive", "Settle"),
+                         ("CarrierSlide", "HeelDown"), ("CarrierSlide", "Settle"),
+                         ("CarrierSlideDown", "Settle")):
         action = bpy.data.actions[clip]
         rig.animation_data.action = action
         rig.animation_data.action_slot = action.slots[0]
         scene.frame_set(animation.CLIPS[clip]["phases"][marker])
         bpy.context.view_layer.update()
-        low = 1e9
-        for child in rig.children:
-            if child.type != "MESH":
-                continue
-            evaluated = child.evaluated_get(depsgraph)
-            mesh = evaluated.to_mesh()
-            low = min(low, min((evaluated.matrix_world @ vertex.co).z for vertex in mesh.vertices))
-            evaluated.to_mesh_clear()
+        low = mesh_floor(rig, depsgraph)
         assert low > -.01, (clip, marker, low)
         print(f"M3_MESH_FLOOR {clip} {marker}: lowest evaluated vertex {low:.4f} m")
+
+    for clip in ("CarrierDive", "CarrierSlide", "TackleDive", "FallForward", "GetUp"):
+        action = bpy.data.actions[clip]
+        rig.animation_data.action = action
+        rig.animation_data.action_slot = action.slots[0]
+        floor = float("inf")
+        for frame in range(1, animation.CLIPS[clip]["frames"] + 2):
+            scene.frame_set(frame)
+            low = mesh_floor(rig, depsgraph)
+            assert low > -.01, (clip, frame, low)
+            floor = min(floor, low)
+        print(f"M3_TURF_SWEEP {clip}: lowest evaluated vertex {floor:.4f} m")
+
+
+def mesh_floor(rig, depsgraph):
+    low = float("inf")
+    for child in rig.children:
+        if child.type != "MESH":
+            continue
+        evaluated = child.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()
+        low = min(low, min((evaluated.matrix_world @ vertex.co).z for vertex in mesh.vertices))
+        evaluated.to_mesh_clear()
+    return low
 
 
 def glb_check(animation):
@@ -229,15 +290,30 @@ def glb_check(animation):
                      for sampler in item["samplers"]]
         assert close(max(durations), expected, 1e-4), (name, max(durations))
         assert len(item["channels"]) == 57, (name, len(item["channels"]))
-        sampled = 0
+        sampled = set()
         for channel in item["channels"]:
             count = document["accessors"][
                 item["samplers"][channel["sampler"]]["input"]]["count"]
             assert count in (2, spec["frames"] + 1), (name, count)
-            sampled += count == spec["frames"] + 1
-        assert sampled >= 12, (name, sampled)
-        print(f"M3_GLB_CLIP {name}: {expected:.3f} s, {sampled} sampled channels, "
-              f"{len(item['channels']) - sampled} constant channels")
+            if count == spec["frames"] + 1:
+                target = channel["target"]
+                sampled.add((document["nodes"][target["node"]]["name"], target["path"]))
+        if name == "CarrierSlideDown":
+            # A held slide breathes above the hips while the cleats stay planted.
+            assert sampled == {(joint, "rotation") for joint in
+                               ("Chest", "Head", "UpperArm.L", "Forearm.L", "UpperArm.R", "Forearm.R")}
+        elif name in ("CarrierJukeLeft", "CarrierJukeRight", "CarrierSpinLeft", "CarrierSpinRight",
+                      "CarrierStiffArm", "CarrierTruck"):
+            # The ball arm stays fixed relative to the chest. Require the moving limbs and body.
+            moving = ["Chest", "Head", "UpperArm.L", "Forearm.L"]
+            moving.extend(f"{joint}.{side}" for joint in ("Thigh", "Shin", "Foot") for side, _ in SIDES)
+            assert {(joint, "rotation") for joint in moving} <= sampled, (name, sampled)
+            assert ("Pelvis", "translation") in sampled
+            assert not {("UpperArm.R", "rotation"), ("Forearm.R", "rotation")} & sampled
+        else:
+            assert len(sampled) >= 12, (name, sampled)
+        print(f"M3_GLB_CLIP {name}: {expected:.3f} s, {len(sampled)} sampled channels, "
+              f"{len(item['channels']) - len(sampled)} constant channels")
         for channel in item["channels"]:
             assert channel["target"]["node"] in document["skins"][0]["joints"]
         for target_name in ("Root", "HandSocket.R", "HandSocket.L", "HelmetSocket"):
