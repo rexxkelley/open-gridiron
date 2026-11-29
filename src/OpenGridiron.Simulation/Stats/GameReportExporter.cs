@@ -361,7 +361,9 @@ public static class GameReportExporter
     private static string Abbreviation(TeamDefinition? definition, TeamSide side) =>
         definition?.Abbreviation ?? (side == TeamSide.Home ? "HOME" : "AWAY");
 
-    private static string Yards(float yards) => yards.ToString("0.#", CultureInfo.InvariantCulture);
+    // Box scores report whole yards; the recorder keeps fractional yards internally (and in the JSON export).
+    private static string Yards(float yards) =>
+        MathF.Round(yards, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
 
     private static string FormatClock(int ticks)
     {

@@ -436,7 +436,151 @@ public sealed partial class MainMenuRouter
         await Shot("12_defense_packages", c);
     }
 
-    private Task CaptureGroupThree() => throw new NotImplementedException("Group 3 capture is added with its review.");
+    private async Task CaptureGroupThree()
+    {
+        await PlayFullGame("hva", ControlMode.Ai, ControlMode.Human, 61);
+        await PlayFullGame("hvh", ControlMode.Human, ControlMode.Human, 62);
+    }
+
+    /// <summary>
+    /// Drives a short full game through the production UI (caller cards, kick meter, pre-snap snap, penalty and
+    /// halftime commands), captures the first frame of every situation, and audits every UI state change for
+    /// overlays that are stacked or visible outside their phase.
+    /// </summary>
+    private async Task PlayFullGame(string tag, ControlMode home, ControlMode away, ulong seed)
+    {
+        ExhibitionController c = StartReview(home, away, seed, quarterSeconds: 120);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        string lastState = string.Empty;
+        int lastActionTick = -1000;
+        int audits = 0;
+        int shots = 0;
+        (int Home, int Away) score = (0, 0);
+        bool HumanSide(TeamSide side) => (side == TeamSide.Home ? home : away) == ControlMode.Human;
+
+        for (int tick = 0; tick < 240_000; tick++)
+        {
+            ExhibitionSnapshot s = c.Match.Snapshot;
+            ExhibitionPlayCallerUi ui = c.PlayCaller;
+            string kind = s.DownDistance.IsKickoff ? "kickoff" : s.DownDistance.IsTryAttempt ? "try"
+                : s.DownDistance.Down == 4 ? "fourth" : "scrimmage";
+            string side = HumanSide(s.Possession) && HumanSide(Other(s.Possession)) ? "both"
+                : HumanSide(s.Possession) ? "humanOffense" : "humanDefense";
+            string overlays = string.Create(CultureInfo.InvariantCulture,
+                $"caller={ui.IsPlayCallerVisible} presnap={ui.IsPreSnapBarVisible} strip={ui.IsReturnSelectionVisible} " +
+                $"meter={c.KickMeter.IsActive} pen={c.Hud.IsPenaltyPromptVisible} half={c.Hud.IsHalftimeVisible} " +
+                $"post={c.Hud.IsPostgameVisible} toss={c.Hud.IsCoinTossVisible}");
+            string state = $"{s.Phase}|{kind}|{s.Possession}|{overlays}";
+            if (state != lastState)
+            {
+                lastState = state;
+                var problems = new List<string>();
+                if (ui.IsPlayCallerVisible && s.Phase != ExhibitionPhase.PlaySelection) problems.Add("caller outside PlaySelection");
+                if (ui.IsPreSnapBarVisible && s.Phase != ExhibitionPhase.PreSnap) problems.Add("presnap bar outside PreSnap");
+                if (ui.IsPlayCallerVisible && ui.IsPreSnapBarVisible) problems.Add("caller and presnap bar together");
+                if (ui.IsReturnSelectionVisible && s.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap))
+                    problems.Add("return strip outside a kick window");
+                if (c.KickMeter.IsActive && s.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap))
+                    problems.Add("kick meter outside selection/presnap");
+                int modals = new[] { ui.IsPlayCallerVisible, c.KickMeter.IsActive, c.Hud.IsPenaltyPromptVisible,
+                    c.Hud.IsHalftimeVisible, c.Hud.IsPostgameVisible, c.Hud.IsCoinTossVisible }.Count(static v => v);
+                if (modals > 1) problems.Add($"{modals} modal surfaces stacked");
+                if (ui.IsPlayCallerVisible && c.Hud.IsIdentityCueVisible) problems.Add("identity card under the caller");
+                if (problems.Count > 0 && audits < 12)
+                {
+                    audits++;
+                    await Shot($"{tag}_audit_{audits:00}", c, "AUDIT: " + string.Join("; ", problems) + " | " + overlays);
+                }
+
+                string category = $"{s.Phase}|{kind}|{side}";
+                if (seen.Add(category) && shots < 40)
+                {
+                    shots++;
+                    c.PresentActivePlay(0);
+                    await Shot($"{tag}_{shots:00}_{s.Phase}_{kind}_{side}".ToLowerInvariant(), c, overlays);
+                }
+            }
+
+            if ((s.Score.HomeScore, s.Score.AwayScore) != score)
+            {
+                score = (s.Score.HomeScore, s.Score.AwayScore);
+                c.PresentActivePlay(0);
+                await Shot($"{tag}_score_{score.Home}-{score.Away}", c);
+            }
+
+            if (s.Phase == ExhibitionPhase.Final)
+            {
+                c.PresentActivePlay(0);
+                await Shot($"{tag}_final_postgame", c, overlays);
+                c.PerformRematchForCheck();
+                for (int i = 0; i < 30; i++)
+                {
+                    c.AdvanceOneAuthoritativeTick();
+                    c.Hud.AdvanceNotificationsForCheck(1.0 / ExhibitionMatch.TickRateHz);
+                }
+
+                ExhibitionSnapshot r = c.Match.Snapshot;
+                c.PresentActivePlay(0);
+                await Shot($"{tag}_rematch_reset", c, string.Create(CultureInfo.InvariantCulture,
+                    $"post={c.Hud.IsPostgameVisible} caller={ui.IsPlayCallerVisible} meter={c.KickMeter.IsActive} " +
+                    $"strip={ui.IsReturnSelectionVisible} score={r.Score.HomeScore}-{r.Score.AwayScore} " +
+                    $"to={r.Score.HomeTimeouts}/{r.Score.AwayTimeouts} q={r.GameClock.Quarter}"));
+                return;
+            }
+
+            // Human actions at a human-like cadence (every half second of game time).
+            int now = (int)s.GameTick.Value;
+            if (now - lastActionTick >= 30)
+            {
+                bool acted = true;
+                if (s.Phase is ExhibitionPhase.CoinToss or ExhibitionPhase.OvertimeCoinToss && HumanSide(TeamSide.Away))
+                {
+                    c.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                        tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive);
+                }
+                else if (s.Phase == ExhibitionPhase.Halftime)
+                {
+                    c.TrySubmitGameCommand(HumanSide(TeamSide.Home) ? TeamSide.Home : TeamSide.Away,
+                        ExhibitionCommandKind.AdvancePhase);
+                }
+                else if (s.Phase == ExhibitionPhase.PenaltyEnforcement && !s.PendingPenalties.IsDefaultOrEmpty &&
+                         HumanSide(Other(s.PendingPenalties[0].OffendingTeam)))
+                {
+                    c.TrySubmitGameCommand(Other(s.PendingPenalties[0].OffendingTeam), ExhibitionCommandKind.AcceptPenalty);
+                }
+                else if (c.KickMeter.IsActive)
+                {
+                    c.KickMeter.SetPowerForCheck(0.9f);
+                    c.KickMeter.ConfirmForCheck();
+                    c.KickMeter.SetAccuracyForCheck(0f);
+                    c.KickMeter.ConfirmForCheck();
+                }
+                else if (ui.IsPlayCallerVisible)
+                {
+                    ui.ActivateFocusedCardForCheck();
+                }
+                else if (ui.IsPreSnapBarVisible && s.Phase == ExhibitionPhase.PreSnap && HumanSide(s.Possession) &&
+                         !s.DownDistance.IsKickoff)
+                {
+                    c.TrySubmitGameCommand(s.Possession, ExhibitionCommandKind.Snap);
+                }
+                else
+                {
+                    acted = false;
+                }
+
+                if (acted)
+                {
+                    lastActionTick = now;
+                }
+            }
+
+            c.AdvanceOneAuthoritativeTick();
+            c.Hud.AdvanceNotificationsForCheck(1.0 / ExhibitionMatch.TickRateHz);
+        }
+
+        throw new InvalidOperationException($"{tag}: the full game did not reach Final.");
+    }
 
     /// <summary>Ruleset progression, except the first drive after the opening kickoff starts at the forced down.</summary>
     private sealed class ReviewForcedSeries(RulesetDefinition rules, DownDistanceState forced) : IGameProgression

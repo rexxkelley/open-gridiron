@@ -69,6 +69,31 @@ public sealed class GameReportExporterTests
     }
 
     [Fact]
+    public void FormattedSummaryReportsWholeYardsWhileJsonKeepsPrecision()
+    {
+        ExhibitionBoxScore box = Box();
+        box = box with
+        {
+            Home = box.Home with { TotalYards = 450.4f, NetPassingYards = -130.6f },
+            Players = box.Players.SetItem(0, box.Players[0] with { PassingYards = 275.5f })
+        };
+        TeamDefinition home = Team("home", "Gridiron", "Home", "HOM", new PlayerId(1), "A. Rivera", 12);
+        TeamDefinition away = Team("away", "Gridiron", "Away", "AWY", new PlayerId(1), "M. Chen", 7);
+
+        string text = GameReportExporter.FormatSummaryText(box, Snapshot(), home, away);
+
+        Assert.Contains("450", text, StringComparison.Ordinal);
+        Assert.Contains("-131", text, StringComparison.Ordinal);
+        Assert.Contains("276 yds", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("450.4", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("275.5", text, StringComparison.Ordinal);
+
+        using JsonDocument document = JsonDocument.Parse(GameReportExporter.ExportJson(box, Snapshot(), home, away));
+        Assert.Equal(450.4f, document.RootElement.GetProperty("teams").GetProperty("home").GetProperty("stats")
+            .GetProperty("totalYards").GetSingle());
+    }
+
+    [Fact]
     public void EmptyReportIsStillWellFormed()
     {
         var empty = new ExhibitionBoxScore(Match,

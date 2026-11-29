@@ -3299,7 +3299,8 @@ public sealed partial class ExhibitionController : Node3D
         bool kickingHuman = ControlOf(view.Team) == ControlMode.Human;
         _hud.UpdatePlayerIdentity(controlled, carrier,
             controllingDefense: receivingHuman && !kickingHuman && carrierIdx is null,
-            visible: view.Showing && (controlled is not null || carrier is not null));
+            // The caller panel covers the identity card's corner, so the card waits until the call is made.
+            visible: view.Showing && !_playCaller.IsPlayCallerVisible && (controlled is not null || carrier is not null));
     }
 
     private ControlMode ControlOf(TeamSide side) => side == TeamSide.Home ? _config.HomeControl : _config.AwayControl;
