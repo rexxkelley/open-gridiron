@@ -31,6 +31,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
     private float _speed;
     private float _yawRate;
     private float _lateralShare;
+    private float _forwardShare = 1f;
     private string? _clip;
 
     // Optional world-space focus targets (presentation-only).
@@ -111,6 +112,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         _speed = motion.Speed;
         _yawRate = motion.YawRateRadiansPerSecond;
         _lateralShare = motion.LateralShare;
+        _forwardShare = motion.ForwardShare;
         _clip = clip;
     }
 
@@ -145,6 +147,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         _speed = 0f;
         _yawRate = 0f;
         _lateralShare = 0f;
+        _forwardShare = 1f;
         _clip = "Idle";
         _spineYaw = 0f;
         _spinePitch = 0f;
@@ -187,7 +190,9 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         // 1. Spine counter-twist / hip-shoulder lead during turns and lateral cuts.
         float locomotionGate = _speed > 0.35f && IsLocomotionClip(_clip) ? Mathf.Clamp((_speed - 0.35f) / 1.5f, 0f, 1f) : 0f;
         float turnLead = Mathf.Clamp(_yawRate * 0.072f, -MaxSpineTwistRadians, MaxSpineTwistRadians) * locomotionGate;
-        float cutTwist = Mathf.Clamp(_lateralShare * 0.17f, -0.17f, 0.17f) * locomotionGate;
+        // Forward gaits turn the hips toward travel in GaitBlendModifier; shuffles twist the chest instead.
+        bool forwardGait = LocomotionPlayback.IsForwardGait(_clip);
+        float cutTwist = forwardGait ? 0f : Mathf.Clamp(_lateralShare * 0.17f, -0.17f, 0.17f) * locomotionGate;
         float targetSpineYaw = Mathf.Clamp(turnLead + cutTwist, -MaxSpineTwistRadians, MaxSpineTwistRadians);
         float targetSpinePitch = 0f;
         float targetSpineRoll = Mathf.Clamp(-_yawRate * 0.030f, -0.10f, 0.10f) * locomotionGate;
@@ -238,6 +243,14 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         // 4. Subtle head look-at toward ball / partner / movement direction.
         float targetHeadYaw = 0f;
         float targetHeadPitch = 0f;
+        if (forwardGait && _speed > 0.6f)
+        {
+            // Look into the turn: the eyes lead toward where the body is going before the shoulders arrive.
+            float travel = Mathf.Atan2(_lateralShare, MathF.Max(_forwardShare, 0.05f));
+            float lead = Mathf.Clamp(travel * 0.45f + _yawRate * 0.085f, -0.42f, 0.42f);
+            targetHeadYaw = lead * locomotionGate * _polishBlend;
+        }
+
         if (_headLookTarget is { } lookPoint && _headLookWeight > 0.005f && !suppressed)
         {
             Vector3 headOrigin = _skeleton.GetBoneGlobalPose(_head).Origin;
@@ -252,7 +265,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
                 float netPitch = Mathf.Clamp(-Mathf.Atan2(localLook.Y, horiz) * 0.7f,
                     -MaxHeadPitchRadians, MaxHeadPitchRadians);
                 float w = _headLookWeight * frontFade * _polishBlend;
-                targetHeadYaw = netYaw * w;
+                targetHeadYaw = Mathf.Lerp(targetHeadYaw, netYaw, w);
                 targetHeadPitch = netPitch * w;
             }
         }

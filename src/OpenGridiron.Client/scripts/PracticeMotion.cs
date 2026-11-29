@@ -6,8 +6,14 @@ using OpenGridiron.Contracts;
 namespace OpenGridiron.Client;
 
 internal readonly record struct PracticeMotion(float Speed, float SpeedChangePerSecond, float ForwardShare,
-    float LateralShare, float SprintThreshold, Vector2 Lean, float YawRateRadiansPerSecond = 0f)
+    float LateralShare, float SprintThreshold, Vector2 Lean, float YawRateRadiansPerSecond = 0f,
+    float AlignmentRateRadiansPerSecond = 0f)
 {
+    /// <summary>Whether the athlete is turning through a cut rather than holding a facing while shuffling.</summary>
+    public float Carving => Mathf.SmoothStep(0.4f, 1.4f,
+            MathF.Max(MathF.Abs(YawRateRadiansPerSecond), AlignmentRateRadiansPerSecond)) *
+        Mathf.SmoothStep(2.6f, 4.2f, Speed);
+
     public static PracticeMotion From(PlayerSnapshot previous, PlayerSnapshot current, double stepSeconds,
         PlayerPhysicalProperties physical)
     {
@@ -53,14 +59,43 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
             lean = new Vector2(Mathf.DegToRad(pitch), Mathf.DegToRad(roll)) * weight;
         }
 
-        return new(speed, speedChange, forwardShare, lateralShare, sprintThreshold, lean, yawRate);
+        return new(speed, speedChange, forwardShare, lateralShare, sprintThreshold, lean, yawRate,
+            AlignmentRate(previous, current, stepSeconds));
     }
 
-    public string SelectGait(string? current = null)
+    /// <summary>
+    /// How fast the facing and the direction of travel converge, in radians per second. Through a cut the sim
+    /// turns the facing first and the velocity follows, so the gap closes; a held shuffle keeps it steady.
+    /// </summary>
+    private static float AlignmentRate(PlayerSnapshot previous, PlayerSnapshot current, double stepSeconds)
+    {
+        const float minimumSpeed = 1f;
+        System.Numerics.Vector3 before = previous.VelocityMetersPerSecond;
+        System.Numerics.Vector3 after = current.VelocityMetersPerSecond;
+        if (stepSeconds <= 0 || before.Length() < minimumSpeed || after.Length() < minimumSpeed)
+        {
+            return 0f;
+        }
+
+        double gapBefore = FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(before.Y, before.X) - previous.HeadingRadians);
+        double gapAfter = FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(after.Y, after.X) - current.HeadingRadians);
+        float rate = (float)((Math.Abs(gapBefore) - Math.Abs(gapAfter)) / stepSeconds);
+        return float.IsFinite(rate) ? rate : 0f;
+    }
+
+    /// <param name="current">The gait already playing, for hysteresis.</param>
+    /// <param name="carving">Recent turning, 0 to 1; defaults to this tick's <see cref="Carving"/>.</param>
+    public string SelectGait(string? current = null, float? carving = null)
     {
         if (Speed < 0.15f)
         {
             return "Idle";
+        }
+
+        if (Speed < 0.6f && MathF.Abs(YawRateRadiansPerSecond) > 2f && current is not ("StrafeLeft" or "StrafeRight" or "Backpedal"))
+        {
+            // Spinning to a new facing from a near stop steps around; it is not a shuffle or a backpedal.
+            return "Walk";
         }
 
         float reverseThreshold = current == "Backpedal" ? -0.40f : -0.50f;
@@ -71,6 +106,16 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
 
         string strafe = LateralShare > 0 ? "StrafeLeft" : "StrafeRight";
         float strafeMargin = current == strafe ? -0.12f : 0.12f;
+        if (current != strafe)
+        {
+            // While the heading is still swinging through a turn at speed, travel briefly leads the facing.
+            // A runner carves through that with the hips (GaitBlendModifier) rather than breaking into a shuffle;
+            // a deliberate shuffle holds its facing and still selects the strafe.
+            // The sim caps a facing-held shuffle near 63% of top speed; faster sideways travel is always a turn.
+            float implausibleShuffle = Mathf.SmoothStep(5.0f, 5.6f, Speed);
+            strafeMargin += 0.9f * MathF.Max(carving ?? Carving, implausibleShuffle);
+        }
+
         if (Mathf.Abs(LateralShare) > Mathf.Abs(ForwardShare) + strafeMargin)
         {
             return strafe;

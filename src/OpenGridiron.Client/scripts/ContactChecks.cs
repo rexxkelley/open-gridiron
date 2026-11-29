@@ -32,6 +32,7 @@ internal static class ContactChecks
             "Every committed contact participant must resolve the M3 rig for --contact-check.");
         ContactActor riggedActor = view.Actors.Values.First();
         CheckContinuousLocomotion(riggedActor);
+        CheckGaitBlend(riggedActor);
         CheckFootPlant(riggedActor);
         CheckBallGrip(view.Ball, riggedActor);
         CheckCarrierAnimations(riggedActor);
@@ -264,6 +265,141 @@ internal static class ContactChecks
             var velocity = new NumVector3(5 * Mathf.Cos(angle), direction * 5 * Mathf.Sin(angle), 0);
             return new PlayerSnapshot(new EntityId(actor.PlayerId.Value), actor.PlayerId, new TeamId(1),
                 NumVector3.Zero, velocity, direction * heading);
+        }
+    }
+
+    private static void CheckGaitBlend(ContactActor actor)
+    {
+        const double stepSeconds = 1.0 / 60;
+        var skeleton = (Skeleton3D)actor.Root.FindChildren("*", "Skeleton3D", owned: false).Single();
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        var blend = skeleton.GetNode<GaitBlendModifier>("GaitBlend");
+        Require(skeleton.GetChild(0) == blend, "The gait blend must run before body polish, foot plant and hands.");
+
+        // 1. Cadence follows speed without the jumps of switching between fixed-stride loops.
+        actor.Reset();
+        float previousCadence = 0;
+        float worstJump = 0;
+        for (float speed = 1.0f; speed <= 9.0f; speed += 0.05f)
+        {
+            actor.UpdateMotion(new PracticeMotion(speed, 0, 1, 0, 8.5f, Vector2.Zero), snap: false);
+            Require(LocomotionPlayback.IsForwardGait(actor.PlayingClip), $"{speed:F2} m/s should run a forward gait.");
+            float cadence = player.SpeedScale / (float)player.CurrentAnimationLength;
+            if (previousCadence > 0)
+            {
+                worstJump = MathF.Max(worstJump, MathF.Abs(cadence - previousCadence));
+                Require(cadence >= previousCadence - 0.0001f, $"Cadence should not fall as speed rises ({speed:F2} m/s).");
+            }
+
+            previousCadence = cadence;
+        }
+
+        // Switching between fixed-stride loops used to jump about 0.6 strides per second at 2.5 m/s.
+        Require(worstJump < 0.045f, $"Stride cadence should change smoothly with speed (worst step {worstJump:F3} Hz).");
+
+        // 2. A fast weave swings the facing ahead of the travel; the runner carves instead of shuffling.
+        actor.Reset();
+        PlayerSnapshot previous = Weave(0);
+        actor.UpdateMotion(PracticeMotion.From(previous, previous, stepSeconds, LocomotionProfiles.WideReceiver), snap: true);
+        float largestGap = 0;
+        float largestWarp = 0;
+        for (int tick = 1; tick <= 240; tick++)
+        {
+            PlayerSnapshot current = Weave(tick);
+            PracticeMotion motion = PracticeMotion.From(previous, current, stepSeconds, LocomotionProfiles.WideReceiver);
+            actor.UpdateMotion(motion, snap: false);
+            player.Advance(stepSeconds);
+            blend._ProcessModificationWithDelta(stepSeconds);
+            largestGap = MathF.Max(largestGap, MathF.Abs(MathF.Atan2(motion.LateralShare, motion.ForwardShare)));
+            largestWarp = MathF.Max(largestWarp, MathF.Abs(blend.WarpRadians));
+            Require(LocomotionPlayback.IsForwardGait(actor.PlayingClip),
+                $"A 5 m/s weave should stay a run (tick {tick} played {actor.PlayingClip}).");
+            previous = current;
+        }
+
+        // Per-frame cost of the blend for one rig (22 rigs share a frame in an exhibition play).
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        const int timedFrames = 2000;
+        for (int frame = 0; frame < timedFrames; frame++)
+        {
+            blend._ProcessModificationWithDelta(stepSeconds);
+        }
+
+        double blendMicroseconds = timer.Elapsed.TotalMilliseconds * 1000 / timedFrames;
+        Require(largestGap > 0.85f && largestWarp > 0.5f,
+            $"The weave fixture should open the facing gap and turn the hips (gap {largestGap:F2}, warp {largestWarp:F2}).");
+
+        // 3. The hips follow the travel: a planted cleat moves back along the velocity, not along the facing.
+        actor.Reset();
+        float offset = 0.55f;
+        var crab = new PlayerSnapshot(new EntityId(actor.PlayerId.Value), actor.PlayerId, new TeamId(1),
+            NumVector3.Zero, new NumVector3(5 * MathF.Cos(offset), 5 * MathF.Sin(offset), 0), 0);
+        PracticeMotion steady = PracticeMotion.From(crab, crab, stepSeconds, LocomotionProfiles.WideReceiver);
+        actor.UpdateMotion(steady, snap: true);
+        for (int frame = 0; frame < 60; frame++)
+        {
+            actor.UpdateMotion(steady, snap: false);
+            player.Advance(stepSeconds);
+            blend._ProcessModificationWithDelta(stepSeconds);
+        }
+
+        int foot = skeleton.FindBone("Foot.L");
+        Vector3 Ankle(double phase)
+        {
+            player.Seek(phase * player.CurrentAnimationLength, update: true);
+            blend._ProcessModificationWithDelta(0);
+            return skeleton.GetBoneGlobalPose(foot).Origin;
+        }
+
+        Vector3 slide = Ankle(0.04) - Ankle(0.20);
+        // Skeleton space faces +Z with model-left on +X, matching PracticeMotion's left share.
+        float slideAngle = MathF.Atan2(slide.X, slide.Z);
+        Require(MathF.Abs(slideAngle - offset) < 0.12f,
+            $"A planted cleat should slide back along the travel ({slideAngle:F2} rad vs {offset:F2}).");
+
+        // 4. A reversal from a run plants into the authored brake, then hands back to the gaits.
+        actor.Reset();
+        previous = Reversal(0);
+        actor.UpdateMotion(PracticeMotion.From(previous, previous, stepSeconds, LocomotionProfiles.WideReceiver), snap: true);
+        bool planted = false;
+        string? final = null;
+        for (int tick = 1; tick <= 150; tick++)
+        {
+            PlayerSnapshot current = Reversal(tick);
+            actor.UpdateMotion(PracticeMotion.From(previous, current, stepSeconds, LocomotionProfiles.WideReceiver),
+                snap: false);
+            player.Advance(stepSeconds);
+            planted |= actor.PlayingClip == "Brake";
+            Require(actor.PlayingClip is not ("StrafeLeft" or "StrafeRight" or "Backpedal"),
+                $"A reversal should not flicker through shuffles (tick {tick} played {actor.PlayingClip}).");
+            final = actor.PlayingClip;
+            previous = current;
+        }
+
+        Require(planted && LocomotionPlayback.IsForwardGait(final),
+            $"A reversal should plant and drive off in a forward gait (planted={planted}, final={final}).");
+        actor.Reset();
+        GD.Print(FormattableString.Invariant(
+            $"OPENGRIDIRON_GAIT_BLEND_OK cadence_step_hz={worstJump:F3} weave_gap_rad={largestGap:F2} warp_rad={largestWarp:F2} slide_error_rad={MathF.Abs(slideAngle - offset):F3} blend_us_per_rig={blendMicroseconds:F1}"));
+
+        PlayerSnapshot Weave(int tick)
+        {
+            // The facing leads the travel by a second through a two-second weave, as the sim does at speed.
+            double t = tick * stepSeconds;
+            double heading = 1.0 * Math.Sin(Math.PI * t);
+            double travel = 1.0 * Math.Sin(Math.PI * t - 1.0);
+            return new PlayerSnapshot(new EntityId(actor.PlayerId.Value), actor.PlayerId, new TeamId(1), NumVector3.Zero,
+                new NumVector3(5 * (float)Math.Cos(travel), 5 * (float)Math.Sin(travel), 0), heading);
+        }
+
+        PlayerSnapshot Reversal(int tick)
+        {
+            // Brake straight at 7.5 m/s^2 from 6 m/s while the facing spins 180 degrees, then drive back.
+            double t = tick * stepSeconds;
+            double velocity = t < 0.8 ? 6 - 7.5 * t : -Math.Min(6, 6.2 * (t - 0.8));
+            double heading = Math.Min(3.1, Math.Max(0, (t - 0.1) * 5.5));
+            return new PlayerSnapshot(new EntityId(actor.PlayerId.Value), actor.PlayerId, new TeamId(1), NumVector3.Zero,
+                new NumVector3((float)velocity, 0, 0), heading);
         }
     }
 

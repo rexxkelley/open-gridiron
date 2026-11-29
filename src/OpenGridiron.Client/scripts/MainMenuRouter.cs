@@ -68,6 +68,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--locomotion-review", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(LaunchLocomotionReview));
+            return;
+        }
+
         string? finalReviewDir = ReadOption(args, "--review-final-capture");
         if (!string.IsNullOrWhiteSpace(finalReviewDir))
         {
@@ -245,6 +251,12 @@ public sealed partial class MainMenuRouter : Node3D
             GD.PushError($"Could not open bootstrap smoke scene ({error}).");
             GetTree().Quit(1);
         }
+    }
+
+    private void LaunchLocomotionReview()
+    {
+        GetTree().Root.AddChild(new LocomotionReview { Name = "LocomotionReview" });
+        QueueFree();
     }
 
     private void LaunchPracticeScene()

@@ -61,9 +61,9 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
     {
         float stanceFraction = gait switch
         {
-            "Walk" => 0.60f,
-            "Jog" => 0.40f,
-            "Run" => 0.30f,
+            "Walk" => 0.58f,
+            "Jog" => 0.36f,
+            "Run" => 0.28f,
             "Sprint" => 0.22f,
             "StrafeLeft" or "StrafeRight" or "Backpedal" => 0.55f,
             _ => 0f
@@ -78,6 +78,16 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
         if (!Active)
         {
             ResetAnchors();
+        }
+    }
+
+    /// <summary>Stance share of the phase-locked forward gait blend.</summary>
+    public void SetStanceFraction(float stanceFraction)
+    {
+        if (float.IsFinite(stanceFraction) && stanceFraction > 0)
+        {
+            _stanceFraction = Mathf.Clamp(stanceFraction, 0.1f, 0.7f);
+            Active = true;
         }
     }
 

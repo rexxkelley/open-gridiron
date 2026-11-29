@@ -16,20 +16,20 @@ Actions are sampled at 60 FPS. Durations exclude the duplicated end sample. In c
 | Clip | Duration (s) | Contract nominal (m/s) | Loop | Foot contact |
 |---|---:|---:|:---:|---|
 | Idle | 2.000 | 0 | Yes | Both feet down throughout |
-| Walk | 1.000 | 1.6 | Yes | Stance 0–60%, with double support |
-| Jog | 0.800 | 3.4 | Yes | Stance 0–40%, short flight between contacts |
-| Run | 0.733 | 5.8 | Yes | Stance 0–30% |
-| Sprint | 0.667 | 8.5 | Yes | Stance 0–22%, higher recovery and longer flight |
+| Walk | 0.933 | 1.6 | Yes | Stance 0–58%, heel strike and toe-off, with double support |
+| Jog | 0.733 | 3.4 | Yes | Stance 0–36%, midfoot contact, short flight between contacts |
+| Run | 0.700 | 5.8 | Yes | Stance 0–28%, midfoot contact and heel recovery |
+| Sprint | 0.633 | 8.5 | Yes | Stance 0–22%, forefoot contact, high heel recovery and longer flight |
 | StrafeLeft / StrafeRight | 0.800 | 3.0 | Yes | Stance 0–55%. The lateral ankle path covers 1.65 m/s at native playback and preserves at least 12 cm between ankles at authored samples |
 | Backpedal | 0.800 | 2.7 | Yes | Stance 0–55%, reversed travel with forward torso lean |
 | Brake | 0.700 | 4.0 | No | Left lead, reach to 27%, plant through 48%, recover to ready stance |
 | CutLeft / CutRight | 0.600 | 4.5 | No | Named side leads, lateral plant 27–48%, weight returns to ready stance |
 
-The table lists the contract's classification speeds. Playback scales Run, Sprint, and Strafe by their authored contact speeds of 4.8, 6.8, and 1.65 m/s respectively. The client caps shuffle cadence at 2.4x. The [M7 animation pass](M7-animation-polish.md) adds bounded foot planting during moving gait stance.
+The table lists the contract's classification speeds. The forward gaits are authored at 1.5, 3.4, 4.8 and 6.8 m/s; the client blends them by ground speed on one shared foot phase (see the [M7 locomotion pass](M7-locomotion-polish.md)). Strafe plays at its authored contact speed of 1.65 m/s and the client caps shuffle cadence at 2.4x. The [M7 animation pass](M7-animation-polish.md) adds bounded foot planting during moving gait stance.
 
 ## Continuous locomotion in Godot
 
-Practice, passing, contact and exhibition use the same gait playback. Moving clips crossfade over 140 ms at the current normalized stride phase. Speed and direction hysteresis keep clips stable near gait boundaries. A short visual lean responds to lateral acceleration and braking from consecutive committed snapshots. The authored Brake and Cut clips return to a ready stance, so live locomotion uses the moving gait and lean through the turn. Event-driven actions such as throws and tackles still take priority. The lean rotates the rig around its ground origin. The actor's position and heading follow the interpolated simulation pose.
+Practice, passing, contact and exhibition use the same gait playback. Walk, Jog, Run and Sprint blend continuously by ground speed at one normalized stride phase; strafe and backpedal crossfade at that phase. Speed and direction hysteresis keep clips stable near gait boundaries, and a cut at speed carves through the turn rather than breaking into a shuffle. A short visual lean responds to lateral acceleration and braking from consecutive committed snapshots. A running reversal plants into the authored Brake clip; the Cut clips return to a ready stance and are not used in live locomotion. Event-driven actions such as throws and tackles still take priority. The lean rotates the rig around its ground origin. The actor's position and heading follow the interpolated simulation pose.
 
 Build and import the client before running the headless contact check:
 

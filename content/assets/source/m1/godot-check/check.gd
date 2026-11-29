@@ -1,8 +1,8 @@
 extends SceneTree
 
 const DURATIONS := {
-	"Idle": 2.0, "Walk": 1.0, "Jog": 24.0 / 30.0, "Run": 22.0 / 30.0,
-	"Sprint": 20.0 / 30.0, "StrafeLeft": 24.0 / 30.0, "StrafeRight": 24.0 / 30.0,
+	"Idle": 2.0, "Walk": 28.0 / 30.0, "Jog": 22.0 / 30.0, "Run": 21.0 / 30.0,
+	"Sprint": 19.0 / 30.0, "StrafeLeft": 24.0 / 30.0, "StrafeRight": 24.0 / 30.0,
 	"Backpedal": 24.0 / 30.0, "Brake": 21.0 / 30.0, "CutLeft": 18.0 / 30.0,
 	"CutRight": 18.0 / 30.0,
 }

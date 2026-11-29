@@ -8,14 +8,38 @@ from mathutils import Quaternion, Vector
 
 SIDES = (("L", 1), ("R", -1))
 # Frames at 30 Hz, speed in m/s, stance fraction, swing lift, pelvis drop, torso pitch, arm swing.
+# Walk, Jog, Run and Sprint take their pose from FORWARD; the last four columns drive the other gaits.
 GAITS = {
-    "Walk": (30, 1.6, .60, .10, .064, 4, 24),
-    "Jog": (24, 3.4, .40, .24, .098, 12, 40),
-    "Run": (22, 4.8, .30, .35, .132, 18, 54),
-    "Sprint": (20, 6.8, .22, .48, .148, 26, 68),
+    "Walk": (28, 1.5, .58, .07, .028, 3, 17),
+    "Jog": (22, 3.4, .36, .30, .068, 8, 30),
+    "Run": (21, 4.8, .28, .42, .074, 12, 38),
+    "Sprint": (19, 6.8, .22, .54, .078, 16, 50),
     "StrafeLeft": (24, 3.0, .55, .15, .210, 20, 14),
     "StrafeRight": (24, 3.0, .55, .15, .210, 20, 14),
     "Backpedal": (24, 2.7, .55, .18, .195, 24, 26),
+}
+# Forward gait style, in metres and degrees, from human gait measurements scaled to the athlete rig.
+#   lead: share of the ground contact that lies ahead of the hip at touchdown.
+#   bob: vertical pelvis oscillation; walking peaks at mid-stance and running bottoms out there.
+#   heel/knee: sole clearance at heel recovery and as the knee drives under the hip.
+#   strike/flat/push: foot pitch at touchdown, through mid-stance and at toe-off (positive is toes down).
+#   heel_off: share of stance at which the heel lifts. twist: pelvis and chest counter-rotation.
+#   arm: shoulder swing forward/back relative to the chest. elbow: flexion with the arm forward/back.
+#   spread: arm abduction from the A-pose (negative brings the arm in). palm: forearm roll toward the body.
+#   cross: forearm turn toward the sternum at the front of the swing.
+FORWARD = {
+    "Walk": dict(lead=.45, bob=.019, heel=.075, knee=.045, strike=-15, flat=0, push=26, heel_off=.52,
+                 width=.104, sway=.020, pelvis_twist=5, chest_twist=6, hip_roll=4.0, rock=1.0,
+                 arm=(14, 18), elbow=(30, 14), spread=-19, palm=10, cross=6, recovery=(.30, .56, .86)),
+    "Jog": dict(lead=.40, bob=.028, heel=.27, knee=.17, strike=-6, flat=0, push=30, heel_off=.44,
+                width=.094, sway=.014, pelvis_twist=8, chest_twist=11, hip_roll=4.0, rock=1.4,
+                arm=(22, 34), elbow=(98, 80), spread=-15, palm=-28, cross=30, recovery=(.36, .64, .87)),
+    "Run": dict(lead=.37, bob=.030, heel=.38, knee=.25, strike=0, flat=0, push=34, heel_off=.38,
+                width=.088, sway=.012, pelvis_twist=10, chest_twist=13, hip_roll=4.5, rock=1.6,
+                arm=(26, 40), elbow=(102, 76), spread=-15, palm=-30, cross=34, recovery=(.36, .64, .87)),
+    "Sprint": dict(lead=.33, bob=.024, heel=.50, knee=.34, strike=9, flat=4, push=40, heel_off=.26,
+                   width=.082, sway=.010, pelvis_twist=12, chest_twist=15, hip_roll=5.0, rock=2.0,
+                   arm=(36, 50), elbow=(112, 70), spread=-13, palm=-30, cross=36, recovery=(.34, .62, .86)),
 }
 TRANSITIONS = {"Brake": (21, 4.0), "CutLeft": (18, 4.5), "CutRight": (18, 4.5)}
 STRAFE_CONTACT_SPEED = 1.65
@@ -106,6 +130,150 @@ def plant_feet(rig, targets):
     bpy.context.view_layer.update()
     for side, target, rotation in targets:
         leg(rig, side, target, rotation)
+    return trim
+
+
+def spline(keys, x, start_slope=None, end_slope=None):
+    """Evaluate C1 cubic Hermite segments through (x, value) keys with Catmull-Rom interior slopes."""
+    last = len(keys) - 1
+
+    def slope(index):
+        if index == 0 and start_slope is not None:
+            return start_slope
+        if index == last and end_slope is not None:
+            return end_slope
+        before, after = keys[max(0, index - 1)], keys[min(last, index + 1)]
+        return (after[1] - before[1]) / (after[0] - before[0])
+
+    index = next((i for i in range(last) if x <= keys[i + 1][0]), last - 1)
+    (x0, y0), (x1, y1) = keys[index], keys[index + 1]
+    width = x1 - x0
+    u = min(1, max(0, (x - x0) / width))
+    return ((2 * u ** 3 - 3 * u ** 2 + 1) * y0 + (u ** 3 - 2 * u ** 2 + u) * width * slope(index) +
+            (-2 * u ** 3 + 3 * u ** 2) * y1 + (u ** 3 - u ** 2) * width * slope(index + 1))
+
+
+def sole_pivots(points):
+    """Return the heel and toe contact points of a boot, relative to its ankle in the flat pose."""
+    floor = min(point.z for point in points)
+    sole = [point for point in points if point.z < floor + .006]
+    # -Y is forward: the heel has the largest Y and the toe the smallest.
+    return max(sole, key=lambda point: point.y), min(sole, key=lambda point: point.y), -floor
+
+
+def rolled_ankle(boot_vertices, side, flat_forward, angle):
+    """Return the ankle's forward offset and height for a planted boot rolling over its heel or toe.
+
+    flat_forward is where the ankle of the flat boot would be. The contact point stays fixed on the ground,
+    so a heel strike or push-off does not drag the cleat.
+    """
+    heel, toe, ankle_height = sole_pivots(boot_vertices[side])
+    pivot = heel if angle < 0 else toe
+    rotation = pitch(angle)
+    ankle = Vector((0, -flat_forward, ankle_height)) + pivot - rotation @ pivot
+    lowest = min((rotation @ point).z for point in boot_vertices[side]) + ankle.z
+    # Ground the lowest stud exactly; the pivot can sit a few millimetres above it.
+    return -ankle.y, ankle.z - lowest, rotation
+
+
+def stance_roll(style, s):
+    """Foot pitch through stance: strike, settle, heel rise and push-off."""
+    settle = ease(s / .22)
+    rise = max(0, (s - style["heel_off"]) / (1 - style["heel_off"]))
+    return style["strike"] + (style["flat"] - style["strike"]) * settle + \
+        (style["push"] - style["flat"]) * (1 - cos(pi * rise / 2))
+
+
+def forward_gait(rig, boot_vertices, name, t):
+    """Walk, Jog, Run and Sprint: an inverted-pendulum walk and a spring-mass run with heel recovery."""
+    frames, speed, duty, _, drop, lean, _ = GAITS[name]
+    style = FORWARD[name]
+    walking = name == "Walk"
+    period = frames / 30
+    contact = speed * period * duty
+    lead = style["lead"] * contact
+
+    def stance(s):
+        return rolled_ankle(boot_vertices, "L", lead - contact * s, stance_roll(style, s))
+
+    # Match the swing ends to the planted foot's motion so lift-off and touchdown carry their velocity.
+    delta = 1e-3
+    toe_off, toe_off_height, _ = stance(1)
+    touchdown, touchdown_height, _ = stance(0)
+    scale = (1 - duty) / duty / delta
+    off_slope = (toe_off - stance(1 - delta)[0]) * scale
+    off_rise = (toe_off_height - stance(1 - delta)[1]) * scale
+    down_slope = (stance(delta)[0] - touchdown) * scale
+    heel_at, knee_at, reach_at = style["recovery"]
+    if walking:
+        y_keys = [(0, toe_off), (heel_at, toe_off * .45), (knee_at, .10), (reach_at, touchdown + .03),
+                  (1, touchdown)]
+        lift_keys = [(0, 0), (heel_at, style["heel"]), (knee_at, style["knee"]), (reach_at, .03), (1, 0)]
+        roll_keys = [(0, style["push"]), (.22, style["push"] + 6), (knee_at, 0), (reach_at, style["strike"]),
+                     (1, style["strike"])]
+    else:
+        y_keys = [(0, toe_off), (heel_at * .45, toe_off - .05 * contact), (heel_at, toe_off * .55),
+                  (knee_at, .07), (reach_at, touchdown + .06), (1, touchdown)]
+        lift_keys = [(0, 0), (heel_at * .5, style["heel"] * .62), (heel_at, style["heel"]),
+                     (knee_at, style["knee"]), (reach_at, .10), (1, 0)]
+        roll_keys = [(0, style["push"]), (heel_at * .6, style["push"] + 14), (knee_at, 8),
+                     (reach_at, style["strike"] - 4), (1, style["strike"])]
+
+    # Pelvis: walking vaults over the stance leg, running compresses into it; sway follows the stance foot.
+    support = cos(tau * (t - duty / 2))
+    bounce = cos(2 * tau * (t - duty / 2)) * (1 if walking else -1)
+    shift = (style["sway"] * support, 0, -drop + style["bob"] * bounce)
+    pelvis_twist = -style["pelvis_twist"] * cos(tau * t)
+    chest_twist = style["chest_twist"] * cos(tau * (t - .03))
+    pelvis_bank = -style["hip_roll"] * support
+    pelvis = rig.pose.bones["Pelvis"]
+    pelvis.location = pelvis.bone.matrix_local.to_quaternion().inverted() @ Vector(shift)
+    # The pelvis tips forward with the trunk so the lean reads through the hips, not just the shoulders.
+    world_rotation(rig, "Pelvis", Quaternion((0, 1, 0), radians(pelvis_bank)) @ pitch(lean * .55) @
+                   yaw(pelvis_twist))
+    chest = (Quaternion((0, 1, 0), radians(-.45 * pelvis_bank)) @
+             pitch(lean + style["rock"] * -bounce) @ yaw(chest_twist))
+    world_rotation(rig, "Chest", chest)
+    # Keep the eyes level and downfield while the shoulders turn underneath the helmet.
+    world_rotation(rig, "Head", pitch(lean * .12) @ yaw(chest_twist * .15))
+
+    feet = []
+    for side, s in SIDES:
+        phase = (t + (0 if s == 1 else .5)) % 1
+        if phase < duty:
+            forward, height, rotation = rolled_ankle(boot_vertices, side, lead - contact * phase / duty,
+                                                     stance_roll(style, phase / duty))
+            target = Vector((style["width"] * s, -forward, height))
+        else:
+            r = (phase - duty) / (1 - duty)
+            forward = spline(y_keys, r, off_slope, down_slope)
+            lift = max(0, spline(lift_keys, r, off_rise if walking else None, None))
+            # Carry the swing foot slightly wide so it clears the planted leg.
+            width = style["width"] + .022 * sin(pi * r)
+            _, position, rotation = boot(boot_vertices, side, width * s, forward,
+                                         lift, spline(roll_keys, r))
+            target = position
+        feet.append((side, target, rotation))
+
+        # The arm swings with the opposite leg and lags it slightly.
+        swing_phase = cos(tau * (phase - .035))
+        forward_reach, back_reach = style["arm"]
+        swing = (back_reach - forward_reach) / 2 + (back_reach + forward_reach) / 2 * swing_phase
+        front_bend, back_bend = style["elbow"]
+        bend = (front_bend + back_bend) / 2 + (back_bend - front_bend) / 2 * swing_phase
+        # The forearm crosses toward the sternum as it drives forward and opens beside the hip behind.
+        cross = style["cross"] * (1 - swing_phase) / 2
+        athletic_arm(rig, side, s, chest, swing, bend, style["spread"], style["palm"], cross)
+    return plant_feet(rig, feet)
+
+
+def athletic_arm(rig, side, sign, chest, swing, bend, spread, palm, cross=0):
+    """Swing an arm in the chest frame and roll the forearm so the palm faces the body."""
+    upper = chest @ Quaternion((0, 1, 0), radians(-sign * spread)) @ pitch(swing)
+    world_rotation(rig, f"UpperArm.{side}", upper)
+    rest = rig.pose.bones[f"Forearm.{side}"].bone.matrix_local.to_quaternion()
+    roll = rest @ Quaternion((0, 1, 0), radians(sign * palm)) @ rest.inverted()
+    world_rotation(rig, f"Forearm.{side}", upper @ yaw(-sign * cross) @ pitch(-bend) @ roll)
 
 
 def cyclic(rig, boot_vertices, name, t):
@@ -260,11 +428,14 @@ def animate(rig):
         action.use_cyclic = name not in TRANSITIONS
         rig.animation_data.action = action
         previous = {}
+        trims = []
         for step in range(frame_count + 1):
             frame = step + 1
             t = step / frame_count
             if name == "Idle":
                 idle(rig, boot_vertices, t)
+            elif name in FORWARD:
+                trims.append(forward_gait(rig, boot_vertices, name, t))
             elif name in GAITS:
                 cyclic(rig, boot_vertices, name, t)
             else:
@@ -280,6 +451,9 @@ def animate(rig):
                 bone.keyframe_insert(data_path="rotation_quaternion", frame=frame, group=bone.name)
                 if bone.name in ("Root", "Pelvis"):
                     bone.keyframe_insert(data_path="location", frame=frame, group=bone.name)
+        if trims:
+            print(f"OG_GAIT {name}: reach trim max {max(trims) * 1000:.1f} mm, mean "
+                  f"{sum(trims) / len(trims) * 1000:.1f} mm")
         for channel_bag in action.layers[0].strips[0].channelbags:
             for curve in channel_bag.fcurves:
                 for key in curve.keyframe_points:
