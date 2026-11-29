@@ -522,6 +522,32 @@ It verifies a selected defender, a committed keyboard nudge, a refused offside s
 hash and alignment, the one-shot second-shift refusal, the strength-rebuild reset back to the called
 alignment, the snap reset and the gamepad stick/A path.
 
+#### Exhibition offense flip, packages and timeout
+
+The human offense can mirror its selected scrimmage call once per call, and the play caller groups
+plays by personnel package without removing any legal call from Formation or Concept:
+
+| Action | Control | Authority |
+|---|---|---|
+| Flip the selected offense play | `FLIP (R/R3)` pre-snap button, `R`, or right-stick click | Validated `FlipOffensePlay`; accepted only with human offense, a selected play, before the snap, and once per call. The authority re-prepares the mirrored play. |
+| Browse personnel packages | `Q`/`E` or LB/RB to the **Packages** tab; `Z`/`C` or LT/RT to choose a package | Offense packages use the conventional backs-tight-ends code (`11`, `12`, `21`, ...); defense packages use the DL-LB-DB label. Cards are filtered by the same phase/down legality predicate as suggestions. |
+| Call a timeout | `Timeout (T)` caller button / `TO (T)` pre-snap button / `T` | `CallTimeout` through `ExhibitionTimeouts.IsAvailable`: a timeout must remain, the phase must be `BetweenPlays`, `PlaySelection` or `PreSnap`, and the down cannot be a kickoff or try. |
+| Open settings | Pause menu via `Esc` / Start | Existing coach/settings entry point; no new authoritative setting is required by this work. |
+
+`ExhibitionSnapshot.OffenseFlip` publishes the exact mirrored `CommittedPlay` the authority is
+executing. The caller inspector, pre-snap play art, and `PlayView` options read that definition, so
+displayed formations, routes and executed assignment rows cannot disagree. The committed definition
+is also part of the state hash; a second, late, non-human, or malformed flip is rejected without
+changing the selected play or the committed alignment. Favorites live in a session-scoped
+`PlayCallerPreferences` store, so they survive a rebuilt caller, side switches, pause/settings visits
+and a rematch; they are not written to disk.
+
+Manual on-field substitutions are **not implemented**. The authority has a validated automatic
+depth-chart substitution path (`DepthChartResolver`, fatigue/injury rotation) but no user command that
+chooses a specific player swap, validates eligibility and uniqueness, or commits a new lineup. Adding
+one would require a new roster/substitution contract, which this ticket does not invent. The caller
+continues to display the authoritative automatic substitution reasons.
+
 #### Defensive reps
 
 Start with `--play --offense shotgun-slants --defense cover1 --seed 42`. Press O in practice to

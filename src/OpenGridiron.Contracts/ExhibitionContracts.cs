@@ -84,12 +84,20 @@ public enum ExhibitionCommandKind
     /// alignment. Accepted only before the snap and only once per snap.
     /// </summary>
     ManualMotion,
+
     /// <summary>
     /// Additive #23 intent: the human-controlled defense moves one listed defender to a new pre-snap
     /// alignment. Accepted only before the snap, only for the defense, and only once per snap.
     /// </summary>
     RepositionDefender,
     HotRoute, ProtectionSlide,
+
+    /// <summary>
+    /// Additive #11 intent: the human-controlled offense mirrors the selected play across the play-frame
+    /// lateral axis. Accepted at most once per call, before the snap.
+    /// </summary>
+    FlipOffensePlay,
+
     /// <summary>
     /// Additive #37 intent: the human-controlled receiving team commits a kickoff or punt return direction.
     /// Accepted only before the kick, only for the side not kicking, and only once per kick.
@@ -188,12 +196,20 @@ public enum ExhibitionEventKind
     /// <summary>An accepted #23 defensive reposition committed a new pre-snap alignment.</summary>
     RepositionDefender, HotRouteChanged, ProtectionSlideChanged,
     /// <summary>An accepted #37 receiving-team return direction is committed for the next kick.</summary>
-    ReturnCall
+    ReturnCall,
+    /// <summary>An accepted #11 offense flip committed the mirrored play definition.</summary>
+    PlayFlipped
 }
 
 public sealed record ExhibitionEvent(
     SimulationTick Tick, int Ordinal, ExhibitionEventKind Kind, TeamSide? Team = null, string? Detail = null,
     PlayRuling? Ruling = null, PenaltyFlag? Penalty = null);
+
+/// <summary>
+/// Committed lateral mirror of the selected offensive play. <see cref="CommittedPlay"/> is the exact definition
+/// the authority builds its execution plan from, so presentation art and executed assignments cannot disagree.
+/// </summary>
+public sealed record OffensePlayFlipState(string PlayId, PlayDefinition CommittedPlay);
 
 /// <summary>Committed exhibition state. ActivePlaySnapshot contains authoritative world coordinates and play-local IDs.</summary>
 public sealed record ExhibitionSnapshot(
@@ -231,6 +247,13 @@ public sealed record ExhibitionSnapshot(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ReturnVariant? ReturnCall { get; init; }
+
+    /// <summary>
+    /// Committed play mirror when the human offense has accepted a flip for the current call. Null otherwise, so
+    /// snapshots without a flip serialize and hash exactly as before.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OffensePlayFlipState? OffenseFlip { get; init; }
 }
 
 internal static class ExhibitionValidation

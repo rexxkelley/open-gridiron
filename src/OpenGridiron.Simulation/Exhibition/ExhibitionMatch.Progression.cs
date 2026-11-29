@@ -41,6 +41,8 @@ public sealed partial class ExhibitionMatch
         _hotRouteUsed = false;
         _manualMotion = null;
         _motionUsedThisSnap = false;
+        _offenseFlipped = false;
+        _flipUsedForSelectedPlay = false;
         _defenderReposition = null;
         _repositionUsedThisSnap = false;
         _returnCall = null;
@@ -121,6 +123,8 @@ public sealed partial class ExhibitionMatch
         _tryOption = option;
         _offenseId = null;
         _defenseId = null;
+        _offenseFlipped = false;
+        _flipUsedForSelectedPlay = false;
         _down = TryAt(option == TryOption.ExtraPoint
             ? _config.Ruleset.ExtraPointSpotYards : _config.Ruleset.TwoPointSpotYards);
         float spot = Math.Clamp(_down.LineOfScrimmageYardsFromOwnGoal + adjustment, 0.001f, 99.999f);
@@ -131,6 +135,8 @@ public sealed partial class ExhibitionMatch
     {
         _kickingTeam = kickingTeam;
         _possession = ScrimmageSpots.Other(kickingTeam);
+        _offenseFlipped = false;
+        _flipUsedForSelectedPlay = false;
         _down = _progression.StartSeries(_config.Ruleset.FlyTouchbackYards, Direction(_possession)) with { IsKickoff = true };
         _gameClock = _gameClock with { Running = false };
         _restartOnReady = false;
@@ -143,6 +149,8 @@ public sealed partial class ExhibitionMatch
         _defenseId = null;
         _manualMotion = null;
         _motionUsedThisSnap = false;
+        _offenseFlipped = false;
+        _flipUsedForSelectedPlay = false;
         _hurryUpActive = false;
         _hurryUpOffenseLineup = [];
         _hurryUpDefenseLineup = [];
@@ -651,6 +659,8 @@ public sealed partial class ExhibitionMatch
         _defenseId = defenseId;
         _manualMotion = null;
         _motionUsedThisSnap = false;
+        _offenseFlipped = false;
+        _flipUsedForSelectedPlay = false;
         _lastAcceleratedClockRunoffTicks = 0;
 
         Emit(ExhibitionEventKind.HurryUpStarted, _possession, offenseId);
@@ -804,6 +814,8 @@ public sealed partial class ExhibitionMatch
         _defenseId = null;
         _manualMotion = null;
         _motionUsedThisSnap = false;
+        _offenseFlipped = false;
+        _flipUsedForSelectedPlay = false;
         _playClock = default;
         _gameClock = _gameClock with { Running = false };
         Emit(ExhibitionEventKind.QuarterEnded);

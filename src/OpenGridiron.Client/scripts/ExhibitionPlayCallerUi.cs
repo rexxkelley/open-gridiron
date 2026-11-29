@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Stats;
 using OpenGridiron.Simulation.Strategy;
 using OpenGridiron.Simulation.Teams;
@@ -66,6 +67,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Label _preSnapConditionLabel;
     private readonly Label _preSnapRepositionLabel;
     private readonly HBoxContainer _audibleRow;
+    private readonly Button _preSnapFlipButton;
     private readonly HBoxContainer _adjustmentRow;
     private readonly Button _preSnapTimeoutButton;
     private PlayDefinition? _tryBlock;
@@ -94,8 +96,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private PlayCallerCategory _defenseCategory = PlayCallerCategory.Suggestions;
     private string _offenseFormationFilter = PlayCallerCatalog.AllFilter;
     private string _offenseConceptFilter = PlayCallerCatalog.AllFilter;
+    private string _offensePackageFilter = PlayCallerCatalog.AllFilter;
     private string _defenseFormationFilter = PlayCallerCatalog.AllFilter;
     private string _defenseConceptFilter = PlayCallerCatalog.AllFilter;
+    private string _defensePackageFilter = PlayCallerCatalog.AllFilter;
 
     private bool _showingOffense;
     private bool _showingTryChoice;
@@ -457,7 +461,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         _hintLabel = new Label
         {
-            Text = "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite",
+            Text = "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite  |  R/R3: Flip pre-snap",
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         _hintLabel.AddThemeFontSizeOverride("font_size", 11);
@@ -533,6 +537,19 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _audibleRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         _audibleRow.AddThemeConstantOverride("separation", 6);
         preRow.AddChild(_audibleRow);
+
+        _preSnapFlipButton = ExhibitionMenuUi.CreateMenuButton("FLIP (R/R3)");
+        _preSnapFlipButton.Name = "PreSnapFlipButton";
+        _preSnapFlipButton.CustomMinimumSize = new Vector2(104, 32);
+        _preSnapFlipButton.AddThemeFontSizeOverride("font_size", 12);
+        _preSnapFlipButton.Pressed += () =>
+        {
+            if (!_isSuspendedForPause && !_preSnapFlipButton.Disabled)
+            {
+                FlipRequested?.Invoke();
+            }
+        };
+        preRow.AddChild(_preSnapFlipButton);
 
         _adjustmentRow = new HBoxContainer
         {
@@ -649,6 +666,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action? GoForItRequested;
     public event Action<DefensiveStrengthCall>? DefensiveStrengthRequested;
     public event Action? DefenderSwitchRequested;
+    public event Action? FlipRequested;
     public event Action<DefenderStepDirection>? DefenderStepRequested;
     public event Action? DefenderStepConfirmRequested;
     public event Action? TimeoutRequested;
@@ -671,6 +689,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal string StatsSummaryText => _statsSummaryLabel.Text;
     internal string InspectorConditionText => _inspectorConditionLabel.Text;
     internal string PreSnapConditionText => _preSnapConditionLabel.Text;
+    internal string PreSnapTitleForCheck => _preSnapTitle.Text;
     internal string InspectorUsageText => _inspectorUsageLabel.Text;
     internal string OpponentInfoText => _opponentInfoLabel.Visible ? _opponentInfoLabel.Text : string.Empty;
     internal bool IsPreviousMatchupVisible => _matchupPanel.Visible;
@@ -765,7 +784,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ApplyMatchupAndOpponentInfo();
 
         int timeouts = callingTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
-        _timeoutButton.Visible = !snapshot.DownDistance.IsKickoff && !snapshot.DownDistance.IsTryAttempt && timeouts > 0;
+        _timeoutButton.Visible = ExhibitionTimeouts.IsAvailable(snapshot, callingTeam);
         _timeoutButton.Text = string.Create(CultureInfo.InvariantCulture, $"Timeout ({timeouts})");
 
         PlayCallerCardItem? lastSecondKick = isOffense && !showTryChoice && callingTeam == snapshot.Possession
@@ -907,7 +926,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = $"{team.Abbreviation} · 4TH DOWN DECISION";
         _situationLabel.Text = FormatSituation(snapshot);
-        _timeoutButton.Visible = false;
+        int timeouts = offenseTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
+        _timeoutButton.Visible = ExhibitionTimeouts.IsAvailable(snapshot, offenseTeam);
+        _timeoutButton.Text = string.Create(CultureInfo.InvariantCulture, $"Timeout ({timeouts})");
         _lastSecondKickButton.Visible = false;
         ApplyCallerInfoStrip();
         ApplyMatchupAndOpponentInfo();
@@ -1002,6 +1023,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapPanel.OffsetTop = humanOffense ? -148 : -100;
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
         {
+            bool flipped = snapshot.OffenseFlip is { } flip &&
+                string.Equals(flip.PlayId, snapshot.SelectedOffensePlayId, StringComparison.Ordinal);
             string adjustment = snapshot.ProtectionSlide switch
             {
                 ProtectionSlide.Left => " · SLIDE L",
@@ -1012,6 +1035,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             if (snapshot.HotRoute is { } hotRoute)
             {
                 adjustment += $" · HOT {ReceiverLabel(hotRoute.Slot, lineup)} {hotRoute.Route}";
+            }
+
+            if (flipped)
+            {
+                adjustment += " · FLIPPED";
             }
 
             string playName = offenseBook.TryGetValue(snapshot.SelectedOffensePlayId ?? string.Empty, out PlayDefinition? play)
@@ -1097,8 +1125,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
-        int timeouts = _callingTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
-        _preSnapTimeoutButton.Visible = !snapshot.DownDistance.IsKickoff && !snapshot.DownDistance.IsTryAttempt && timeouts > 0;
+        bool canFlip = humanOffense && !snapshot.DownDistance.IsKickoff && !snapshot.DownDistance.IsTryAttempt &&
+            snapshot.SelectedOffensePlayId is not null;
+        bool alreadyFlipped = snapshot.OffenseFlip is { } currentFlip &&
+            string.Equals(currentFlip.PlayId, snapshot.SelectedOffensePlayId, StringComparison.Ordinal);
+        _preSnapFlipButton.Visible = canFlip;
+        _preSnapFlipButton.Disabled = alreadyFlipped;
+        _preSnapFlipButton.Text = alreadyFlipped ? "FLIPPED" : "FLIP (R/R3)";
+        _preSnapTimeoutButton.Visible = ExhibitionTimeouts.IsAvailable(snapshot, _callingTeam);
         _preSnapSnapButton.Visible = humanOffense;
         _preSnapPanel.OffsetBottom = -14;
     }
@@ -1320,16 +1354,25 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal bool HasStrengthControlForCheck => _preSnapStrengthButton is { } button && button.IsVisibleInTree();
     internal bool HasPreSnapTimeoutForCheck => _preSnapTimeoutButton.IsVisibleInTree();
     internal bool HasDefenderSwitchControlForCheck => _preSnapDefenderButton is { } button && button.IsVisibleInTree();
+    internal bool HasFlipControlForCheck => _preSnapFlipButton.IsVisibleInTree() && !_preSnapFlipButton.Disabled;
     internal bool HasDefenderStepControlForCheck => _repositionButtons.Any(static button => button.IsVisibleInTree());
     internal bool HasDefenderRepositionHintForCheck =>
         _preSnapRepositionLabel.Visible && !string.IsNullOrWhiteSpace(_preSnapRepositionLabel.Text);
     internal string DefenderRepositionHintForCheck => _preSnapRepositionLabel.Text;
     internal string StrengthControlTextForCheck => _preSnapStrengthButton?.Text ?? string.Empty;
     internal string DefenderSwitchControlTextForCheck => _preSnapDefenderButton?.Text ?? string.Empty;
+    internal string FlipControlTextForCheck => _preSnapFlipButton.Text;
+    internal bool IsTimeoutControlVisibleForCheck => _timeoutButton.Visible;
+    internal bool IsPreSnapTimeoutControlVisibleForCheck => _preSnapTimeoutButton.Visible;
 
     internal bool ActivateStrengthControlForCheck() => PressPreSnapControlForCheck(_preSnapStrengthButton);
 
     internal bool ActivateDefenderSwitchControlForCheck() => PressPreSnapControlForCheck(_preSnapDefenderButton);
+
+    internal bool ActivateFlipControlForCheck() =>
+        _preSnapFlipButton.Visible && !_preSnapFlipButton.Disabled && PressPreSnapControlForCheck(_preSnapFlipButton);
+
+    internal static void ResetSharedPreferencesForCheck() => PlayCallerPreferences.Shared.Reset();
 
     internal bool HasAudibleControlForCheck(string playId) =>
         _audibleButtonsByPlay.TryGetValue(playId, out Button? button) && button.IsVisibleInTree();
@@ -1527,6 +1570,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 GetViewport()?.SetInputAsHandled();
                 return;
             }
+        }
+
+        if (_preSnapPanel.Visible && PlayFlipControls.IsFlipInput(@event) &&
+            _preSnapFlipButton.Visible && !_preSnapFlipButton.Disabled)
+        {
+            FlipRequested?.Invoke();
+            GetViewport()?.SetInputAsHandled();
+            return;
         }
 
         if (@event is InputEventKey { PhysicalKeycode: Key.T } &&
@@ -1804,7 +1855,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 _tabsRow.Visible = true;
                 _playGrid.Columns = 3;
                 _hintLabel.Text =
-                    "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite";
+                    "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite  |  R/R3: Flip pre-snap";
 
                 // Bumper hint left
                 var lbHint = new Label { Text = "[Q/LB]", VerticalAlignment = VerticalAlignment.Center };
@@ -1869,10 +1920,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                         string captured = filter;
                         _visibleSubFilterLabels.Add(filter);
                         bool selected = string.Equals(filter, activeFilter, StringComparison.Ordinal);
-                        string pillText = ActiveCategory == PlayCallerCategory.Formation
-                            ? PlayCallerInsights.FormationPillLabel(filter,
-                                PlayCallerInsights.CountPlaysInFormation(playbook, _showingOffense, filter))
-                            : filter;
+                        string pillText = ActiveCategory switch
+                        {
+                            PlayCallerCategory.Formation => PlayCallerInsights.FormationPillLabel(filter,
+                                PlayCallerInsights.CountPlaysInFormation(playbook, _showingOffense, filter)),
+                            PlayCallerCategory.Package => PlayCallerCatalog.PersonnelPackageLabel(filter, _showingOffense),
+                            _ => filter
+                        };
                         Button pill = ExhibitionMenuUi.CreateMenuButton(pillText, primary: selected);
                         pill.CustomMinimumSize = new Vector2(0, 24);
                         pill.AddThemeFontSizeOverride("font_size", 11);
@@ -2604,8 +2658,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     {
         (true, PlayCallerCategory.Formation) => _offenseFormationFilter,
         (true, PlayCallerCategory.PlayType) => _offenseConceptFilter,
+        (true, PlayCallerCategory.Package) => _offensePackageFilter,
         (false, PlayCallerCategory.Formation) => _defenseFormationFilter,
         (false, PlayCallerCategory.PlayType) => _defenseConceptFilter,
+        (false, PlayCallerCategory.Package) => _defensePackageFilter,
         _ => PlayCallerCatalog.AllFilter
     };
 
@@ -2619,11 +2675,17 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             case (true, PlayCallerCategory.PlayType):
                 _offenseConceptFilter = filter;
                 break;
+            case (true, PlayCallerCategory.Package):
+                _offensePackageFilter = filter;
+                break;
             case (false, PlayCallerCategory.Formation):
                 _defenseFormationFilter = filter;
                 break;
             case (false, PlayCallerCategory.PlayType):
                 _defenseConceptFilter = filter;
+                break;
+            case (false, PlayCallerCategory.Package):
+                _defensePackageFilter = filter;
                 break;
         }
     }
