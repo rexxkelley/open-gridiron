@@ -81,6 +81,14 @@ public sealed record KickLiveSnapshot(
     /// <summary>The kick being played live. Null from producers that predate field-goal and try kicks.</summary>
     public KickKind? Kind { get; init; }
 
+    /// <summary>
+    /// The committed #37 return direction the live unit is executing. Null when the receiving side made no call
+    /// or the kick has no return. Additive and omitted from serialization when null.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReturnVariant? ReturnCall { get; init; }
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Players);

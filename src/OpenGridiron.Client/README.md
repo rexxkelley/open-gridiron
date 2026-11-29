@@ -533,8 +533,11 @@ Exact 11v11 play recordings use backend `m4-play-v7`. Record fresh tapes for thi
 Phase-specific special teams are selected in the play caller: a kicked try opens a two-card PAT
 defense menu (`field-goal-block` / `field-goal-safe`) before the offense kick meter, and fourth
 down opens a Punt / Field Goal / Go For It decision instead of the old pre-snap Punt and FG
-buttons. Kickoff and punt return variants, fakes and trick plays are not executed by the
-authority yet, so the menus intentionally omit them; issue #37 is therefore only partially met.
+buttons. The receiving human also gets a separate return strip: kickoff offers Middle / Left /
+Right, and a fourth-down punt look adds Fair Catch. The committed call reaches the authority and
+the live kick executes it. Fakes and trick plays are still not executed by the authority because
+there is no fake-kick mechanic, so the menus intentionally omit them; see
+[Return calls (#37)](#return-calls-37).
 The [Batch 5 offense scenarios](../../docs/milestones/batch-5-live-offense.md) include pocket,
 exchange, catch and carrier checks.
 
@@ -595,6 +598,48 @@ the calm-wind/no-wind-model cue, a seeded 45-yard make and miss through
 `SpecialTeamsResolver`, the read-only 3D aim guide, expired-banner clearing, and that the meter
 refuses to open over the coin toss. It prints
 `OPENGRIDIRON_KICK_AIM_OK profiles=5 wind=calm timing=keyboard+pad distance=short-long aim=off-center seeded=make+miss coinToss=clear`.
+
+### Return calls (#37)
+
+The receiving human calls the return from a compact strip that sits beside the kicking team's
+caller while a kick is still possible:
+
+| Phase | Offered calls | Where |
+|---|---|---|
+| Kickoff PlaySelection or PreSnap | Middle, Left, Right | Top-right return strip, even when the kicking caller is also open |
+| Fourth-down PlaySelection or PreSnap punt look | Middle, Left, Right, Fair Catch | Top-right return strip beside the 4th-down decision or defensive pre-snap bar |
+
+The strip sends `ExhibitionCommandKind.ReturnCall`; it never moves a player. The authority checks
+the receiving team, human control, the kick phase, the fair-catch restriction and the one-call
+limit before committing. The committed value is displayed (`CALLED: LEFT`) and the live kick
+publishes the same value on `KickLive.ReturnCall`. Middle/Left/Right bias the returner's lane,
+later cuts and the receiving blockers' leverage; coverage can still force a different cut, so the
+call is not a scripted result. Fair Catch ends an in-flight punt at the catch with the existing
+receiving spot. A punt that grounds is not a fair catch. An onside kick has no return, so a
+kickoff call is not executed if the kicking team declares an onside. The call stays out of the
+ordinary scrimmage caller and is expired by a scrimmage snap.
+
+Manual check:
+
+1. Start a human-vs-human short game and choose to receive the kickoff. The return strip appears
+   with Middle / Left / Right and no Fair Catch. Press Left and confirm `CALLED: LEFT`; the other
+   controls disable.
+2. Kick off. Once the kick is live, the returner's initial lane and the blocking leverage follow
+   the called side; the result banner still reports the authoritative outcome.
+3. On a fourth down, open the punt look. The strip adds Fair Catch. Call it, punt, and confirm the
+   whistle is a fair catch at the catch spot rather than a return.
+4. Confirm the strip is absent from the normal first/second/third-down scrimmage caller and after
+   the kick.
+
+`--exhibition-check` covers the same production strip and authority: it presses Left on a kickoff,
+asserts the displayed call equals `KickLive.ReturnCall`, verifies Fair Catch only appears for the
+punt look, and verifies the strip is hidden in the scrimmage caller. It prints
+`OPENGRIDIRON_RETURN_CALLS_OK kickoff=Left displayed=executed puntFairCatch=True scrimmageHidden=True`.
+
+**Known gap.** Fakes, fake punts/field goals, trick returns and surprise onside kicks are not
+implemented. The authority starts a live kick from `KickIntent` and a scrimmage play from `Snap`;
+it has no fake-kick mechanic, typed command or ruling. The menus omit those calls rather than
+inventing an unavailable option.
 
 #### Situational suggestions manual scenario (Issue #9)
 

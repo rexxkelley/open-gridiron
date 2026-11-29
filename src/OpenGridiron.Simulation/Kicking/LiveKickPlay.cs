@@ -27,7 +27,8 @@ public sealed record KickLiveStart(
     RulesetDefinition Ruleset,
     ulong Seed,
     long StartTick,
-    PlayDefinition? BlockPlay = null);
+    PlayDefinition? BlockPlay = null,
+    ReturnVariant? ReturnCall = null);
 
 /// <summary>
 /// Single authoritative writer for a live kickoff or punt. Twenty-two actors move under AI (or one
@@ -91,6 +92,7 @@ public sealed partial class LiveKickPlay : IDisposable
     private float _observedMaxHeight;
     private float _hangTimeSeconds;
     private float _returnTargetY;
+    private float? _returnLanePreference;
     private int _nextLaneDecisionTick;
     private bool _crossedGoalInFlight;
     private bool _hasCommand;
@@ -116,7 +118,11 @@ public sealed partial class LiveKickPlay : IDisposable
             start.KickingAttackSign is not (-1 or 1) || !start.Intent.IsValid() || start.Intent.Kind != start.Kind ||
             !float.IsFinite(start.KickSpotX) || !float.IsFinite(start.LineOfScrimmageX) ||
             MathF.Abs(start.KickSpotX) > EndLine || MathF.Abs(start.LineOfScrimmageX) > EndLine ||
-            start.StartTick < 0 || start.StartTick > long.MaxValue - MaximumTicks)
+            start.StartTick < 0 || start.StartTick > long.MaxValue - MaximumTicks ||
+            start.ReturnCall is { } returnCall &&
+                (!Enum.IsDefined(returnCall) ||
+                 start.Kind is not (KickKind.Kickoff or KickKind.Punt) ||
+                 start.Kind == KickKind.Kickoff && returnCall == ReturnVariant.FairCatch))
         {
             throw new ArgumentException("The live kick start is not a valid kick.", nameof(start));
         }
@@ -969,15 +975,24 @@ public sealed partial class LiveKickPlay : IDisposable
         float bestScore = float.NegativeInfinity;
         float bestLane = _returnTargetY;
         float currentY = carrier.Position.Y;
-        for (int candidate = -2; candidate <= 2; candidate++)
+        int last = _returnLanePreference is null ? 2 : 3;
+        for (int candidate = -2; candidate <= last; candidate++)
         {
-            float lane = Math.Clamp(currentY + candidate * 5f, -Sideline + 2.2f, Sideline - 2.2f);
+            float lane = candidate == 3
+                ? _returnLanePreference!.Value
+                : Math.Clamp(currentY + candidate * 5f, -Sideline + 2.2f, Sideline - 2.2f);
             var point = new Vector2(carrier.Position.X - _start.KickingAttackSign * 8f, lane);
             float space = NearestKickingDistance(point);
             float score = space - MathF.Abs(lane - currentY) * 0.25f;
             if (candidate == 0)
             {
                 score += 0.6f;
+            }
+
+            if (_returnLanePreference is { } preferred)
+            {
+                // The called direction is a preference, not a script: a closed lane can still force a cut.
+                score -= MathF.Abs(lane - preferred) * 0.9f;
             }
 
             if (score > bestScore)
@@ -1073,7 +1088,10 @@ public sealed partial class LiveKickPlay : IDisposable
         Vector2 focus = _carrierIndex >= 0
             ? new Vector2(_actors[_carrierIndex].Position.X, _actors[_carrierIndex].Position.Y)
             : new Vector2(_ballPosition.X, _ballPosition.Y);
-        return new Vector2(focus.X - _start.KickingAttackSign * 3f, actor.Lane);
+        float lane = _returnLanePreference is { } preferred
+            ? actor.Lane * 0.6f + preferred * 0.4f
+            : actor.Lane;
+        return new Vector2(focus.X - _start.KickingAttackSign * 3f, lane);
     }
 
     private Vector2 NearestOpponentPosition(LiveActor actor, LiveRole role, float radius, out bool found)
@@ -1664,7 +1682,8 @@ public sealed partial class LiveKickPlay : IDisposable
         }
 
         ReleaseKickoffUnits();
-        if (_start.Kind == KickKind.Punt && _start.Intent.FairCatchSignaled)
+        if (_start.Kind == KickKind.Punt &&
+            (_start.ReturnCall == ReturnVariant.FairCatch || _start.Intent.FairCatchSignaled))
         {
             Finish(KickResultKind.FairCatch, catchSpot.X, carrier: false);
             return;
@@ -1684,10 +1703,28 @@ public sealed partial class LiveKickPlay : IDisposable
         _carrierIndex = index;
         _fieldedSpot = _ballPosition with { Z = 0 };
         _hasFieldedSpot = true;
-        _returnTargetY = actor.Position.Y;
+        _returnLanePreference = CommittedReturnLane(actor);
+        _returnTargetY = _returnLanePreference ?? actor.Position.Y;
         _nextLaneDecisionTick = _elapsedTicks + 1;
         _phase = KickLivePhase.Return;
         MoveHeldBall(actor);
+    }
+
+    private float? CommittedReturnLane(LiveActor actor)
+    {
+        if (_start.ReturnCall is not { } call)
+        {
+            return null;
+        }
+
+        float lane = call switch
+        {
+            ReturnVariant.Middle => actor.Position.Y * 0.25f,
+            ReturnVariant.Left => actor.Position.Y - _start.KickingAttackSign * 10f,
+            ReturnVariant.Right => actor.Position.Y + _start.KickingAttackSign * 10f,
+            _ => actor.Position.Y
+        };
+        return Math.Clamp(lane, -Sideline + 2.2f, Sideline - 2.2f);
     }
 
     private bool TryFieldLooseBall()
@@ -2103,7 +2140,11 @@ public sealed partial class LiveKickPlay : IDisposable
         var ball = new KickBallSnapshot(_ballPosition, _ballVelocity, _ballInFlight, carrier);
         var tick = new SimulationTick(_start.StartTick + _elapsedTicks);
         var match = new MatchSnapshot(_start.MatchId, tick, players, contact: BuildContactSnapshot());
-        return new KickLiveSnapshot(match, ball, _phase, _elapsedTicks, controlled, _outcome) { Kind = _start.Kind };
+        return new KickLiveSnapshot(match, ball, _phase, _elapsedTicks, controlled, _outcome)
+        {
+            Kind = _start.Kind,
+            ReturnCall = _start.ReturnCall
+        };
     }
 
     private ContactSnapshot? BuildContactSnapshot()
