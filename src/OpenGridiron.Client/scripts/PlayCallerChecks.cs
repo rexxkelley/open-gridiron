@@ -921,11 +921,14 @@ internal static class PlayCallerChecks
             "The pre-snap bar must not offer a personnel-changing audible.");
 
         // Run call -> quick pass audible through the production button path.
-        Require(caller.ActivateAudibleControlForCheck("shotgun-inside-zone"), "The run audible control must activate.");
+        Require(caller.HandleOffenseAdjustmentInput(new InputEventJoypadButton { Pressed = true, ButtonIndex = JoyButton.Y }) &&
+                caller.HandleOffenseAdjustmentInput(new InputEventJoypadButton { Pressed = true, ButtonIndex = JoyButton.A }),
+            "Gamepad Y must focus the first audible and A must activate it.");
         controller.AdvanceOneAuthoritativeTick();
         Require(controller.Match.Snapshot.SelectedOffensePlayId == "shotgun-inside-zone",
             "The compatible run audible must commit.");
-        Require(caller.ActivateAudibleControlForCheck("shotgun-slants"), "The quick-pass audible control must activate.");
+        Require(caller.HandleOffenseAdjustmentInput(new InputEventKey { Pressed = true, PhysicalKeycode = Key.Enter }),
+            "Keyboard Enter must activate the focused quick-pass audible after the caller rebuilds.");
         controller.AdvanceOneAuthoritativeTick();
         snap = controller.Match.Snapshot;
         Require(snap.SelectedOffensePlayId == "shotgun-slants" && snap.Phase == ExhibitionPhase.PreSnap,
@@ -945,7 +948,7 @@ internal static class PlayCallerChecks
         IReadOnlyList<HotRouteState> hotRoutes = controller.Match.GetHotRouteOptions();
         Require(hotRoutes.Count > 0 && caller.HasHotRouteControlForCheck,
             "PreSnap must expose at least one legal hot-route control.");
-        Require(caller.HotRouteControlTextForCheck.StartsWith("Hot P", StringComparison.Ordinal),
+        Require(caller.HotRouteControlTextForCheck.StartsWith("Hot #", StringComparison.Ordinal),
             $"The hot-route control must name its receiver, got '{caller.HotRouteControlTextForCheck}'.");
         HotRouteState requested = hotRoutes[0];
         Require(caller.ActivateHotRouteControlForCheck(), "The hot-route control must activate.");

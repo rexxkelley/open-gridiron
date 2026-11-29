@@ -51,6 +51,7 @@ public sealed class AudibleHotRouteProtectionTests
         Assert.DoesNotContain("goal-line-power", audibles);
         Assert.DoesNotContain("singleback-curl-flat", audibles);
         Assert.DoesNotContain("qb-spike", audibles);
+        Assert.DoesNotContain("shotgun-slants", audibles);
     }
 
     [Fact]
@@ -62,6 +63,7 @@ public sealed class AudibleHotRouteProtectionTests
         ImmutableArray<int> lineup = fixture.OffenseLineup();
         string preSnapHash = fixture.Match.Snapshot.StateHash;
 
+        Assert.False(fixture.TrySubmit(offense, ExhibitionCommandKind.Audible, "shotgun-slants"));
         Assert.False(fixture.TrySubmit(offense, ExhibitionCommandKind.Audible, "goal-line-power"));
         Assert.False(fixture.TrySubmit(offense, ExhibitionCommandKind.Audible, "singleback-curl-flat"));
         Assert.False(fixture.TrySubmit(offense, ExhibitionCommandKind.Audible, "qb-spike"));
@@ -141,8 +143,9 @@ public sealed class AudibleHotRouteProtectionTests
                 : slot).ToArray()
         };
 
-        Assert.False(HotRouteRules.TryCreate(adjusted, 3, RouteKind.Post, out _, out string reason));
+        Assert.False(HotRouteRules.TryCreate(adjusted, 3, RouteKind.Corner, out _, out string reason));
         Assert.Contains("field", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.True(HotRouteRules.TryCreate(adjusted, 3, RouteKind.Post, out _, out _));
         Assert.True(HotRouteRules.TryCreate(adjusted, 3, RouteKind.Streak, out HotRouteState streak, out _));
         Assert.Equal(RouteKind.Streak, streak.Route);
     }
@@ -183,6 +186,22 @@ public sealed class AudibleHotRouteProtectionTests
             protectionSlide: ProtectionSlide.Right));
         Assert.Equal(liveHash, fixture.Match.Snapshot.StateHash);
         AssertLineup(lineup, fixture);
+    }
+
+    [Fact]
+    public void AudibleThatDropsSlideDoesNotRestoreItsAllowance()
+    {
+        using var fixture = new Fixture();
+        TeamSide offense = fixture.Match.Snapshot.Possession;
+        fixture.EnterPreSnap("shotgun-slants", "cover1-blitz");
+        Assert.True(fixture.Match.CanSetProtectionSlide());
+        fixture.Submit(offense, ExhibitionCommandKind.ProtectionSlide, protectionSlide: ProtectionSlide.Left);
+        fixture.Submit(offense, ExhibitionCommandKind.Audible, "shotgun-inside-zone");
+        fixture.Submit(offense, ExhibitionCommandKind.Audible, "shotgun-verticals");
+        Assert.Equal(ProtectionSlide.None, fixture.Match.Snapshot.ProtectionSlide);
+        Assert.False(fixture.Match.CanSetProtectionSlide());
+        Assert.False(fixture.TrySubmit(offense, ExhibitionCommandKind.ProtectionSlide,
+            protectionSlide: ProtectionSlide.Right));
     }
 
     [Fact]

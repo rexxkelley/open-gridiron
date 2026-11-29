@@ -419,7 +419,7 @@ internal sealed class PlayView
         _help.AddThemeColorOverride("font_color", new Color("#dce9f2"));
         _helpPanel.AddChild(_help);
 
-        RebuildReceiverBadges();
+        RebuildReceiverBadges(initial);
         Reset(initial);
     }
 
@@ -601,14 +601,14 @@ internal sealed class PlayView
     }
 
     /// <summary>M5 selection changes swap the playbook pair before tick zero is rebuilt.</summary>
-    public void SetOptions(PlayOptions options)
+    public void SetOptions(PlayOptions options, MatchSnapshot? alignment = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
         _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
         _visuals = PlayVisuals.Build(options);
         _defensiveStrength = DefensiveStrength.Resolve(options);
-        RebuildReceiverBadges();
+        RebuildReceiverBadges(alignment);
         _assignmentLabelsDirty = true;
         UpdatePlayArtVisibility();
         if (FilmVisible)
@@ -1152,7 +1152,10 @@ internal sealed class PlayView
                     ? isSelected ? 30 : 27
                     : isSelected ? 44 : 38;
                 ContactActor actor = _world.Actors[player];
-                float clearance = phase == PlayPhase.PreSnap && MathF.Abs(actor.Root.Position.Z) < 6f ? 2f : 1.18f;
+                bool nearMiddle = MathF.Abs(actor.Root.Position.Z) < 6f;
+                bool fakeBack = player.Value == 2 &&
+                    _options.Offense.Concept is PlayConcept.PlayAction or PlayConcept.Bootleg;
+                float clearance = phase == PlayPhase.PreSnap && nearMiddle && !fakeBack ? 2f : 1.18f;
                 badge.Position = Vector3.Up * (actor.Height + clearance);
             }
         }
@@ -1312,7 +1315,7 @@ internal sealed class PlayView
         _ => TouchColor
     };
 
-    private void RebuildReceiverBadges()
+    private void RebuildReceiverBadges(MatchSnapshot? alignment)
     {
         for (int i = 0; i < _receiverBadges.Count; i++)
         {
@@ -1321,7 +1324,7 @@ internal sealed class PlayView
 
         _receiverBadges.Clear();
         _eligibleOrder.Clear();
-        foreach (PlayerId eligible in ForwardPassEligibility.EligibleReceivers(_options))
+        foreach (PlayerId eligible in PlayRouteGeometry.EligibleReceivers(_options, alignment))
         {
             _eligibleOrder.Add(eligible);
         }

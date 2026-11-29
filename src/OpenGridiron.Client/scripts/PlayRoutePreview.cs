@@ -153,7 +153,7 @@ internal sealed class PlayRoutePreview
             if (PlayOffenseArt.IsMotionRow(row))
             {
                 DrawMotionTrace(row);
-                usedLabels = AddLabel(usedLabels, FormattableString.Invariant($"⇢ MOTION P{row.Player.Value}"),
+                usedLabels = AddLabel(usedLabels, "⇢ MOTION",
                     PracticeField.Point(row.AuthoredMeters).Lerp(PracticeField.Point(row.AnchorMeters), 0.25f),
                     new Color("#ffd36e"));
             }
@@ -195,7 +195,8 @@ internal sealed class PlayRoutePreview
             DrawRibbon(path, 0.14f, _run);
         }
 
-        return AddLabel(usedLabels, "▶ RUN", end, new Color("#ffab4c"));
+        string label = offense.Concept == PlayConcept.RunPassOption ? "▶ GIVE" : "▶ RUN";
+        return AddLabel(usedLabels, label, end, new Color("#ffab4c"));
     }
 
     private void DrawRoute(Vector3[] path, Material material, float width)

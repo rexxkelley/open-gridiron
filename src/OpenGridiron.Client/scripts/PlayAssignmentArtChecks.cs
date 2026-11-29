@@ -524,6 +524,14 @@ internal static class PlayAssignmentArtChecks
             "A committed pre-snap shift must draw a motion trace.");
         Require(view.OffenseArtLabelCount > 0,
             "The motion trace must publish its MOTION label.");
+
+        PlaySlot slot = verticals.Slots.Single(static candidate => candidate.Slot == 3);
+        PlayAssignment assignment = verticals.Assignments.Single(static candidate => candidate.Slot == 3);
+        MatchSnapshot crossed = MovePlayer(snapshot, new PlayerId(4),
+            new FieldPoint(0f, -slot.AlignmentMeters.Y - 1f, 0f));
+        Vector3[] path = PlayRouteGeometry.RouteWorldPoints(options, slot, assignment, crossed);
+        Require(path[^1].Z < path[0].Z,
+            "A receiver shifted across the formation must break his post back inside from the committed side.");
         return 1;
     }
 

@@ -80,7 +80,7 @@ internal static class PlayOffenseArt
             Vector3 authored = frame.ToWorld(new Vector3(slot.AlignmentMeters.X, slot.AlignmentMeters.Y, 0f));
             Vector3 anchor = positions.TryGetValue(player, out Vector3 committed) ? committed : authored;
             (OffenseArtFamily family, string tag, string detail) = Describe(
-                assignment, selectedTarget == player);
+                options.Offense.Concept, assignment, selectedTarget == player);
             bool checkdown = assignment.Kind == AssignmentKind.CheckRelease;
             rows.Add(new OffenseArtRow(
                 player,
@@ -106,8 +106,7 @@ internal static class PlayOffenseArt
 
     /// <summary>True when the committed pose has moved far enough from the authored alignment to draw motion.</summary>
     internal static bool IsMotionRow(in OffenseArtRow row) =>
-        row.Kind is AssignmentKind.PassRoute or AssignmentKind.CheckRelease or AssignmentKind.Carry &&
-        row.MotionMeters > MotionThresholdMeters;
+        row.Eligible && row.MotionMeters > MotionThresholdMeters;
 
     /// <summary>
     /// Compact pre-snap receiver label: the active device binding, the roster identity and the assignment symbol.
@@ -125,7 +124,12 @@ internal static class PlayOffenseArt
             return binding;
         }
 
-        (_, string tag, string detail) = Describe(assignment, selectedTarget == player);
+        (_, string tag, string detail) = Describe(options.Offense.Concept, assignment, selectedTarget == player);
+        if (IsOptionRead(options.Offense, slot.Slot))
+        {
+            tag = "RPO READ";
+        }
+
         string identityText = identity is null
             ? FormattableString.Invariant($"P{player.Value} · {PlayVisuals.RoleLabel(slot.Role)}")
             : identity.FormatOverheadText(isControlled: false, isBallCarrier: false);
@@ -155,11 +159,13 @@ internal static class PlayOffenseArt
         offense.Assignments.FirstOrDefault(candidate => candidate.Slot == slot);
 
     private static (OffenseArtFamily Family, string Tag, string Detail) Describe(
-        PlayAssignment assignment, bool selected) => assignment.Kind switch
+        PlayConcept concept, PlayAssignment assignment, bool selected) => assignment.Kind switch
         {
             AssignmentKind.PassRoute when selected => (OffenseArtFamily.Primary, "TGT", RouteName(assignment.Route)),
             AssignmentKind.PassRoute => (OffenseArtFamily.Secondary, "SEC", RouteName(assignment.Route)),
             AssignmentKind.CheckRelease => (OffenseArtFamily.Checkdown, "CHK", RouteName(assignment.Route)),
+            AssignmentKind.Carry when concept is PlayConcept.PlayAction or PlayConcept.Bootleg =>
+                (OffenseArtFamily.Other, "FAKE", "MESH"),
             AssignmentKind.Carry => (OffenseArtFamily.Run, "RUN", "CARRY"),
             AssignmentKind.PassProtect => (OffenseArtFamily.PassProtect, "PRO", "PROTECT"),
             AssignmentKind.RunBlock => (OffenseArtFamily.RunBlock, "BLK", "BLOCK"),
