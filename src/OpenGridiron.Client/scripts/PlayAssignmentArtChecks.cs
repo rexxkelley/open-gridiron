@@ -29,6 +29,7 @@ internal static class PlayAssignmentArtChecks
         PlayDefinition verticals = Load(setup, "shotgun-verticals", offense: true);
         PlayDefinition levels = Load(setup, "shotgun-levels", offense: true);
         PlayDefinition outsideZone = Load(setup, "shotgun-outside-zone", offense: true);
+        PlayDefinition bubble = Load(setup, "shotgun-bubble-rpo", offense: true);
         PlayDefinition weakCounter = Load(setup, "weak-i-counter", offense: true);
         PlayDefinition base43 = Load(setup, "base-43-cover2", offense: false);
         PlayDefinition goalLineBear = Load(setup, "goal-line-bear", offense: false);
@@ -63,7 +64,7 @@ internal static class PlayAssignmentArtChecks
         checks += CheckStrengthFlip(slants, dimePressure);
         checks += CheckMotionStrength(slants, verticals, dimePressure);
         checks += CheckProtectionSlide(slants, dimePressure);
-        checks += CheckProductionView(host, slants, verticals, levels, outsideZone, base43, dimePressure);
+        checks += CheckProductionView(host, slants, verticals, levels, outsideZone, bubble, base43, dimePressure);
         GD.Print(FormattableString.Invariant(
             $"OPENGRIDIRON_ASSIGNMENT_ART_OK checks={checks} balanced_box=7 overload_box=9 directions=2 fronts=2 branches=release+break"));
         return checks;
@@ -77,8 +78,7 @@ internal static class PlayAssignmentArtChecks
         PlayOptions options = CreateOptions(offense, defense, attackSign, call);
         using MatchRunner runner = PlayDrill.Create(options);
         MatchSnapshot snapshot = runner.Snapshot;
-        DefensiveStrengthState strength = DefensiveStrength.Resolve(options);
-        ProtectionRead read = PlayProtectionArt.Read(options, snapshot, strength);
+        ProtectionRead read = PlayProtectionArt.Read(options, snapshot);
         Require(read.BoxTotal == total,
             $"{offense.Id} vs {defense.Id}: expected {total} box defenders, read {read.BoxTotal}.");
         Require(read.BoxLeft == left && read.BoxRight == right && read.BoxMiddle == middle,
@@ -121,8 +121,8 @@ internal static class PlayAssignmentArtChecks
             : assignment)];
         PlayDefinition varied = defense with { Assignments = changed };
         PlayOptions rerouted = committed with { Defense = varied };
-        ProtectionRead first = PlayProtectionArt.Read(committed, snapshot, DefensiveStrength.Resolve(committed));
-        ProtectionRead second = PlayProtectionArt.Read(rerouted, snapshot, DefensiveStrength.Resolve(rerouted));
+        ProtectionRead first = PlayProtectionArt.Read(committed, snapshot);
+        ProtectionRead second = PlayProtectionArt.Read(rerouted, snapshot);
         Require(first.Banner == second.Banner && first.Mike == second.Mike &&
             first.BoxTotal == second.BoxTotal && first.BoxLeft == second.BoxLeft &&
             first.BoxRight == second.BoxRight && first.BoxMiddle == second.BoxMiddle,
@@ -134,17 +134,20 @@ internal static class PlayAssignmentArtChecks
     {
         PlayOptions auto = CreateOptions(offense, defense, attackSign: 1, DefensiveStrengthCall.Auto);
         using MatchRunner autoRunner = PlayDrill.Create(auto);
-        ProtectionRead autoRead = PlayProtectionArt.Read(auto, autoRunner.Snapshot, DefensiveStrength.Resolve(auto));
+        ProtectionRead autoRead = PlayProtectionArt.Read(auto, autoRunner.Snapshot);
         PlayOptions flip = CreateOptions(offense, defense, attackSign: 1, DefensiveStrengthCall.Flip);
         using MatchRunner flipRunner = PlayDrill.Create(flip);
-        ProtectionRead flipRead = PlayProtectionArt.Read(flip, flipRunner.Snapshot, DefensiveStrength.Resolve(flip));
+        ProtectionRead flipRead = PlayProtectionArt.Read(flip, flipRunner.Snapshot);
         Require(autoRead.Mike is not null && flipRead.Mike == autoRead.Mike,
             "A strength flip must keep the same designated Mike when the front is mirrored.");
         Require(autoRead.MikeLateralMeters > 0 && flipRead.MikeLateralMeters < 0,
             "A strength flip must mirror the Mike's lateral alignment.");
-        Require(autoRead.Banner.Contains("STRONG L", StringComparison.Ordinal) &&
-            flipRead.Banner.Contains("STRONG R", StringComparison.Ordinal),
-            "The field banner must publish the applied strength side.");
+        Require(DefensiveStrength.Resolve(auto).Applied == StrengthSide.Left &&
+            DefensiveStrength.Resolve(flip).Applied == StrengthSide.Right,
+            "The fixture must commit both applied strengths.");
+        Require(!autoRead.Banner.Contains("STRONG", StringComparison.Ordinal) &&
+            autoRead.Banner == flipRead.Banner,
+            "Identical visible counts must not disclose the opponent's strength call in the banner.");
 
         // Detached man corners keep their receiver, so this dime front's overhang stays on the left even when the
         // front reflects. An all-zone variant of the same alignment isolates the pure strength-flip count.
@@ -152,11 +155,11 @@ internal static class PlayAssignmentArtChecks
         PlayOptions zoneAuto = CreateOptions(offense, zoneVariant, attackSign: 1, DefensiveStrengthCall.Auto);
         using MatchRunner zoneAutoRunner = PlayDrill.Create(zoneAuto);
         ProtectionRead zoneAutoRead = PlayProtectionArt.Read(
-            zoneAuto, zoneAutoRunner.Snapshot, DefensiveStrength.Resolve(zoneAuto));
+            zoneAuto, zoneAutoRunner.Snapshot);
         PlayOptions zoneFlip = CreateOptions(offense, zoneVariant, attackSign: 1, DefensiveStrengthCall.Flip);
         using MatchRunner zoneFlipRunner = PlayDrill.Create(zoneFlip);
         ProtectionRead zoneFlipRead = PlayProtectionArt.Read(
-            zoneFlip, zoneFlipRunner.Snapshot, DefensiveStrength.Resolve(zoneFlip));
+            zoneFlip, zoneFlipRunner.Snapshot);
         Require(zoneFlipRead.BoxLeft == zoneAutoRead.BoxRight &&
             zoneFlipRead.BoxRight == zoneAutoRead.BoxLeft &&
             zoneFlipRead.BoxTotal == zoneAutoRead.BoxTotal,
@@ -169,13 +172,13 @@ internal static class PlayAssignmentArtChecks
         PlayOptions baseline = CreateOptions(offense, defense, attackSign: 1, DefensiveStrengthCall.Auto);
         using MatchRunner baselineRunner = PlayDrill.Create(baseline);
         ProtectionRead noSlide = PlayProtectionArt.Read(
-            baseline, baselineRunner.Snapshot, DefensiveStrength.Resolve(baseline));
+            baseline, baselineRunner.Snapshot);
         Require(!noSlide.Banner.Contains("SLIDE", StringComparison.Ordinal),
             "An unadjusted protection call must not publish a slide tag.");
 
         PlayOptions left = baseline with { ProtectionSlide = ProtectionSlide.Left };
         using MatchRunner leftRunner = PlayDrill.Create(left);
-        ProtectionRead leftRead = PlayProtectionArt.Read(left, leftRunner.Snapshot, DefensiveStrength.Resolve(left));
+        ProtectionRead leftRead = PlayProtectionArt.Read(left, leftRunner.Snapshot);
         Require(leftRead.Banner.Contains("SLIDE L", StringComparison.Ordinal),
             $"A left slide must appear in the protection read, got '{leftRead.Banner}'.");
         Require(leftRead.Protectors == noSlide.Protectors && leftRead.BoxTotal == noSlide.BoxTotal &&
@@ -184,7 +187,7 @@ internal static class PlayAssignmentArtChecks
 
         PlayOptions right = baseline with { ProtectionSlide = ProtectionSlide.Right };
         using MatchRunner rightRunner = PlayDrill.Create(right);
-        ProtectionRead rightRead = PlayProtectionArt.Read(right, rightRunner.Snapshot, DefensiveStrength.Resolve(right));
+        ProtectionRead rightRead = PlayProtectionArt.Read(right, rightRunner.Snapshot);
         Require(rightRead.Banner.Contains("SLIDE R", StringComparison.Ordinal) &&
             !rightRead.Banner.Contains("SLIDE L", StringComparison.Ordinal),
             $"A right slide must publish only its own direction, got '{rightRead.Banner}'.");
@@ -192,7 +195,7 @@ internal static class PlayAssignmentArtChecks
         PlayOptions center = baseline with { ProtectionSlide = ProtectionSlide.Center };
         using MatchRunner centerRunner = PlayDrill.Create(center);
         ProtectionRead centerRead = PlayProtectionArt.Read(
-            center, centerRunner.Snapshot, DefensiveStrength.Resolve(center));
+            center, centerRunner.Snapshot);
         Require(centerRead.Banner.Contains("SLIDE C", StringComparison.Ordinal),
             $"A center slide must appear in the protection read, got '{centerRead.Banner}'.");
         return 1;
@@ -205,7 +208,7 @@ internal static class PlayAssignmentArtChecks
         PlayOptions original = CreateOptions(verticals, zoneVariant, attackSign: 1, DefensiveStrengthCall.Auto);
         using MatchRunner originalRunner = PlayDrill.Create(original);
         ProtectionRead before = PlayProtectionArt.Read(
-            original, originalRunner.Snapshot, DefensiveStrength.Resolve(original));
+            original, originalRunner.Snapshot);
 
         PlaySlot[] motionedSlots = [.. verticals.Slots.Select(slot => slot.Slot switch
         {
@@ -221,7 +224,7 @@ internal static class PlayAssignmentArtChecks
         using MatchRunner motionedRunner = PlayDrill.Create(motioned);
         DefensiveStrengthState strength = DefensiveStrength.Resolve(motioned);
         Require(strength.Mirrored, "An eligible defense must mirror the motioned strength.");
-        ProtectionRead after = PlayProtectionArt.Read(motioned, motionedRunner.Snapshot, strength);
+        ProtectionRead after = PlayProtectionArt.Read(motioned, motionedRunner.Snapshot);
         Require(after.BoxLeft == before.BoxRight && after.BoxRight == before.BoxLeft &&
             after.BoxTotal == before.BoxTotal,
             "Motion that flips strength must swap the box counts by run side.");
@@ -231,7 +234,7 @@ internal static class PlayAssignmentArtChecks
         PlayOptions slantsOptions = CreateOptions(slants, defense, attackSign: 1, DefensiveStrengthCall.Auto);
         using MatchRunner slantsRunner = PlayDrill.Create(slantsOptions);
         ProtectionRead left = PlayProtectionArt.Read(
-            slantsOptions, slantsRunner.Snapshot, DefensiveStrength.Resolve(slantsOptions));
+            slantsOptions, slantsRunner.Snapshot);
         Require(left.BoxLeft > left.BoxRight, "The dime front must overload the left side before motion.");
         return 1;
     }
@@ -253,7 +256,7 @@ internal static class PlayAssignmentArtChecks
 
     private static int CheckProductionView(
         Node3D host, PlayDefinition slants, PlayDefinition verticals, PlayDefinition levels,
-        PlayDefinition outsideZone, PlayDefinition base43, PlayDefinition dimePressure)
+        PlayDefinition outsideZone, PlayDefinition bubble, PlayDefinition base43, PlayDefinition dimePressure)
     {
         var world = new Node3D { Name = "AssignmentArtCheckWorld" };
         host.AddChild(world);
@@ -289,6 +292,17 @@ internal static class PlayAssignmentArtChecks
             PresentPreSnap(view, current, currentSnapshot, motions, selectedTarget: new PlayerId(3));
             int checks = CheckPreSnapArt(view, currentSnapshot, rosterMike);
             checks += CheckReceiverBadges(view, current, rosterReceiver);
+            view.GamepadReceiverPrompts = PracticeInput.ReceiverPromptDevice(
+                new InputEventJoypadButton { Pressed = true, ButtonIndex = JoyButton.A });
+            PresentPreSnap(view, current, currentSnapshot, motions, selectedTarget: new PlayerId(3));
+            Require(view.ReceiverBadgeText(new PlayerId(3)).StartsWith("B ", StringComparison.Ordinal),
+                "Gamepad input must switch the second receiver from 2 to B.");
+            view.GamepadReceiverPrompts = PracticeInput.ReceiverPromptDevice(
+                new InputEventKey { Pressed = true, PhysicalKeycode = Key.Key2 });
+            PresentPreSnap(view, current, currentSnapshot, motions, selectedTarget: new PlayerId(3));
+            Require(view.ReceiverBadgeText(new PlayerId(3)).StartsWith("2 ", StringComparison.Ordinal),
+                "Keyboard input must restore the second receiver to 2.");
+            view.GamepadReceiverPrompts = null;
             checks += CheckOwnershipGating(view, current, currentSnapshot, motions);
             checks += CheckAudible(view, verticals, base43, motions);
             checks += CheckFlippedPlay(view, slants, base43, motions);
@@ -296,10 +310,23 @@ internal static class PlayAssignmentArtChecks
             checks += CheckBranches(view, levels, base43, motions);
             checks += CheckRunArt(view, outsideZone, dimePressure, motions);
 
+            PlayOptions option = CreateOptions(bubble, dimePressure, attackSign: -1, DefensiveStrengthCall.Auto);
+            using MatchRunner optionRunner = PlayDrill.Create(option);
+            view.SetOptions(option);
+            view.Reset(optionRunner.Snapshot);
+            PresentPreSnap(view, option, optionRunner.Snapshot, motions, selectedTarget: null);
+            Require(Row(view, new PlayerId(bubble.ReadTargetSlot + 1)).Branch &&
+                view.OffenseArtLabelCount >= 2,
+                "The mirrored RPO must render both the carry and the authored pass-read branch.");
+            checks++;
+
             view.SetOptions(current);
             view.Reset(currentSnapshot);
             view.SetManualControl(PlayDrill.QuarterbackId, controllingDefense: false);
-            view.SetFrame(new PlayFrameState(PlayPhase.Live, current, null, string.Empty, null, null));
+            view.SetFrame(new PlayFrameState(PlayPhase.Live, current, null, string.Empty, null, null)
+            {
+                SelectedTarget = new PlayerId(3)
+            });
             view.Present(currentSnapshot, currentSnapshot, 1, motions, false, CommandRejection.None,
                 "snap cleanup");
             Require(!view.OffenseAssignmentArtVisible && !view.ProtectionArtVisible &&
@@ -307,6 +334,8 @@ internal static class PlayAssignmentArtChecks
                 "The assignment and protection art must clear on the snap.");
             string clearedBadge = view.ReceiverBadgeText(new PlayerId(3));
             Require(!clearedBadge.Contains('\n'), "Pre-snap receiver labels must clear at the snap.");
+            Require(!receiverActor.IdentityVisible,
+                "A live throw binding must not bring back the pre-snap roster name as a second label.");
 
             view.SetFrame(new PlayFrameState(PlayPhase.Result, current, null, string.Empty, null, null));
             view.Present(currentSnapshot, currentSnapshot, 1, motions, false, CommandRejection.None,
@@ -467,8 +496,9 @@ internal static class PlayAssignmentArtChecks
         view.Reset(mirroredSnapshot);
         view.SetManualControl(PlayDrill.QuarterbackId, controllingDefense: false);
         PresentPreSnap(view, mirrored, mirroredSnapshot, motions, selectedTarget: new PlayerId(3));
-        Require(view.ProtectionBannerText.Contains("STRONG R", StringComparison.Ordinal),
-            "A defensive strength flip must update the published strength side.");
+        Require(view.ProtectionBannerText.Contains("BOX 7", StringComparison.Ordinal) &&
+            !view.ProtectionBannerText.Contains("STRONG", StringComparison.Ordinal),
+            "The protection banner must retain the committed box total after the strength flip.");
         Require(view.ProtectionMike == new PlayerId(17),
             "A mirrored 4-3 front must keep the middle linebacker as Mike.");
         Require(Row(view, new PlayerId(3)).Route == RouteKind.Slant,

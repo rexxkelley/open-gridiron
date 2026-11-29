@@ -492,6 +492,8 @@ internal sealed class PlayView
     internal string ProtectionRunSide => _protectionPreview.RunSide;
     internal string ProtectionFront => _protectionPreview.Front;
     internal IReadOnlyDictionary<PlayerId, ContactActor> ActorsForCheck => _world.Actors;
+    internal bool? GamepadReceiverPrompts { get; set; }
+
     internal IReadOnlyList<PlayerId> ReceiverBadgePlayers =>
         [.. _receiverBadges.Select(static badge => badge.Player)];
 
@@ -559,7 +561,7 @@ internal sealed class PlayView
         if (showRoutes)
         {
             _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
-            _protectionPreview.Rebuild(_options, _current, _defensiveStrength, ActorIdentity);
+            _protectionPreview.Rebuild(_options, _current, ActorIdentity);
         }
 
         _routePreview.SetVisible(showRoutes);
@@ -807,7 +809,10 @@ internal sealed class PlayView
         }
 
         UpdateShotgunSnapVisual(current, alpha);
-        _world.Present(previous, current, alpha, motions, paused, drivenActor, _frame?.SelectedTarget, protectPlayer,
+        PlayerId? identityTarget = _feel.ShowReceiverBadges && !FilmVisible
+            ? null
+            : _frame?.SelectedTarget;
+        _world.Present(previous, current, alpha, motions, paused, drivenActor, identityTarget, protectPlayer,
             rejection, message, default);
 
         UpdatePlayArtVisibility();
@@ -1119,7 +1124,7 @@ internal sealed class PlayView
         // 3. Authoritative receiver icon badges: driven directly by ForwardPassEligibility.
         // Clears immediately when QB crosses LOS (in either direction), throws, hands off, or becomes a runner.
         bool showBadges = _feel.ShowReceiverBadges && !FilmVisible && showPassPrompts;
-        bool gamepadConnected = PracticeInput.IsJoypadConnected;
+        bool gamepadConnected = GamepadReceiverPrompts ?? PracticeInput.IsJoypadConnected;
         PlayerId? selected = _frame?.SelectedTarget;
         for (int index = 0; index < _receiverBadges.Count; index++)
         {
@@ -1144,8 +1149,11 @@ internal sealed class PlayView
                 bool isSelected = selected == player;
                 badge.Modulate = isSelected ? (chargingThrow ? styleColor : TargetGold) : new Color("#e8f4ff");
                 badge.FontSize = phase == PlayPhase.PreSnap
-                    ? isSelected ? 34 : 29
+                    ? isSelected ? 30 : 27
                     : isSelected ? 44 : 38;
+                ContactActor actor = _world.Actors[player];
+                float clearance = phase == PlayPhase.PreSnap && MathF.Abs(actor.Root.Position.Z) < 6f ? 2f : 1.18f;
+                badge.Position = Vector3.Up * (actor.Height + clearance);
             }
         }
 
@@ -1319,7 +1327,7 @@ internal sealed class PlayView
         }
 
         int count = Math.Min(_eligibleOrder.Count, MaximumReceiverBadges);
-        bool gamepadConnected = PracticeInput.IsJoypadConnected;
+        bool gamepadConnected = GamepadReceiverPrompts ?? PracticeInput.IsJoypadConnected;
         for (int index = 0; index < count; index++)
         {
             PlayerId player = _eligibleOrder[index];
@@ -1333,6 +1341,7 @@ internal sealed class PlayView
                 Name = $"ReceiverBadge{index + 1}",
                 Text = PlayControls.ReceiverBadgeLabel(index, gamepadConnected),
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+                NoDepthTest = true,
                 PixelSize = 0.0115f,
                 FontSize = 38,
                 OutlineSize = 9,

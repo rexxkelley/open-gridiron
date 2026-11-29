@@ -252,13 +252,19 @@ internal static class PlayCallerChecks
             ownYards: 78f, homeScore: 10, awayScore: 10, possession: TeamSide.Home);
         IReadOnlyList<PlayCallerCardItem> lastSecondFgCards = BuildSuggestions(
             catalog, lastSecondFgSnap, TeamSide.Home, home, isOffense: true, offenseBook);
-        Require(lastSecondFgCards.Count > 0 && lastSecondFgCards[0].Key == "st-field-goal",
-            "A last-second field goal on second down must lead the suggestions.");
-        Require(lastSecondFgCards[0].CoachReason is { } lastSecondFgReason &&
-                lastSecondFgReason.Contains("Q2 0:03", StringComparison.Ordinal) &&
-                lastSecondFgReason.Contains("LAST-SECOND FG", StringComparison.Ordinal),
-            $"Last-second field-goal rationale must carry Q2 0:03 and LAST-SECOND FG, got '{lastSecondFgCards[0].CoachReason}'.");
-        RequireAllLegal(lastSecondFgSnap, lastSecondFgCards, "last-second field goal");
+        Require(lastSecondFgCards.Count > 0 &&
+                lastSecondFgCards.All(static card => card.ActionKind == PlayCardActionKind.OffensePlay),
+            "Even when a kick could end the half, the scrimmage suggestions grid must contain only scrimmage plays.");
+        Require(!PlayCallerCatalog.IsSuggestionLegal(lastSecondFgSnap,
+                PlayCallerCatalog.CreateFieldGoalCard(lastSecondFgSnap.DownDistance, null)),
+            "An early-down field goal must not enter the scrimmage suggestions grid.");
+        Require(PlayCallerCatalog.RecommendLastSecondFieldGoal(lastSecondFgSnap, home)?.CoachReason is { } kickReason &&
+                kickReason.Contains("Q2 0:03", StringComparison.Ordinal) &&
+                kickReason.Contains("LAST-SECOND FG", StringComparison.Ordinal),
+            "The separate kick action must carry the actual clock and rationale.");
+        Require(PlayCallerCatalog.RecommendLastSecondFieldGoal(puntSnap, home) is null,
+            "The early-down kick action must stay out of the fourth-down decision.");
+        RequireAllLegal(lastSecondFgSnap, lastSecondFgCards, "last-second scrimmage suggestions");
 
         // 4. Fourth-and-long in a late deficit: going for it is correct and the play rationale says why.
         ExhibitionSnapshot goSnap = CreateSituationSnapshot(
@@ -355,6 +361,16 @@ internal static class PlayCallerChecks
             Require(puntCard.DetailSummary == puntAdvice.Detail,
                 "The fourth-down punt card must display the situational rationale.");
 
+            Require(menuCaller.FocusCardByKeyForCheck("fourth-go"),
+                "The player must be able to move focus away from the recommended fourth-down card.");
+            ExhibitionSnapshot tickingPuntSnap = puntSnap with
+            {
+                GameClock = puntSnap.GameClock with { RemainingTicks = puntSnap.GameClock.RemainingTicks - 60 }
+            };
+            menuCaller.ShowFourthDownDecision(tickingPuntSnap, TeamSide.Home, home, fieldGoalAvailable: true);
+            Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-go",
+                "A clock refresh on fourth down must keep the player's current choice.");
+
             menuCaller.ShowFourthDownDecision(fgSnap, TeamSide.Home, home, fieldGoalAvailable: true);
             Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-field-goal",
                 "The field-goal decision must focus the recommended kick card.");
@@ -367,6 +383,9 @@ internal static class PlayCallerChecks
             menuCaller.ShowFourthDownDecision(goSnap, TeamSide.Home, home, fieldGoalAvailable: true);
             Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-go",
                 "The go-for-it decision must focus the recommended go card.");
+            Require(menuCaller.InspectorDiagramModel?.Strokes.All(static stroke =>
+                    stroke.Kind != DiagramStrokeKind.KickTrajectory) == true,
+                "The Go For It card must not show a kick trajectory.");
             PlayCallerCardItem goCard = menuCaller.VisibleCards.Single(static card => card.Key == "fourth-go");
             Require(goCard.CoachReason == goAdvice.CoachReason,
                 "The go-for-it card must display the coach pick.");
@@ -395,6 +414,15 @@ internal static class PlayCallerChecks
         suggestionCaller.OffensePlaySelected += gamepadSpy;
         try
         {
+            KickKind? selectedKick = null;
+            suggestionCaller.SpecialTeamsKickRequested += kind => selectedKick = kind;
+            suggestionCaller.ShowPlaySelection(lastSecondFgSnap, TeamSide.Home, isOffense: true, home,
+                offenseBook, defenseBook, showTryChoice: false);
+            suggestionCaller.HandleInputForCheck(JoyPress(JoyButton.A));
+            Require(selectedKick == KickKind.FieldGoal &&
+                    suggestionCaller.VisibleCards.All(static card => card.ActionKind == PlayCardActionKind.OffensePlay),
+                "Gamepad A must activate the separate last-second kick without adding it to the grid.");
+
             suggestionCaller.ShowPlaySelection(shortSnap, TeamSide.Home, isOffense: true, home,
                 offenseBook, defenseBook, showTryChoice: false);
             Require(suggestionCaller.VisibleCards.Count > 0 &&
@@ -911,7 +939,7 @@ internal static class PlayCallerChecks
             $"The left protection slide must commit, got {snap.ProtectionSlide}.");
         PlayOptions options = controller.ActivePlayOptionsForCheck ??
             throw new InvalidOperationException("The offense play options must be bound in PreSnap.");
-        ProtectionRead read = PlayProtectionArt.Read(options, snap.ActivePlaySnapshot, snap.DefensiveStrength);
+        ProtectionRead read = PlayProtectionArt.Read(options, snap.ActivePlaySnapshot);
         Require(read.Banner.Contains("SLIDE L", StringComparison.Ordinal),
             $"The protection read must publish the accepted slide, got '{read.Banner}'.");
         if (controller.ProtectionBannerForCheck.Length > 0)
@@ -1127,11 +1155,12 @@ internal static class PlayCallerChecks
             $"possession={controller.Match.Snapshot.Possession}).");
     }
 
-    private static void AdvanceToFirstScrimmagePlaySelection(ExhibitionController controller)
+    internal static void AdvanceToFirstScrimmagePlaySelection(ExhibitionController controller,
+        CoinTossChoice choice = CoinTossChoice.Receive)
     {
         StepUntil(controller, static s => s.Phase == ExhibitionPhase.CoinToss, 20, "CoinToss");
         Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
-            tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "ChooseCoinToss must succeed.");
+            tossCall: CoinTossCall.Heads, tossChoice: choice), "ChooseCoinToss must succeed.");
 
         for (int i = 0; i < 400; i++)
         {
@@ -1172,7 +1201,7 @@ internal static class PlayCallerChecks
         }
     }
 
-    private static ExhibitionSnapshot CreateSituationSnapshot(
+    internal static ExhibitionSnapshot CreateSituationSnapshot(
         ExhibitionController controller,
         int quarter,
         int remainingSeconds,

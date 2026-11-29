@@ -306,11 +306,11 @@ identity and the active device determines the `1–5` or `A/B/X/Y/RB` binding:
 - the selected receiver route carries a filled-diamond `TGT` marker; other routes use an open-ring `SEC`
   marker and check-release uses a release-fork `CHK` marker, with small branch forks at route breaks;
 - pass protectors draw a bracket glyph and publish `PRO <n>`; run blockers draw a wedge glyph and publish
-  `RUN BLK <n>` with the run-side/back-side split;
+  `BLK <n>` with the run-side/back-side split;
 - a dashed `MOTION Pn` trace connects the authored alignment to a shifted committed pose; the route then
   starts from the shifted pose;
-- the Mike/count banner reads `MIKE P17 · LB · PRO 5` and `BOX 7 · L 3 R 3 M 1 · STRONG L` for a balanced
-  4-3, and `RUN LEFT · RUN BLK 9 (6/3)` with `BOX 7 · RUN 4 · BACK 3` for the dime front. Box sides, Mike
+- the Mike/count banner reads `MIKE P17 · LB · PRO 5` and `BOX 7 · L 3 R 3 M 1` for a balanced
+  4-3, and `RUN LEFT · BLK 9 (RUN 6 / BACK 3)` with `BOX 7 · RUN 4 · BACK 3` for the dime front. Box sides, Mike
   and the applied strength all follow the committed strength alignment; a pre-snap shift that changes
   strength re-resolves them. No defensive assignment, coverage or pressure row is read.
 
@@ -329,10 +329,20 @@ receiver. Press `]` to cycle to the next offense selection; the route tags, bran
 follow the new committed play. Practice has no team roster, so the badge identity falls back to `P3 · WR`;
 exhibition supplies the jersey and name. Press `Enter`/A; both overlays and the pre-snap receiver assignment
 lines must disappear on the first live frame, leaving only the compact throw binding. For the run read use
-`--offense shotgun-outside-zone --defense dime-cross-pressure`: expect `RUN LEFT · RUN BLK 9 (6/3)`,
+`--offense shotgun-outside-zone --defense dime-cross-pressure`: expect `RUN LEFT · BLK 9 (RUN 6 / BACK 3)`,
 `BOX 7 · RUN 4 · BACK 3` and nine `BLK` wedges. For the overloaded front use `--defense goal-line-bear`: expect
 `BOX 9 · L 3 R 3 M 3`. In exhibition, the pre-snap audible bar rebuilds the same committed options, so
 the art changes with the audible exactly as it does with a practice selection change. The headless
+Capture the review scenarios with Godot's renderer at 1600?900 from the repository root.
+
+```powershell
+& $godot --path src/OpenGridiron.Client --resolution 1600x900 -- --presentation-review-capture "$env:TEMP/open-gridiron-presentation"
+```
+
+The caller frames use deterministic situation snapshots. Field frames use a seeded exhibition and
+committed play calls, strength changes, audibles and snaps. The Empty Choice frames show all five
+bindings for both devices. The gamepad frames inject input through the Exhibition controller.
+
 `--exhibition-check` covers the attack-direction flip, the audible, a committed motion shift, balanced and
 overloaded fronts and assignment-independent protection reads.
 
