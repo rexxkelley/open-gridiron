@@ -2,6 +2,7 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
 using OpenGridiron.Simulation.Teams;
 
@@ -91,6 +92,46 @@ public sealed partial class MainMenuRouter
             controller.Hud.HideBanner();
             await Save("01_gameplay_presnap");
 
+            var camera = new Camera3D { Name = "GraphicsReviewCamera", Far = 2000 };
+            controller.AddChild(camera);
+
+            async Task Shot(string name, Vector3 position, Vector3 target, float fov)
+            {
+                camera.Fov = fov;
+                camera.LookAtFromPosition(position, target, Vector3.Up);
+                camera.MakeCurrent();
+                await Save(name);
+            }
+
+            // Position stances at the line, from the sideline and close on a receiver and a linebacker.
+            for (int i = 0; i < 40; i++)
+            {
+                controller.PresentActivePlay(1.0 / 60);
+                await WaitFramesAsync(1);
+            }
+
+            Vector3 spot = controller.Match.Snapshot.ActivePlaySnapshot?.Passing?.Ball.PositionMeters is { } s
+                ? PracticeField.Point(s with { Z = 0 })
+                : Vector3.Zero;
+            await Shot("11_presnap_formation", spot + new Vector3(-1f, 1.3f, 13f), spot + new Vector3(-2f, 0.7f, 0), 52f);
+            async Task Portrait(string name, string role)
+            {
+                ContactActor? actor = controller.ActivePlayActorsForCheck.Values
+                    .Where(candidate => candidate.RoleLabel == role)
+                    .MaxBy(candidate => candidate.Root.GlobalPosition.DistanceTo(spot));
+                if (actor is not null)
+                {
+                    Vector3 at = actor.Root.GlobalPosition;
+                    Vector3 forward = actor.Root.GlobalBasis.Z.Normalized();
+                    Vector3 side = forward.Cross(Vector3.Up).Normalized();
+                    await Shot(name, at + forward * 2.6f + side * 2.4f + Vector3.Up * 1.05f, at + Vector3.Up * 0.75f, 38f);
+                }
+            }
+
+            await Portrait("12_presnap_receiver", "WR");
+            await Portrait("13_presnap_linebacker", "LB");
+            controller.Hud.HideBanner();
+
             Submit(attack, ExhibitionCommandKind.Snap);
             for (int i = 0; i < 40; i++)
             {
@@ -104,17 +145,6 @@ public sealed partial class MainMenuRouter
             Vector3 ball = controller.Match.Snapshot.ActivePlaySnapshot?.Passing?.Ball.PositionMeters is { } b
                 ? PracticeField.Point(b with { Z = 0 })
                 : Vector3.Zero;
-            var camera = new Camera3D { Name = "GraphicsReviewCamera", Far = 2000 };
-            controller.AddChild(camera);
-            camera.MakeCurrent();
-
-            async Task Shot(string name, Vector3 position, Vector3 target, float fov)
-            {
-                camera.Fov = fov;
-                camera.LookAtFromPosition(position, target, Vector3.Up);
-                camera.MakeCurrent();
-                await Save(name);
-            }
 
             // Sideline close-up at chest height with a long lens, as a broadcast handheld would frame it.
             await Shot("03_sideline_closeup", ball + new Vector3(-3f, 1.5f, 11f), ball + new Vector3(0, 1.0f, 0), 24f);
@@ -140,6 +170,38 @@ public sealed partial class MainMenuRouter
                 await ToSignal(GetTree().CreateTimer(1.1), SceneTreeTimer.SignalName.Timeout);
                 await Shot("10_score_celebration", new Vector3(20f, 3f, 14f), new Vector3(96f, 24f, 0f), 34f);
             }
+
+            // Dead-ball reactions as if the ball carrier had just scored, a second in, framed on the scorer.
+            PlayerId? scorer = controller.Match.Snapshot.ActivePlaySnapshot?.Passing?.Ball.Owner;
+            int reacting = controller.PresentScoreReactionsForCheck(scorer, offenseScored: true);
+            for (int i = 0; i < 66; i++)
+            {
+                controller.PresentActivePlay(1.0 / 60);
+                await WaitFramesAsync(1);
+            }
+
+            if (scorer is { } id && controller.ActivePlayActorsForCheck.TryGetValue(id, out ContactActor? hero))
+            {
+                Vector3 at = hero.Root.GlobalPosition;
+                await Shot("14_touchdown_reactions", at + new Vector3(-2.5f, 1.4f, 7.5f), at + new Vector3(0, 1.0f, 0), 40f);
+            }
+
+            GD.Print($"OPENGRIDIRON_ANIMATION_REVIEW reacting={reacting} scorer={scorer?.Value}");
+
+            // The field-goal unit's static preview: holder down, snapper over the ball, kicker at the mark.
+            ExhibitionKickPresentation kick = controller.PreviewKickForCheck(KickKind.FieldGoal);
+            await ToSignal(GetTree().CreateTimer(0.6), SceneTreeTimer.SignalName.Timeout);
+            Vector3 holder = kick.GetActorForCheck(1).Root.GlobalPosition;
+            Vector3 snapper = kick.GetActorForCheck(5).Root.GlobalPosition;
+            Vector3 toLine = (snapper - holder) with { Y = 0 };
+            Vector3 across = toLine.Normalized().Cross(Vector3.Up);
+            await Shot("15_field_goal_unit", holder - toLine * 0.25f + across * 7.5f + Vector3.Up * 1.5f,
+                holder + toLine * 0.45f + Vector3.Up * 0.6f, 42f);
+            Vector3 ahead = toLine.Normalized();
+            await Shot("16_field_goal_holder", holder + ahead * 2.4f - across * 1.9f + Vector3.Up * 1.1f,
+                holder - across * 0.35f + Vector3.Up * 0.45f, 40f);
+            await Shot("17_field_goal_snapper", snapper - ahead * 2.1f + across * 1.1f + Vector3.Up * 2.4f,
+                snapper + Vector3.Up * 0.45f, 40f);
 
             GD.Print($"OPENGRIDIRON_GRAPHICS_REVIEW_OK dir={outputDir}");
             GetTree().Quit(0);

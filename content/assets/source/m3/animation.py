@@ -204,6 +204,25 @@ CLIPS = {
         "frames": 60, "loop": True,
         "phases": {"Settle": 1},
     },
+    # Pre-snap stances by position; the quarterback keeps the M2 PreSnap clip.
+    "WRStance": {"frames": 120, "loop": True, "phases": {"Set": 1}},
+    "RBStance": {"frames": 144, "loop": True, "phases": {"Set": 1}},
+    "TEStance": {"frames": 120, "loop": True, "phases": {"Set": 1}},
+    "LBStance": {"frames": 108, "loop": True, "phases": {"Set": 1}},
+    "DBStance": {"frames": 96, "loop": True, "phases": {"Set": 1}},
+    "SafetyStance": {"frames": 180, "loop": True, "phases": {"Set": 1}},
+    # Special teams.  HolderPlace and LongSnap run on the live place-kick clock: snap in the holder's
+    # hands at 20 ticks and the ball down at 30 ticks (60 Hz), so a frame here is a simulation tick.
+    "KickerReady": {"frames": 150, "loop": True, "phases": {"Set": 1}},
+    "PunterReady": {"frames": 120, "loop": True, "phases": {"Set": 1}},
+    "HolderKneel": {"frames": 120, "loop": True, "phases": {"Set": 1}},
+    "HolderPlace": {"frames": 84, "loop": False, "phases": {"Catch": 21, "Down": 31, "Strike": 79}},
+    "SnapperStance": {"frames": 120, "loop": True, "phases": {"Set": 1}},
+    "LongSnap": {"frames": 42, "loop": False, "phases": {"Release": 11, "Up": 31}},
+    # Dead-ball reactions after a score.
+    "CelebrateScore": {"frames": 138, "loop": False, "phases": {"Leap": 26, "Land": 60, "Flex": 95}},
+    "CelebrateTeam": {"frames": 108, "loop": False, "phases": {"Hop": 29, "Pump": 70}},
+    "Dejected": {"frames": 180, "loop": True, "phases": {"Set": 1}},
 }
 
 
@@ -1169,6 +1188,328 @@ def carrier_slide():
     ]
 
 
+# --- Position stances, special teams and dead-ball reactions -----------------
+#
+# Stances are breathing loops: every key is sampled from a breath wave (two
+# breaths per loop) and a slower weight shift (one per loop), so the seam is
+# exact and no two channels peak together.  Feet never slide; the shift lives in
+# the pelvis, chest and arms.  The client turns the head toward the ball on top.
+
+def cycle(build, keys=12, breaths=2):
+    from math import cos, pi, sin
+    frames = []
+    for index in range(keys + 1):
+        t = index / keys
+        frames.append((t, build(sin(2 * pi * breaths * t), sin(2 * pi * t), cos(2 * pi * t))))
+    return frames
+
+
+def wr_pose(breath, shift, sweep):
+    # Two-point release stance: inside foot up, weight over the front cleat, back heel off the turf,
+    # opposite arm cocked forward and the near arm back like a sprinter in the blocks.
+    return pose(pelvis=(.028 + .008 * shift, -.050, -.235 + .006 * breath),
+                pelvis_pitch=26, pelvis_yaw=-5 + 1.2 * shift, pelvis_bank=-1.5,
+                chest_pitch=40 + 1.6 * breath, chest_yaw=-3 + 1.5 * shift, chest_bank=-1 + .8 * sweep,
+                head_pitch=4 - 1.2 * breath, head_yaw=-3 + 2 * sweep,
+                foot_L=(.125, -.185, 0, 0), foot_R=(-.150, .215, 0, 31),
+                foot_yaw=(-4, 6),
+                hand_L=(.235, .060, .960 + .010 * breath),
+                hand_R=(-.040 + .006 * shift, -.395, .805 + .012 * breath))
+
+
+def wr_stance():
+    return cycle(wr_pose)
+
+
+def rb_pose(breath, shift, sweep):
+    # Two-point back: square base, hips loaded, forearms resting on the thighs just above the knees.
+    return pose(pelvis=(.006 * shift, .035, -.235 + .006 * breath),
+                pelvis_pitch=30, pelvis_yaw=1.0 * shift,
+                chest_pitch=43 + 1.8 * breath, chest_yaw=1.4 * shift, chest_bank=.8 * sweep,
+                head_pitch=2 - 1.4 * breath, head_yaw=2 * sweep,
+                foot_L=(.205, -.010, 0, 0), foot_R=(-.205, .010, 0, 0),
+                foot_yaw=(7, -7),
+                hand_L=(.185, -.245, .655 + .008 * breath),
+                hand_R=(-.185, -.245, .655 + .008 * breath))
+
+
+def rb_stance():
+    return cycle(rb_pose)
+
+
+def te_pose(breath, shift, sweep):
+    # Three-point tight end: right hand on the turf under the eyes, back flat, left forearm on the thigh,
+    # hips a little higher than a lineman's, to release or block.
+    return pose(pelvis=(.010 + .006 * shift, .050, -.445 + .006 * breath),
+                pelvis_pitch=36, pelvis_bank=-2 + .6 * shift, pelvis_yaw=-3,
+                chest_pitch=64 + 1.4 * breath, chest_bank=-2 + .8 * shift, chest_yaw=-4 + 1.0 * sweep,
+                head_pitch=8 - breath, head_yaw=1 + 1.5 * sweep,
+                foot_L=(.215, -.215, 0, -2), foot_R=(-.225, .245, 0, 17),
+                hand_L=(.230 + .006 * shift, -.300, .610 + .008 * breath),
+                hand_R=(-.165, -.430, .250))
+
+
+def te_stance():
+    return cycle(te_pose)
+
+
+def lb_pose(breath, shift, sweep):
+    # Linebacker: wide, square, heels light, hands up and loaded at the numbers to take on a blocker.
+    return pose(pelvis=(.010 * shift, .030, -.250 + .008 * breath),
+                pelvis_pitch=21, pelvis_yaw=1.5 * sweep, pelvis_bank=.8 * shift,
+                chest_pitch=30 + 1.6 * breath, chest_yaw=3 * sweep, chest_bank=1.0 * shift,
+                head_pitch=2 - breath, head_yaw=5 * sweep,
+                foot_L=(.255, -.020, 0, 7), foot_R=(-.255, .020, 0, 7),
+                foot_yaw=(6, -6),
+                hand_L=(.185 + .010 * sweep, -.345, .985 + .012 * breath),
+                hand_R=(-.185 + .010 * sweep, -.345, .985 + .012 * breath))
+
+
+def lb_stance():
+    return cycle(lb_pose)
+
+
+def db_pose(breath, shift, sweep):
+    # Off-man corner: narrow stagger, outside foot back, deep knee bend, chest over the toes, hands loose.
+    return pose(pelvis=(.012 * shift, -.010, -.285 + .007 * breath),
+                pelvis_pitch=28, pelvis_yaw=-3 + 1.2 * shift,
+                chest_pitch=40 + 1.6 * breath, chest_yaw=-2 + 1.6 * shift, chest_bank=.8 * sweep,
+                head_pitch=4 - breath, head_yaw=2 * sweep,
+                foot_L=(.130, -.125, 0, 8), foot_R=(-.150, .215, 0, 24),
+                foot_yaw=(-2, 5),
+                hand_L=(.150 + .006 * shift, -.330, .770 + .010 * breath),
+                hand_R=(-.135 + .006 * shift, -.300, .815 + .010 * breath))
+
+
+def db_stance():
+    return cycle(db_pose)
+
+
+def safety_pose(breath, shift, sweep):
+    # Deep safety: taller two-point read stance, hands relaxed at the thighs, eyes sweeping the backfield.
+    return pose(pelvis=(.010 * shift, .010, -.165 + .006 * breath),
+                pelvis_pitch=13, pelvis_yaw=2 * sweep,
+                chest_pitch=24 + 1.6 * breath, chest_yaw=5 * sweep, chest_bank=1.0 * shift,
+                head_pitch=1 - breath, head_yaw=13 * sweep,
+                foot_L=(.170, -.070, 0, 2), foot_R=(-.170, .100, 0, 9),
+                foot_yaw=(5, -6),
+                hand_L=(.235, -.135, .885 + .010 * breath),
+                hand_R=(-.235, -.120, .885 + .010 * breath))
+
+
+def safety_stance():
+    return cycle(safety_pose, keys=16)
+
+
+def kicker_pose(breath, shift, sweep):
+    # Kicker at the mark: tall and loose, plant foot forward, eyes down on the spot, arms hanging.
+    return pose(pelvis=(.004 + .008 * shift, .010, -.065 + .005 * breath),
+                pelvis_pitch=6, pelvis_yaw=4,
+                chest_pitch=15 + 1.4 * breath, chest_yaw=3 + 1.2 * shift, chest_bank=.8 * shift,
+                head_pitch=16 - breath, head_yaw=-4 + 2 * sweep,
+                foot_L=(.105, -.150, 0, 0), foot_R=(-.130, .170, 0, 10),
+                foot_yaw=(-4, 9),
+                hand_L=(.300, -.085, .945 + .010 * breath),
+                hand_R=(-.285, .015, .965 + .010 * breath))
+
+
+def kicker_ready():
+    return cycle(kicker_pose)
+
+
+def punter_pose(breath, shift, sweep):
+    # Punter waiting on the snap: square to the snapper, knees soft, both hands out as a target.
+    return pose(pelvis=(.006 * shift, .010, -.120 + .005 * breath),
+                pelvis_pitch=10,
+                chest_pitch=22 + 1.4 * breath, chest_bank=.8 * shift,
+                head_pitch=8 - breath, head_yaw=2 * sweep,
+                foot_L=(.150, -.100, 0, 0), foot_R=(-.170, .140, 0, 6),
+                foot_yaw=(3, -4),
+                hand_L=(.150, -.415, 1.035 + .010 * breath),
+                hand_R=(-.150, -.415, 1.035 + .010 * breath))
+
+
+def punter_ready():
+    return cycle(punter_pose)
+
+
+# The live field goal unit puts the holder 0.70 m to the right of the spot and 0.15 m behind it
+# (LiveKickPlay.PlaceKick), so in rig space the spot is at x +0.70, y -0.15: to the holder's left.
+HOLD_SPOT = (.700, -.150)
+
+
+def holder_pose(breath=0.0, reach=0.0, hold=0.0):
+    # Down on the right knee, left foot planted toward the line, body leaning over the spot.
+    # reach: left hand on the spot and right hand up as the snapper's target (0) -> both hands at the
+    # catch point (1).  hold: ball down, left fingertip on the point of the ball, right hand clear.
+    spot_x, spot_y = HOLD_SPOT
+    target = (.330 - .02 * reach, -.470 + .06 * reach, .705 + .010 * breath)
+    catch = (.500, -.300, .610)
+    lefts = ((spot_x - .155, spot_y - .020, .370), catch, (spot_x - .150, spot_y + .010, .405))
+    rights = (target, (.380, -.330, .620), (.240, -.330, .600))
+    weight = (1 - hold) * (1 - reach), reach * (1 - hold), hold
+    hand_L = tuple(sum(w * hand[axis] for w, hand in zip(weight, lefts)) for axis in range(3))
+    hand_R = tuple(sum(w * hand[axis] for w, hand in zip(weight, rights)) for axis in range(3))
+    return pose(pelvis=(.165 + .030 * hold, -.050, -.480 + .006 * breath),
+                pelvis_pitch=6, pelvis_bank=8 + 4 * hold, pelvis_yaw=10,
+                chest_pitch=30 + 1.4 * breath + 8 * hold, chest_bank=17 + 8 * hold - 4 * reach,
+                chest_yaw=16 + 8 * hold,
+                head_pitch=10 + 14 * hold - 4 * reach, head_yaw=4 + 10 * hold,
+                foot_L=(.300, -.290, 0, 0), foot_R=(-.080, .395, 0, 74),
+                foot_yaw=(-14, 4),
+                hand_L=hand_L, hand_R=hand_R,
+                knee_pole=(0, -.85, -.53))
+
+
+def holder_kneel():
+    return cycle(lambda breath, shift, sweep: holder_pose(breath))
+
+
+def holder_place():
+    # Live place-kick clock (one frame per 60 Hz tick): snap in the hands at 20, the ball down on the
+    # spot at 30, and the fingertip holds it there through the strike at 78.
+    frame = 1 / 84
+    return [
+        (0.0, holder_pose()),
+        (11 * frame, holder_pose(reach=.75)),
+        (20 * frame, holder_pose(reach=1)),
+        (26 * frame, holder_pose(reach=.45, hold=.62)),
+        (30 * frame, holder_pose(hold=1)),
+        (52 * frame, holder_pose(hold=1, breath=.5)),
+        (1.0, holder_pose(hold=1)),
+    ]
+
+
+def snapper_pose(breath=0.0, snap=0.0, rise=0.0):
+    # Long snapper: wide base, hips high, back flat, head down looking back between the legs.
+    # snap: hands whipped back through the legs.  rise: the head up and hands into pass protection.
+    base = pose(pelvis=(.000, .090, -.340 + .006 * breath),
+                pelvis_pitch=58, chest_pitch=82 + 1.2 * breath, chest_bank=0,
+                head_pitch=118 - 2 * breath,
+                foot_L=(.330, -.020, 0, 4), foot_R=(-.330, .020, 0, 4),
+                foot_yaw=(10, -10),
+                hand_L=(.055, -.405, .315), hand_R=(-.060, -.290, .255),
+                knee_pole=(0, -1, 0))
+    whip = dict(hand_L=(.060, .040, .470), hand_R=(-.060, .070, .440), head_pitch=96, chest_pitch=80)
+    up = ol_pose(0)
+    values = dict(base)
+    for key, value in whip.items():
+        values[key] = blend(base[key], value, snap)
+    for key in ("pelvis", "pelvis_pitch", "chest_pitch", "head_pitch", "foot_L", "foot_R", "hand_L", "hand_R",
+                "foot_yaw"):
+        values[key] = blend(values[key], up[key], rise)
+    return values
+
+
+def blend(a, b, w):
+    if isinstance(a, tuple):
+        return tuple(x + (y - x) * w for x, y in zip(a, b))
+    return a + (b - a) * w
+
+
+def snapper_stance():
+    return cycle(lambda breath, shift, sweep: snapper_pose(breath))
+
+
+def long_snap():
+    return [
+        (0.0, snapper_pose()),
+        (0.10, snapper_pose(snap=.35)),
+        (0.24, snapper_pose(snap=1)),
+        (0.45, snapper_pose(snap=.55, rise=.45)),
+        (0.72, snapper_pose(snap=.1, rise=.92)),
+        (1.0, snapper_pose(rise=1)),
+    ]
+
+
+def celebrate_score():
+    # Scorer: gather, leap with the ball punched overhead in the right hand, land, then flex and roar.
+    gather = pose(pelvis=(.010, .020, -.255), pelvis_pitch=14, chest_pitch=30, head_pitch=-6,
+                  foot_L=(.170, -.060, 0, 4), foot_R=(-.170, .060, 0, 6),
+                  hand_L=(.250, .180, .930), hand_R=(-.250, .190, .930))
+    air = pose(pelvis=(.000, .010, .150), pelvis_pitch=-4, chest_pitch=-2, head_pitch=-24,
+               foot_L=(.150, .040, .150, 18), foot_R=(-.150, .110, .110, 26),
+               hand_L=(.290, -.130, 1.900), hand_R=(-.160, -.090, 2.060),
+               knee_pole=(0, -1, 0))
+    land = pose(pelvis=(.000, .020, -.215), pelvis_pitch=10, chest_pitch=16, head_pitch=-12,
+                foot_L=(.200, -.050, 0, 0), foot_R=(-.200, .070, 0, 0),
+                hand_L=(.300, -.150, 1.700), hand_R=(-.190, -.110, 1.800))
+    flex = pose(pelvis=(.000, .040, -.215), pelvis_pitch=4, chest_pitch=-6, chest_yaw=-6, head_pitch=-20,
+                head_yaw=-6,
+                foot_L=(.235, -.050, 0, 0), foot_R=(-.235, .070, 0, 0),
+                hand_L=(.360, -.180, 1.420), hand_R=(-.360, -.190, 1.430))
+    roar = pose(pelvis=(.000, .040, -.235), pelvis_pitch=6, chest_pitch=-10, chest_yaw=6, head_pitch=-26,
+                head_yaw=4,
+                foot_L=(.235, -.050, 0, 0), foot_R=(-.235, .070, 0, 0),
+                hand_L=(.330, -.230, 1.260), hand_R=(-.330, -.240, 1.270))
+    return [
+        (0.0, ready()),
+        (0.11, gather),
+        (0.19, pose(pelvis=(.000, .010, .020), pelvis_pitch=4, chest_pitch=8, head_pitch=-16,
+                    foot_L=(.160, .000, .020, 30), foot_R=(-.160, .060, .010, 34),
+                    hand_L=(.280, -.120, 1.600), hand_R=(-.170, -.080, 1.850))),
+        (0.27, air),
+        (0.36, pose(pelvis=(.000, .010, .060), pelvis_pitch=-2, chest_pitch=2, head_pitch=-22,
+                    foot_L=(.170, .000, .050, 10), foot_R=(-.170, .060, .040, 14),
+                    hand_L=(.290, -.130, 1.880), hand_R=(-.170, -.090, 2.040))),
+        (0.43, land),
+        (0.56, pose(pelvis=(.000, .030, -.150), pelvis_pitch=6, chest_pitch=6, head_pitch=-14,
+                    foot_L=(.230, -.050, 0, 0), foot_R=(-.230, .070, 0, 0),
+                    hand_L=(.330, -.160, 1.640), hand_R=(-.250, -.140, 1.800))),
+        (0.68, flex),
+        (0.80, roar),
+        (0.90, flex),
+        (1.0, pose(pelvis=(.000, .030, -.160), chest_pitch=8, head_pitch=-6,
+                   foot_L=(.230, -.050, 0, 0), foot_R=(-.230, .070, 0, 0),
+                   hand_L=(.300, -.150, 1.150), hand_R=(-.300, -.140, 1.160))),
+    ]
+
+
+def celebrate_team():
+    # Teammates: both arms up for the score, a hop, then two fist pumps.
+    up = dict(hand_L=(.200, -.070, 2.040), hand_R=(-.200, -.070, 2.040))
+    return [
+        (0.0, ready()),
+        (0.12, pose(pelvis=(.000, .020, -.210), pelvis_pitch=12, chest_pitch=24, head_pitch=-4,
+                    foot_L=(.190, -.040, 0, 0), foot_R=(-.190, .040, 0, 0),
+                    hand_L=(.260, -.120, 1.350), hand_R=(-.260, -.120, 1.350))),
+        (0.26, pose(pelvis=(.000, .010, .080), pelvis_pitch=-2, chest_pitch=0, head_pitch=-20,
+                    foot_L=(.170, .020, .080, 16), foot_R=(-.170, .040, .080, 16), **up)),
+        (0.40, pose(pelvis=(.000, .020, -.170), pelvis_pitch=8, chest_pitch=10, head_pitch=-14,
+                    foot_L=(.200, -.040, 0, 0), foot_R=(-.200, .040, 0, 0),
+                    hand_L=(.205, -.080, 1.830), hand_R=(-.205, -.080, 1.830))),
+        (0.54, pose(pelvis=(.000, .020, -.140), chest_pitch=6, head_pitch=-12,
+                    foot_L=(.200, -.040, 0, 0), foot_R=(-.200, .040, 0, 0),
+                    hand_L=(.210, -.090, 1.870), hand_R=(-.210, -.090, 1.870))),
+        (0.64, pose(pelvis=(.000, .020, -.190), pelvis_pitch=8, chest_pitch=22, chest_yaw=-8, head_pitch=-4,
+                    foot_L=(.200, -.040, 0, 0), foot_R=(-.200, .040, 0, 0),
+                    hand_L=(.250, -.150, 1.300), hand_R=(-.240, -.290, 1.180))),
+        (0.74, pose(pelvis=(.000, .020, -.150), pelvis_pitch=4, chest_pitch=12, chest_yaw=4, head_pitch=-10,
+                    foot_L=(.200, -.040, 0, 0), foot_R=(-.200, .040, 0, 0),
+                    hand_L=(.250, -.150, 1.350), hand_R=(-.250, -.220, 1.650))),
+        (0.84, pose(pelvis=(.000, .020, -.190), pelvis_pitch=8, chest_pitch=22, chest_yaw=-8, head_pitch=-4,
+                    foot_L=(.200, -.040, 0, 0), foot_R=(-.200, .040, 0, 0),
+                    hand_L=(.250, -.150, 1.300), hand_R=(-.240, -.290, 1.180))),
+        (1.0, ready()),
+    ]
+
+
+def dejected_pose(breath, shift, sweep):
+    # Beaten defender: hands on the hips, head hung, heavy slow breaths and a weight shift onto one leg.
+    return pose(pelvis=(.020 * shift, .040, -.085 + .005 * breath),
+                pelvis_pitch=-2, pelvis_bank=2.5 * shift, pelvis_yaw=3 * sweep,
+                chest_pitch=14 + 3.2 * breath, chest_bank=-1.5 * shift, chest_yaw=-2 * sweep,
+                head_pitch=30 + 4 * breath, head_yaw=-6 * sweep, head_bank=2 * shift,
+                foot_L=(.200, -.030, 0, 0), foot_R=(-.205, .050, 0, 0),
+                foot_yaw=(9, -11),
+                hand_L=(.245, .045, 1.065 + .010 * breath),
+                hand_R=(-.245, .045, 1.065 + .010 * breath))
+
+
+def dejected():
+    return cycle(dejected_pose, keys=12, breaths=3)
+
+
 KEYS = {
     "TackleWrap": tackle_wrap,
     "TackleDive": tackle_dive,
@@ -1201,6 +1542,21 @@ KEYS = {
     "CarrierDive": carrier_dive,
     "CarrierSlide": carrier_slide,
     "CarrierSlideDown": lambda: [(0, slide_down()), (.5, slide_down(1)), (1, slide_down())],
+    "WRStance": wr_stance,
+    "RBStance": rb_stance,
+    "TEStance": te_stance,
+    "LBStance": lb_stance,
+    "DBStance": db_stance,
+    "SafetyStance": safety_stance,
+    "KickerReady": kicker_ready,
+    "PunterReady": punter_ready,
+    "HolderKneel": holder_kneel,
+    "HolderPlace": holder_place,
+    "SnapperStance": snapper_stance,
+    "LongSnap": long_snap,
+    "CelebrateScore": celebrate_score,
+    "CelebrateTeam": celebrate_team,
+    "Dejected": dejected,
 }
 
 

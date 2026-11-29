@@ -447,6 +447,28 @@ internal static class ExhibitionChecks
                 "The return must end at the authoritative spot before the outcome hold ends.");
             view.Advance(1);
             Require(view.Complete, "The kick sequence must clear after its outcome hold.");
+
+            // A static field-goal preview holds every specialist in stance, then the snap and hold play.
+            view.Preview(snapshot, KickKind.FieldGoal);
+            Require(view.GetActorForCheck(0).PlayingClip == ContactAnimationPlan.KickerReady &&
+                view.GetActorForCheck(1).PlayingClip == ContactAnimationPlan.HolderKneel &&
+                view.GetActorForCheck(5).PlayingClip == ContactAnimationPlan.SnapperStance &&
+                view.GetActorForCheck(3).PlayingClip == ContactAnimationPlan.OffensiveLineStance &&
+                view.GetActorForCheck(12).PlayingClip == ContactAnimationPlan.DefensiveLineStance,
+                "A field-goal preview shows the kicker, kneeling holder, snapper and both lines in their stances.");
+            int sign = down.AttackSign;
+            var fieldGoal = new KickOutcomeSnapshot(KickKind.FieldGoal, 30, 0.64f, 16, 3.2f,
+                new FieldPoint(90 * sign, 3, 0.12f), -0.3f, 12, KickResultKind.Good, 0, 54.864f * sign);
+            view.Start(snapshot, fieldGoal);
+            view.Advance(0.3);
+            Require(view.GetActorForCheck(5).LastStartedClip == ContactAnimationPlan.LongSnap &&
+                view.GetActorForCheck(5).SpecialStance is null &&
+                view.GetActorForCheck(1).LastStartedClip == ContactAnimationPlan.HolderPlace,
+                "The snapper whips the ball back and the holder catches and spots it.");
+            view.Preview(snapshot, KickKind.Punt);
+            Require(view.GetActorForCheck(0).PlayingClip == ContactAnimationPlan.PunterReady &&
+                view.GetActorForCheck(1).SpecialStance is null,
+                "A punt preview shows the punter's target hands and no holder.");
         }
         finally
         {

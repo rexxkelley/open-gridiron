@@ -43,6 +43,27 @@ internal static class ContactAnimationPlan
     public const string CarrierSlide = "CarrierSlide";
     public const string CarrierSlideDown = "CarrierSlideDown";
 
+    // Pre-snap stances by position. The quarterback keeps the M2 PreSnap clip.
+    public const string ReceiverStance = "WRStance";
+    public const string BackStance = "RBStance";
+    public const string TightEndStance = "TEStance";
+    public const string LinebackerStance = "LBStance";
+    public const string CornerbackStance = "DBStance";
+    public const string SafetyStance = "SafetyStance";
+
+    // Special teams. HolderPlace and LongSnap are authored on the live place-kick clock (one frame per tick).
+    public const string KickerReady = "KickerReady";
+    public const string PunterReady = "PunterReady";
+    public const string HolderKneel = "HolderKneel";
+    public const string HolderPlace = "HolderPlace";
+    public const string SnapperStance = "SnapperStance";
+    public const string LongSnap = "LongSnap";
+
+    // Dead-ball reactions after a score.
+    public const string CelebrateScore = "CelebrateScore";
+    public const string CelebrateTeam = "CelebrateTeam";
+    public const string Dejected = "Dejected";
+
     // Authored contact phase markers from docs/milestones/M3-assets.md.
     public const float TackleWrapStartSeconds = 0.06f;
     public const float TackleDiveStartSeconds = 0.16f;
@@ -63,8 +84,53 @@ internal static class ContactAnimationPlan
         FallForward, Grounded, GetUp, OffensiveLineStance,
         DefensiveLineStance, BlockEngage, BlockDrive, BullRush, BullRushDrive, BlockShed, CatchElevated, PassBreakup,
         CarryProtect, CarrierJukeLeft, CarrierJukeRight, CarrierSpinLeft, CarrierSpinRight, CarrierStiffArm, CarrierTruck,
-        CarrierDive, CarrierSlide, CarrierSlideDown
+        CarrierDive, CarrierSlide, CarrierSlideDown, ReceiverStance, BackStance, TightEndStance, LinebackerStance,
+        CornerbackStance, SafetyStance, KickerReady, PunterReady, HolderKneel, HolderPlace, SnapperStance, LongSnap,
+        CelebrateScore, CelebrateTeam, Dejected
     ];
+
+    /// <summary>Held, breathing loops: position stances, special-teams stances and the dejected reaction.</summary>
+    public static readonly string[] StanceLoops =
+    [
+        ReceiverStance, BackStance, TightEndStance, LinebackerStance, CornerbackStance, SafetyStance, KickerReady,
+        PunterReady, HolderKneel, SnapperStance, Dejected
+    ];
+
+    /// <summary>
+    /// The lined-up stance for a roster role label (<see cref="PlayVisuals.RoleLabel"/>). Linemen are chosen
+    /// by the line flags; the quarterback and unknown roles keep the passing library's PreSnap clip.
+    /// </summary>
+    public static string? PreSnapStance(string? role) => role switch
+    {
+        "WR" => ReceiverStance,
+        "RB" or "KR" or "PR" => BackStance,
+        "TE" or "FB" => TightEndStance,
+        "LB" => LinebackerStance,
+        "CB" => CornerbackStance,
+        "S" => SafetyStance,
+        "C" or "G" or "T" or "OL" => OffensiveLineStance,
+        "DE" or "DT" or "DL" => DefensiveLineStance,
+        _ => null
+    };
+
+    /// <summary>
+    /// Dead-ball reaction for a player after a score: the scorer leaps, the scorer's teammates celebrate and the other
+    /// side hangs its heads.
+    /// </summary>
+    public static string ScoreReaction(bool scorer, bool scoringTeam) =>
+        scorer ? CelebrateScore : scoringTeam ? CelebrateTeam : Dejected;
+
+    /// <summary>
+    /// A stable per-player start offset and tempo so a team never celebrates in unison: up to a quarter
+    /// second late and within ±7% speed, from the player id alone.
+    /// </summary>
+    public static (float DelaySeconds, float PlaybackScale) ReactionVariation(int playerId)
+    {
+        uint hash = unchecked((uint)playerId * 2654435761u);
+        float a = (hash & 0xFFFF) / 65535f;
+        float b = (hash >> 16) / 65535f;
+        return (0.25f * a, 0.93f + 0.14f * b);
+    }
 
     public static string TackleClip(bool dive, bool missed = false, bool power = false) =>
         missed ? TackleMiss : dive ? TackleDive : power ? TackleDrive : TackleWrap;

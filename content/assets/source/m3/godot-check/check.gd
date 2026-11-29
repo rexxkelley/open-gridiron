@@ -10,8 +10,13 @@ const DURATIONS := {
 	"CarrierJukeLeft": 0.4, "CarrierJukeRight": 0.4, "CarrierSpinLeft": 0.5, "CarrierSpinRight": 0.5,
 	"CarrierStiffArm": 0.6, "CarrierTruck": 0.45, "CarrierDive": 34.0 / 60.0,
 	"CarrierSlide": 0.5, "CarrierSlideDown": 1.0,
+	"WRStance": 2.0, "RBStance": 2.4, "TEStance": 2.0, "LBStance": 1.8, "DBStance": 1.6, "SafetyStance": 3.0,
+	"KickerReady": 2.5, "PunterReady": 2.0, "HolderKneel": 2.0, "HolderPlace": 1.4, "SnapperStance": 2.0,
+	"LongSnap": 0.7, "CelebrateScore": 2.3, "CelebrateTeam": 1.8, "Dejected": 3.0,
 }
-const LOOPS := ["Grounded", "OLStance", "DLStance", "CarryProtect", "BlockDrive", "BullRushDrive", "CarrierSlideDown"]
+const LOOPS := ["Grounded", "OLStance", "DLStance", "CarryProtect", "BlockDrive", "BullRushDrive", "CarrierSlideDown",
+	"WRStance", "RBStance", "TEStance", "LBStance", "DBStance", "SafetyStance", "KickerReady", "PunterReady",
+	"HolderKneel", "SnapperStance", "Dejected"]
 
 var failures: int
 
@@ -165,6 +170,20 @@ func check_player() -> void:
 			require(max_hand > 1.9, "Elevated catch reaches above two metres")
 		if name == "PassBreakup":
 			require(max_hand > 1.7, "Pass breakup reaches above the helmet")
+		if name == "TEStance":
+			require(min_hand < 0.35 and max_pelvis < 0.7, "Tight end is in a three-point stance")
+		if name == "RBStance":
+			require(max_hand < 0.75 and max_pelvis < 0.85, "Back rests both hands on the thighs")
+		if name in ["WRStance", "LBStance", "DBStance", "SafetyStance"]:
+			require(max_pelvis < 0.9, name + " is a loaded two-point stance")
+		if name in ["HolderKneel", "HolderPlace"]:
+			require(max_pelvis < 0.6, name + " stays down on one knee")
+		if name == "SnapperStance":
+			require(min_hand < 0.4, "Snapper has both hands on the ball")
+		if name == "CelebrateScore":
+			require(max_pelvis > 1.1 and max_hand > 1.9, "Scorer leaps with the ball overhead")
+		if name == "CelebrateTeam":
+			require(max_hand > 1.85 and max_pelvis > 1.0, "Teammates hop with both arms up")
 		if name == "CarryProtect":
 			require(min_left < 1.3 and max_hand < 1.35, "Carry protect keeps both hands at the ball")
 		print(name, " ", clip.length, " s, hand height ", min_hand, "..", max_hand,

@@ -317,6 +317,12 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         ContactAnimationPlan.CarrierDive or
         ContactAnimationPlan.CarrierSlide or
         ContactAnimationPlan.CarrierSlideDown or
+        ContactAnimationPlan.CelebrateScore or
+        ContactAnimationPlan.CelebrateTeam or
+        ContactAnimationPlan.Dejected or
+        ContactAnimationPlan.SnapperStance or
+        ContactAnimationPlan.LongSnap or
+        ContactAnimationPlan.HolderPlace or
         "CatchHigh" or "CatchLow";
 
     private static bool IsLocomotionClip(string? clip) =>

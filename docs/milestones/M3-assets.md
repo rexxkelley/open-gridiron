@@ -39,7 +39,7 @@ Tool versions actually used: Blender 5.3.0 build `02f0899d78e3`; Khronos glTF Bl
 
 ## Clip inventory
 
-The [M7 football actions follow-up](M7-football-actions.md) adds carrier moves, a slide-down loop and two tackle variations. The current library contains 31 clips, including the three paired wrap finish and landing clips from #36.
+The [M7 football actions follow-up](M7-football-actions.md) adds carrier moves, a slide-down loop and two tackle variations. The [M7 stances and reactions pass](M7-stances-and-reactions.md) adds position stances, special-teams stances and actions, and score reactions. The current library contains 46 clips, including the three paired wrap finish and landing clips from #36.
 
 The action name is the clip name in both the `.blend` and the GLB. Frame numbers are 1-based baked frames at 60 FPS; time from the start of the action is `(frame − 1) / 60`. The same markers are stored as action pose markers in the `.blend`. glTF does not export markers, so use this table for runtime event alignment.
 

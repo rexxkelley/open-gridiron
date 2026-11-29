@@ -68,6 +68,8 @@ public sealed partial class ExhibitionController : Node3D
     private TeamSide _liveKickKickingSide;
     private bool _liveKickOutcomeShown;
     private readonly HashSet<PlayerId> _liveKickKickingPlayers = [];
+    private readonly List<ContactActor> _liveKickSpecialists = [];
+    private ContactActor? _liveKickStriker;
     private readonly HashSet<PlayerId> _liveKickReceivingPlayers = [];
     private bool _kickBannerShown;
     private bool _pendingGather;
@@ -927,6 +929,7 @@ public sealed partial class ExhibitionController : Node3D
                 ev.Kind is SimulationEventKind.CarrierDowned or SimulationEventKind.QuarterbackSacked) == true;
             _finishSeconds = tackled ? 1.55f : 1.1f;
             _pendingGather = true;
+            PresentScoreReactions(commit);
         }
 
         if (presentTransitions && _pendingGather && after.Phase == ExhibitionPhase.PlaySelection && !after.DownDistance.IsKickoff)
@@ -1562,6 +1565,7 @@ public sealed partial class ExhibitionController : Node3D
             _liveStrikeLeg = kicker is not null && _activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? actor)
                 ? ExhibitionKickLeg.Attach(actor.Root)
                 : null;
+            PresentLiveKickSpecialists(kind, kicker, live, commit.Before.DownDistance.AttackSign < 0 ? -1 : 1);
             _playWorldRoot?.Show();
             _playView?.SetPaused(false);
             _playView?.CommitLiveKick(live, live);
@@ -1581,6 +1585,13 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         _previousLiveKick = live;
+        if (live.Phase != KickLivePhase.Setup && _liveKickStriker is { } striker)
+        {
+            // The kicker or punter leaves the mark with the strike; the holder stays down.
+            striker.SetSpecialStance(null);
+            _liveKickStriker = null;
+        }
+
         if (_liveStrikeLeg is { } leg)
         {
             leg.Phase = Math.Clamp((live.ElapsedTicks - _liveStrikeTick + 15f) / 34f, 0f, 1f);
@@ -1728,6 +1739,52 @@ public sealed partial class ExhibitionController : Node3D
         RecordAndShowResultCue(cue, presentTransitions: false);
     }
 
+    /// <summary>
+    /// Presentation-only specialist actions as a live kick starts, read from the committed alignment: the kicker
+    /// or punter at the mark, the snapper (the kicking player nearest the ball) whipping it back, and for a place
+    /// kick the holder (the deepest kicking player after the kicker) catching and spotting it. Kickoffs have none.
+    /// </summary>
+    private void PresentLiveKickSpecialists(KickKind kind, PlayerSnapshot? kicker, KickLiveSnapshot live, int attackSign)
+    {
+        _liveKickSpecialists.Clear();
+        _liveKickStriker = null;
+        if (kind is KickKind.Kickoff or KickKind.OnsideKick || kicker is null ||
+            !_activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? striker))
+        {
+            return;
+        }
+
+        float elapsed = Math.Max(0, live.ElapsedTicks) / (float)ExhibitionMatch.TickRateHz;
+        striker.SetSpecialStance(kind == KickKind.Punt ? ContactAnimationPlan.PunterReady : ContactAnimationPlan.KickerReady);
+        _liveKickSpecialists.Add(striker);
+        _liveKickStriker = striker;
+        var ball = new FieldPosition(live.Ball.PositionMeters.X, live.Ball.PositionMeters.Y, 0);
+        PlayerSnapshot[] unit = live.Players.Players
+            .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId) && player.PlayerId != kicker.PlayerId)
+            .ToArray();
+        PlayerSnapshot? snapper = unit.MinBy(player =>
+            FieldPosition.DistanceSquared(player.PositionMeters with { Z = 0 }, ball));
+        if (snapper is not null && _activePlayActors.TryGetValue(snapper.PlayerId, out ContactActor? snapActor))
+        {
+            snapActor.PlaySpecialTeamsAction(ContactAnimationPlan.LongSnap,
+                ExhibitionKickPresentation.LongSnapLeadSeconds + elapsed);
+        }
+
+        if (kind is not (KickKind.FieldGoal or KickKind.ExtraPoint))
+        {
+            return;
+        }
+
+        PlayerSnapshot? holder = unit.Where(player => player.PlayerId != snapper?.PlayerId)
+            .MinBy(player => player.PositionMeters.X * attackSign);
+        if (holder is not null && _activePlayActors.TryGetValue(holder.PlayerId, out ContactActor? holdActor))
+        {
+            holdActor.SetSpecialStance(ContactAnimationPlan.HolderKneel);
+            holdActor.PlaySpecialTeamsAction(ContactAnimationPlan.HolderPlace, elapsed);
+            _liveKickSpecialists.Add(holdActor);
+        }
+    }
+
     private void FinishLiveKickPresentation(ExhibitionCommit commit)
     {
         KickLiveSnapshot? last = _previousLiveKick;
@@ -1737,6 +1794,13 @@ public sealed partial class ExhibitionController : Node3D
         _liveKickTackleBuffer = 0;
         _liveKickHoldSeconds = 0;
         _liveStrikeLeg = null;
+        foreach (ContactActor specialist in _liveKickSpecialists)
+        {
+            specialist.SetSpecialStance(null);
+        }
+
+        _liveKickSpecialists.Clear();
+        _liveKickStriker = null;
         _kickPresentation?.Hide();
         if (last is not null)
         {
@@ -2963,6 +3027,61 @@ public sealed partial class ExhibitionController : Node3D
     private bool CanHumanThrow(MatchSnapshot playSnap) =>
         _activePlayOptions is not null &&
         ForwardPassEligibility.CanThrowForwardPass(_activePlayOptions, playSnap);
+
+    /// <summary>
+    /// Dead-ball reactions to a touchdown or safety, from the committed ruling: the scorer (the ball's owner at the
+    /// whistle) leaps, the scorer's teammates celebrate and the other side hangs its heads. Presentation only.
+    /// Returns the number of players reacting.
+    /// </summary>
+    private int PresentScoreReactions(ExhibitionCommit commit)
+    {
+        if (commit.Play is not { } play ||
+            play.Ruling.ScoringKind is not (ScoringKind.Touchdown or ScoringKind.Safety) ||
+            _activePlayOptions is null)
+        {
+            return 0;
+        }
+
+        TeamSide scoring = play.Ruling.ScoringTeam ?? play.Offense;
+        PlayerId? scorer = play.Ruling.ScoringKind == ScoringKind.Touchdown
+            ? _currentPlaySnapshot?.Passing?.Ball.Owner
+            : null;
+        return QueueScoreReactions(scorer, scoring == play.Offense);
+    }
+
+    /// <summary>Graphics review: the current play's actors react as if <paramref name="scorer"/> had just scored.</summary>
+    internal int PresentScoreReactionsForCheck(PlayerId? scorer, bool offenseScored) =>
+        QueueScoreReactions(scorer, offenseScored);
+
+    /// <summary>Graphics review: the kicking unit's static pre-snap preview for <paramref name="kind"/>.</summary>
+    internal ExhibitionKickPresentation PreviewKickForCheck(KickKind kind)
+    {
+        ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        ExhibitionKickPresentation view = KickView(snap);
+        view.Preview(snap, kind);
+        return view;
+    }
+
+    private int QueueScoreReactions(PlayerId? scorer, bool offenseScored)
+    {
+        if (_activePlayOptions is null)
+        {
+            return 0;
+        }
+
+        int offenseSlots = _activePlayOptions.Offense.Slots.Count;
+        int reacting = 0;
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            bool scoringTeam = (id.Value <= offenseSlots) == offenseScored;
+            if (actor.QueueScoreReaction(id == scorer, scoringTeam) is not null)
+            {
+                reacting++;
+            }
+        }
+
+        return reacting;
+    }
 
     private PlayerId? OffensiveCarrier(MatchSnapshot playSnap) =>
         _activePlayOptions is not null &&

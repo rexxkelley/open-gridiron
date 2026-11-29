@@ -22,6 +22,17 @@ internal readonly record struct KickCameraPose(
 internal sealed class ExhibitionKickPresentation
 {
     internal const float StrikeSeconds = 0.65f;
+
+    /// <summary>The scripted unit's snapper: the middle of the line, over the ball.</summary>
+    private const int SnapperIndex = 5;
+    private const float ScriptedSnapSeconds = 0.08f;
+    private const float ScriptedCatchSeconds = 0.46f;
+
+    /// <summary>HolderPlace "Catch" marker (frame 21 at 60 FPS).</summary>
+    internal const float HolderCatchSeconds = 20f / 60f;
+
+    /// <summary>LongSnap starts a few frames in, so the hands whip back as the ball leaves.</summary>
+    internal const float LongSnapLeadSeconds = 0.05f;
     private const float OutcomeSeconds = 0.85f;
     private const float Yard = (float)FootballUnits.MetersPerYard;
     private const float UprightHeightMeters = 35f * (float)FootballUnits.MetersPerFoot;
@@ -69,6 +80,8 @@ internal sealed class ExhibitionKickPresentation
     private KickCameraPose _currentCameraPose;
     private float _elapsed;
     private bool _catchPlayed;
+    private bool _snapPlayed;
+    private bool _holdPlayed;
     private bool _live;
     private KickLiveSnapshot? _liveCurrent;
     private TeamId _liveReceivingTeam;
@@ -377,6 +390,8 @@ internal sealed class ExhibitionKickPresentation
         _live = false;
         _liveCurrent = null;
         _catchPlayed = false;
+        _snapPlayed = false;
+        _holdPlayed = false;
         _groundContactDedup.Reset();
         _committedGroundPoint = null;
         _landingZoneBounds = KickoffCueMath.ComputeLandingZone(_ruleset, _direction, FieldDimensions.Reference.WidthMeters);
@@ -1303,12 +1318,56 @@ internal sealed class ExhibitionKickPresentation
         ContactActor actor = _actors[i];
         actor.UpdatePose(pose, pose, 1);
         actor.UpdateMotion(motion, snap);
+        actor.SetSpecialStance(SpecialStance(i));
+        if (_kick is not null && !IsTee(_kind))
+        {
+            // The scripted snap leaves the line at 0.08 s and reaches the holder's hands at 0.46 s; the hold clip
+            // catches 0.333 s after it starts.
+            if (i == SnapperIndex && !_snapPlayed && _elapsed >= ScriptedSnapSeconds)
+            {
+                _snapPlayed = true;
+                actor.PlaySpecialTeamsAction(ContactAnimationPlan.LongSnap, LongSnapLeadSeconds);
+            }
+            else if (i == 1 && _kind != KickKind.Punt && !_holdPlayed && _elapsed >= ScriptedCatchSeconds - HolderCatchSeconds)
+            {
+                _holdPlayed = true;
+                actor.PlaySpecialTeamsAction(ContactAnimationPlan.HolderPlace);
+            }
+        }
+
         bool readyStance = !lineStance && i != 0 && motion.Speed < 0.25f && _elapsed < StrikeSeconds;
+        // A place-kick unit's wings (9, 10) block from the line too; a punt's are the split gunners.
+        int lastBlocker = IsTee(_kind) || _kind == KickKind.Punt ? 8 : 10;
         actor.ApplyState(new PlayerContactSnapshot(actor.PlayerId, ContactStatus.Open, 1),
-            false, false, null, lineStance && i is >= 2 and < 9, lineStance && i is >= 11 and < 18, motion.Speed,
-            preSnapReady: readyStance);
+            false, false, null, lineStance && i >= 2 && i <= lastBlocker, lineStance && i is >= 11 and < 18,
+            motion.Speed, preSnapReady: readyStance);
+        if (snap)
+        {
+            // A preview renders once and then holds: start the chosen stance now, or the unit stands idle until
+            // the kick.
+            actor.UpdateMotion(motion, snap: false);
+        }
+
         actor.AdvanceAnimation(delta);
         _poses[i] = pose;
+    }
+
+    /// <summary>
+    /// Specialists at their marks in the scripted unit: kicker or punter (0), holder (1) and the snapper over the
+    /// ball (5) until the snap. Held only while the player stands still.
+    /// </summary>
+    private string? SpecialStance(int i)
+    {
+        bool tee = IsTee(_kind);
+        bool punt = _kind == KickKind.Punt;
+        return i switch
+        {
+            0 when _elapsed >= StrikeSeconds => null,
+            0 => punt ? ContactAnimationPlan.PunterReady : ContactAnimationPlan.KickerReady,
+            1 when !tee && !punt => ContactAnimationPlan.HolderKneel,
+            SnapperIndex when !tee && (_kick is null || _elapsed < ScriptedSnapSeconds) => ContactAnimationPlan.SnapperStance,
+            _ => null
+        };
     }
 
     private FieldPoint Formation(int i, FieldPoint origin, bool tee, bool punt, bool placement, float approach)
@@ -1323,8 +1382,10 @@ internal sealed class ExhibitionKickPresentation
         {
             0 when tee => (-4.6f * (1 - approach), -1.25f * (1 - approach)),
             0 when punt => (-14 * Yard - 1.5f * (1 - approach), 0),
-            0 => (-7 * Yard - 2.25f * (1 - approach), -1.65f * (1 - approach)),
-            1 when placement => (-7 * Yard, 0.65f),
+            // A place kick lines up as LiveKickPlay does: the right-footed kicker starts back and to the left, and
+            // the holder kneels just behind the spot on its right.
+            0 => (-7 * Yard - 2.25f * (1 - approach), 1.65f * (1 - approach)),
+            1 when placement => (-7 * Yard - 0.15f, -0.70f),
             < 11 when tee => (-0.75f, (i - 5.5f) * 3.1f),
             1 when punt => (-4.7f, 0),
             9 or 10 when punt => (-0.7f, (i == 9 ? -1 : 1) * 16),
@@ -1337,15 +1398,17 @@ internal sealed class ExhibitionKickPresentation
             _ when tee => (23 + (i % 3) * 2.1f, (i - 15.5f) * 3.5f),
             _ => (1.25f + (i % 2), (i - 15.5f) * 1.45f)
         };
+        // The kicker's plant: beside the spot on its left for a place kick, as in LiveKickPlay.
+        float plant = placement ? 0.40f : -0.24f;
         if (i == 0 && _elapsed >= StrikeSeconds)
         {
             depth = (origin.X - _line) * _direction - 0.42f;
-            lateral = -0.24f;
+            lateral = plant;
         }
         else if (i == 0)
         {
             depth -= 0.42f;
-            lateral -= 0.24f;
+            lateral += plant;
         }
 
         return new FieldPoint(_line + _direction * depth, _direction * lateral, 0);

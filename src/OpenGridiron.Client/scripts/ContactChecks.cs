@@ -40,6 +40,7 @@ internal static class ContactChecks
         CheckImpactMotion(riggedActor);
         CheckPairedPoseSampling(riggedActor);
         CheckActivePhysicsTackle(riggedActor, view.Actors.Values.Skip(1).First());
+        CheckPresentationActions(riggedActor);
 
         Transcript? presentation = null;
         int terminal = 0;
@@ -568,6 +569,83 @@ internal static class ContactChecks
         static NumVector3 ToSimulation(Vector3 point) => new(point.X, -point.Z, point.Y);
     }
 
+    /// <summary>
+    /// Position stances, special-teams stances and actions, and dead-ball score reactions on the real rig. Each is a
+    /// cosmetic clip choice: the actor root never moves.
+    /// </summary>
+    private static void CheckPresentationActions(ContactActor actor)
+    {
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        Transform3D root = actor.Root.Transform;
+        string role = actor.RoleLabel;
+        int jersey = actor.JerseyNumber;
+        var open = new PlayerContactSnapshot(actor.PlayerId, ContactStatus.Open, 1);
+        (string Role, string Clip)[] stances =
+        [
+            ("WR", ContactAnimationPlan.ReceiverStance), ("RB", ContactAnimationPlan.BackStance),
+            ("TE", ContactAnimationPlan.TightEndStance), ("FB", ContactAnimationPlan.TightEndStance),
+            ("LB", ContactAnimationPlan.LinebackerStance), ("CB", ContactAnimationPlan.CornerbackStance),
+            ("S", ContactAnimationPlan.SafetyStance), ("QB", "PreSnap")
+        ];
+        foreach ((string label, string clip) in stances)
+        {
+            actor.Reset();
+            actor.SetJerseyNumber(jersey, roleLabel: label);
+            actor.ApplyState(open, false, false, null, false, false, 0, preSnapReady: true);
+            actor.UpdateMotion(default, snap: false);
+            Require(actor.PlayingClip == clip, $"A lined-up {label} sets in {clip}, not {actor.PlayingClip}.");
+        }
+
+        actor.ApplyState(open, false, false, null, false, false, 2.5f, preSnapReady: true);
+        actor.UpdateMotion(default, snap: false);
+        Require(actor.PlayingClip != "PreSnap", "A moving player leaves the pre-snap stance.");
+
+        // The holder's kneel outranks the position stance; the holder catches and spots the snap, then stays down.
+        actor.Reset();
+        actor.SetSpecialStance(ContactAnimationPlan.HolderKneel);
+        actor.ApplyState(open, false, false, null, false, false, 0, preSnapReady: true);
+        actor.UpdateMotion(default, snap: false);
+        Require(actor.PlayingClip == ContactAnimationPlan.HolderKneel, "A special stance outranks the position stance.");
+        actor.PlaySpecialTeamsAction(ContactAnimationPlan.HolderPlace);
+        actor.UpdateMotion(default, snap: false);
+        Require(actor.PlayingClip == ContactAnimationPlan.HolderPlace, "The hold plays through the snap.");
+        player.Advance(player.CurrentAnimationLength + 0.1);
+        actor.AdvanceAnimation(1.0 / 60);
+        Require(actor.PlayingClip == ContactAnimationPlan.HolderKneel, "After the hold the holder stays on one knee.");
+        actor.PlaySpecialTeamsAction(ContactAnimationPlan.LongSnap, ExhibitionKickPresentation.LongSnapLeadSeconds);
+        Require(actor.PlayingClip == ContactAnimationPlan.LongSnap, "The long snap plays on request.");
+        actor.Reset();
+        Require(actor.SpecialStance is null, "A reset clears the special-teams stance.");
+
+        // Score reactions: the scorer at once, teammates and opponents a stable fraction of a second later.
+        (bool Scorer, bool Team, string Clip)[] reactions =
+        [
+            (true, true, ContactAnimationPlan.CelebrateScore), (false, true, ContactAnimationPlan.CelebrateTeam),
+            (false, false, ContactAnimationPlan.Dejected)
+        ];
+        foreach ((bool scorer, bool team, string clip) in reactions)
+        {
+            actor.Reset();
+            Require(actor.QueueScoreReaction(scorer, team) == clip, $"The score reaction selects {clip}.");
+            actor.AdvanceAnimation(0.4);
+            actor.ApplyState(open, false, scorer, null, false, false, 0);
+            actor.UpdateMotion(default, snap: false);
+            Require(actor.PlayingClip == clip && actor.PendingReaction is null, $"{clip} plays after its delay.");
+            actor.AdvanceAnimation(0.5);
+            actor.UpdateMotion(default, snap: false);
+            Require(actor.PlayingClip == clip, $"{clip} is not interrupted by the dead-ball state.");
+        }
+
+        actor.Reset();
+        actor.ApplyState(new PlayerContactSnapshot(actor.PlayerId, ContactStatus.Downed, 0), false, false, null,
+            false, false, 0);
+        Require(actor.QueueScoreReaction(true, true) is null, "A downed player does not celebrate from the turf.");
+        actor.Reset();
+        actor.SetJerseyNumber(jersey, roleLabel: role);
+        Require(actor.Root.Transform == root, "Stances, specialist actions and reactions leave the actor root unchanged.");
+        GD.Print("OPENGRIDIRON_PRESENTATION_ACTIONS_OK stances=8 special=3 reactions=3");
+    }
+
     private static void CheckCarrierAnimations(ContactActor actor)
     {
         var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
@@ -796,9 +874,28 @@ internal static class ContactChecks
             ContactAnimationPlan.ContestClip(SimulationEventKind.Interception) == ContactAnimationPlan.CatchElevated &&
             ContactAnimationPlan.ContestClip(SimulationEventKind.PassDefended) == ContactAnimationPlan.PassBreakup,
             "Contest events select the elevated catch or pass-breakup clip.");
-        Require(ContactAnimationPlan.AllClips.Length == 31 &&
-            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 31,
-            "The contact library includes distinct paired tackles and carrier moves.");
+        Require(ContactAnimationPlan.AllClips.Length == 46 &&
+            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 46,
+            "The contact library includes distinct paired tackles, carrier moves, stances and reactions.");
+        Require(ContactAnimationPlan.StanceLoops.All(ContactAnimationPlan.AllClips.Contains),
+            "Every held stance loop is part of the contact library.");
+        Require(ContactAnimationPlan.PreSnapStance("QB") is null &&
+            ContactAnimationPlan.PreSnapStance("WR") == ContactAnimationPlan.ReceiverStance &&
+            ContactAnimationPlan.PreSnapStance("KR") == ContactAnimationPlan.BackStance &&
+            ContactAnimationPlan.PreSnapStance("G") == ContactAnimationPlan.OffensiveLineStance &&
+            ContactAnimationPlan.PreSnapStance("DT") == ContactAnimationPlan.DefensiveLineStance &&
+            ContactAnimationPlan.PreSnapStance("S") == ContactAnimationPlan.SafetyStance &&
+            ContactAnimationPlan.PreSnapStance(null) is null,
+            "Roles map to their own pre-snap stance; the quarterback keeps PreSnap.");
+        Require(Enumerable.Range(1, 60).All(id =>
+            {
+                (float delay, float scale) = ContactAnimationPlan.ReactionVariation(id);
+                return delay is >= 0 and <= 0.25f && scale is >= 0.93f and <= 1.07f &&
+                    ContactAnimationPlan.ReactionVariation(id) == (delay, scale);
+            }) &&
+            Enumerable.Range(1, 22).Select(id => ContactAnimationPlan.ReactionVariation(id).DelaySeconds)
+                .Distinct().Count() > 15,
+            "Reaction timing is stable per player and varied across a team.");
 
         var carrier = Pose(1, 1, 1, 0, 0, 9);
         var ahead = Pose(2, 2, 2, 2, 0, 0);

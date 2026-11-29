@@ -65,6 +65,10 @@ internal sealed class ContactActor
     private bool _wasWrapped;
     private ContactStatus _status = ContactStatus.Open;
     private float _balance = 1;
+    private string? _specialStance;
+    private string? _pendingReaction;
+    private float _pendingReactionDelay;
+    private float _pendingReactionScale = 1;
     private ContactStatus _lastDebugStatus = (ContactStatus)(-1);
     private int _lastDebugBalanceRounded = -1;
 
@@ -518,6 +522,8 @@ internal sealed class ContactActor
         _downedClip = ContactAnimationPlan.Grounded;
         _status = ContactStatus.Open;
         _balance = 1;
+        _specialStance = null;
+        _pendingReaction = null;
         _lastDebugStatus = (ContactStatus)(-1);
         _lastDebugBalanceRounded = -1;
         _rig?.Reset();
@@ -592,6 +598,10 @@ internal sealed class ContactActor
                     };
                 }
             }
+            else if (_specialStance is { } special && speed < 0.35f && _rig?.HasClip(special) == true)
+            {
+                state = special;
+            }
             else if (lineBattleBlocker && speed < 1.2f)
             {
                 state = ContactAnimationPlan.OffensiveLineStance;
@@ -600,9 +610,13 @@ internal sealed class ContactActor
             {
                 state = ContactAnimationPlan.DefensiveLineStance;
             }
-            else if (preSnapReady && speed < 0.35f && _rig?.HasClip("PreSnap") == true)
+            else if (preSnapReady && speed < 0.35f && _rig is { } rig)
             {
-                state = "PreSnap";
+                // Each position sets its own stance; the quarterback keeps the shotgun PreSnap clip.
+                string? stance = ContactAnimationPlan.PreSnapStance(_roleLabel);
+                state = stance is not null && rig.HasClip(stance) ? stance
+                    : rig.HasClip("PreSnap") ? "PreSnap"
+                    : null;
             }
 
             _rig?.SetState(state, stateSpeed);
@@ -923,8 +937,82 @@ internal sealed class ContactActor
         }
     }
 
+    /// <summary>
+    /// A presentation stance held while this player stands still (holder, snapper, kicker or punter at the mark),
+    /// ahead of the line and pre-snap stances. Null clears it; <see cref="Reset"/> clears it too.
+    /// </summary>
+    public void SetSpecialStance(string? clip) => _specialStance = clip;
+
+    public string? SpecialStance => _specialStance;
+
+    /// <summary>Plays a special-teams action such as the hold or the long snap from its start.</summary>
+    public void PlaySpecialTeamsAction(string clip, float seekSeconds = 0)
+    {
+        if (_rig?.HasClip(clip) == true && !_downed && !_physicsTackle)
+        {
+            _rig.PlayOneShot(clip, seekSeconds, 0.06, allowEarlyExit: clip != ContactAnimationPlan.HolderPlace);
+        }
+    }
+
+    /// <summary>
+    /// Queues this player's dead-ball reaction to a score (see <see cref="ContactAnimationPlan.ScoreReaction"/>).
+    /// Players on the ground or in a tackle finish keep their pose. Returns the queued clip, or null.
+    /// </summary>
+    public string? QueueScoreReaction(bool scorer, bool scoringTeam)
+    {
+        if (_rig is null || _downed || _finishingTackle || _pairedFinish || _physicsTackle ||
+            _status == ContactStatus.Downed)
+        {
+            return null;
+        }
+
+        string clip = ContactAnimationPlan.ScoreReaction(scorer, scoringTeam);
+        if (!_rig.HasClip(clip))
+        {
+            return null;
+        }
+
+        (float delay, float scale) = ContactAnimationPlan.ReactionVariation(PlayerId.Value);
+        _pendingReaction = clip;
+        _pendingReactionDelay = scorer ? 0.05f : 0.1f + delay;
+        _pendingReactionScale = scorer ? 1 : scale;
+        return clip;
+    }
+
+    public string? PendingReaction => _pendingReaction;
+
+    private void StartPendingReaction(double delta)
+    {
+        if (_pendingReaction is not { } reaction)
+        {
+            return;
+        }
+
+        _pendingReactionDelay -= (float)delta;
+        if (_pendingReactionDelay > 0)
+        {
+            return;
+        }
+
+        _pendingReaction = null;
+        if (reaction == ContactAnimationPlan.Dejected)
+        {
+            // A held loop, entered at a per-player breath phase, for as long as the score is on screen.
+            _rig?.PlayOneShot(reaction, 3f * BodyPolishModifier.PhaseOffsetFor(PlayerId.Value), 0.4, holdSeconds: 3.2f);
+        }
+        else
+        {
+            _rig?.PlayOneShot(reaction, 0, 0.16, _pendingReactionScale, allowEarlyExit: false);
+        }
+    }
+
     public void AdvanceAnimation(double delta)
     {
+        if (!_externalPaused && delta > 0)
+        {
+            StartPendingReaction(delta);
+        }
+
         _rig?.AdvanceAnimation(delta);
         if (_externalPaused || delta <= 0)
         {
@@ -1108,7 +1196,8 @@ internal sealed class ContactRig
         "Idle", "Walk", "Jog", "Run", "Sprint", "StrafeLeft", "StrafeRight", "Backpedal", "PreSnap",
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
-        ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive, ContactAnimationPlan.CarrierSlideDown
+        ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive, ContactAnimationPlan.CarrierSlideDown,
+        .. ContactAnimationPlan.StanceLoops
     ];
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {

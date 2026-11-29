@@ -134,6 +134,18 @@ def main():
     solo(scene, camera, rig, output, "m3-carry-protect", "CarryProtect", 24,
          (2.6, -4.0, 1.7), (0, 0, .95), 2.3)
 
+    # Position stances, special teams and score reactions.
+    for name, clip, frame, target in (
+            ("m3-wr-stance", "WRStance", 1, .80), ("m3-rb-stance", "RBStance", 1, .80),
+            ("m3-te-stance", "TEStance", 1, .70), ("m3-lb-stance", "LBStance", 1, .85),
+            ("m3-db-stance", "DBStance", 1, .80), ("m3-safety-stance", "SafetyStance", 1, .90),
+            ("m3-kicker-ready", "KickerReady", 1, .95), ("m3-punter-ready", "PunterReady", 1, .95),
+            ("m3-holder-kneel", "HolderKneel", 1, .60), ("m3-holder-place-down", "HolderPlace", 31, .60),
+            ("m3-snapper-stance", "SnapperStance", 1, .60), ("m3-long-snap-release", "LongSnap", 11, .60),
+            ("m3-celebrate-score-leap", "CelebrateScore", 38, 1.15), ("m3-celebrate-team-hop", "CelebrateTeam", 32, 1.10),
+            ("m3-dejected", "Dejected", 1, .95)):
+        solo(scene, camera, rig, output, name, clip, frame, (2.6, -3.9, 1.6), (0, -.1, target), 2.6)
+
     # Paired tackle: the defender wraps from behind.  The carrier root sits
     # 0.58 m forward so the measured wrist anchor (0, -0.47, 1.29) lands on the
     # carrier's back.  Both read the same scene frame.
