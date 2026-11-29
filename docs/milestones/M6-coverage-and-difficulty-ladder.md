@@ -82,17 +82,17 @@ Each cell gives decision and technique shifts. The win-rate cells give the stron
 
 ## Tests
 
-The full suite and the Godot exhibition check were run. Eight tests and one client check fail. Each one pins an exact seeded outcome that the coverage change moved. They are left unchanged pending an owner decision:
+All 2,227 tests pass, and the Godot `--exhibition-check` passes. Eight tests and one client check pinned exact seeded outcomes that the coverage change moved. The owner approved updating them. Every assertion is kept, and each fixture still exercises the same behavior:
 
-| Check | Pinned outcome | Now |
+| Check | Was | Update |
 |---|---|---|
-| `ExpandedPlaybookScenarioTests.QuickFloodDeepAndScreenConceptsProduceDifferentThrowWindows` | Deep release more than 20 ticks after the quick game | The hook defender walls the curl, so `singleback-curl-flat` throws at tick 141 instead of 118 |
-| `BatchFiveOffenseScenarios.PracticeBreakawayEndsAtTheEndLineWithOneOwner` | Breakaway ends at tick 606 | Ends at tick 566 |
-| `BatchFiveOffenseScenarios.BearFrontPenetrationCanDownTheBackBehindTheLine` | Back downed for a loss | Downed for +0.08 yards |
-| `LivePassingAndEligibilityTests.ForwardPassEligibility_Transitions…` (both directions) | A scripted quarterback steps past the line and walks back | A defender tackles him 0.75 m past the line before the retreat |
-| `BatchFiveDefenseScenarios.MirroredRunsHandOffAndResolveThePursuit(shotgun-outside-zone)` | Exactly 1 tackle attempt | 3 attempts, still a completed tackle |
-| `ExhibitionClockScenarios.LiveBallTurnoverStopsClockUntilNewPossessionSnaps` (quarters 2 and 4, seed 21) | An interception without a return touchdown | The interception is returned for a touchdown |
-| Godot `--exhibition-check`, `KickCameraChecks` | Seed 42 AI match reaches a live punt within 20,000 ticks | No punt in that window |
+| `ExpandedPlaybookScenarioTests.QuickFloodDeepAndScreenConceptsProduceDifferentThrowWindows` | `singleback-curl-flat` as the quick concept against two-high | `shotgun-slants`. Slants are the quick game's answer to two-high and release at tick 104–118 on 10 of 12 seeds. Curl-flat now waits for the curl, because the hook defender walls it and the cloud corner squats on the flat |
+| `BatchFiveOffenseScenarios.PracticeBreakawayEndsAtTheEndLineWithOneOwner` | Ends at tick 606 | Ends at tick 566 |
+| `BatchFiveOffenseScenarios.BearFrontPenetrationCanDownTheBackBehindTheLine` | Seed 42 | Seed 43, where the back is again downed for a loss |
+| `LivePassingAndEligibilityTests.ForwardPassEligibility_Transitions…` (both directions) | `singleback-curl-flat` | `shotgun-verticals`. The flat defender is now matched on the flat route under the scripted rollout, and he tackled the quarterback past the line on every seed tried. Verticals leave no flat route there |
+| `BatchFiveDefenseScenarios.MirroredRunsHandOffAndResolveThePursuit(shotgun-outside-zone)` | Exactly 1 tackle attempt | Exactly 2, the same in both directions |
+| `ExhibitionClockScenarios.LiveBallTurnoverStopsClockUntilNewPossessionSnaps` (interception rows) | Seed 21 | Seed 25, an interception without a return touchdown in quarters 2 and 4 |
+| Godot `KickCameraChecks` AI match | Seed 42 | Seed 43, which punts at tick 1,720. Seed 42 no longer punts within the 20,000-tick budget |
 
 ## Compatibility
 

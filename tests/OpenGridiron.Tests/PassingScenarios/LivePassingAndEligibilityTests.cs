@@ -264,7 +264,9 @@ public sealed class LivePassingAndEligibilityTests
     [InlineData(-1)]
     public void ForwardPassEligibility_TransitionsOnLosCrossingInBothDirections_StaysClearedOnRetreat_AndResetsNextSnap(int attackSign)
     {
-        PlayOptions options = FullFieldOptions("singleback-curl-flat", "cover4-prevent", CoverageShell.Cover3, attackSign, seed: 63);
+        // Verticals leave no flat route under the rollout, so no matched flat defender is waiting when the scripted
+        // quarterback steps past the line; this test is about eligibility, not pursuit.
+        PlayOptions options = FullFieldOptions("shotgun-verticals", "cover4-prevent", CoverageShell.Cover3, attackSign, seed: 63);
         PlayerId target = ForwardPassEligibility.EligibleReceivers(options)[0];
 
         using (MatchRunner runner = PlayDrill.Create(options))

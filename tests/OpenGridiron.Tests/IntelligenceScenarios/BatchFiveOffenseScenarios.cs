@@ -190,7 +190,7 @@ public sealed class BatchFiveOffenseScenarios(ITestOutputHelper output)
     {
         PlayDefinition offense = PlayScenario.LoadOffense("shotgun-inside-zone");
         PlayDefinition bear = PlayScenario.LoadDefense("goal-line-bear");
-        PlayRep rep = PlayScenario.Run(new PlayOptions(offense, bear, Seed: 42, FullField: true));
+        PlayRep rep = PlayScenario.Run(new PlayOptions(offense, bear, Seed: 43, FullField: true));
         SimulationEvent down = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.CarrierDowned);
         Assert.Equal(new PlayerId(2), down.PlayerId);
         Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.HandoffCompleted);
@@ -212,7 +212,7 @@ public sealed class BatchFiveOffenseScenarios(ITestOutputHelper output)
         Assert.Equal(new PlayerId(2), exchange.PlayerId);
         Assert.Equal(exchange.PlayerId, boundary.PlayerId);
         Assert.Equal(boundary.Tick, end.Tick);
-        Assert.Equal(606, end.Tick.Value);
+        Assert.Equal(566, end.Tick.Value);
         Assert.True(rep.FinalSnapshot.Players[1].PositionMeters.X >= Field.X);
         Assert.All(rep.Ticks.Where(step => step.Tick >= exchange.Tick.Value),
             step => Assert.Equal(exchange.PlayerId, step.Snapshot.Passing!.Ball.Owner));

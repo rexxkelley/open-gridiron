@@ -194,9 +194,9 @@ public sealed class ExhibitionClockScenarios
     }
 
     [Theory]
-    [InlineData(2, PlayOutcomeKind.Interception, 21)]
+    [InlineData(2, PlayOutcomeKind.Interception, 25)]
     [InlineData(2, PlayOutcomeKind.Fumble, 16)]
-    [InlineData(4, PlayOutcomeKind.Interception, 21)]
+    [InlineData(4, PlayOutcomeKind.Interception, 25)]
     [InlineData(4, PlayOutcomeKind.Fumble, 16)]
     public void LiveBallTurnoverStopsClockUntilNewPossessionSnaps(int quarter, PlayOutcomeKind outcome, int seed)
     {

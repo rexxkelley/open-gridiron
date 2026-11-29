@@ -67,7 +67,9 @@ public sealed class ExpandedPlaybookScenarioTests
     [Fact]
     public void QuickFloodDeepAndScreenConceptsProduceDifferentThrowWindows()
     {
-        PlayRep quick = Run("singleback-curl-flat", BaseTwoHigh);
+        // Slants are the quick game's answer to two-high. Curl-flat is not: the hook defender walls the curl and the
+        // cloud corner squats on the flat, so it waits for the curl to settle.
+        PlayRep quick = Run("shotgun-slants", BaseTwoHigh);
         PlayRep flood = Run("pistol-flood", BaseTwoHigh);
         PlayRep deep = Run("singleback-post-corner", BaseTwoHigh);
         PlayRep screen = Run("shotgun-rb-screen", BaseTwoHigh);

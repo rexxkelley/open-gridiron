@@ -352,7 +352,8 @@ internal static class KickCameraChecks
             HomeControl: ControlMode.Ai,
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
-            Seed: 42,
+            // A seed whose AI match punts early: AI offenses that keep converting can go a whole half without one.
+            Seed: 43,
             QuarterLengthSeconds: 180,
             OvertimeEnabled: false);
 
