@@ -135,6 +135,23 @@ public sealed class HandoffCarryAssistTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void PartialStickDuringFade_PreservesFacingAndKeepsSteering()
+    {
+        Session session = Handoff("pistol-sweep", 1);
+        double heading = session.Back.HeadingRadians;
+        var input = new MoveIntent(0.3f, 0f, Sprint: false, KeepFacing: true);
+        PlayerSnapshot back = session.Back;
+        for (int tick = 1; tick <= 46; tick++)
+        {
+            Assert.True(session.Live);
+            back = session.Step(input);
+            Assert.Equal(heading, back.HeadingRadians, 5);
+        }
+
+        Assert.True(back.VelocityMetersPerSecond.X > 1f, "The hold should keep the back moving through the handover.");
+    }
+
+    [Fact]
     public void AssistedCarry_ReplaysToTheSameHash()
     {
         string First() => Run(Handoff("shotgun-outside-zone", -1));

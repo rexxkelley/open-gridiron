@@ -16,7 +16,7 @@ internal static class PlayerLocomotion
     // A plant swings the hips toward the new direction at this share of the turn rate, whatever the speed.
     private const float PlantHeadingSteering = 0.8f;
     private const float LateralGripAtFullSpeed = 0.55f;
-    // A plant starts once the stick swings about 10 degrees off travel and is complete by about 45. The planted
+    // A plant starts once the stick swings about 6 degrees off travel and is complete by about 30. The planted
     // cleat grips with braking traction times (1 + PlantGrip x agility), cancelling the momentum carried off the
     // new line, while the push-off drives along it.
     private const float PlantStartCosine = 0.995f;
@@ -190,7 +190,7 @@ internal static class PlayerLocomotion
     private static float Agility(PlayerPhysicalProperties physical) =>
         MathF.Min(physical.TurnRateRadiansPerSecond / AgilityReferenceRadiansPerSecond, MaximumAgility);
 
-    /// <summary>0 while carving within about 10 degrees of travel, 1 for a hard cut of 45 degrees or more.</summary>
+    /// <summary>0 while carving within about 6 degrees of travel, 1 for a hard cut of 30 degrees or more.</summary>
     private static float Plant(float cosine)
     {
         float t = Math.Clamp((PlantStartCosine - cosine) / (PlantStartCosine - PlantFullCosine), 0, 1);

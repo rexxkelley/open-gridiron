@@ -515,8 +515,9 @@ internal sealed class PlayRuntime
         out Vector2 aimPoint)
     {
         aimPoint = default;
-        float deflection = new Vector2(input.Longitudinal, input.Lateral).Length();
-        if (elapsedTicks > CarryAssistTicks || deflection >= DeliberateCarryInput)
+        var userInput = new Vector2(input.Longitudinal, input.Lateral);
+        float deflection = userInput.Length();
+        if (elapsedTicks >= CarryAssistTicks || deflection >= DeliberateCarryInput)
         {
             released = true;
             return input;
@@ -540,12 +541,12 @@ internal sealed class PlayRuntime
         if (deflection > 0f && pace > 0f)
         {
             float user = deflection / DeliberateCarryInput;
-            Vector2 steer = path * (1f - user) + new Vector2(input.Longitudinal, input.Lateral) * (pace * user / deflection);
+            Vector2 steer = path * (1f - user) + userInput * (pace * user / deflection);
             path = steer.LengthSquared() > 1e-8f ? Vector2.Normalize(steer) * pace : Vector2.Zero;
         }
 
-        path *= fade;
-        return new MoveIntent(path.X, path.Y, designed.Sprint || input.Sprint);
+        path = Vector2.Lerp(userInput, path, fade);
+        return new MoveIntent(path.X, path.Y, designed.Sprint || input.Sprint, input.KeepFacing);
     }
 
     /// <summary>Advances the contact/ball pipeline; classifies sacks and keeps event ordinals contiguous.</summary>
