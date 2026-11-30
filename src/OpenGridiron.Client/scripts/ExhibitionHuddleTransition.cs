@@ -7,8 +7,10 @@ using FieldPoint = System.Numerics.Vector3;
 namespace OpenGridiron.Client;
 
 /// <summary>Samples an independent set of actor poses between two formations.</summary>
+/// <param name="carryStartVelocity">Each player leaves <paramref name="start"/> at his published velocity (a
+/// Hermite start tangent) instead of from rest, so an after-play walk flows into the huddle jog.</param>
 internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnapshot end, float duration,
-    Transform3D startCamera, bool breaking)
+    Transform3D startCamera, bool breaking, bool carryStartVelocity = false)
 {
     private float _elapsed;
 
@@ -42,8 +44,11 @@ internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnaps
             double heading = Mathf.LerpAngle((float)from.HeadingRadians, (float)travelHeading, intoStride);
             heading = FieldCoordinates.NormalizeHeadingRadians(
                 Mathf.LerpAngle((float)heading, (float)to.HeadingRadians, intoStance));
+            FieldPoint carry = carryStartVelocity ? from.VelocityMetersPerSecond with { Z = 0 } : FieldPoint.Zero;
+            float lead = t * (1 - t) * (1 - t);
             players[i] = new PlayerSnapshot(to.EntityId, to.PlayerId, to.TeamId,
-                from.PositionMeters + path * Ease(t), path * (6 * t * (1 - t) / travelTime), heading);
+                from.PositionMeters + path * Ease(t) + carry * (travelTime * lead),
+                path * (6 * t * (1 - t) / travelTime) + carry * ((1 - t) * (1 - 3 * t)), heading);
         }
 
         // A nonzero visual tick avoids the practice view's tick-zero line stance during the jog.

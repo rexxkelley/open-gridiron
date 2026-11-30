@@ -235,7 +235,10 @@ internal sealed class ContactView
     public bool OverlayVisible => _overlay.Visible;
     public bool RepEnded => _repEnded;
 
-    public void Reset(MatchSnapshot initial, ContactOptions options, IReadOnlyList<ContactBinding> bindings)
+    /// <param name="keepStandingAnimation">Standing actors keep their current animation (an after-play walk flowing
+    /// into the huddle jog) and only drop held states; actors still on the ground are reset upright.</param>
+    public void Reset(MatchSnapshot initial, ContactOptions options, IReadOnlyList<ContactBinding> bindings,
+        bool keepStandingAnimation = false)
     {
         if (_actors.Count != initial.Players.Count)
         {
@@ -271,7 +274,15 @@ internal sealed class ContactView
         _turfSpray.Reset();
         foreach (ContactActor actor in _actors.Values)
         {
-            actor.Reset();
+            if (keepStandingAnimation && !actor.OnGround)
+            {
+                actor.ReleaseHeldState(cancelReaction: true);
+            }
+            else
+            {
+                actor.Reset();
+            }
+
             actor.SetPaused(false);
         }
 
@@ -281,6 +292,46 @@ internal sealed class ContactView
         ApplyContactStates(null);
         UpdateDebugVisibility();
         UpdateSelectionLabels();
+    }
+
+    /// <summary>
+    /// After the whistle the committed contact facts stop driving hands, holds and the protect cue; the after-play
+    /// choreography owns the presentation until the next committed snapshot resets the view. Downed actors keep
+    /// their pose until <see cref="BeginGetUp"/>.
+    /// </summary>
+    public void ReleaseContactForAfterPlay()
+    {
+        _confirmedTackle = null;
+        _protectPlayer = null;
+        _gaveUp = null;
+        _handoffFollowThrough = null;
+        Array.Clear(_contacts);
+        Array.Clear(_engagements);
+        foreach (ContactActor actor in _actors.Values)
+        {
+            actor.ReleaseHeldState();
+        }
+
+        _hudDirty = true;
+    }
+
+    /// <summary>
+    /// Starts a downed player's rise. If the presentation tackle still holds him it stops simulating, and the other
+    /// bodies in it keep their settled poses until their own rise.
+    /// </summary>
+    public void BeginGetUp(PlayerId player, float playbackScale)
+    {
+        if (ActorFor(player) is not { } actor)
+        {
+            return;
+        }
+
+        if (_tackleFinish is { } finish && finish.Involves(actor))
+        {
+            _tackleFinish = null;
+        }
+
+        actor.BeginGetUp(playbackScale);
     }
 
     public void Commit(StepResult result, MatchSnapshot previous,

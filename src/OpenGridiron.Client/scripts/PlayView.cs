@@ -606,10 +606,18 @@ internal sealed class PlayView
         }
     }
 
-    public void Reset(MatchSnapshot initial)
+    /// <summary>After the whistle the after-play choreography, not committed contact facts, drives the actors.</summary>
+    public void ReleaseContactForAfterPlay() => _world.ReleaseContactForAfterPlay();
+
+    /// <summary>Starts a downed player's after-the-whistle rise (presentation only).</summary>
+    public void BeginGetUp(PlayerId player, float playbackScale) => _world.BeginGetUp(player, playbackScale);
+
+    /// <param name="keepStandingAnimation">Standing actors keep their current animation, so an after-play walk can
+    /// flow into the huddle jog without a pose pop; downed actors are still reset upright.</param>
+    public void Reset(MatchSnapshot initial, bool keepStandingAnimation = false)
     {
         _current = initial;
-        _world.Reset(initial, _syntheticContact, Array.Empty<ContactBinding>());
+        _world.Reset(initial, _syntheticContact, Array.Empty<ContactBinding>(), keepStandingAnimation);
         _focus = PlayDrill.QuarterbackId;
         _controllingDefense = false;
         _inspectingPlayArt = false;
