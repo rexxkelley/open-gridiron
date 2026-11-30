@@ -12,6 +12,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --play --play-check
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --exhibition-check
+& $godot --headless --path src/OpenGridiron.Client -- --after-play-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
 ```
@@ -844,6 +845,17 @@ correction. Staged assets, import metadata and caches stay local and ignored.
 
 
 The field dimensions follow ADR-019. Five-yard lines and professional inbounds hashes at intervening one-yard intervals use the [field markings reference](https://operations.nfl.com/the-rules/nfl-rulebook). The scene uses procedural meshes and local materials.
+
+## Exhibition after the whistle
+
+Scrimmage players finish their stride, rise from tackles, and start moving toward their next setup.
+On a touchdown, nearby teammates can join the scorer before the camera moves to the next setup.
+Press Enter, Space, or gamepad A to skip the sequence. The exhibition's authoritative rules still
+award points, set the spot, and choose the next phase.
+
+The standalone `--after-play-check` runs the same check as the exhibition suite. It samples
+incomplete-pass, tackle, and touchdown motion at 60 Hz, and drives a seeded exhibition through
+get-up, huddle handoff, and keyboard and gamepad skips.
 
 ## M1 rig staging and check
 

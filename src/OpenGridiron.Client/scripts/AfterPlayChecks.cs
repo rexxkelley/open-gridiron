@@ -145,6 +145,14 @@ internal static class AfterPlayChecks
         float end = FieldPoint.Distance(Pose(plan.SampleAt(2.8f), 3).PositionMeters, Pose(plan.SampleAt(2.8f), 2).PositionMeters);
         Require(end < start - 3f && plan.ReactionFor(new PlayerId(3)) == AfterPlayReaction.CelebrateTeam,
             $"A nearby teammate must run over to the scorer and join in ({start:F1} -> {end:F1} m).");
+        AfterPlayCue teammateCue = plan.Cues.Single(static cue => cue.Player.Value == 3);
+        MatchSnapshot arrival = plan.SampleAt(teammateCue.AtSeconds);
+        float ring = FieldPoint.Distance(Pose(arrival, 2).PositionMeters, Pose(arrival, 3).PositionMeters);
+        Require(ring is >= 1.8f and <= 2.5f && Speed(Pose(arrival, 3)) < 0.05f,
+            $"The teammate must reach the scorer's group and finish slowing before celebrating ({ring:F1} m).");
+        Require(teammateCue.AtSeconds > scorerCue.AtSeconds && teammateCue.HoldSeconds >= 1.3f &&
+            teammateCue.AtSeconds + teammateCue.HoldSeconds <= plan.SettledSeconds,
+            "The scorer leads the celebration and the teammate's reaction fits before the next setup.");
         int dejected = Enumerable.Range(12, 11).Count(id => plan.ReactionFor(new PlayerId(id)) == AfterPlayReaction.Dejected);
         Require(dejected == 3, $"The three nearest defenders must react to the score (found {dejected}).");
         return drop;
@@ -184,10 +192,11 @@ internal static class AfterPlayChecks
         try
         {
             bool flowed = false;
-            bool skipped = false;
+            bool keyboardSkip = false;
+            bool gamepadSkip = false;
             int rose = 0;
             float maxRootDrop = 0;
-            for (int tick = 0; tick < 40000 && !(flowed && skipped); tick++)
+            for (int tick = 0; tick < 40000 && !(flowed && keyboardSkip && gamepadSkip); tick++)
             {
                 ExhibitionSnapshot snap = controller.Match.Snapshot;
                 if (snap.Phase == ExhibitionPhase.Final)
@@ -211,9 +220,9 @@ internal static class AfterPlayChecks
                     continue;
                 }
 
-                if (commit.Before.Phase == ExhibitionPhase.LivePlay && commit.After.Phase == ExhibitionPhase.DeadBall)
+                if (scrimmage && commit.After.Phase == ExhibitionPhase.LivePlay)
                 {
-                    GD.Print(string.Create(CultureInfo.InvariantCulture, $"DEBUG_AP whistle tick={tick} scrimmage={scrimmage} after={controller.AfterPlayForCheck?.Cues.Count ?? -1} getups={controller.AfterPlayForCheck?.Cues.Count(static c => c.Kind == AfterPlayCueKind.GetUp) ?? -1} actors={controller.ActivePlayActorsForCheck.Count} onground={controller.ActivePlayActorsForCheck.Values.Count(static a => a.OnGround)} flowed={flowed}"));
+                    controller.PresentActivePlay(Frame);
                 }
 
                 if (commit.Before.Phase != ExhibitionPhase.LivePlay || commit.After.Phase != ExhibitionPhase.DeadBall ||
@@ -228,16 +237,20 @@ internal static class AfterPlayChecks
                     (rose, maxRootDrop) = VerifyPresentedAfterPlay(controller, afterPlay);
                     flowed = VerifyHandOffToHuddle(controller);
                 }
-                else if (flowed && !skipped)
+                else if (flowed && !keyboardSkip)
                 {
-                    skipped = VerifySkip(controller, afterPlay);
+                    keyboardSkip = VerifySkip(controller, afterPlay, duringWhistle: true);
+                }
+                else if (flowed && !gamepadSkip)
+                {
+                    gamepadSkip = VerifySkip(controller, afterPlay, duringWhistle: false);
                 }
             }
 
             Require(flowed, "A seeded exhibition must present a tackle after-play that flows into the huddle.");
-            Require(skipped, "A seeded exhibition must let the user skip the after-play.");
+            Require(keyboardSkip && gamepadSkip, "The after-play must support Enter at the whistle and A during the hold.");
             GD.Print(string.Create(CultureInfo.InvariantCulture,
-                $"OPENGRIDIRON_AFTER_PLAY_HANDOFF_OK rose={rose} max_root_drop_per_frame={maxRootDrop:F3} skip=ok"));
+                $"OPENGRIDIRON_AFTER_PLAY_HANDOFF_OK rose={rose} max_root_drop_per_frame={maxRootDrop:F3} skip=keyboard+gamepad"));
         }
         finally
         {
@@ -357,7 +370,7 @@ internal static class AfterPlayChecks
             Require(!actor.OnGround, $"P{id.Value} must be upright in the huddle jog.");
         }
 
-        // The huddle jog leaves each player at his after-play walking velocity (headless runs do not animate the jog).
+        // Compare the first huddle pose while it still carries the after-play walking velocity.
         Require(handOffPose is not null && controller.HuddlePoseForCheck is { } huddle &&
             huddle.Players.Zip(handOffPose.Players).All(static pair =>
                 FieldPoint.Distance(pair.First.PositionMeters, pair.Second.PositionMeters) < 1e-3f &&
@@ -366,17 +379,39 @@ internal static class AfterPlayChecks
         return true;
     }
 
-    /// <summary>Enter/A during the whistle beat skips the after-play and moves straight on to the huddle.</summary>
-    private static bool VerifySkip(ExhibitionController controller, AfterPlayChoreography afterPlay)
+    /// <summary>Skips from the whistle or after the ruling using the normal input handlers.</summary>
+    private static bool VerifySkip(ExhibitionController controller, AfterPlayChoreography afterPlay,
+        bool duringWhistle)
     {
-        for (int frame = 0; frame < 10; frame++)
+        if (duringWhistle)
         {
-            controller.PresentActivePlay(Frame);
+            controller._Process(Frame);
+            Require(controller.FinishSecondsForCheck > 0, "The whistle beat must be running before the skip.");
+            controller.HandleInputForCheck(new InputEventKey { PhysicalKeycode = Key.Enter, Pressed = true });
+        }
+        else
+        {
+            for (int frame = 0; frame < 120 && controller.FinishSecondsForCheck > 0; frame++)
+            {
+                controller._Process(Frame);
+            }
+
+            controller.AdvanceOneTickPresentingForCheck();
+            if (controller.Match.Snapshot.Phase != ExhibitionPhase.BetweenPlays ||
+                controller.AfterPlayForCheck != afterPlay)
+            {
+                return false;
+            }
+
+            Require(controller.PhaseHoldSecondsForCheck > 0, "The between-play hold must be running before the skip.");
+            controller.HandleInputForCheck(new InputEventJoypadButton { ButtonIndex = JoyButton.A, Pressed = true });
         }
 
-        Require(controller.FinishSecondsForCheck > 0, "The whistle beat must be running before the skip.");
-        controller.HandleInputForCheck(new InputEventKey { PhysicalKeycode = Key.Enter, Pressed = true });
-        Require(afterPlay.Skipped && controller.FinishSecondsForCheck == 0, "Enter must skip the after-play beat.");
+        Require(afterPlay.Skipped && controller.FinishSecondsForCheck == 0 && controller.PhaseHoldSecondsForCheck == 0,
+            "Skip must release both presentation holds.");
+        float elapsed = afterPlay.ElapsedSeconds;
+        controller.PresentActivePlay(Frame);
+        Require(afterPlay.ElapsedSeconds == elapsed, "Skip must stop presentation cues immediately.");
         for (int tick = 0; tick < 600; tick++)
         {
             ExhibitionSnapshot snap = controller.Match.Snapshot;
@@ -415,6 +450,8 @@ internal static class AfterPlayChecks
             bool down = plan.GetUpAt(committed.PlayerId) >= 0;
             Require(FieldPoint.Distance(at.PositionMeters, committed.PositionMeters) < 1e-4f,
                 $"{label}: P{committed.PlayerId.Value} must start the after-play at his committed whistle position.");
+            Require(Math.Abs(FieldCoordinates.NormalizeHeadingRadians(at.HeadingRadians - committed.HeadingRadians)) < 1e-6,
+                $"{label}: P{committed.PlayerId.Value} must carry his committed facing through the whistle.");
             Require(down || FieldPoint.Distance(at.VelocityMetersPerSecond, committed.VelocityMetersPerSecond) < 1e-3f ||
                 Speed(committed) < 0.3f,
                 $"{label}: P{committed.PlayerId.Value} must carry his committed velocity through the whistle.");
@@ -451,7 +488,9 @@ internal static class AfterPlayChecks
                 $"{label}: P{player.PlayerId.Value} must be upright when the after-play settles.");
         }
 
-        Require(plan.SettledSeconds is > 0.3f and <= AfterPlayChoreography.MaxSettleSeconds,
+        float cap = plan.Outcome == AfterPlayOutcome.Touchdown
+            ? AfterPlayChoreography.MaxTouchdownSeconds : AfterPlayChoreography.MaxSettleSeconds;
+        Require(plan.SettledSeconds > 0.3f && plan.SettledSeconds <= cap,
             $"{label}: the after-play window must stay within the between-play pace ({plan.SettledSeconds:F2}s).");
         return maxDrop;
     }

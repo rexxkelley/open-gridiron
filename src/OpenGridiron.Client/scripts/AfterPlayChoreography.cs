@@ -67,6 +67,7 @@ internal sealed class AfterPlayChoreography
     public const float GetUpPlaybackScale = 1.15f;
     /// <summary>Upper bound for the everyone-standing point, which keeps the existing between-play pace.</summary>
     public const float MaxSettleSeconds = 2.9f;
+    public const float MaxTouchdownSeconds = 5.5f;
     public const float MaxCoastSeconds = 1.8f;
     private const float AverageCoastDeceleration = 4.8f;
     private const float MinimumCoastSeconds = 0.45f;
@@ -75,6 +76,8 @@ internal sealed class AfterPlayChoreography
     private const float MaxCommittedSpeed = 11f;
     private const float CelebrateScoreSeconds = 2.3f;
     private const float CelebrateTeamSeconds = 1.8f;
+    private const float MinimumTeamReactionSeconds = 1.3f;
+    private const float ScoreReactionDelay = 1.65f;
 
     private readonly Track[] _tracks;
     private readonly Dictionary<PlayerId, int> _index = [];
@@ -117,6 +120,11 @@ internal sealed class AfterPlayChoreography
             {
                 _cues.Add(new AfterPlayCue(track.ReactAt, track.Whistle.PlayerId, AfterPlayCueKind.React,
                     track.Reaction, track.ReactHold));
+                if (Outcome == AfterPlayOutcome.Touchdown &&
+                    track.Reaction is AfterPlayReaction.CelebrateScore or AfterPlayReaction.CelebrateTeam)
+                {
+                    settle = MathF.Max(settle, track.ReactAt + track.ReactHold);
+                }
             }
 
             settle = MathF.Max(settle, MathF.Min(track.CoastSeconds, MaxCoastSeconds));
@@ -125,7 +133,8 @@ internal sealed class AfterPlayChoreography
         _cues.Sort(static (a, b) => a.AtSeconds != b.AtSeconds ? a.AtSeconds.CompareTo(b.AtSeconds)
             : a.Player.Value != b.Player.Value ? a.Player.Value.CompareTo(b.Player.Value)
             : a.Kind.CompareTo(b.Kind));
-        SettledSeconds = MathF.Min(settle + 0.1f, MaxSettleSeconds);
+        SettledSeconds = MathF.Min(settle + 0.1f,
+            Outcome == AfterPlayOutcome.Touchdown ? MaxTouchdownSeconds : MaxSettleSeconds);
     }
 
     public AfterPlayOutcome Outcome { get; }
@@ -144,7 +153,7 @@ internal sealed class AfterPlayChoreography
     public IReadOnlyList<AfterPlayCue> Advance(double seconds)
     {
         float from = ElapsedSeconds;
-        if (!double.IsFinite(seconds) || seconds <= 0)
+        if (Skipped || !double.IsFinite(seconds) || seconds <= 0)
         {
             return Array.Empty<AfterPlayCue>();
         }
@@ -353,70 +362,83 @@ internal sealed class AfterPlayChoreography
     private void PlanScore(AfterPlaySetup setup)
     {
         bool scorerOnOffense = setup.OffenseScored;
-        Track? scorer = setup.Outcome == AfterPlayOutcome.Touchdown && setup.BallCarrier is { } id &&
-            _index.TryGetValue(id, out int scorerIndex)
+        Track? scorer = setup.Outcome == AfterPlayOutcome.Touchdown && setup.BallCarrier is { } scoringPlayer &&
+            _index.TryGetValue(scoringPlayer, out int scorerIndex)
                 ? _tracks[scorerIndex]
                 : null;
         FieldPoint focus = scorer?.StopPoint ?? setup.SpotMeters with { Z = 0 };
         if (scorer is not null)
         {
-            float at = scorer.GetUpAt >= 0 ? scorer.GetUpAt + GetUpSeconds : scorer.CoastSeconds + 0.05f;
-            React(scorer, AfterPlayReaction.CelebrateScore, at, CelebrateScoreSeconds);
-            scorer.MoveAt = MathF.Max(scorer.MoveAt, at + CelebrateScoreSeconds);
+            float readyAt = scorer.GetUpAt >= 0 ? scorer.GetUpAt + GetUpSeconds : scorer.CoastSeconds + 0.05f;
+            React(scorer, AfterPlayReaction.CelebrateScore, MathF.Max(readyAt, ScoreReactionDelay), CelebrateScoreSeconds);
         }
 
-        var dejected = new List<(float Distance, Track Track)>();
-        foreach (Track track in _tracks)
+        var nearby = _tracks.Where(track => track != scorer && track.GetUpAt < 0)
+            .OrderBy(track => FieldVector.DistanceSquared(Flat(track.StopPoint), Flat(focus)))
+            .ThenBy(track => track.Whistle.PlayerId.Value);
+        int joined = 0;
+        int dejected = 0;
+        foreach (Track track in nearby)
         {
-            if (ReferenceEquals(track, scorer) || track.GetUpAt >= 0)
+            int id = track.Whistle.PlayerId.Value;
+            bool scoringTeam = (id <= setup.OffenseSlots) == scorerOnOffense;
+            if (scoringTeam && scorer is not null && joined < 3 && PlanScorerApproach(setup.Seed, track, scorer, focus))
             {
-                continue;
+                joined++;
             }
-
-            bool scoringTeam = (track.Whistle.PlayerId.Value <= setup.OffenseSlots) == scorerOnOffense;
-            FieldVector away = Flat(track.StopPoint) - Flat(focus);
-            float distance = away.Length();
-            if (scoringTeam && distance < 30f)
+            else if (scoringTeam && scorer is null && joined < 3)
             {
-                // Approach from the side he is on, settling into a loose ring around the scorer.
-                float hash = Hash01(setup.Seed, track.Whistle.PlayerId.Value, 7);
-                float angle = MathF.Atan2(away.Y, away.X) + 0.5f * (hash - 0.5f);
-                float ring = 1.6f + 0.9f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 8);
-                if (distance <= ring + 0.3f)
-                {
-                    React(track, AfterPlayReaction.CelebrateTeam, track.CoastSeconds + 0.1f + 0.2f * hash,
-                        CelebrateTeamSeconds);
-                    track.MoveAt = MathF.Max(track.MoveAt, track.ReactAt + CelebrateTeamSeconds);
-                    continue;
-                }
-
-                track.Target = focus + new FieldPoint(ring * MathF.Cos(angle), ring * MathF.Sin(angle), 0);
-                track.WalkSpeed = 3.4f + 0.8f * hash;
-                track.MoveAt = MathF.Min(track.CoastSeconds, 0.6f) + 0.1f * hash;
-                track.CoastSeconds = MathF.Min(track.CoastSeconds, MathF.Max(MinimumCoastSeconds, track.MoveAt));
-                track.ReactOnArrival = AfterPlayReaction.CelebrateTeam;
-                track.ReactHold = CelebrateTeamSeconds;
+                React(track, AfterPlayReaction.CelebrateTeam, track.CoastSeconds + 0.1f, CelebrateTeamSeconds);
+                joined++;
             }
             else if (!scoringTeam)
             {
-                dejected.Add((distance, track));
+                if (dejected++ < 3)
+                {
+                    React(track, AfterPlayReaction.Dejected, track.CoastSeconds + 0.2f, 1.6f);
+                }
+
+                track.WalkSpeed = 1.05f + 0.3f * Hash01(setup.Seed, id, 9);
             }
         }
+    }
 
-        dejected.Sort(static (a, b) => a.Distance != b.Distance
-            ? a.Distance.CompareTo(b.Distance)
-            : a.Track.Whistle.PlayerId.Value.CompareTo(b.Track.Whistle.PlayerId.Value));
-        for (int i = 0; i < dejected.Count; i++)
+    private static bool PlanScorerApproach(ulong seed, Track teammate, Track scorer, FieldPoint focus)
+    {
+        int id = teammate.Whistle.PlayerId.Value;
+        FieldVector away = Flat(teammate.StopPoint) - Flat(focus);
+        float distance = away.Length();
+        float variation = Hash01(seed, id, 7);
+        float ring = 1.8f + 0.7f * Hash01(seed, id, 8);
+        float readyAt = MathF.Max(scorer.ReactAt + 0.15f, teammate.CoastSeconds + 0.1f + 0.2f * variation);
+        float deadline = MaxTouchdownSeconds - 0.1f;
+        if (distance <= ring + 0.3f)
         {
-            Track track = dejected[i].Track;
-            if (i < 3)
-            {
-                React(track, AfterPlayReaction.Dejected, track.CoastSeconds + 0.2f, 1.6f);
-                track.MoveAt = MathF.Max(track.MoveAt, track.ReactAt + 1.6f);
-            }
-
-            track.WalkSpeed = 1.05f + 0.3f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 9);
+            React(teammate, AfterPlayReaction.CelebrateTeam, readyAt, CelebrateTeamSeconds);
+            scorer.MoveAt = MathF.Max(scorer.MoveAt, teammate.ReactAt + teammate.ReactHold);
+            return true;
         }
+
+        // Preserve the whistle coast. Join only when the approach leaves time for the teammate's hop and fist pump.
+        float angle = MathF.Atan2(away.Y, away.X) + 0.5f * (variation - 0.5f);
+        FieldPoint target = focus + new FieldPoint(ring * MathF.Cos(angle), ring * MathF.Sin(angle), 0);
+        float speed = 5.2f + 0.6f * variation;
+        float moveAt = teammate.CoastSeconds + 0.1f;
+        float travel = Track.WalkDuration(FieldVector.Distance(Flat(target), Flat(teammate.StopPoint)), speed);
+        float reactAt = MathF.Max(readyAt, moveAt + travel);
+        if (reactAt > deadline - MinimumTeamReactionSeconds)
+        {
+            return false;
+        }
+
+        teammate.Target = target;
+        teammate.WalkSpeed = speed;
+        teammate.MoveAt = moveAt;
+        teammate.Reaction = AfterPlayReaction.CelebrateTeam;
+        teammate.ReactAt = reactAt;
+        teammate.ReactHold = MathF.Min(CelebrateTeamSeconds, deadline - reactAt);
+        scorer.MoveAt = MathF.Max(scorer.MoveAt, reactAt + teammate.ReactHold);
+        return true;
     }
 
     /// <summary>On a first down or big gain the nearest standing teammate jogs over to the ball carrier.</summary>
@@ -534,6 +556,9 @@ internal sealed class AfterPlayChoreography
             }
         }
 
+        public static float WalkDuration(float distance, float speed) =>
+            distance <= 0.001f ? 0 : WalkRampSeconds + MathF.Max(WalkRampSeconds, distance / speed);
+
         /// <summary>Resolves the walk profile once the stop point and target are final.</summary>
         public void FinalizeWalk()
         {
@@ -546,7 +571,7 @@ internal sealed class AfterPlayChoreography
             if (ReactOnArrival != AfterPlayReaction.None)
             {
                 Reaction = ReactOnArrival;
-                ReactAt = MoveAt + (_walkCruise <= 0 ? 0 : 2 * WalkRampSeconds + _cruiseSeconds);
+                ReactAt = MoveAt + WalkDuration(_walkLength, WalkSpeed);
             }
         }
 
@@ -567,7 +592,8 @@ internal sealed class AfterPlayChoreography
                 float travelled = CoastSeconds * (s - s * s * s + 0.5f * s * s * s * s);
                 position = Anchor + new FieldPoint(V0 * travelled, 0);
                 velocity = V0 * (1 - SmoothStep(s));
-                heading = CoastHeading;
+                heading = LerpAngle(Whistle.HeadingRadians, CoastHeading,
+                    SmoothStep(t / MathF.Min(TurnSeconds, CoastSeconds)));
             }
             else if (t < MoveAt)
             {

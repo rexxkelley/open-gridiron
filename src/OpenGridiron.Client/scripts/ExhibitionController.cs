@@ -392,9 +392,11 @@ public sealed partial class ExhibitionController : Node3D
         }
         else if (_finishSeconds > 0)
         {
-            _finishSeconds = 0;
-            _skipFinishBannerHold = true;
-            _afterPlay?.Skip();
+            SkipAfterPlay();
+        }
+        else if (inputSnap.Phase == ExhibitionPhase.BetweenPlays && _afterPlay is { Skipped: false })
+        {
+            AdvancePresentationPhase();
         }
         else
         {
@@ -405,8 +407,7 @@ public sealed partial class ExhibitionController : Node3D
     }
 
     /// <summary>
-    /// The between-play hold also waits for the after-play to settle (downed players back on their feet), up to
-    /// <see cref="AfterPlayChoreography.MaxSettleSeconds"/> after the whistle; a skip ends it at once.
+    /// The between-play hold lets players finish getting up or celebrating before the next setup.
     /// </summary>
     private bool HoldingForAfterPlay(ExhibitionPhase phase) =>
         phase == ExhibitionPhase.BetweenPlays && _afterPlay is { Skipped: false, Settled: false };
@@ -452,9 +453,7 @@ public sealed partial class ExhibitionController : Node3D
                 (@event is InputEventKey { PhysicalKeycode: Key.Enter or Key.Space } ||
                  @event is InputEventJoypadButton { ButtonIndex: JoyButton.A }))
             {
-                _phaseHoldSeconds = 0;
-                _afterPlay?.Skip();
-                TrySubmitGameCommand(HumanOrHome(), ExhibitionCommandKind.AdvancePhase);
+                AdvancePresentationPhase();
                 GetViewport().SetInputAsHandled();
             }
 
@@ -577,6 +576,20 @@ public sealed partial class ExhibitionController : Node3D
         return false;
     }
 
+    private void SkipAfterPlay()
+    {
+        _skipFinishBannerHold = _finishSeconds > 0;
+        _finishSeconds = 0;
+        _phaseHoldSeconds = 0;
+        _afterPlay?.Skip();
+    }
+
+    private void AdvancePresentationPhase()
+    {
+        SkipAfterPlay();
+        TrySubmitGameCommand(HumanOrHome(), ExhibitionCommandKind.AdvancePhase);
+    }
+
     private void WireUiCallbacks()
     {
         _hud.CoinTossSubmitted += (call, choice) =>
@@ -604,12 +617,7 @@ public sealed partial class ExhibitionController : Node3D
             }
         };
 
-        _hud.AdvancePhaseRequested += () =>
-        {
-            _phaseHoldSeconds = 0;
-            _afterPlay?.Skip();
-            TrySubmitGameCommand(HumanOrHome(), ExhibitionCommandKind.AdvancePhase);
-        };
+        _hud.AdvancePhaseRequested += AdvancePresentationPhase;
 
         _hud.ResumeRequested += () => SetPaused(false);
         _hud.SettingsRequested += () => OpenSettingsRequested?.Invoke();
@@ -2179,9 +2187,11 @@ public sealed partial class ExhibitionController : Node3D
         bool possessionChanged = interception || recoveredBy is { } recoverer && recoverer.Value > offenseSlots;
         bool incomplete = Has(SimulationEventKind.PassReleased) && !Has(SimulationEventKind.CatchCompleted) &&
             !interception && recoveredBy is null;
-        PlayerId? scorer = Last(SimulationEventKind.Touchdown);
+        // A flag can overturn a score, and a try has its own result presentation.
+        bool clearScore = commit.After.PendingPenalties.IsDefaultOrEmpty && !commit.Before.DownDistance.IsTryAttempt;
+        PlayerId? scorer = clearScore ? Last(SimulationEventKind.Touchdown) : null;
         AfterPlayOutcome outcome = scorer is not null ? AfterPlayOutcome.Touchdown
-            : Has(SimulationEventKind.Safety) ? AfterPlayOutcome.Safety
+            : clearScore && Has(SimulationEventKind.Safety) ? AfterPlayOutcome.Safety
             : incomplete ? AfterPlayOutcome.Incomplete
             : tackled ? AfterPlayOutcome.Tackle
             : Has(SimulationEventKind.BallOut) ? AfterPlayOutcome.OutOfBounds
@@ -2215,10 +2225,10 @@ public sealed partial class ExhibitionController : Node3D
         int sign = _activePlayOptions.AttackSign < 0 ? -1 : 1;
         float line = ExhibitionHuddleTransition.LineX(down);
         PlayerId? carrier = whistle.Passing?.Ball.Owner;
-        FieldPoint ball = carrier is { } owner && whistle.Players.FirstOrDefault(p => p.PlayerId == owner) is { } holder
+        FieldPosition ball = carrier is { } owner && whistle.Players.FirstOrDefault(p => p.PlayerId == owner) is { } holder
             ? holder.PositionMeters
-            : whistle.Passing?.Ball.PositionMeters ?? new FieldPoint(line, 0, 0);
-        FieldPoint spot = incomplete ? new FieldPoint(line, ball.Y, 0) : ball with { Z = 0 };
+            : whistle.Passing?.Ball.PositionMeters ?? new FieldPosition(line, 0, 0);
+        FieldPosition spot = incomplete ? new FieldPosition(line, ball.Y, 0) : ball with { Z = 0 };
         float yardsGained = incomplete || possessionChanged
             ? 0
             : (float)((spot.X - line) * sign / FootballUnits.MetersPerYard);
@@ -2235,7 +2245,7 @@ public sealed partial class ExhibitionController : Node3D
             firstDown,
             yardsGained,
             offenseScored,
-            carrier,
+            scorer ?? carrier,
             whistle.Passing?.Diagnostics.Target,
             Last(SimulationEventKind.PassDefended),
             interception,
@@ -2276,9 +2286,12 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        _afterPlayCameraGlideStart = _afterPlay.ElapsedSeconds;
-        _afterPlayCameraGlideSeconds = (float)Math.Max(AfterPlayMinimumHoldSeconds,
+        float remaining = (float)Math.Max(AfterPlayMinimumHoldSeconds,
             Math.Max(_phaseHoldSeconds, _afterPlay.SettledSeconds - _afterPlay.ElapsedSeconds));
+        // Keep the follow shot on the touchdown group, then glide into the next setup over the final beat.
+        _afterPlayCameraGlideSeconds = _afterPlay.Outcome == AfterPlayOutcome.Touchdown
+            ? AfterPlayMinimumHoldSeconds : remaining;
+        _afterPlayCameraGlideStart = _afterPlay.ElapsedSeconds + remaining - _afterPlayCameraGlideSeconds;
     }
 
     private void PresentAfterPlay(ExhibitionSnapshot snap, double delta)
@@ -2474,9 +2487,14 @@ public sealed partial class ExhibitionController : Node3D
             _defenderSelectionMatch = snap.MatchId;
             _defenderSelectionTeam = defense;
         }
-        // A no-huddle snap skips the gather: the line-up then breaks straight from the after-play poses.
+        // A no-huddle snap can break straight from the after-play poses.
+        bool carryBreakVelocity = _huddlePose is not null || _afterPlay is { Skipped: false, Settled: true };
         MatchSnapshot? fromHuddle = _huddlePose ?? (_afterPlay is not null ? _afterPlayPose : null);
         TeamSide? fromOffense = _huddlePose is not null ? _huddlePoseOffense : _viewOffenseSide;
+        MatchSnapshot? breakStart = _presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap &&
+            fromHuddle is { Players.Count: 22 } && activeSnap.Players.Count == 22
+            ? ExhibitionHuddleTransition.WithFormationRoster(fromHuddle, activeSnap, fromOffense != snap.Possession)
+            : null;
         DiscardAfterPlay();
 
         // Rebuild PlayView when possession flips so offense/defense uniform colors always match the teams!
@@ -2498,7 +2516,7 @@ public sealed partial class ExhibitionController : Node3D
                 new Dictionary<string, PlayDefinition>(StringComparer.Ordinal) { [defensePlay.Id] = defensePlay },
                 options.Seed, 0)
             { FeelConfig = _feel };
-            _playView = new PlayView(_playWorldRoot, activeSnap, _simConfig, setup, options,
+            _playView = new PlayView(_playWorldRoot, breakStart ?? activeSnap, _simConfig, setup, options,
                 new Color(offenseTeam.PrimaryColorHex), new Color(defenseTeam.PrimaryColorHex));
             _playView.ApplyFeelConfig(_feel);
             // Hide PlayView's practice CanvasLayer HUD so ExhibitionHud owns the broadcast chrome.
@@ -2512,7 +2530,7 @@ public sealed partial class ExhibitionController : Node3D
         else
         {
             _playView.SetOptions(options, activeSnap);
-            _playView.Reset(activeSnap);
+            _playView.Reset(breakStart ?? activeSnap, keepStandingAnimation: breakStart is not null && carryBreakVelocity);
         }
 
         bool controllingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
@@ -2539,21 +2557,17 @@ public sealed partial class ExhibitionController : Node3D
         _playView.SuppressPassPrompts = PlayCallerCatalog.Classify(offensePlay, isOffense: true).IsClockPlay;
         _playView.SetDefensiveStrength(snap.DefensiveStrength);
         ApplyPlayActorCues(snap, activeSnap);
-        RefreshPlayMotions(snap: true);
-        if (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap && fromHuddle is { Players.Count: 22 } &&
-            activeSnap.Players.Count == 22)
+        if (breakStart is { } start)
         {
-            MatchSnapshot start = ExhibitionHuddleTransition.WithFormationRoster(fromHuddle, activeSnap,
-                fromOffense != snap.Possession);
             _kickPresentation?.Hide();
             _playWorldRoot?.Show();
             _gatherWithKickActors = false;
             Transform3D breakStartCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
             float breakDuration = ExhibitionHuddleTransition.BreakDurationSeconds(snap.PlayClock, ExhibitionMatch.TickRateHz);
-            _huddle = new ExhibitionHuddleTransition(start, activeSnap, breakDuration, breakStartCamera, breaking: true);
+            _huddle = new ExhibitionHuddleTransition(start, activeSnap, breakDuration, breakStartCamera,
+                breaking: true, carryStartVelocity: carryBreakVelocity);
             _huddlePose = start;
             _huddlePoseOffense = snap.Possession;
-            _playView.Reset(start);
             _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
             _overviewCamera.GlobalTransform = breakStartCamera;
             _overviewCamera.MakeCurrent();
