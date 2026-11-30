@@ -1542,6 +1542,8 @@ public sealed partial class ExhibitionController : Node3D
             _liveKickTackleBuffer = 0;
             _liveKickOutcomeShown = false;
             _lastLiveControlledEntity = live.ControlledPlayer;
+            // The scrimmage camera's last basis must not latch onto the special-teams view.
+            _inputStabilizer.Reset();
             _liveKickKickingPlayers.Clear();
             _liveKickReceivingPlayers.Clear();
             int kickingTeamId = _liveKickKickingSide == TeamSide.Home ? 1 : 2;
@@ -1901,8 +1903,9 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        Basis camera = _kickPresentation?.Camera.GlobalBasis ?? Basis.Identity;
-        var frame = new CameraInputFrame(camera, camera, camera, SwingActive: false, SwingProgress: 0f);
+        // Resolve against the rendered special-teams camera, including its kicker-to-returner turn, so a held stick
+        // keeps its field direction through the turn and stick-up is away from the lens once it settles.
+        CameraInputFrame frame = LiveKickInputFrame;
         MoveIntent move = PracticeInput.Read(frame, _inputStabilizer, locomotion: true, _feel);
         ContactIntent contact = default;
         if (LivePlayerIdForEntity(live, live.Ball.Carrier) == player)
@@ -1918,6 +1921,9 @@ public sealed partial class ExhibitionController : Node3D
         ControllerId controller = team == snap.Possession ? OffenseController : DefenseController;
         SubmitPlayCommand(team, controller, live.Players, player, move, default, contact);
     }
+
+    internal CameraInputFrame LiveKickInputFrame => _kickPresentation?.InputFrame ??
+        new CameraInputFrame(Basis.Identity, Basis.Identity, Basis.Identity, SwingActive: false, SwingProgress: 0f);
 
     private bool IsKickingLivePlayer(KickLiveSnapshot live, PlayerId player) =>
         _liveKickKickingPlayers.Contains(player);

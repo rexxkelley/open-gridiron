@@ -537,6 +537,9 @@ internal sealed class ExhibitionKickPresentation
             (current.ElapsedTicks - _liveLaunchTick + 1) / (float)ExhibitionMatch.TickRateHz;
         float hangTime = current.Ball.InFlight ? flightSeconds + TimeToLiveLanding(current.Ball) : flightSeconds;
         FieldPoint? landing = PredictLiveLanding(current.Ball);
+        KickResultKind resultKind = current.Outcome?.ResultKind ?? KickResultKind.None;
+        // The live view holds the setup framing for the strike beat after launch (SolveCameraPose subtracts it).
+        float cameraClock = flightSeconds;
         KickCameraPose targetPose = SolveCameraPose(
             _kind,
             _direction,
@@ -545,8 +548,8 @@ internal sealed class ExhibitionKickPresentation
             null,
             LiveReturner(current, landing),
             landing,
-            current.Outcome?.ResultKind ?? KickResultKind.None,
-            flightSeconds,
+            resultKind,
+            cameraClock,
             hangTime,
             1f,
             _crossbarHeight,
@@ -554,6 +557,15 @@ internal sealed class ExhibitionKickPresentation
             aspect,
             liveReturn: current.Ball.Carrier is not null);
         ApplyCameraPose(targetPose, (float)Math.Max(0, delta), snap: false);
+        UpdateInputFrame(ReturnSwingProgress(_kind, resultKind, cameraClock, hangTime));
+
+        // The live play world is created after this view and its follow camera claims the viewport on entering the
+        // tree. The special-teams camera is the live kick view and the frame movement input is resolved against,
+        // so it must stay the rendered camera for the whole live kick.
+        if (Showing && _camera.IsInsideTree() && !_camera.Current)
+        {
+            _camera.MakeCurrent();
+        }
     }
 
     public void Advance(double seconds)
@@ -802,6 +814,51 @@ internal sealed class ExhibitionKickPresentation
         _camera.LookAtFromPosition(_currentCameraPose.Position, _currentCameraPose.LookTarget, Vector3.Up);
         UpdateKickoffVisualCues();
         UpdateKickoffActorCues();
+    }
+
+    /// <summary>
+    /// The frame live-kick movement input resolves against: the rendered special-teams camera, plus the swing state
+    /// while a kickoff or punt view turns from behind the kicker to behind the returner, so a held stick keeps its
+    /// field direction through the turn instead of rotating with the lens.
+    /// </summary>
+    internal CameraInputFrame InputFrame => _inputFrame;
+
+    private CameraInputFrame _inputFrame = new(Basis.Identity, Basis.Identity, Basis.Identity, false, 0f);
+
+    private void UpdateInputFrame(float? swingProgress)
+    {
+        Basis live = _currentCameraPose.Basis;
+        _inputFrame = swingProgress is > 0f and < 1f and var progress
+            ? new CameraInputFrame(live, HeadingBasis(_direction), HeadingBasis(-_direction), SwingActive: true,
+                SwingProgress: progress)
+            : new CameraInputFrame(live, live, live, SwingActive: false, SwingProgress: 0f);
+    }
+
+    /// <summary>A pitched-down basis looking along field X in <paramref name="sign"/>.</summary>
+    internal static Basis HeadingBasis(int sign) =>
+        Transform3D.Identity.LookingAt(new Vector3(sign < 0 ? -1f : 1f, -0.35f, 0f), Vector3.Up).Basis;
+
+    /// <summary>
+    /// Eased progress of the kickoff or punt camera turning from the kicker's view to the returner's, in [0, 1]. Null
+    /// for kinds whose view never reverses: place kicks, onside kicks and blocked punts.
+    /// </summary>
+    internal static float? ReturnSwingProgress(KickKind kind, KickResultKind resultKind, float elapsedSeconds,
+        float hangTimeSeconds)
+    {
+        if (kind is not (KickKind.Kickoff or KickKind.Punt) ||
+            kind == KickKind.Punt && resultKind == KickResultKind.Blocked)
+        {
+            return null;
+        }
+
+        float flightSeconds = Math.Max(0f, elapsedSeconds - StrikeSeconds);
+        return ReturnSwingEase(flightSeconds, hangTimeSeconds);
+    }
+
+    private static float ReturnSwingEase(float flightSeconds, float hangTimeSeconds)
+    {
+        float settleTime = Math.Clamp(hangTimeSeconds * 0.62f, 0.70f, 2.0f);
+        return ExhibitionHuddleTransition.Ease(Math.Clamp(flightSeconds / settleTime, 0f, 1f));
     }
 
     private void ApplyCameraPose(KickCameraPose targetPose, float delta, bool snap)
@@ -1227,8 +1284,7 @@ internal sealed class ExhibitionKickPresentation
         Vector3 returnDir = (returnFocus - baseReturnPos).Normalized();
         float returnDist = returnFocus.DistanceTo(baseReturnPos);
 
-        float settleTime = Math.Clamp(hangTimeSeconds * 0.62f, 0.70f, 2.0f);
-        float u = ExhibitionHuddleTransition.Ease(Math.Clamp(flightSeconds / settleTime, 0f, 1f));
+        float u = ReturnSwingEase(flightSeconds, hangTimeSeconds);
 
         if (inFlight)
         {

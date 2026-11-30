@@ -467,13 +467,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
 
         if (readAim)
         {
-            float aimInput = ReadAimAxis();
-            if (MathF.Abs(aimInput) > 0.05f)
-            {
-                // Positive lateral Y is field-left in simulation coordinates, so right input lowers the angle.
-                _aimOffsetRadians = Math.Clamp(_aimOffsetRadians - aimInput * AimNudgeRateRadiansPerSecond * delta,
-                    -MaxAimRadians, MaxAimRadians);
-            }
+            _aimOffsetRadians = NudgeAim(_aimOffsetRadians, ReadAimAxis(), delta);
         }
 
         if (_stage == MeterStage.Power)
@@ -520,6 +514,16 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
 
         UpdateVisuals();
     }
+
+    /// <summary>
+    /// Applies one frame of aim input. The aim is in the kicker's frame (positive is the kicker's left for either
+    /// field direction), and the special-teams camera sits behind the kicker, so right input lowers the angle and
+    /// moves the kick to the right of the screen.
+    /// </summary>
+    internal static float NudgeAim(float aimOffsetRadians, float aimInput, float delta) =>
+        MathF.Abs(aimInput) > 0.05f && float.IsFinite(aimInput)
+            ? Math.Clamp(aimOffsetRadians - aimInput * AimNudgeRateRadiansPerSecond * delta, -MaxAimRadians, MaxAimRadians)
+            : aimOffsetRadians;
 
     private KickIntent BuildCurrentIntent() =>
         BuildIntent(_kind, _stage == MeterStage.Accuracy ? _lockedPower : _powerValue, _accuracyValue,

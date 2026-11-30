@@ -31,6 +31,7 @@ internal static class KickCameraChecks
         CheckPlaceKickUprightFramingMath();
         CheckLiveKickPresentationAndNextCameraHandoff(host, baseSnapshot);
         CheckKickoffHudTiming(host, baseSnapshot.Config);
+        KickControlChecks.Run(host, baseSnapshot);
 
         GD.Print("OPENGRIDIRON_KICK_CAMERA_CHECKS_OK kickoff_return=True place_kick_uprights=True next_camera_handoff=True");
     }
@@ -271,6 +272,10 @@ internal static class KickCameraChecks
         }
     }
 
+    private static string KickDirectionLabel(ExhibitionSnapshot snapshot) =>
+        (snapshot.DownDistance.IsKickoff ? -snapshot.DownDistance.AttackSign : snapshot.DownDistance.AttackSign) > 0
+            ? "+x" : "-x";
+
     private static void CheckLiveKickPresentationAndNextCameraHandoff(Node3D host, ExhibitionSnapshot baseSnapshot)
     {
         var view = new ExhibitionKickPresentation(host, TeamSide.Home, Colors.Blue, Colors.Red);
@@ -364,6 +369,7 @@ internal static class KickCameraChecks
             bool sawKickoffResolve = false;
             bool sawPuntResolve = false;
             bool sawPlaceKickResolve = false;
+            var liveKickViews = new SortedSet<string>(StringComparer.Ordinal);
             for (int tick = 0; tick < 20000 && !(sawKickoffResolve && sawPuntResolve && sawPlaceKickResolve); tick++)
             {
                 ExhibitionCommit commit = controller.AdvanceOneTickPresentingForCheck();
@@ -377,6 +383,16 @@ internal static class KickCameraChecks
                         controller.StepKickPresentationForCheck(StepDt);
                         ExhibitionKickPresentation liveView = controller.KickPresentationForCheck!;
                         Require(!liveView.Playing || liveView.Live, $"Live {kind} must not fall back to scripted playback.");
+                        if (liveView.Live && liveView.Showing && controller.IsPresentingKickForCheck)
+                        {
+                            // The live play world's follow camera must never take over the special-teams view, and
+                            // movement must resolve against the camera actually on screen.
+                            Require(host.GetViewport().GetCamera3D() == liveView.Camera,
+                                $"The special-teams camera must stay the rendered camera through the live {kind}.");
+                            Require(controller.LiveKickInputFrame.LiveBasis.Z.Dot(liveView.Camera.GlobalBasis.Z) > 0.999f,
+                                $"Live {kind} movement must resolve against the rendered kick camera.");
+                            liveKickViews.Add($"{kind}:{KickDirectionLabel(commit.After)}");
+                        }
                     }
 
                     ExhibitionSnapshot after = controller.Match.Snapshot;
@@ -465,6 +481,7 @@ internal static class KickCameraChecks
             Require(sawKickoffResolve, "AI verification match must resolve at least one kickoff.");
             Require(sawPuntResolve, "AI verification match must resolve at least one live punt.");
             Require(sawPlaceKickResolve, "AI verification match must resolve at least one live FG/PAT.");
+            GD.Print($"OPENGRIDIRON_LIVE_KICK_VIEW_OWNERSHIP_OK views={string.Join(',', liveKickViews)}");
         }
         finally
         {
