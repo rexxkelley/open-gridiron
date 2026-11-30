@@ -271,15 +271,27 @@ internal static class KickControlChecks
             KickKind.Kickoff => baseSnapshot.DownDistance with { IsKickoff = true, IsTryAttempt = false, AttackSign = -dir },
             KickKind.Punt => baseSnapshot.DownDistance with
             {
-                Down = 4, IsKickoff = false, IsTryAttempt = false, AttackSign = dir, LineOfScrimmageYardsFromOwnGoal = 35
+                Down = 4,
+                IsKickoff = false,
+                IsTryAttempt = false,
+                AttackSign = dir,
+                LineOfScrimmageYardsFromOwnGoal = 35
             },
             KickKind.FieldGoal => baseSnapshot.DownDistance with
             {
-                Down = 4, IsKickoff = false, IsTryAttempt = false, AttackSign = dir, LineOfScrimmageYardsFromOwnGoal = 72
+                Down = 4,
+                IsKickoff = false,
+                IsTryAttempt = false,
+                AttackSign = dir,
+                LineOfScrimmageYardsFromOwnGoal = 72
             },
             _ => baseSnapshot.DownDistance with
             {
-                Down = 0, IsKickoff = false, IsTryAttempt = true, AttackSign = dir, LineOfScrimmageYardsFromOwnGoal = 85
+                Down = 0,
+                IsKickoff = false,
+                IsTryAttempt = true,
+                AttackSign = dir,
+                LineOfScrimmageYardsFromOwnGoal = 85
             }
         };
         return baseSnapshot with
@@ -377,7 +389,8 @@ internal static class KickControlChecks
                     caught ? new EntityId(22) : null);
                 var live = new KickLiveSnapshot(
                     new MatchSnapshot(snapshot.MatchId, new SimulationTick(1000 + tick), players),
-                    ball, phase, tick, ControlledPlayer: controlled) { Kind = kind };
+                    ball, phase, tick, ControlledPlayer: controlled)
+                { Kind = kind };
                 live.Validate();
                 frames.Add(live);
             }
