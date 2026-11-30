@@ -195,7 +195,8 @@ internal sealed class LocomotionPlayback
     {
         float rigSpeed = motion.Speed / MathF.Max(model.Scale.Z, 0.01f);
         // Collisions and boundaries produce velocity spikes outside the athlete's braking range; ignore them.
-        bool decelerating = motion.SpeedChangePerSecond is < -3.5f and > -14f;
+        bool decelerating = motion.SpeedChangePerSecond < -3.5f &&
+            motion.SpeedChangePerSecond > -motion.PlantLimitMetersPerSecondSquared - 0.5f;
         if (_braking && current == BrakeClip)
         {
             // A finished plant holds its recovered stance until the athlete moves off.

@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Passing;
 using Xunit;
 
@@ -144,11 +145,11 @@ public sealed class ReceiverRoutesTests
 
             PlayerSnapshot next = PassingReceiverScenario.Move(player, step.Intent);
             float speed = PassingReceiverScenario.PlanarSpeed(next);
+            // A planted cut may shed speed faster than a straight-line stop, but never beyond the plant budget.
             Assert.True(previousSpeed - speed <=
-                PassingReceiverScenario.Physical.BrakingMetersPerSecondSquared *
-                PassingReceiverScenario.Physical.GroundTraction *
+                LocomotionProfiles.MaximumPlantAcceleration(PassingReceiverScenario.Physical) *
                 PassingReceiverScenario.StepSeconds + 0.002f,
-                $"Deceleration exceeded the M1 braking budget at tick {tick}.");
+                $"Deceleration exceeded the planted-cut budget at tick {tick}.");
             Assert.True(Vector3.Distance(player.PositionMeters, next.PositionMeters) <=
                 PassingReceiverScenario.Physical.MaxSprintSpeedMetersPerSecond *
                 PassingReceiverScenario.StepSeconds + 0.002f,

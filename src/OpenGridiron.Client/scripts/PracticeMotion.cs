@@ -2,13 +2,17 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Client;
 
 internal readonly record struct PracticeMotion(float Speed, float SpeedChangePerSecond, float ForwardShare,
     float LateralShare, float SprintThreshold, Vector2 Lean, float YawRateRadiansPerSecond = 0f,
-    float AlignmentRateRadiansPerSecond = 0f)
+    float AlignmentRateRadiansPerSecond = 0f,
+    // Synthetic motion falls back to the planted-cut budget of a typical skill athlete.
+    float PlantLimitMetersPerSecondSquared = 24f)
 {
+
     /// <summary>Whether the athlete is turning through a cut rather than holding a facing while shuffling.</summary>
     public float Carving => Mathf.SmoothStep(0.4f, 1.4f,
             MathF.Max(MathF.Abs(YawRateRadiansPerSecond), AlignmentRateRadiansPerSecond)) *
@@ -25,9 +29,12 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
         float speed = velocity.Length();
         Vector3 previousVelocity = PracticeField.Point(previous.VelocityMetersPerSecond);
         float speedChange = (speed - previousVelocity.Length()) / (float)stepSeconds;
+        // The authority can shed speed faster in a planted cut than in a straight-line stop; anything beyond the
+        // athlete's plant budget is a collision or boundary spike.
+        float plantLimit = LocomotionProfiles.MaximumPlantAcceleration(physical);
         if (speed < 0.15f)
         {
-            return new(speed, speedChange, 0, 0, 0, Vector2.Zero, yawRate);
+            return new(speed, speedChange, 0, 0, 0, Vector2.Zero, yawRate, 0f, plantLimit);
         }
 
         float yaw = (float)FieldCoordinates.ToGodotModelYawRadians(current.HeadingRadians);
@@ -42,7 +49,7 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
         float brake = MathF.Max(0.1f, physical.BrakingMetersPerSecondSquared * physical.GroundTraction);
         // Ignore abrupt velocity spikes from boundaries and collisions; they have their own presentation.
         Vector2 lean = Vector2.Zero;
-        float accelerationLimit = Mathf.Max(thrust, brake) + 0.05f;
+        float accelerationLimit = plantLimit + 0.05f;
         if (acceleration.LengthSquared() <= accelerationLimit * accelerationLimit)
         {
             float weight = Mathf.Clamp((speed - 0.15f) / 1.5f, 0, 1);
@@ -60,7 +67,7 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
         }
 
         return new(speed, speedChange, forwardShare, lateralShare, sprintThreshold, lean, yawRate,
-            AlignmentRate(previous, current, stepSeconds));
+            AlignmentRate(previous, current, stepSeconds), plantLimit);
     }
 
     /// <summary>

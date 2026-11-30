@@ -11,7 +11,22 @@ internal static class PlayerLocomotion
     private const float SideSpeedRatio = 0.63f;
     private const float ReverseSpeedRatio = 0.48f;
     private const float SprintForwardAlignment = 0.8f;
-    private const float SteeringAtFullSpeed = 0.38f;
+    // Carving authority falls with speed: heading rate and lateral grip at full sprint, relative to rest.
+    private const float HeadingSteeringAtFullSpeed = 0.5f;
+    // A plant swings the hips toward the new direction at this share of the turn rate, whatever the speed.
+    private const float PlantHeadingSteering = 0.8f;
+    private const float LateralGripAtFullSpeed = 0.55f;
+    // A plant starts once the stick swings about 10 degrees off travel and is complete by about 45. The planted
+    // cleat grips with braking traction times (1 + PlantGrip x agility), cancelling the momentum carried off the
+    // new line, while the push-off drives along it.
+    private const float PlantStartCosine = 0.995f;
+    private const float PlantFullCosine = 0.87f;
+    private const float PlantGrip = 1.3f;
+    // Share of the momentum a cut cancels off the new line that the push-off redirects along it.
+    private const float CutMomentumRetention = 0.25f;
+    private const float AgilityReferenceRadiansPerSecond = 7f;
+    private const float MaximumAgility = 1.25f;
+    private const float CarrierBurstScale = 1.18f;
     private const float SharpCutAlignment = -0.05f;
     private const float PivotSpeed = 0.75f;
     private const float SpeedEpsilon = 0.00001f;
@@ -54,18 +69,23 @@ internal static class PlayerLocomotion
         }
 
         float speedFraction = Math.Clamp(speed / physical.MaxSprintSpeedMetersPerSecond, 0, 1);
-        float steering = 1 - (1 - SteeringAtFullSpeed) * speedFraction;
+        float steering = 1 - (1 - LateralGripAtFullSpeed) * speedFraction;
         double heading = previous.HeadingRadians;
         Vector2 target = Vector2.Zero;
         float forwardCap = physical.MaxSpeedMetersPerSecond;
         float accelerationScale = 1f;
+        float plant = 0f;
         if (inputLength > SpeedEpsilon)
         {
             Vector2 desired = input / inputLength;
+            float cosine = speed > PivotSpeed ? Vector2.Dot(velocity / speed, desired) : 1f;
+            plant = Plant(cosine);
             if (!intent.KeepFacing)
             {
                 double offset = FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(desired.Y, desired.X) - heading);
-                float turn = physical.TurnRateRadiansPerSecond * steering * stepSeconds;
+                float carve = 1 - (1 - HeadingSteeringAtFullSpeed) * speedFraction;
+                float steer = MathF.Max(carve, carve + (PlantHeadingSteering - carve) * plant);
+                float turn = physical.TurnRateRadiansPerSecond * steer * stepSeconds;
                 heading = FieldCoordinates.NormalizeHeadingRadians(heading + Math.Clamp(offset, -turn, turn));
             }
 
@@ -74,7 +94,7 @@ internal static class PlayerLocomotion
             if (intent.Sprint && alignment >= SprintForwardAlignment)
             {
                 forwardCap = physical.MaxSprintSpeedMetersPerSecond;
-                accelerationScale = carrierBurst ? 1.18f : 1f;
+                accelerationScale = carrierBurst ? CarrierBurstScale : 1f;
             }
 
             float directionalCap = alignment >= 0
@@ -84,7 +104,7 @@ internal static class PlayerLocomotion
         }
 
         velocity += VelocityChange(velocity, speed, target, physical, stepSeconds, steering,
-            accelerationScale);
+            accelerationScale, plant);
         // Existing sprint momentum survives a reduced cap. Steering cannot add speed above it.
         float maximumSpeed = MathF.Min(physical.MaxSprintSpeedMetersPerSecond, MathF.Max(speed, forwardCap));
         float nextSpeed = velocity.Length();
@@ -111,7 +131,7 @@ internal static class PlayerLocomotion
     }
 
     private static Vector2 VelocityChange(Vector2 velocity, float speed, Vector2 target,
-        PlayerPhysicalProperties physical, float stepSeconds, float steering, float accelerationScale)
+        PlayerPhysicalProperties physical, float stepSeconds, float steering, float accelerationScale, float plant)
     {
         float acceleration = physical.AccelerationMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
         float braking = physical.BrakingMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
@@ -123,22 +143,69 @@ internal static class PlayerLocomotion
 
         Vector2 travel = velocity / speed;
         float targetAlongTravel = Vector2.Dot(target, travel);
-        if (target == Vector2.Zero ||
-            (speed > PivotSpeed && targetAlongTravel < SharpCutAlignment * target.Length()))
+        if (target == Vector2.Zero)
         {
+            // Releasing the stick is a controlled stop at the athlete's braking rate, not a plant.
             return speed <= braking ? -velocity : -travel * braking;
         }
 
-        float along = targetAlongTravel - speed;
-        Vector2 across = difference - travel * along;
-        float forwardBudget = along < 0 ? braking : acceleration * accelerationScale;
-        float sideBudget = acceleration * steering * MathF.Min(physical.TurnRateRadiansPerSecond / 7, 1.25f);
-        // A shared traction budget avoids applying full braking and full lateral thrust simultaneously.
-        float forwardUse = Math.Clamp(along / forwardBudget, -1, 1);
-        Vector2 sideUse = ClampLength(across / sideBudget, 1);
-        float totalUse = MathF.Sqrt(forwardUse * forwardUse + sideUse.LengthSquared());
-        Vector2 change = travel * (forwardBudget * forwardUse) + sideUse * sideBudget;
-        return totalUse > 1 ? change / totalUse : change;
+        float agility = Agility(physical);
+        float planting = 1 + PlantGrip * agility * plant;
+        float planted = braking * planting;
+        if (speed > PivotSpeed && targetAlongTravel < SharpCutAlignment * target.Length())
+        {
+            return speed <= planted ? -velocity : -travel * planted;
+        }
+
+        // Work in the frame of the new direction: the cleats' grip cancels the velocity carried off that line (the
+        // old momentum), while the legs drive along it. Carving loses grip with speed; a planted cleat grips fully.
+        Vector2 line = target / target.Length();
+        float alongLine = Vector2.Dot(velocity, line);
+        Vector2 offLine = velocity - line * alongLine;
+        float drive = target.Length() - alongLine;
+        float carve = steering * agility;
+        float grip = braking * (carve + (planting - carve) * plant);
+        if (drive >= 0)
+        {
+            // Propulsion along the line runs alongside the plant; it is limited by acceleration, not by grip.
+            Vector2 cancel = ClampLength(-offLine, grip);
+            float push = acceleration * accelerationScale + CutMomentumRetention * cancel.Length();
+            return cancel + line * MathF.Min(drive, push);
+        }
+
+        // Slowing along the line and cancelling drift share one friction ellipse, heading straight for the target.
+        float slowUse = drive / planted;
+        Vector2 gripUse = -offLine / grip;
+        float totalUse = MathF.Sqrt(slowUse * slowUse + gripUse.LengthSquared());
+        if (totalUse > 1)
+        {
+            slowUse /= totalUse;
+            gripUse /= totalUse;
+        }
+
+        return line * (planted * slowUse) + gripUse * grip;
+    }
+
+    /// <summary>Lateral and plant authority relative to the reference agility, from the athlete's turn rate.</summary>
+    private static float Agility(PlayerPhysicalProperties physical) =>
+        MathF.Min(physical.TurnRateRadiansPerSecond / AgilityReferenceRadiansPerSecond, MaximumAgility);
+
+    /// <summary>0 while carving within about 10 degrees of travel, 1 for a hard cut of 45 degrees or more.</summary>
+    private static float Plant(float cosine)
+    {
+        float t = Math.Clamp((PlantStartCosine - cosine) / (PlantStartCosine - PlantFullCosine), 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    /// <summary>
+    /// The largest horizontal acceleration the athlete can produce, in m/s², reached by a full plant with a carrier
+    /// burst push-off. Presentation uses it to tell a planted cut from a collision or boundary spike.
+    /// </summary>
+    internal static float MaximumPlantMetersPerSecondSquared(PlayerPhysicalProperties physical)
+    {
+        float grip = physical.BrakingMetersPerSecondSquared * (1 + PlantGrip * Agility(physical));
+        float push = physical.AccelerationMetersPerSecondSquared * CarrierBurstScale + CutMomentumRetention * grip;
+        return MathF.Sqrt(grip * grip + push * push) * physical.GroundTraction;
     }
 
     private static Vector2 ClampLength(Vector2 value, float limit)

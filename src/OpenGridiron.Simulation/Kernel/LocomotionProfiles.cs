@@ -17,4 +17,14 @@ public static class LocomotionProfiles
     public static PlayerPhysicalProperties Cornerback { get; } = new(88, 6.9f, 9.45f, 6.5f, 8.2f, 8.0f, 1.83f, 1.06f);
     public static PlayerPhysicalProperties Safety { get; } = new(95, 6.7f, 9.15f, 6.2f, 7.8f, 7.5f, 1.86f, 1.04f);
     public static PlayerPhysicalProperties TightEnd { get; } = new(114, 6.2f, 8.45f, 5.6f, 7.0f, 6.4f, 1.96f, 1.02f);
+
+    /// <summary>
+    /// The largest horizontal acceleration (m/s²) the authoritative locomotion can give this athlete: a fully planted
+    /// cut. Presentation reads it to classify committed motion; it never feeds back into the Simulation.
+    /// </summary>
+    public static float MaximumPlantAcceleration(PlayerPhysicalProperties physical)
+    {
+        ArgumentNullException.ThrowIfNull(physical);
+        return PlayerLocomotion.MaximumPlantMetersPerSecondSquared(physical);
+    }
 }
