@@ -249,10 +249,30 @@ internal static class PracticeInput
 
     internal static MoveIntent CameraRelative(Vector2 direction, Basis camera, bool sprint, bool keepFacing)
     {
-        var right = new Vector2(camera.X.X, -camera.X.Z).Normalized();
-        var up = new Vector2(camera.Y.X, -camera.Y.Z).Normalized();
+        (Vector2 right, Vector2 up) = CameraFieldAxes(camera);
         Vector2 field = right * direction.X + up * direction.Y;
         return new MoveIntent(field.X, field.Y, sprint, keepFacing);
+    }
+
+    /// <summary>
+    /// Field-plane screen axes of a roll-free camera: screen-right and "away from the camera". Forward is derived
+    /// from the horizontal right vector, so a level or slightly upward camera (the low special-teams views) still
+    /// maps stick-up away from the lens. Projecting the camera's up vector instead shrinks to zero at a level
+    /// pitch and points back toward the lens once the camera tilts up.
+    /// </summary>
+    internal static (Vector2 Right, Vector2 Up) CameraFieldAxes(Basis camera)
+    {
+        var right = new Vector2(camera.X.X, -camera.X.Z);
+        if (right.LengthSquared() < 1e-6f)
+        {
+            // A camera rolled onto its side has no horizontal right axis; fall back to the projected up vector.
+            var projectedUp = new Vector2(camera.Y.X, -camera.Y.Z).Normalized();
+            return (new Vector2(projectedUp.Y, -projectedUp.X), projectedUp);
+        }
+
+        right = right.Normalized();
+        // Godot +Z maps to field -Y, so a quarter turn counter-clockwise of field-right is the view direction.
+        return (right, new Vector2(-right.Y, right.X));
     }
 
     private static int Axis(Key key, Key arrow) =>
