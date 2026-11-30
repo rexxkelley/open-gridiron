@@ -20,7 +20,9 @@ internal sealed record PlayState(
     ImmutableArray<PlayerDecisionDiagnostic> Diagnostics = default,
     bool QuarterbackCrossedLineOfScrimmage = false,
     bool ForwardPassThrown = false,
-    MatchSnapshot? CommittedSnapshot = null);
+    MatchSnapshot? CommittedSnapshot = null,
+    long HandoffTick = -1,
+    bool CarryAssistReleased = false);
 
 /// <summary>
 /// M4/M5 integration runtime. Plans every participant's intent from assignments against the prior committed
@@ -32,6 +34,10 @@ internal sealed class PlayRuntime
 {
     private const int OffenseCount = 11;
     private const int QuarterbackSlot = 0;
+    // A user-controlled back keeps carrying the design for 0.75 s after the handoff unless the stick takes over.
+    private const int CarryAssistTicks = 45;
+    private const float CarryAssistFadeStart = 2f / 3f;
+    private const float DeliberateCarryInput = 0.5f;
 
     private readonly PlayOptions _options;
     private readonly ScrimmageFrame? _frame;
@@ -231,6 +237,7 @@ internal sealed class PlayRuntime
 
         DecisionTrace decision = state.Decision;
         bool scrambleCommitted = state.ScrambleCommitted;
+        bool carryAssistReleased = state.CarryAssistReleased;
         PlayerId handler = state.Contact.Ball.Owner ?? new PlayerId(QuarterbackSlot + 1);
         ContactState contact = state.Contact;
         ImmutableArray<int>.Builder? routes = null;
@@ -286,6 +293,19 @@ internal sealed class PlayRuntime
                 {
                     _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(
                         _roster[slot].Pose.PlayerId, DecisionReason.None);
+                }
+
+                if (!carryAssistReleased && slot != QuarterbackSlot && _handoffTarget?.Value == slot + 1 &&
+                    ball is { Phase: BallPhase.Possessed } && ball.Owner == _handoffTarget &&
+                    state.HandoffTick >= 0)
+                {
+                    moves[slot] = CarryAssist(previous.Players[slot], moves[slot], tick.Value - state.HandoffTick,
+                        ref carryAssistReleased, out Vector2 carryAim);
+                    if (captureDiagnostics && !carryAssistReleased)
+                    {
+                        _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(
+                            _roster[slot].Pose.PlayerId, DecisionReason.RunLaneCommit, null, carryAim);
+                    }
                 }
 
                 // Directional input overrides the coached set and exchange footwork.
@@ -480,8 +500,52 @@ internal sealed class PlayRuntime
             BallHandler = handler,
             DecisionTick = tick.Value,
             ScrambleCommitted = scrambleCommitted,
-            Diagnostics = diagnostics
+            Diagnostics = diagnostics,
+            CarryAssistReleased = carryAssistReleased
         };
+    }
+
+    /// <summary>
+    /// Keeps a user-controlled back on his designed path for a short window after the handoff, so a neutral stick
+    /// at the exchange does not plant him in the backfield. Partial stick blends toward the user's direction in
+    /// proportion to deflection; a deliberate input (or the end of the window) hands full control back for the rest
+    /// of the play. Inputs and outputs are field-frame typed intents; the plan reads the play-frame snapshot.
+    /// </summary>
+    private MoveIntent CarryAssist(PlayerSnapshot carrier, MoveIntent input, long elapsedTicks, ref bool released,
+        out Vector2 aimPoint)
+    {
+        aimPoint = default;
+        float deflection = new Vector2(input.Longitudinal, input.Lateral).Length();
+        if (elapsedTicks > CarryAssistTicks || deflection >= DeliberateCarryInput)
+        {
+            released = true;
+            return input;
+        }
+
+        int slot = carrier.PlayerId.Value - 1;
+        MoveIntent designed = OffenseCoordination.DesignedCarryMove(_options.Offense, carrier,
+            _roster[slot].PhysicalProperties, input.Sprint, out aimPoint);
+        if (_frame is { } frame)
+        {
+            designed = frame.ToWorld(designed);
+        }
+
+        // The final third of the window eases the assist out so an idle back slows naturally instead of stopping.
+        float fade = Math.Clamp((CarryAssistTicks - elapsedTicks) / (CarryAssistTicks * (1f - CarryAssistFadeStart)),
+            0f, 1f);
+        // A partial stick steers the designed run toward the user's direction in proportion to its deflection,
+        // keeping the designed pace, so the hand-over to full control is a blend rather than a snap.
+        var path = new Vector2(designed.Longitudinal, designed.Lateral);
+        float pace = path.Length();
+        if (deflection > 0f && pace > 0f)
+        {
+            float user = deflection / DeliberateCarryInput;
+            Vector2 steer = path * (1f - user) + new Vector2(input.Longitudinal, input.Lateral) * (pace * user / deflection);
+            path = steer.LengthSquared() > 1e-8f ? Vector2.Normalize(steer) * pace : Vector2.Zero;
+        }
+
+        path *= fade;
+        return new MoveIntent(path.X, path.Y, designed.Sprint || input.Sprint);
     }
 
     /// <summary>Advances the contact/ball pipeline; classifies sacks and keeps event ordinals contiguous.</summary>
@@ -530,6 +594,9 @@ internal sealed class PlayRuntime
         {
             decision = DecisionTrace.Handoff;
         }
+
+        long handoffTick = events.Exists(static fact => fact.Kind == SimulationEventKind.HandoffCompleted)
+            ? tick.Value : state.HandoffTick;
 
         bool forwardPassThrown = state.ForwardPassThrown;
         int attackSign = _frame?.AttackSign ?? 1;
@@ -589,7 +656,8 @@ internal sealed class PlayRuntime
             Decision = decision,
             BallHandler = contact.Ball.Owner ?? state.BallHandler,
             QuarterbackCrossedLineOfScrimmage = crossedLos,
-            ForwardPassThrown = forwardPassThrown
+            ForwardPassThrown = forwardPassThrown,
+            HandoffTick = handoffTick
         };
         MatchSnapshot committedSnapshot = new(
             previous.MatchId,
@@ -639,7 +707,9 @@ internal sealed class PlayRuntime
                 handler = state.BallHandler.Value,
                 scramble = state.ScrambleCommitted,
                 crossedLos = state.QuarterbackCrossedLineOfScrimmage,
-                passThrown = state.ForwardPassThrown
+                passThrown = state.ForwardPassThrown,
+                handoffTick = state.HandoffTick,
+                carryAssistReleased = state.CarryAssistReleased
             },
             HashOptions);
         return [.. contact, .. play];

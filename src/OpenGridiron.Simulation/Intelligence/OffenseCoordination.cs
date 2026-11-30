@@ -543,6 +543,32 @@ internal static class OffenseCoordination
         return new PlayIntent(new MoveIntent(Axis(dir.X * throttle), Axis(dir.Y * throttle), Sprint: receiverExchange || !offense.Shotgun), default);
     }
 
+    /// <summary>
+    /// The designed path for a back who has just taken the handoff: toward the authored carry landmark while still
+    /// behind the line, then straight upfield, at no less than the pace he took the ball with (or a full burst when
+    /// sprint is held). Unlike <see cref="PlanBallCarrier"/> it reads no defenders; it only carries the design.
+    /// </summary>
+    internal static MoveIntent DesignedCarryMove(PlayDefinition offense, PlayerSnapshot carrier,
+        PlayerPhysicalProperties physical, bool sprintHeld, out Vector2 aimPoint)
+    {
+        const float minimumPace = 0.6f;
+        Vector2 position = Planar(carrier);
+        Vector2 toLane = OffensePolicy.GetRunLane(offense) - position;
+        Vector2 direction = position.X < 1f && toLane.Length() > 0.5f
+            ? Vector2.Normalize(new Vector2(MathF.Max(0.25f, toLane.X), toLane.Y))
+            : Vector2.UnitX;
+        aimPoint = position + direction * 5f;
+
+        float pace = sprintHeld
+            ? physical.MaxSprintSpeedMetersPerSecond
+            : MathF.Max(PlanarVel(carrier).Length(), minimumPace * physical.MaxSpeedMetersPerSecond);
+        bool sprint = pace > physical.MaxSpeedMetersPerSecond;
+        float throttle = Math.Clamp(pace / (sprint
+            ? physical.MaxSprintSpeedMetersPerSecond
+            : physical.MaxSpeedMetersPerSecond), 0f, 1f);
+        return new MoveIntent(Axis(direction.X * throttle), Axis(direction.Y * throttle), Sprint: sprint);
+    }
+
     internal static bool IsExchangeOpen(PlayDefinition offense, long tick) =>
         tick >= (offense.Shotgun ? 12 : 23) && tick <= ExchangeEnd(offense);
 
