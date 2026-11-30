@@ -107,10 +107,14 @@ internal static class AfterPlayChecks
         float after = NearestTeammate(plan.SampleAt(plan.SettledSeconds), 5);
         Require(after < before - 3f, $"A teammate must jog over to the ball carrier ({before:F1} -> {after:F1} m).");
 
-        // A resting-body anchor moves the downed player's root under his body exactly once, before he rises.
+        // A slow frame can cross the cue by up to 100 ms. The get-up still anchors exactly once.
         var anchored = new AfterPlayChoreography(setup);
-        anchored.Advance(anchored.GetUpAt(new PlayerId(5)) - 0.001f);
-        anchored.AnchorRestingBody(new PlayerId(5), new FieldVector(0.8f, 0.3f), Math.PI / 2);
+        PlayerId risingPlayer = new(5);
+        anchored.Advance(anchored.GetUpAt(risingPlayer) - 0.001f);
+        Require(anchored.Advance(0.1).Any(cue => cue.Player == risingPlayer && cue.Kind == AfterPlayCueKind.GetUp),
+            "A slow frame must still dispatch the get-up cue.");
+        anchored.AnchorRestingBody(risingPlayer, new FieldVector(0.8f, 0.3f), Math.PI / 2);
+        anchored.AnchorRestingBody(risingPlayer, new FieldVector(-0.5f, 1.0f), 0);
         PlayerSnapshot moved = Pose(anchored.Sample(), 5);
         Require(MathF.Abs(moved.PositionMeters.X - 6.8f) < 0.001f && MathF.Abs(moved.PositionMeters.Y + 1.7f) < 0.001f &&
             Math.Abs(moved.HeadingRadians - Math.PI / 2) < 1e-6,

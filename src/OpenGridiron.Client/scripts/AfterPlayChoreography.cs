@@ -177,14 +177,14 @@ internal sealed class AfterPlayChoreography
     /// </summary>
     public void AnchorRestingBody(PlayerId player, FieldVector offsetMeters, double? headingRadians)
     {
-        if (!_index.TryGetValue(player, out int i) || _tracks[i].GetUpAt < 0 ||
-            ElapsedSeconds > _tracks[i].GetUpAt + 0.05f || !float.IsFinite(offsetMeters.X) ||
+        if (!_index.TryGetValue(player, out int i) || _tracks[i] is not { GetUpAt: >= 0, BodyAnchored: false } track ||
+            ElapsedSeconds >= track.GetUpAt + GetUpSeconds || !float.IsFinite(offsetMeters.X) ||
             !float.IsFinite(offsetMeters.Y))
         {
             return;
         }
 
-        Track track = _tracks[i];
+        track.BodyAnchored = true;
         FieldVector clamped = offsetMeters.Length() > 2.5f ? FieldVector.Normalize(offsetMeters) * 2.5f : offsetMeters;
         track.Anchor += new FieldPoint(clamped, 0);
         if (headingRadians is { } heading && double.IsFinite(heading))
@@ -523,6 +523,7 @@ internal sealed class AfterPlayChoreography
         public double CoastHeading = whistle.HeadingRadians;
         public double GroundHeading = whistle.HeadingRadians;
         public float GetUpAt = -1;
+        public bool BodyAnchored;
         public float MoveAt;
         public FieldPoint Target;
         public float WalkSpeed = 1.4f;
