@@ -582,14 +582,18 @@ internal static class OffenseCoordination
 
     internal static MoveIntent QuarterbackExchangeMove(PlayDefinition offense, Vector2 position)
     {
+        Vector2 delta = (QuarterbackExchangeLandmark(offense) - position) * 1.2f;
+        return new MoveIntent(Axis(delta.X), Axis(delta.Y), Sprint: false, KeepFacing: offense.Shotgun);
+    }
+
+    internal static Vector2 QuarterbackExchangeLandmark(PlayDefinition offense)
+    {
         Vector2 start = FindSlot(offense, 0)!.AlignmentMeters;
         Vector2 lane = OffensePolicy.GetRunLane(offense);
         float side = RunSide(offense, lane);
-        Vector2 landmark = start + (offense.Shotgun
+        return start + (offense.Shotgun
             ? new Vector2(-0.12f, -side * 0.38f)
             : new Vector2(-1.72f, HandoffSlot(offense) > 1 ? -side * 0.50f : side * 0.38f));
-        Vector2 delta = (landmark - position) * 1.2f;
-        return new MoveIntent(Axis(delta.X), Axis(delta.Y), Sprint: false, KeepFacing: offense.Shotgun);
     }
 
     private static PlayIntent PlanHandoff(
@@ -656,8 +660,6 @@ internal static class OffenseCoordination
     }
 
     private static int PlayActionSellTicks(PlayDefinition offense) => PlayActionFake.SellTicks(offense);
-
-    private static int BootlegSellTicks(PlayDefinition offense) => PlayActionFake.SellTicks(offense);
 
     /// <summary>
     /// Run-pass option: the quarterback meshes with the back, reads the conflict defender, and commits to a
@@ -808,7 +810,7 @@ internal static class OffenseCoordination
                 out decision, out diagnostic);
         }
 
-        int bootSell = BootlegSellTicks(offense);
+        int bootSell = PlayActionSellTicks(offense);
         if (tick < bootSell)
         {
             decision = DecisionTrace.Read;
@@ -1049,7 +1051,7 @@ internal static class OffenseCoordination
     {
         if (offense.Concept == PlayConcept.Bootleg)
         {
-            if (tick < BootlegSellTicks(offense))
+            if (tick < PlayActionSellTicks(offense))
             {
                 return QuarterbackExchangeMove(offense, position);
             }

@@ -20,6 +20,9 @@ More play-action calls use the same fake: `shotgun-pa-glance` (Shotgun: Post, Di
 and Streak shot with a Dig underneath and the fullback protecting), `singleback-pa-boot` (Singleback boot: corner,
 post, flat and drag) and `singleback-pa-sail` (Singleback: Streak, Corner, Dig and TE drag).
 
+The five calls are available to every exhibition team through the shared scrimmage catalog. Open
+**Concept → Play Action** in the exhibition caller to browse the fake and boot passes.
+
 The fake is run by the authority for every play-action and boot call. The quarterback goes to the same exchange
 landmark as a real handoff and holds the fake until the back arrives: 30 ticks for a gun back beside him, up to
 54 ticks for a deep I or pistol back (`PlayActionFake.SellTicks`, from the back's distance to the mesh). The back

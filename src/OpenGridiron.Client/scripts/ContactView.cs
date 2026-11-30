@@ -62,7 +62,7 @@ internal sealed class ContactView
     private (PlayerId Giver, PlayerId Receiver, float RemainingSeconds, float DurationSeconds)? _handoffFollowThrough;
     private PlayerId? _lastReleasedOwner;
     private bool _handoffCompletedThisRep;
-    // Fake exchange (play action, boot, RPO keep or throw): the back reached the mesh and left it without the ball.
+    private PlayerId? _playActionBack;
     private bool _fakeMeshEngaged;
     private bool _fakeMeshComplete;
     private const float FakeMeshEngageMeters = 1.3f;
@@ -239,6 +239,15 @@ internal sealed class ContactView
     public string DebugText => _debug.Text;
     public bool OverlayVisible => _overlay.Visible;
     public bool RepEnded => _repEnded;
+
+    public void SetPlayAction(PlayDefinition offense)
+    {
+        PlayAssignment? fake = offense.Kind == PlayKind.Pass &&
+            offense.Concept is PlayConcept.PlayAction or PlayConcept.Bootleg
+            ? offense.Assignments.FirstOrDefault(static a => a.Kind == AssignmentKind.Carry && a.Slot > 0)
+            : null;
+        _playActionBack = fake is null ? null : new PlayerId(fake.Slot + 1);
+    }
 
     public void Reset(MatchSnapshot initial, ContactOptions options, IReadOnlyList<ContactBinding> bindings)
     {
@@ -1208,14 +1217,14 @@ internal sealed class ContactView
             return (follow.Giver, follow.Receiver, Mathf.SmoothStep(0f, 1f, normalized));
         }
 
-        if (!_playMode || _handoffCompletedThisRep || _fakeMeshComplete || _current.Tick.Value <= 0 ||
-            _current.Passing?.Ball is not { Phase: BallPhase.Possessed, Owner: { } owner } ||
+        if (!_playMode || _repEnded || _handoffCompletedThisRep || _current.Tick.Value <= 0 ||
+            _current.Passing?.Ball is not { Owner: { } owner } ball ||
             !_quarterbacks.Contains(owner) || ContactStatusFor(owner) == ContactStatus.Downed)
         {
             return null;
         }
 
-        PlayerId? receiverId = FindPreHandoffReceiver(owner);
+        PlayerId? receiverId = _playActionBack ?? FindPreHandoffReceiver(owner);
         if (receiverId is not { } targetId || ContactStatusFor(targetId) == ContactStatus.Downed ||
             ActorFor(owner) is not { } qbActor || ActorFor(targetId) is not { } rbActor)
         {
@@ -1225,21 +1234,29 @@ internal sealed class ContactView
         Vector3 delta = rbActor.Root.GlobalPosition - qbActor.Root.GlobalPosition;
         delta.Y = 0f;
         float distance = delta.Length();
-        if (distance <= FakeMeshEngageMeters)
+        if (_playActionBack.HasValue)
         {
-            _fakeMeshEngaged = true;
-        }
-        else if (_fakeMeshEngaged && distance >= FakeMeshReleaseMeters)
-        {
-            // The back rode the mesh and left it without the ball: the quarterback pulls the ball back and the
-            // back carries out the fake with his arms folded over an empty pocket.
-            _fakeMeshComplete = true;
-            rbActor.PlayHandoffTuck(qbActor.Root.GlobalPosition.Lerp(rbActor.Root.GlobalPosition, 0.5f) +
-                Vector3.Up * (rbActor.Height * 0.54f));
-            return null;
+            if (_fakeMeshComplete || PoseFor(_current, owner) is not { } quarterback ||
+                PoseFor(_current, targetId) is not { } back)
+            {
+                return null;
+            }
+
+            var offset = back.PositionMeters - quarterback.PositionMeters;
+            float meshDistance = MathF.Sqrt(offset.X * offset.X + offset.Y * offset.Y);
+            if (_fakeMeshEngaged &&
+                (meshDistance >= FakeMeshReleaseMeters || ball.Phase == BallPhase.Preparing))
+            {
+                _fakeMeshComplete = true;
+                rbActor.PlayHandoffTuck(qbActor.Root.GlobalPosition.Lerp(rbActor.Root.GlobalPosition, 0.5f) +
+                    Vector3.Up * (rbActor.Height * 0.54f), isFake: true);
+                return null;
+            }
+
+            _fakeMeshEngaged |= ball.Phase == BallPhase.Possessed && meshDistance <= FakeMeshEngageMeters;
         }
 
-        if (distance > 2.25f)
+        if (ball.Phase != BallPhase.Possessed || distance > 2.25f)
         {
             return null;
         }

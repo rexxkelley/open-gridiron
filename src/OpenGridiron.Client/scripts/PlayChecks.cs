@@ -57,6 +57,7 @@ internal static class PlayChecks
         CheckReceiverPromptsAndPassEligibility(view, setup);
         CheckView(practice, view);
         CheckShotgunSnapVisual(view, setup);
+        CheckPlayActionHands(view, setup);
         PlayDefenseArtChecks.Run(view, setup);
         return passes;
     }
@@ -852,6 +853,48 @@ internal static class PlayChecks
         }
 
         throw new InvalidOperationException(message);
+    }
+
+    private static void CheckPlayActionHands(PlayView view, PlaySetup setup)
+    {
+        PlayDefinition defense = PlaybookLoader.LoadFile(Path.Combine(setup.PlaysRoot, "cover3.defense.json"));
+        PlayerId qb = PlayDrill.QuarterbackId;
+        PlayerId back = new(2);
+        foreach (string playId in new[] { "shotgun-pa-glance", "singleback-pa-boot" })
+        {
+            PlayDefinition offense = PlaybookLoader.LoadOffenseFile(
+                Path.Combine(setup.PlaysRoot, playId + ".offense.json"));
+            var options = new PlayOptions(offense, defense, CoverageShell.Cover3, 42);
+            using MatchRunner runner = PlayDrill.Create(options);
+            MatchSnapshot previous = runner.Snapshot;
+            view.SetOptions(options);
+            view.Reset(previous);
+            view.SetFrame(new PlayFrameState(PlayPhase.Live, options, null, string.Empty, null, null));
+            PlayerHands quarterbackHands = view.HandsForCheck(qb) ??
+                throw new InvalidOperationException("Play-action pose verification needs the quarterback's imported rig.");
+            PlayerHands backHands = view.HandsForCheck(back) ??
+                throw new InvalidOperationException("Play-action pose verification needs the running back's imported rig.");
+            var motions = new Dictionary<PlayerId, PracticeMotion>();
+            bool heldExchange = false;
+            bool emptyTuck = false;
+            for (int tick = 0; tick < 120 && !emptyTuck; tick++)
+            {
+                StepResult step = runner.AdvanceOneTick();
+                view.Commit(step, previous, motions);
+                view.Present(previous, step.Snapshot, 1f, motions, paused: false,
+                    CommandRejection.None, "play-action check");
+                heldExchange |= quarterbackHands.HandoffTargetWeight >= 0.5f && backHands.HandoffTargetWeight >= 0.5f;
+                emptyTuck = backHands.FakeHandoffTuckActive;
+                Require(step.Snapshot.Passing?.Ball.Owner == qb &&
+                        !step.Events.Any(static fact => fact.Kind == SimulationEventKind.HandoffCompleted),
+                    $"{playId} must keep the ball with the quarterback through the fake.");
+                previous = step.Snapshot;
+            }
+
+            Require(heldExchange && emptyTuck && quarterbackHands.HandoffTargetWeight == 0f,
+                $"{playId} must pose both players at the mesh and clear the quarterback's reach as the back tucks.");
+            GD.Print($"OPENGRIDIRON_PLAY_ACTION_HANDS_OK play={playId}");
+        }
     }
 
     private static void Require(bool condition, string message)

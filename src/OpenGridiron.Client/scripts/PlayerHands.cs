@@ -34,11 +34,14 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private float _handoffWeight;
     private Vector3? _handoffTuckOrigin;
     private float _handoffTuckElapsed;
+    private bool _fakeHandoffTuck;
     private bool _alignmentActive;
 
     public Skeleton3D Skeleton => _skeleton;
     public bool LeftTuck { get; set; }
     public bool InPhysicsTackle { get; set; }
+    internal float HandoffTargetWeight => _handoffTargetWeight;
+    internal bool FakeHandoffTuckActive => _fakeHandoffTuck && _handoffTuckOrigin.HasValue;
 
     public static PlayerHands? Attach(Node3D model, AnimationPlayer player)
     {
@@ -146,13 +149,14 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         RefreshActive();
     }
 
-    public void StartHandoffTuck(Vector3? handoffPoint)
+    public void StartHandoffTuck(Vector3? handoffPoint, bool isFake)
     {
         _handoffTargetWeight = 0f;
         _handoffWeight = 0f;
         _handoffPartner = null;
         _handoffTuckOrigin = handoffPoint;
         _handoffTuckElapsed = 0f;
+        _fakeHandoffTuck = isFake;
         RefreshActive();
     }
 
@@ -172,6 +176,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         _handoffWeight = 0f;
         _handoffTuckOrigin = null;
         _handoffTuckElapsed = 0f;
+        _fakeHandoffTuck = false;
         RefreshActive();
     }
 
@@ -284,7 +289,8 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             }
         }
 
-        if (_handoffTuckOrigin is { } tuckOrigin && _ballGrip is BallGrip.AuthoredTuck or BallGrip.Carry)
+        if (_handoffTuckOrigin is { } tuckOrigin &&
+            (_ballGrip is BallGrip.AuthoredTuck or BallGrip.Carry || _fakeHandoffTuck && _ballGrip == BallGrip.None))
         {
             AlignHandoffTuck(tuckOrigin);
             RefreshActive();

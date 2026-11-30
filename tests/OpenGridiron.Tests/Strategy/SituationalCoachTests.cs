@@ -596,6 +596,34 @@ public sealed class SituationalCoachTests
     }
 
     [Fact]
+    public void AllFourCoachesCallTheNewPlayActionPassesFromTheSharedExhibitionPlaybook()
+    {
+        string[] playActionIds =
+        [
+            "shotgun-pa-glance", "pistol-pa-crossers", "i-form-pa-shot", "singleback-pa-boot", "singleback-pa-sail"
+        ];
+
+        for (int i = 0; i < AllTeamIds.Length; i++)
+        {
+            string team = AllTeamIds[i];
+            CoachFixture fixture = CoachFixture.Create(team, AllTeamIds[(i + 1) % AllTeamIds.Length]);
+            ExhibitionSnapshot situation = fixture.CreateSnapshot(
+                quarter: 2, remainingSeconds: 320, down: 1, yardsToGain: 10f, ownYards: 45f,
+                homeScore: 7, awayScore: 7, possession: TeamSide.Home);
+            var calls = new HashSet<string>(StringComparer.Ordinal);
+            for (ulong seed = 1; seed <= 512; seed++)
+            {
+                calls.Add(fixture.Coach.SelectPlay(situation, TeamSide.Home, isOffense: true, fixture.OffenseIds, seed));
+            }
+
+            foreach (string id in playActionIds)
+            {
+                Assert.True(calls.Contains(id), $"Expected {team} to select {id} in the seeded sweep.");
+            }
+        }
+    }
+
+    [Fact]
     public void AllSixNewSituationalPlaybooks_ValidateResolveAcrossAllFourTeamsAndHaveLegalAlignment()
     {
         string contentBase = ExhibitionFactory.FindDefaultContentBaseDirectory();

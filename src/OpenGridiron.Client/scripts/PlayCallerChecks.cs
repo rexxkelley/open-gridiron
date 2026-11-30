@@ -23,6 +23,11 @@ namespace OpenGridiron.Client;
 /// </summary>
 internal static class PlayCallerChecks
 {
+    private static readonly string[] NewPlayActionIds =
+    [
+        "shotgun-pa-glance", "pistol-pa-crossers", "i-form-pa-shot", "singleback-pa-boot", "singleback-pa-sail"
+    ];
+
     public static void Run(Node3D host)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -126,6 +131,11 @@ internal static class PlayCallerChecks
                 Require(diagram.Strokes.Any(static s =>
                         s.Kind is DiagramStrokeKind.PassRoutePrimary or DiagramStrokeKind.PassRouteSecondary && s.HasArrowhead),
                     $"Pass play '{play.Id}' diagram must include pass route arrows.");
+                if (meta.IsPlayAction)
+                {
+                    Require(diagram.Strokes.Any(static s => s.Kind == DiagramStrokeKind.HandoffExchange && s.Dashed),
+                        $"Play-action pass '{play.Id}' must diagram the fake exchange.");
+                }
             }
         }
 
@@ -537,8 +547,7 @@ internal static class PlayCallerChecks
         Require(caller.VisibleCards.Count >= 6 &&
                 caller.VisibleCards.All(static card => card.Metadata is { IsPlayAction: true, ConceptGroup: "Pass" } &&
                     card.Play?.Concept is PlayConcept.PlayAction or PlayConcept.Bootleg) &&
-                caller.VisibleCards.Any(static card => card.Key == "shotgun-pa-glance") &&
-                caller.VisibleCards.Any(static card => card.Key == "singleback-pa-boot"),
+                NewPlayActionIds.All(id => caller.VisibleCards.Any(card => card.Key == id)),
             $"Offense Concept > Play Action must list only the play-action and boot passes, got {caller.VisibleCards.Count}.");
 
         caller.SelectSubFilterForCheck("Special Teams");

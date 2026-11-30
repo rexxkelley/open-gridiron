@@ -123,6 +123,7 @@ internal sealed class PlayView
                 pair.Value.Physical.HeightMeters, pair.Value.CollisionRadiusMeters));
         _world = new ContactView(scene, initial, configuration, _syntheticContact, ContactDebug.Off,
             Array.Empty<ContactBinding>(), homeUniform, awayUniform, profiles, manageHud: false);
+        _world.SetPlayAction(options.Offense);
         _world.SelectDriven(_focus);
         _audio = new PlayAudio(scene);
         _routePreview = new PlayRoutePreview(scene);
@@ -405,6 +406,7 @@ internal sealed class PlayView
     public int UnboundClipCount => _world.UnboundClipCount;
     public bool HasBallAsset => _world.HasBallAsset;
     public Vector3 BallVisualPosition => _world.Ball.Root.GlobalPosition;
+    internal PlayerHands? HandsForCheck(PlayerId player) => _world.Actors.GetValueOrDefault(player)?.Hands;
     public bool ShotgunSnapFlightActive => _world.Ball.SnapFlightActive;
     public int VisibleReceiverBadgeCount => _receiverBadges.Count(static badge => badge.Label.Visible);
     public bool CatchPointCueVisible => _catchPointMarker.Visible;
@@ -561,6 +563,7 @@ internal sealed class PlayView
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
+        _world.SetPlayAction(options.Offense);
         _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
         _visuals = PlayVisuals.Build(options);
         _defensiveStrength = DefensiveStrength.Resolve(options);

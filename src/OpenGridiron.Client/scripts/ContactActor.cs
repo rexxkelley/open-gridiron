@@ -923,10 +923,10 @@ internal sealed class ContactActor
         }
     }
 
-    public void PlayHandoffTuck(Vector3? handoffPoint = null)
+    public void PlayHandoffTuck(Vector3? handoffPoint = null, bool isFake = false)
     {
         _rig?.PlayOneShot(ContactAnimationPlan.CarryProtect, 0.04f, 0.10, holdSeconds: 0.34f);
-        Hands?.StartHandoffTuck(handoffPoint);
+        Hands?.StartHandoffTuck(handoffPoint, isFake);
     }
 
     public void PlayHandoffGive()

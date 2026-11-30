@@ -57,26 +57,13 @@ internal static class PlayActionFake
     }
 
     /// <summary>
-    /// The quarterback's exchange landmark: the same point <c>OffenseCoordination.QuarterbackExchangeMove</c>
-    /// steers to on a pass play (no receiver exchange), so the fake and the real handoff share one look.
-    /// </summary>
-    internal static Vector2 QuarterbackLandmark(PlayDefinition offense)
-    {
-        Vector2 start = Slot(offense, 0).AlignmentMeters;
-        float side = RunSide(offense);
-        return start + (offense.Shotgun
-            ? new Vector2(-0.12f, -side * 0.38f)
-            : new Vector2(-1.72f, side * 0.38f));
-    }
-
-    /// <summary>
     /// The fixed point the back runs through: just beside the quarterback's landmark on the back's own side (an
     /// offset back) or on the run side (a back aligned straight behind the quarterback), so the quarterback can
     /// extend the ball into his pocket without the two bodies running through each other.
     /// </summary>
     internal static Vector2 MeshPoint(PlayDefinition offense)
     {
-        Vector2 landmark = QuarterbackLandmark(offense);
+        Vector2 landmark = OffenseCoordination.QuarterbackExchangeLandmark(offense);
         float backY = FindSlot(offense, 1)?.AlignmentMeters.Y ?? 0f;
         float offset = backY - Slot(offense, 0).AlignmentMeters.Y;
         float side = MathF.Abs(offset) > 0.05f ? MathF.Sign(offset) : RunSide(offense);
