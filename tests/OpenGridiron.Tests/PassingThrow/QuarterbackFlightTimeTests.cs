@@ -117,7 +117,10 @@ public sealed class QuarterbackFlightTimeTests(ITestOutputHelper output)
         Vector3 target = new(distance, 0, 1.35f);
         QuarterbackAttributes exact = skill with
         {
-            Accuracy = 1, Mechanics = 1, MovingAccuracy = 1, OrientationSensitivity = 0
+            Accuracy = 1,
+            Mechanics = 1,
+            MovingAccuracy = 1,
+            OrientationSensitivity = 0
         };
         ThrowPlan plan = QuarterbackFixture.Plan(target, style, skill: exact);
         float step = 1f / 240f;
