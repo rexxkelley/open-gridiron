@@ -37,6 +37,7 @@ internal static class DefenseCoordination
     private const float RunActionAwarenessReadTicks = 60f;
     private const float RunActionQuarterbackDriftMeters = 2.6f;
     private const float RunActionBackfieldMeters = -2.5f;
+    private const float RunActionMeshWidthMeters = 2.25f;
     private const float RunActionLinebackerFloorMeters = 1.6f;
     private const float RunActionSafetyFloorMeters = 5f;
 
@@ -294,7 +295,7 @@ internal static class DefenseCoordination
             RunActionAwarenessReadTicks * (1f - Math.Clamp(profile.Awareness, 0f, 1f)));
 
     /// <summary>
-    /// The back showing run: a backfield player behind the line, moving downhill, or running across the
+    /// The back showing run: a backfield player behind the line, moving downhill near the mesh, or crossing the
     /// quarterback at the mesh. Ties resolve to the lowest roster slot.
     /// </summary>
     private static PlayerSnapshot? FindRunActionBack(
@@ -321,7 +322,7 @@ internal static class DefenseCoordination
                 continue;
             }
 
-            bool downhill = velocity.X >= 1.2f;
+            bool downhill = velocity.X >= 1.2f && MathF.Abs(position.Y - passerPos.Y) <= RunActionMeshWidthMeters;
             bool crossingMesh = Vector2.Distance(position, passerPos) <= 2f && MathF.Abs(velocity.Y) >= 1.8f;
             if (downhill || crossingMesh)
             {

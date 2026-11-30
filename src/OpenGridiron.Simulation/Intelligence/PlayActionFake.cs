@@ -30,6 +30,7 @@ internal static class PlayActionFake
     private const float CarryOutDepthMeters = -0.9f;
     private const float MeshArrivalMeters = 0.45f;
     private const float MeshLateralMeters = 0.9f;
+    private const float FullbackMeshClearanceMeters = 0.8f;
     private const float MeshExitMeters = 0.5f;
     private const float RusherScanMeters = 7.5f;
     private const float PickupReachMeters = 5.5f;
@@ -67,7 +68,18 @@ internal static class PlayActionFake
         float backY = FindSlot(offense, 1)?.AlignmentMeters.Y ?? 0f;
         float offset = backY - Slot(offense, 0).AlignmentMeters.Y;
         float side = MathF.Abs(offset) > 0.05f ? MathF.Sign(offset) : RunSide(offense);
-        return new Vector2(landmark.X - 0.15f, landmark.Y + side * MeshLateralMeters);
+        Vector2 point = new(landmark.X - 0.15f, landmark.Y + side * MeshLateralMeters);
+        // A fullback in the exchange lane can pin the tailback against the quarterback.
+        foreach (PlaySlot slot in offense.Slots)
+        {
+            if (slot.Role == PositionRole.Fullback &&
+                Vector2.DistanceSquared(slot.AlignmentMeters, point) < FullbackMeshClearanceMeters * FullbackMeshClearanceMeters)
+            {
+                return new Vector2(point.X, landmark.Y - side * MeshLateralMeters);
+            }
+        }
+
+        return point;
     }
 
     /// <summary>Plans the fake back for one tick.</summary>
