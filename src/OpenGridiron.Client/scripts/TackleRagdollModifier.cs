@@ -377,6 +377,12 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         ApplyToSkeleton();
     }
 
+    /// <summary>
+    /// Crossfades the held physics pose over the animated pose (1 = physics, 0 = animation) without changing it,
+    /// so a downed body can rise into an authored clip.
+    /// </summary>
+    public void SetBlendWeight(float blendWeight) => _blendWeight = Mathf.Clamp(blendWeight, 0f, 1f);
+
     public void Deactivate()
     {
         _hasPose = false;
@@ -435,6 +441,11 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         // 1. Root stays stationary at origin; Pelvis carries simulated translation + orientation.
         Transform3D rootGlobal = _skeleton.GetBoneGlobalPose(_root);
         Vector3 pelvisLocalPos = rootGlobal.AffineInverse() * pelvis;
+        if (_blendWeight < 0.999f)
+        {
+            pelvisLocalPos = _skeleton.GetBonePosePosition(_pelvis).Lerp(pelvisLocalPos, _blendWeight);
+        }
+
         _skeleton.SetBonePosePosition(_pelvis, pelvisLocalPos);
 
         Basis pelvisGlobal = MakeFrame(pelvisUp, hipLeft, pelvisFwd) * _pelvisRestFrameInv * _pelvisRestBasis;

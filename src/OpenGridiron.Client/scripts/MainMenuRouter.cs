@@ -68,6 +68,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--after-play-check", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(RunAfterPlayChecks));
+            return;
+        }
+
         if (args.Contains("--locomotion-review", StringComparer.Ordinal))
         {
             CallDeferred(nameof(LaunchLocomotionReview));
@@ -819,6 +825,20 @@ public sealed partial class MainMenuRouter : Node3D
         try
         {
             ExhibitionChecks.Run(this);
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private void RunAfterPlayChecks()
+    {
+        try
+        {
+            AfterPlayChecks.Run(this);
             GetTree().Quit(0);
         }
         catch (Exception error)

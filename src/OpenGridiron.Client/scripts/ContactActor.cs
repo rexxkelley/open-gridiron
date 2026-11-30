@@ -981,6 +981,122 @@ internal sealed class ContactActor
 
     public string? PendingReaction => _pendingReaction;
 
+    /// <summary>On the turf after the whistle: downed, finishing a tackle, or held by a paired or physics finish.</summary>
+    public bool OnGround => _downed || _finishingTackle || _pairedFinish || _physicsTackle ||
+        _status == ContactStatus.Downed;
+
+    /// <summary>
+    /// Where the body lies relative to the authoritative root (horizontal, world space) and the direction from its
+    /// pelvis toward its head. A presentation tackle can carry a body a little past its committed spot.
+    /// </summary>
+    public (Vector3 Offset, Vector3 HeadDirection) RestingBody()
+    {
+        if (_physicsTackle && !_capsuleMode && _rig?.Ragdoll is { IsRagdollActive: true } ragdoll)
+        {
+            TackleBodyPose pose = ragdoll.CaptureLivePose();
+            Vector3 offset = pose.Pelvis - _root.GlobalPosition;
+            Vector3 head = pose.Head - pose.Pelvis;
+            return (new Vector3(offset.X, 0, offset.Z), new Vector3(head.X, 0, head.Z));
+        }
+
+        Vector3 pivot = _root.GlobalBasis * _contactPivot.Position;
+        return (new Vector3(pivot.X, 0, pivot.Z), Vector3.Zero);
+    }
+
+    /// <summary>
+    /// After-the-whistle rise. The caller has already moved the root under the resting body; this leaves the
+    /// tackle finish, crossfades out of the ragdoll into <see cref="ContactAnimationPlan.GetUp"/> and lets the
+    /// capsule fallback tip back upright. Presentation only.
+    /// </summary>
+    public void BeginGetUp(float playbackScale = 1)
+    {
+        if (!OnGround)
+        {
+            return;
+        }
+
+        bool physics = _physicsTackle;
+        _downed = false;
+        _finishingTackle = false;
+        _pairedFinish = false;
+        _physicsTackle = false;
+        _status = ContactStatus.Open;
+        _balance = 1;
+        _downedClip = ContactAnimationPlan.Grounded;
+        _pendingReaction = null;
+        _impactAge = 1f;
+        _contactPivot.Transform = Transform3D.Identity;
+        if (physics)
+        {
+            // The physics finish posed the capsule directly; ease it back up from lying instead of popping.
+            _capsuleFall = 1f;
+        }
+
+        if (_rig?.Hands is { } hands)
+        {
+            hands.InPhysicsTackle = false;
+            hands.SetContact(null, ContactGrip.None);
+        }
+
+        _rig?.BeginGetUp(physics, playbackScale);
+        UpdateDebugText();
+    }
+
+    /// <summary>
+    /// A standing player leaves held contact loops (block drive, ball protection, wrap squeeze, stances) after the
+    /// whistle so his locomotion follows the after-play motion. With <paramref name="cancelReaction"/>, a dead-ball
+    /// reaction still playing is released too, for the hand-off into the huddle jog.
+    /// </summary>
+    public void ReleaseHeldState(bool cancelReaction = false)
+    {
+        if (OnGround)
+        {
+            return;
+        }
+
+        _specialStance = null;
+        _pendingReaction = null;
+        _wasWrapped = false;
+        _stumbleLatch = false;
+        _rig?.SetWrappingSustain(false);
+        _rig?.SetState(null);
+        if (_rig?.ActiveOneShot is { } clip &&
+            (cancelReaction || clip is ContactAnimationPlan.BlockEngage or ContactAnimationPlan.CarryProtect))
+        {
+            _rig.CancelOneShot(clip);
+        }
+    }
+
+    /// <summary>Plays an after-the-whistle reaction on a standing player. Returns the clip, or null.</summary>
+    public string? PlayAfterPlayReaction(AfterPlayReaction reaction, float holdSeconds)
+    {
+        string? clip = reaction switch
+        {
+            AfterPlayReaction.CelebrateScore => ContactAnimationPlan.CelebrateScore,
+            AfterPlayReaction.CelebrateTeam => ContactAnimationPlan.CelebrateTeam,
+            AfterPlayReaction.Dejected => ContactAnimationPlan.Dejected,
+            _ => null
+        };
+        if (clip is null || _rig is null || OnGround || !_rig.HasClip(clip))
+        {
+            return null;
+        }
+
+        (_, float scale) = ContactAnimationPlan.ReactionVariation(PlayerId.Value);
+        if (reaction == AfterPlayReaction.Dejected)
+        {
+            _rig.PlayOneShot(clip, 3f * BodyPolishModifier.PhaseOffsetFor(PlayerId.Value), 0.35,
+                holdSeconds: Math.Max(0.2f, holdSeconds));
+        }
+        else
+        {
+            _rig.PlayOneShot(clip, 0, 0.18, reaction == AfterPlayReaction.CelebrateScore ? 1 : scale,
+                restart: true, allowEarlyExit: false);
+        }
+
+        return clip;
+    }
+
     private void StartPendingReaction(double delta)
     {
         if (_pendingReaction is not { } reaction)
@@ -1485,6 +1601,7 @@ internal sealed class ContactRig
         Hands?.ResetAlignment();
         BodyPolish?.Reset();
         Ragdoll?.Deactivate();
+        _ragdollFade = 0;
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
@@ -1501,6 +1618,29 @@ internal sealed class ContactRig
     }
 
     public void SetVisualYawTarget(float radians) => _locomotion.SetVisualYawTarget(radians);
+
+    /// <summary>
+    /// Leaves a paired or physics finish into the authored get-up. From a ragdoll the clip starts at its prone push
+    /// underneath the held physics pose, which fades out over <see cref="RagdollFadeSeconds"/>.
+    /// </summary>
+    public void BeginGetUp(bool fromRagdoll, float playbackScale)
+    {
+        _player.CallbackModeProcess = _ordinaryAnimationProcess;
+        _wrappingSustain = false;
+        _tackleDiveSettleToGrounded = false;
+        _stateClip = null;
+        _oneShotHoldRemainingSeconds = 0;
+        PlayOneShot(ContactAnimationPlan.GetUp, 0, fromRagdoll ? 0 : 0.2, playbackScale, restart: true,
+            allowEarlyExit: false);
+        _ragdollFade = fromRagdoll && Ragdoll is { IsRagdollActive: true } ? RagdollFadeSeconds : 0;
+        if (_ragdollFade <= 0)
+        {
+            Ragdoll?.Deactivate();
+        }
+    }
+
+    public const float RagdollFadeSeconds = 0.35f;
+    private float _ragdollFade;
 
     public void StartPhysicsTackle()
     {
@@ -1575,6 +1715,19 @@ internal sealed class ContactRig
         }
 
         _locomotion.AdvanceLean(delta);
+        if (_ragdollFade > 0 && Ragdoll is { } fading)
+        {
+            _ragdollFade = (float)Math.Max(0, _ragdollFade - Math.Max(0, delta));
+            if (_ragdollFade <= 0)
+            {
+                fading.Deactivate();
+            }
+            else
+            {
+                fading.SetBlendWeight(_ragdollFade / RagdollFadeSeconds);
+            }
+        }
+
         if (_oneShot is null)
         {
             return;
