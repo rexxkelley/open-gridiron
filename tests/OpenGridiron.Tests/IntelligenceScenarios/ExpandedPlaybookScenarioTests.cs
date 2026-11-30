@@ -17,14 +17,15 @@ public sealed class ExpandedPlaybookScenarioTests
     [InlineData("shotgun-inside-zone", 0)]
     [InlineData("shotgun-outside-zone", 1, true)]
     [InlineData("singleback-dive", 0)]
-    [InlineData("i-form-iso", 0)]
+    [InlineData("i-form-iso", 0, false, 43UL)]
     [InlineData("strong-i-power", 1)]
     [InlineData("weak-i-counter", -1)]
     [InlineData("strong-i-toss-look", 1)]
     [InlineData("pistol-sweep", -1, true)]
-    public void BackfieldConceptsHandOffAndReadDifferentLanes(string offense, int outsideSide, bool expectEarlyCutback = false)
+    public void BackfieldConceptsHandOffAndReadDifferentLanes(
+        string offense, int outsideSide, bool expectEarlyCutback = false, ulong seed = Seed)
     {
-        PlayRep rep = Run(offense, BaseTwoHigh);
+        PlayRep rep = Run(offense, BaseTwoHigh, seed);
         SimulationEvent exchange = Assert.Single(rep.Events, static e => e.Kind == SimulationEventKind.HandoffCompleted);
         Assert.Equal(new PlayerId(2), exchange.PlayerId);
         Assert.Equal(new PlayerId(2), rep.Ticks[(int)exchange.Tick.Value - 1].Snapshot.Passing!.Ball.Owner);

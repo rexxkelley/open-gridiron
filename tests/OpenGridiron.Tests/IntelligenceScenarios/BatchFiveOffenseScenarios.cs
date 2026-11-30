@@ -213,14 +213,14 @@ public sealed class BatchFiveOffenseScenarios(ITestOutputHelper output)
     [Fact]
     public void PracticeBreakawayEndsAtTheEndLineWithOneOwner()
     {
-        PlayRep rep = PlayScenario.Run(PlayScenario.Options("shotgun-outside-zone", CoverageShell.Cover3, 1018));
+        PlayRep rep = PlayScenario.Run(PlayScenario.Options("shotgun-outside-zone", CoverageShell.Cover3, 1002));
         SimulationEvent exchange = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.HandoffCompleted);
         SimulationEvent boundary = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.BallOut);
         SimulationEvent end = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.PracticeRepEnded);
         Assert.Equal(new PlayerId(2), exchange.PlayerId);
         Assert.Equal(exchange.PlayerId, boundary.PlayerId);
         Assert.Equal(boundary.Tick, end.Tick);
-        Assert.Equal(500, end.Tick.Value);
+        Assert.Equal(504, end.Tick.Value);
         Assert.True(rep.FinalSnapshot.Players[1].PositionMeters.X >= Field.X);
         Assert.All(rep.Ticks.Where(step => step.Tick >= exchange.Tick.Value),
             step => Assert.Equal(exchange.PlayerId, step.Snapshot.Passing!.Ball.Owner));

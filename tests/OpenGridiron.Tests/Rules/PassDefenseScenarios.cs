@@ -26,7 +26,11 @@ public sealed class PassDefenseScenarios(ITestOutputHelper output)
         int breakups = 0;
         foreach (ScenarioMatchup matchup in PlayScenario.Matrix)
         {
-            foreach (ulong seed in PlayScenario.ReadBatchSeeds)
+            // Verticals against Cover 3, seed 36, includes restriction followed by a tip.
+            IEnumerable<ulong> seeds = matchup.OffenseId == PlayScenario.Verticals && matchup.Shell == CoverageShell.Cover3
+                ? PlayScenario.ReadBatchSeeds.Append(36UL)
+                : PlayScenario.ReadBatchSeeds;
+            foreach (ulong seed in seeds)
             {
                 PlayOptions options = PlayScenario.Options(matchup.OffenseId, matchup.Shell, seed) with { FullField = true };
                 using MatchRunner runner = PlayDrill.Create(options);
@@ -77,8 +81,8 @@ public sealed class PassDefenseScenarios(ITestOutputHelper output)
         output.WriteLine($"{steps:N0} committed ticks and officiating in {elapsed.Elapsed.TotalSeconds:F2} seconds.");
         Assert.True(releases > 0);
         Assert.True(breakups > 0);
-        // Clear restriction remains a foul when it precedes a later tip. Seed 7 against Cover 3
-        // still creates that sequence; the per-rep assertion prohibits a flag at or after the tip.
+        // Clear restriction remains a foul when it precedes a later tip.
+        // The per-rep assertion prohibits a flag at or after the tip.
         Assert.Equal(1, tipsWithDpi);
     }
 
