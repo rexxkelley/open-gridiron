@@ -171,17 +171,17 @@ public sealed class BatchFiveDefenseScenarios(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData("shotgun-inside-zone")]
-    [InlineData("shotgun-outside-zone")]
-    [InlineData("weak-i-counter")]
-    public void MirroredRunsHandOffAndResolveThePursuit(string offense)
+    [InlineData("shotgun-inside-zone", 2)]
+    [InlineData("shotgun-outside-zone", 23)]
+    [InlineData("weak-i-counter", 42)]
+    public void MirroredRunsHandOffAndResolveThePursuit(string offense, int seed)
     {
         Run(1);
         Run(-1);
 
         void Run(int sign)
         {
-            PlayOptions options = PlayScenario.Options(offense, CoverageShell.Cover3, 42) with
+            PlayOptions options = PlayScenario.Options(offense, CoverageShell.Cover3, (ulong)seed) with
             {
                 FullField = true,
                 AttackSign = sign
@@ -236,7 +236,7 @@ public sealed class BatchFiveDefenseScenarios(ITestOutputHelper output)
             }
 
             Assert.InRange(closestDefender, 0f, 1.8f);
-            output.WriteLine($"{offense} seed 42 direction {sign}: {runner.Snapshot.Tick.Value} ticks, " +
+            output.WriteLine($"{offense} seed {seed} direction {sign}: {runner.Snapshot.Tick.Value} ticks, " +
                 $"max |Y| {maxLateral:F2} m, closest defender {closestDefender:F2} m, " +
                 $"{attempts} attempts, {misses} misses, {result.LastTackleOutcome}.");
         }

@@ -83,7 +83,7 @@ public sealed class ContactBenchmarks(ITestOutputHelper output)
             skipTicks: 24, measuredTicks: 8, reps: 120);
         MeasureLiveContact("contested passing, live flight tick",
             ContactScenario.Options(ContactDrillKind.ContestedPassing, seed: 9_940, defenders: 3),
-            skipTicks: 60, measuredTicks: 60, reps: 16);
+            skipTicks: 60, measuredTicks: 30, reps: 32);
 
         MeasureSolverPile();
         MeasureLooseBallRecovery();

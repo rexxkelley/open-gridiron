@@ -631,6 +631,14 @@ internal static class PlayChecks
             Path.Combine(setup.PlaysRoot, "singleback-curl-flat.offense.json"));
         PlayDefinition defense = PlaybookLoader.LoadFile(
             Path.Combine(setup.PlaysRoot, "cover4-prevent.defense.json"));
+        // Give the quarterback space to cross and retreat so this check isolates prompt eligibility.
+        defense = defense with
+        {
+            Slots = [.. defense.Slots.Select(slot => slot with
+                { AlignmentMeters = slot.AlignmentMeters + new System.Numerics.Vector2(15f, 0f) })],
+            Assignments = [.. defense.Assignments.Select(row => row with
+                { Kind = AssignmentKind.ZoneCover, ZoneCenter = new System.Numerics.Vector2(25f, row.ZoneCenter.Y) })]
+        };
         GameplayFeelConfig feel = GameplayFeelConfig.Default;
         var motions = new Dictionary<PlayerId, PracticeMotion>();
         view.SetDebug(PlayDebug.Off);

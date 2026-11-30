@@ -66,7 +66,7 @@ public sealed class RunPlayTests
 
     private static (float LateralTravel, bool Down) ObserveCarry(string offenseId)
     {
-        PlayOptions options = Options(offenseId);
+        PlayOptions options = Options(offenseId) with { Seed = 14 };
         using MatchRunner runner = PlayDrill.Create(options);
         float startY = options.Offense.Slots.Single(static slot => slot.Slot == 0).AlignmentMeters.Y;
         float lateralTravel = 0f;

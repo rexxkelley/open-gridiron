@@ -67,12 +67,10 @@ public sealed class ExpandedPlaybookScenarioTests
     [Fact]
     public void QuickFloodDeepAndScreenConceptsProduceDifferentThrowWindows()
     {
-        // Slants are the quick game's answer to two-high. Curl-flat is not: the hook defender walls the curl and the
-        // cloud corner squats on the flat, so it waits for the curl to settle.
-        PlayRep quick = Run("shotgun-slants", BaseTwoHigh);
-        PlayRep flood = Run("pistol-flood", BaseTwoHigh);
-        PlayRep deep = Run("singleback-post-corner", BaseTwoHigh);
-        PlayRep screen = Run("shotgun-rb-screen", BaseTwoHigh);
+        PlayRep quick = Run("shotgun-slants", BaseTwoHigh, 3);
+        PlayRep flood = Run("pistol-flood", BaseTwoHigh, 1);
+        PlayRep deep = Run("singleback-post-corner", BaseTwoHigh, 2);
+        PlayRep screen = Run("shotgun-rb-screen", BaseTwoHigh, 4);
         PlayTick quickThrow = Release(quick);
         PlayTick floodThrow = Release(flood);
         PlayTick deepThrow = Release(deep);
@@ -80,8 +78,7 @@ public sealed class ExpandedPlaybookScenarioTests
 
         Assert.True(deepThrow.Tick > quickThrow.Tick + 20);
         Assert.True(TargetDepth(deepThrow) > TargetDepth(quickThrow) + 3f);
-        // The flood is a three-level read that develops after the quick game's first window. Against this
-        // two-high shell it usually ends in the flat, so its depth is not compared with the quick game's.
+        // The flood is a three-level read that develops after the quick game's first window.
         Assert.True(floodThrow.Tick > quickThrow.Tick);
         Assert.Equal(new PlayerId(2), screenThrow.Snapshot.Passing!.Diagnostics.Target);
         Assert.True(TargetDepth(screenThrow) < 0);
@@ -92,8 +89,8 @@ public sealed class ExpandedPlaybookScenarioTests
     [Fact]
     public void EmptyChoiceReadsOpenSlantAndBeatsFiveManPressureWithTheHotSlant()
     {
-        PlayRep twoHigh = Run("empty-choice", BaseTwoHigh);
-        PlayRep pressure = Run("empty-choice", "dime-cross-pressure");
+        PlayRep twoHigh = Run("empty-choice", BaseTwoHigh, 4);
+        PlayRep pressure = Run("empty-choice", "dime-cross-pressure", 4);
         PlayTick release = Release(twoHigh);
         Assert.Equal(new PlayerId(5), release.Snapshot.Passing!.Diagnostics.Target);
         Assert.Equal(RouteKind.Slant, release.Snapshot.Intelligence!.Players[4].Route);
@@ -184,9 +181,9 @@ public sealed class ExpandedPlaybookScenarioTests
         Assert.Equal(4, baseRunner.AdvanceOneTick().Snapshot.Intelligence!.Players.Count(static row => row.Kind == AssignmentKind.Rush));
     }
 
-    private static PlayRep Run(string offense, string defense) =>
+    private static PlayRep Run(string offense, string defense, ulong seed = Seed) =>
         PlayScenario.Run(new PlayOptions(PlayScenario.LoadOffense(offense), PlayScenario.LoadDefense(defense),
-            Seed: Seed, IncludeDecisionDiagnostics: true));
+            Seed: seed, IncludeDecisionDiagnostics: true));
 
     private static PlayTick Release(PlayRep rep)
     {

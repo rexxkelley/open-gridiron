@@ -267,6 +267,17 @@ public sealed class LivePassingAndEligibilityTests
         // Verticals leave no flat route under the rollout, so no matched flat defender is waiting when the scripted
         // quarterback steps past the line; this test is about eligibility, not pursuit.
         PlayOptions options = FullFieldOptions("shotgun-verticals", "cover4-prevent", CoverageShell.Cover3, attackSign, seed: 63);
+        PlayDefinition prevent = options.Defense;
+        options = options with
+        {
+            Defense = prevent with
+            {
+                Slots = [.. prevent.Slots.Select(slot => slot with
+                    { AlignmentMeters = slot.AlignmentMeters + new Vector2(15f, 0f) })],
+                Assignments = [.. prevent.Assignments.Select(row => row with
+                    { Kind = AssignmentKind.ZoneCover, ZoneCenter = new Vector2(25f, row.ZoneCenter.Y) })]
+            }
+        };
         PlayerId target = ForwardPassEligibility.EligibleReceivers(options)[0];
 
         using (MatchRunner runner = PlayDrill.Create(options))

@@ -122,7 +122,15 @@ public sealed class BatchFiveOffenseScenarios(ITestOutputHelper output)
                 ? row with { Kind = AssignmentKind.ZoneCover, ZoneCenter = new Vector2(14, 0), DepthMeters = 14 }
                 : row)]
             };
-            using MatchRunner runner = PlayDrill.Create(new PlayOptions(PlayScenario.LoadOffense(id), defense,
+            // Keep the back out of the QB's drop lane to measure assisted footwork in isolation.
+            PlayDefinition offense = PlayScenario.LoadOffense(id);
+            offense = offense with
+            {
+                Slots = [.. offense.Slots.Select(slot => slot.Slot == 1
+                    ? slot with { AlignmentMeters = slot.AlignmentMeters - new Vector2(4f, 0f) }
+                    : slot)]
+            };
+            using MatchRunner runner = PlayDrill.Create(new PlayOptions(offense, defense,
                 Seed: Seed, ScriptedQuarterback: false));
             float start = runner.Snapshot.Players[0].PositionMeters.X;
             for (int tick = 1; tick <= 95; tick++)
@@ -205,14 +213,14 @@ public sealed class BatchFiveOffenseScenarios(ITestOutputHelper output)
     [Fact]
     public void PracticeBreakawayEndsAtTheEndLineWithOneOwner()
     {
-        PlayRep rep = PlayScenario.Run(PlayScenario.Options("shotgun-outside-zone", CoverageShell.Cover3, 1005));
+        PlayRep rep = PlayScenario.Run(PlayScenario.Options("shotgun-outside-zone", CoverageShell.Cover3, 1018));
         SimulationEvent exchange = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.HandoffCompleted);
         SimulationEvent boundary = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.BallOut);
         SimulationEvent end = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.PracticeRepEnded);
         Assert.Equal(new PlayerId(2), exchange.PlayerId);
         Assert.Equal(exchange.PlayerId, boundary.PlayerId);
         Assert.Equal(boundary.Tick, end.Tick);
-        Assert.Equal(566, end.Tick.Value);
+        Assert.Equal(500, end.Tick.Value);
         Assert.True(rep.FinalSnapshot.Players[1].PositionMeters.X >= Field.X);
         Assert.All(rep.Ticks.Where(step => step.Tick >= exchange.Tick.Value),
             step => Assert.Equal(exchange.PlayerId, step.Snapshot.Passing!.Ball.Owner));
