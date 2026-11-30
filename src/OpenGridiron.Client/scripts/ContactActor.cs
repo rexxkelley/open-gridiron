@@ -60,6 +60,11 @@ internal sealed class ContactActor
     private Vector3 _impactDirection;
     private float _impactSpeed;
     private float _impactAge = 1f;
+    private float _engageYaw;
+    private float _engageLean;
+    private float _engageYawTarget;
+    private float _engageLeanTarget;
+    private bool _engagePosed;
     private float _capsuleFall;
     private bool _stumbleLatch;
     private bool _wasWrapped;
@@ -281,6 +286,8 @@ internal sealed class ContactActor
     public string? PlayingClip => _rig?.Playing;
     public string? LastStartedClip => _rig?.LastStartedClip;
     internal Transform3D ContactVisualTransform => _contactPivot.Transform;
+    internal (float Yaw, float Lean) EngagementPoseTargetForCheck => (_engageYawTarget, _engageLeanTarget);
+    internal (float Yaw, float Lean) EngagementPoseForCheck => (_engageYaw, _engageLean);
     public bool InPairedFinish => _pairedFinish;
     public bool InPhysicsTackle => _physicsTackle;
     public IReadOnlyCollection<string> Clips => _rig?.Clips ?? Array.Empty<string>();
@@ -514,6 +521,8 @@ internal sealed class ContactActor
         _pairedFinish = false;
         _physicsTackle = false;
         _impactAge = 1f;
+        _engageYaw = _engageLean = _engageYawTarget = _engageLeanTarget = 0f;
+        _engagePosed = false;
         _capsuleFall = 0f;
         _contactPivot.Transform = Transform3D.Identity;
         _capsule.Transform = Transform3D.Identity;
@@ -652,6 +661,29 @@ internal sealed class ContactActor
     }
 
     public void SetVisualYawTarget(float radians) => _rig?.SetVisualYawTarget(radians);
+
+    /// <summary>
+    /// Squares the whole body (rig or capsule) toward a committed engagement opponent and leans it from the feet.
+    /// Presentation only: the authoritative root, position and heading are untouched. Zero releases the pose.
+    /// </summary>
+    public void SetEngagementPose(float yawRadians, float leanRadians)
+    {
+        _engageYawTarget = float.IsFinite(yawRadians) ? yawRadians : 0f;
+        _engageLeanTarget = float.IsFinite(leanRadians) ? leanRadians : 0f;
+    }
+
+    /// <summary>A beaten blocker over-extends toward where the defender was and stumbles out of the block.</summary>
+    public void PlayBeatenBlock(Vector3 lungeDirection)
+    {
+        if (_downed || _pairedFinish || _physicsTackle)
+        {
+            return;
+        }
+
+        _rig?.PlayOneShot(ContactAnimationPlan.Stumble, ContactAnimationPlan.StumbleImpactSeconds, 0.08f,
+            restart: true, earlyExitSeconds: 0.42f);
+        ApplyContactImpulse(lungeDirection, 3.2f);
+    }
 
     public void PlayTackle(bool dive, bool protectFullClip = false, bool missed = false, bool power = false)
     {
@@ -1021,7 +1053,9 @@ internal sealed class ContactActor
 
         bool falling = _downed || _finishingTackle;
         float dt = (float)delta;
-        if (_impactAge < 0.78f)
+        bool impacting = _impactAge < 0.78f;
+        Transform3D impact = Transform3D.Identity;
+        if (impacting)
         {
             _impactAge += dt;
             // Initial velocity of a critically damped spring. Carry momentum into the pose and
@@ -1032,7 +1066,30 @@ internal sealed class ContactActor
             var basis = Basis.FromEuler(new Vector3(local.Z * tilt, 0f, -local.X * tilt));
             Vector3 hips = Vector3.Up * (_height * 0.48f);
             Vector3 offset = local * (response * (1.7f + 0.50f * _impactSpeed));
-            _contactPivot.Transform = new Transform3D(basis, hips - basis * hips + offset);
+            impact = new Transform3D(basis, hips - basis * hips + offset);
+        }
+
+        // Paired and physics finishes own the pivot; a fall releases the engagement pose.
+        if (!_pairedFinish && !_physicsTackle)
+        {
+            float yawTarget = falling ? 0f : _engageYawTarget;
+            float leanTarget = falling ? 0f : _engageLeanTarget;
+            float follow = 1f - Mathf.Exp(-12f * dt);
+            _engageYaw = Mathf.Lerp(_engageYaw, yawTarget, follow);
+            _engageLean = Mathf.Lerp(_engageLean, leanTarget, follow);
+            bool posed = MathF.Abs(_engageYaw) > 0.002f || MathF.Abs(_engageLean) > 0.002f;
+            if (posed || impacting || _engagePosed)
+            {
+                var engagement = new Transform3D(new Basis(Vector3.Up, _engageYaw) * new Basis(Vector3.Right, _engageLean),
+                    Vector3.Zero);
+                _contactPivot.Transform = posed || impacting ? impact * engagement : Transform3D.Identity;
+            }
+
+            _engagePosed = posed;
+        }
+        else if (impacting)
+        {
+            _contactPivot.Transform = impact;
         }
 
         float target = falling ? 1f : 0f;
