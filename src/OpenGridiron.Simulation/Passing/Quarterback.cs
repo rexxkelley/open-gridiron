@@ -21,6 +21,15 @@ internal static class Quarterback
     private const float MaximumFlightSeconds = 8f;
     private const float TouchLaunchRadians = 0.384f;
     private const float LobLaunchRadians = 0.698f;
+    // Short-throw timing: a 10 yard touch pass arrives in about 0.6 s and a 15 yard one in about 0.8 s, while a
+    // lob still hangs about a quarter second longer. Past 30 m both styles keep their fixed-angle deep arcs.
+    private const float TouchBaseSeconds = 0.27f;
+    private const float TouchSecondsPerMeter = 0.037f;
+    private const float LobBaseSeconds = 0.46f;
+    private const float LobSecondsPerMeter = 0.044f;
+    private const float DrivenArcBlendStartMeters = 13f;
+    private const float DrivenArcBlendEndMeters = 30f;
+    private const float ReferenceArmMetersPerSecond = 30f;
     private const float SpeedTolerance = 0.002f;
     private const float HitToleranceMeters = 0.35f;
     /// <summary>Matches the M2-02 release/prediction ceiling; keeps the search inside physics validation.</summary>
@@ -406,8 +415,12 @@ internal static class Quarterback
     }
 
     /// <summary>
-    /// Bullet uses the shortest feasible ballistic arc. Touch and lob aim at a distance-scaled
-    /// flight time for a 22- and 40-degree launch, giving them distinct, readable arcs.
+    /// Bullet uses a crisp, nearly flat trajectory. Deep touch and lob throws aim at the flight time of a 22- and
+    /// 40-degree launch, giving them distinct, readable arcs. A fixed launch angle makes short throws float
+    /// (a 22-degree, 10-yard touch pass hangs for almost a second), so short and intermediate touch and lob
+    /// throws instead use a driven, distance-proportional flight time that blends into the arc between
+    /// <see cref="DrivenArcBlendStartMeters"/> and <see cref="DrivenArcBlendEndMeters"/>. A stronger arm drives
+    /// the short throws a little quicker.
     /// </summary>
     private static float StyleFlightSeconds(
         PassStyle style,
@@ -420,10 +433,15 @@ internal static class Quarterback
         float preference)
     {
         float bias = 1 - 0.10f * preference;
+        float armScale = Math.Clamp(1f + 0.5f * (ReferenceArmMetersPerSecond / MathF.Max(speedBudget, 1f) - 1f),
+            0.9f, 1.15f);
+        float arcBlend = SmoothStep(DrivenArcBlendStartMeters, DrivenArcBlendEndMeters, horizontalDistance);
+        float touchArc = FlightSecondsForElevation(
+            horizontalDistance, verticalDistance, TouchLaunchRadians, gravity, arcSeconds * 0.62f);
+        float touchDriven = (TouchBaseSeconds + TouchSecondsPerMeter * horizontalDistance) * armScale;
         float touchSeconds = MathF.Max(
             minimumSeconds,
-            FlightSecondsForElevation(
-                horizontalDistance, verticalDistance, TouchLaunchRadians, gravity, arcSeconds * 0.62f) * bias);
+            (touchDriven + (touchArc - touchDriven) * arcBlend) * bias);
         // Bullet uses a crisp, flat trajectory scaled by available speed budget so off-axis or moving throws
         // lose release velocity proportionally while staying catchable on short/intermediate throws.
         float budgetScale = Math.Clamp(speedBudget / 30f, 0.55f, 1.15f);
@@ -433,16 +451,24 @@ internal static class Quarterback
             horizontalDistance / MathF.Max(bulletTargetSpeed, 1f),
             minimumSeconds,
             MathF.Max(minimumSeconds, touchSeconds * 0.82f));
+        float lobArc = FlightSecondsForElevation(
+            horizontalDistance, verticalDistance, LobLaunchRadians, gravity, arcSeconds * 0.95f);
+        float lobDriven = (LobBaseSeconds + LobSecondsPerMeter * horizontalDistance) * armScale;
         return style switch
         {
             PassStyle.Bullet => MathF.Max(minimumSeconds, bulletSeconds * (1 + 0.08f * MathF.Max(0, -preference))),
             PassStyle.Touch => touchSeconds,
             PassStyle.Lob => MathF.Max(
-                touchSeconds * 1.15f,
-                FlightSecondsForElevation(
-                    horizontalDistance, verticalDistance, LobLaunchRadians, gravity, arcSeconds * 0.95f) * bias),
+                touchSeconds * 1.2f,
+                (lobDriven + (lobArc - lobDriven) * arcBlend) * bias),
             _ => minimumSeconds
         };
+    }
+
+    private static float SmoothStep(float edge0, float edge1, float value)
+    {
+        float t = Math.Clamp((value - edge0) / (edge1 - edge0), 0f, 1f);
+        return t * t * (3f - 2f * t);
     }
 
     private static float FlightSecondsForElevation(
