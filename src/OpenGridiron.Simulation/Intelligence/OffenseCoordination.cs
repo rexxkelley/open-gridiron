@@ -25,11 +25,10 @@ internal static class OffenseCoordination
     private const float FreeRusherAwarenessMeters = 2.75f;
     private const float CriticalSackTrapMeters = 1.50f;
     private const float ThrowingLaneHalfWidthMeters = 1.35f;
-    private const int PlayActionShotgunSellTicks = 10;
-    private const int PlayActionUnderCenterSellTicks = 20;
-    private const int BootlegSellTicks = 10;
-    private const int BootlegReadTick = 52;
-    private const int BootlegKeepTick = 112;
+    // Boot read and keep timing are measured from the end of the play-action sell, so a longer mesh delays the
+    // roll's read by the same amount instead of shortening it.
+    private const int BootlegReadAfterSellTicks = 42;
+    private const int BootlegKeepAfterSellTicks = 102;
     private const int RunPassOptionReadTick = 18;
     private const float RunPassOptionThrowThreshold = 1.10f;
     private const float RunPassOptionGiveThreshold = 0.90f;
@@ -630,8 +629,9 @@ internal static class OffenseCoordination
         return new PlayIntent(move, default, default);
     }
 
-    private static int PlayActionSellTicks(PlayDefinition offense) =>
-        offense.Shotgun ? PlayActionShotgunSellTicks : PlayActionUnderCenterSellTicks;
+    private static int PlayActionSellTicks(PlayDefinition offense) => PlayActionFake.SellTicks(offense);
+
+    private static int BootlegSellTicks(PlayDefinition offense) => PlayActionFake.SellTicks(offense);
 
     /// <summary>
     /// Run-pass option: the quarterback meshes with the back, reads the conflict defender, and commits to a
@@ -782,7 +782,8 @@ internal static class OffenseCoordination
                 out decision, out diagnostic);
         }
 
-        if (tick < BootlegSellTicks)
+        int bootSell = BootlegSellTicks(offense);
+        if (tick < bootSell)
         {
             decision = DecisionTrace.Read;
             diagnostic = new PlayerDecisionDiagnostic(
@@ -799,7 +800,7 @@ internal static class OffenseCoordination
             return new PlayIntent(BootMove(rollDelta), default, default);
         }
 
-        if (tick >= BootlegReadTick)
+        if (tick >= bootSell + BootlegReadAfterSellTicks)
         {
             PlayerSnapshot? target = FindBestBootTarget(
                 offense, previous, qb, bootSide, qbProfile, physicals, routeCursors,
@@ -817,7 +818,7 @@ internal static class OffenseCoordination
             }
         }
 
-        if (tick >= BootlegKeepTick && qbPos.X < 0.3f)
+        if (tick >= bootSell + BootlegKeepAfterSellTicks && qbPos.X < 0.3f)
         {
             return PlanBootlegKeep(offense, previous, qb, qbPos, bootSide, qbProfile,
                 out decision, out diagnostic);
@@ -1022,7 +1023,7 @@ internal static class OffenseCoordination
     {
         if (offense.Concept == PlayConcept.Bootleg)
         {
-            if (tick < BootlegSellTicks)
+            if (tick < BootlegSellTicks(offense))
             {
                 return QuarterbackExchangeMove(offense, position);
             }
@@ -1356,7 +1357,10 @@ internal static class OffenseCoordination
 
         foreach (PlayAssignment assignment in offense.Assignments)
         {
-            if (assignment.Kind != AssignmentKind.CheckRelease)
+            // A play-action back who has carried out his fake and found nobody to block is an outlet too.
+            bool releasedFake = PlayActionFake.IsFakeCarry(offense, assignment) &&
+                PlayActionFake.IsReleasedOutlet(offense, (int)previous.Tick.Value);
+            if (assignment.Kind != AssignmentKind.CheckRelease && !releasedFake)
             {
                 continue;
             }

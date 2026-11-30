@@ -11,9 +11,23 @@ a run-pass option is a run. An RPO names an eligible receiver with a `PassRoute`
 
 | Call | Formation | Concept | Read and branch |
 | --- | --- | --- | --- |
-| `singleback-play-action` | Singleback, 21 | Play-action pass | The quarterback meshes with the back for the first 20 ticks, then drops and works Post, Dig, Seam and Curl. The back's `Carry` is a fake; the authority never hands off. |
-| `pistol-boot-flood` | Pistol, 11 | Bootleg pass | The quarterback sells the fake to the back, rolls away from the back's alignment and reads the boot-side flood shallow to deep. If no window opens by tick 112, he keeps the ball and runs. |
+| `singleback-play-action` | Singleback, 21 | Play-action pass | The quarterback rides the mesh with the back, then drops and works Post, Dig, Seam and Curl. The back's `Carry` is a fake; the authority never hands off. |
+| `pistol-boot-flood` | Pistol, 11 | Bootleg pass | The quarterback sells the fake to the back, rolls away from the back's alignment and reads the boot-side flood shallow to deep. If no window opens 102 ticks after the sell, he keeps the ball and runs. |
 | `shotgun-bubble-rpo` | Shotgun, 11 | Run-pass option | Inside-zone give against a light box, bubble throw when the conflict defender widens, or a quarterback pull when both answers are covered. The equal-answer tie-break is seeded. |
+
+More play-action calls use the same fake: `shotgun-pa-glance` (Shotgun: Post, Dig, TE seam, slot slant),
+`pistol-pa-crossers` (Pistol: Dig and Post crossers, TE drag, fullback flat), `i-form-pa-shot` (offset I: Post
+and Streak shot with a Dig underneath and the fullback protecting), `singleback-pa-boot` (Singleback boot: corner,
+post, flat and drag) and `singleback-pa-sail` (Singleback: Streak, Corner, Dig and TE drag).
+
+The fake is run by the authority for every play-action and boot call. The quarterback goes to the same exchange
+landmark as a real handoff and holds the fake until the back arrives: 30 ticks for a gun back beside him, up to
+54 ticks for a deep I or pistol back (`PlayActionFake.SellTicks`, from the back's distance to the mesh). The back
+runs through a fixed mesh point beside the quarterback, carries the fake toward the hole for 36 more ticks, then
+picks up the nearest free rusher or, with nobody to block, checks into the flat as an outlet. The ball never
+changes hands. Underneath zone linebackers and box safeties read the backfield action: while a back is running
+the mesh or downhill and the quarterback is still at the exchange, they step toward the line instead of
+dropping, for a window that ends 40-100 ticks after the snap depending on awareness (and so on AI difficulty).
 
 All three concepts execute through the existing authoritative run, fake, handoff and forward-pass timing. They
 read only committed geometry; none reads the defensive playbook or coverage metadata. The situational caller

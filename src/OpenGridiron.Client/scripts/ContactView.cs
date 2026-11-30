@@ -62,6 +62,11 @@ internal sealed class ContactView
     private (PlayerId Giver, PlayerId Receiver, float RemainingSeconds, float DurationSeconds)? _handoffFollowThrough;
     private PlayerId? _lastReleasedOwner;
     private bool _handoffCompletedThisRep;
+    // Fake exchange (play action, boot, RPO keep or throw): the back reached the mesh and left it without the ball.
+    private bool _fakeMeshEngaged;
+    private bool _fakeMeshComplete;
+    private const float FakeMeshEngageMeters = 1.3f;
+    private const float FakeMeshReleaseMeters = 1.75f;
     private bool _repEnded;
     private PlayCameraContext? _playCameraContext;
     private readonly PlayCameraRig _playCameraRig = new();
@@ -255,6 +260,8 @@ internal sealed class ContactView
         _handoffFollowThrough = null;
         _lastReleasedOwner = null;
         _handoffCompletedThisRep = false;
+        _fakeMeshEngaged = false;
+        _fakeMeshComplete = false;
         _snapBall = true;
         _snapCamera = true;
         _playCameraContext = null;
@@ -1201,7 +1208,7 @@ internal sealed class ContactView
             return (follow.Giver, follow.Receiver, Mathf.SmoothStep(0f, 1f, normalized));
         }
 
-        if (!_playMode || _handoffCompletedThisRep || _current.Tick.Value <= 0 ||
+        if (!_playMode || _handoffCompletedThisRep || _fakeMeshComplete || _current.Tick.Value <= 0 ||
             _current.Passing?.Ball is not { Phase: BallPhase.Possessed, Owner: { } owner } ||
             !_quarterbacks.Contains(owner) || ContactStatusFor(owner) == ContactStatus.Downed)
         {
@@ -1218,6 +1225,20 @@ internal sealed class ContactView
         Vector3 delta = rbActor.Root.GlobalPosition - qbActor.Root.GlobalPosition;
         delta.Y = 0f;
         float distance = delta.Length();
+        if (distance <= FakeMeshEngageMeters)
+        {
+            _fakeMeshEngaged = true;
+        }
+        else if (_fakeMeshEngaged && distance >= FakeMeshReleaseMeters)
+        {
+            // The back rode the mesh and left it without the ball: the quarterback pulls the ball back and the
+            // back carries out the fake with his arms folded over an empty pocket.
+            _fakeMeshComplete = true;
+            rbActor.PlayHandoffTuck(qbActor.Root.GlobalPosition.Lerp(rbActor.Root.GlobalPosition, 0.5f) +
+                Vector3.Up * (rbActor.Height * 0.54f));
+            return null;
+        }
+
         if (distance > 2.25f)
         {
             return null;
