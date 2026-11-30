@@ -531,6 +531,15 @@ internal static class PlayCallerChecks
         Require(caller.VisibleCards.Any(static card => card.Key == "shotgun-jet-sweep") &&
                 caller.VisibleCards.Any(static card => card.Key == "singleback-end-around"),
             "Offense Concept > Misdirection must expose the two receiver exchange calls.");
+        Require(caller.VisibleSubFilterLabels.Contains(PlayCallerCatalog.PlayActionFilter, StringComparer.Ordinal),
+            $"Offense Concept must offer a '{PlayCallerCatalog.PlayActionFilter}' filter.");
+        caller.SelectSubFilterForCheck(PlayCallerCatalog.PlayActionFilter);
+        Require(caller.VisibleCards.Count >= 6 &&
+                caller.VisibleCards.All(static card => card.Metadata is { IsPlayAction: true, ConceptGroup: "Pass" } &&
+                    card.Play?.Concept is PlayConcept.PlayAction or PlayConcept.Bootleg) &&
+                caller.VisibleCards.Any(static card => card.Key == "shotgun-pa-glance") &&
+                caller.VisibleCards.Any(static card => card.Key == "singleback-pa-boot"),
+            $"Offense Concept > Play Action must list only the play-action and boot passes, got {caller.VisibleCards.Count}.");
 
         caller.SelectSubFilterForCheck("Special Teams");
         Require(caller.VisibleCards.Count == 2 &&

@@ -51,7 +51,8 @@ public sealed record PlayMetadata(
     bool IsZoneCoverage,
     int RusherCount,
     int RouteCount,
-    float MaxRouteDepthMeters);
+    float MaxRouteDepthMeters,
+    bool IsPlayAction = false);
 
 /// <summary>One selectable card displayed in the play-caller grid.</summary>
 public sealed record PlayCallerCardItem(
@@ -83,6 +84,7 @@ public sealed record PlayCallerDecisionAdvice(
 public sealed class PlayCallerCatalog
 {
     public const string AllFilter = "All";
+    public const string PlayActionFilter = "Play Action";
     private const int MaxRecentPerSide = 8;
     private const int MaxSuggestions = 6;
 
@@ -93,7 +95,7 @@ public sealed class PlayCallerCatalog
 
     private static readonly string[] OffenseConceptOrder =
     [
-        AllFilter, "Pass", "Run", "RPO", "Misdirection", "Clock", "Special Teams"
+        AllFilter, "Pass", PlayActionFilter, "Run", "RPO", "Misdirection", "Clock", "Special Teams"
     ];
 
     private static readonly string[] DefenseFormationOrder =
@@ -516,7 +518,8 @@ public sealed class PlayCallerCatalog
             IsZoneCoverage: false,
             RusherCount: 0,
             RouteCount: routes.Count,
-            MaxRouteDepthMeters: maxDepth);
+            MaxRouteDepthMeters: maxDepth,
+            IsPlayAction: play.Kind == PlayKind.Pass && play.Concept is PlayConcept.PlayAction or PlayConcept.Bootleg);
     }
 
     private static (string Group, string Label) DeriveOffenseFormation(
@@ -882,7 +885,10 @@ public sealed class PlayCallerCatalog
 
         if (isOffense)
         {
-            return string.Equals(meta.ConceptGroup, filter, StringComparison.Ordinal);
+            // Play action is a pass family of its own: the play-action and boot calls stay in Pass too.
+            return string.Equals(filter, PlayActionFilter, StringComparison.Ordinal)
+                ? meta.IsPlayAction
+                : string.Equals(meta.ConceptGroup, filter, StringComparison.Ordinal);
         }
 
         return filter switch

@@ -31,6 +31,14 @@ internal static class DefenseCoordination
     private const float FullFieldMaxX = 112.0f;
     private const float FieldMaxY = 23.0f;
     private const float PlanarEpsilon = 0.0001f;
+    // Run-action (play-action) read: when the backfield action starts to show and how long it holds a defender.
+    private const int RunActionFirstTick = 6;
+    private const int RunActionMinimumEndTick = 40;
+    private const float RunActionAwarenessReadTicks = 60f;
+    private const float RunActionQuarterbackDriftMeters = 2.6f;
+    private const float RunActionBackfieldMeters = -2.5f;
+    private const float RunActionLinebackerFloorMeters = 1.6f;
+    private const float RunActionSafetyFloorMeters = 5f;
 
     internal static DefenseIntent PlanForPlay(
         PlayAssignment assignment,
@@ -132,6 +140,13 @@ internal static class DefenseCoordination
             (assignment.Kind == AssignmentKind.ZoneCover && shell == CoverageShell.Man &&
              slot.Role != PositionRole.Safety && assignment.ZoneCenter == Vector2.Zero);
 
+        if (!executeMan && assignment.Kind == AssignmentKind.ZoneCover &&
+            TryPlanRunActionRead(assignment, slot, initialOffenseAlignments, previous, self, ball, tick, profile,
+                fullField, out DefenseIntent runActionRead, out diagnostic))
+        {
+            return runActionRead;
+        }
+
         if (executeMan)
         {
             return PlanManCoverage(
@@ -208,6 +223,113 @@ internal static class DefenseCoordination
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Second-level run-action read. An underneath zone linebacker or a box safety keys the backfield: while a back
+    /// is visibly running the mesh or downhill with the quarterback still at the exchange, he steps downhill to fit
+    /// the run before he trusts his drop. The read window shrinks with awareness (and so with AI difficulty), ends
+    /// under two seconds after the snap or as soon as the quarterback leaves the exchange, and reads only committed
+    /// geometry, so a play-action fake and a real handoff look identical until the ball is (or is not) handed off.
+    /// </summary>
+    private static bool TryPlanRunActionRead(
+        PlayAssignment assignment,
+        PlaySlot slot,
+        Vector2[] initialOffenseAlignments,
+        MatchSnapshot previous,
+        PlayerSnapshot self,
+        BallSnapshot ball,
+        int tick,
+        PlayerIntelligenceProfile profile,
+        bool fullField,
+        out DefenseIntent intent,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        intent = default;
+        diagnostic = default;
+        bool underneath = assignment.ZoneCenter.X < 10f && assignment.DepthMeters < 11f;
+        bool keysBackfield = slot.Role == PositionRole.Linebacker ||
+            (slot.Role == PositionRole.Safety && underneath);
+        if (!keysBackfield || !underneath || tick < RunActionFirstTick || tick >= RunActionReadEndTick(profile) ||
+            ball.Phase != BallPhase.Possessed || ball.Owner is not { Value: QuarterbackSlot + 1 } ||
+            initialOffenseAlignments.Length <= QuarterbackSlot)
+        {
+            return false;
+        }
+
+        PlayerSnapshot? passer = FindPlayer(previous, QuarterbackSlot + 1);
+        if (passer is null ||
+            Vector2.Distance(Planar(passer.PositionMeters), initialOffenseAlignments[QuarterbackSlot]) >
+            RunActionQuarterbackDriftMeters)
+        {
+            return false;
+        }
+
+        PlayerSnapshot? runner = FindRunActionBack(previous, initialOffenseAlignments, passer);
+        if (runner is null)
+        {
+            return false;
+        }
+
+        Vector2 selfPos = Planar(self.PositionMeters);
+        Vector2 backPos = Planar(runner.PositionMeters);
+        bool safety = slot.Role == PositionRole.Safety;
+        float floor = safety ? RunActionSafetyFloorMeters : RunActionLinebackerFloorMeters;
+        Vector2 aim = ClampField(new Vector2(
+            MathF.Max(floor, selfPos.X - 2.5f),
+            selfPos.Y + (backPos.Y - selfPos.Y) * 0.2f), fullField);
+        diagnostic = new PlayerDecisionDiagnostic(
+            self.PlayerId, DecisionReason.RunGapFit, runner.PlayerId, aim, 0.5f,
+            Vector2.Distance(selfPos, backPos), 0f);
+        intent = new DefenseIntent(Seek(selfPos, aim, safety ? 0.55f : 0.8f, allowSprint: false), default);
+        return true;
+    }
+
+    /// <summary>
+    /// The tick after which a defender stops keying the run action: an aware defender reads pass quickly, a raw one
+    /// keeps biting on the backfield flow.
+    /// </summary>
+    internal static int RunActionReadEndTick(PlayerIntelligenceProfile profile) =>
+        RunActionMinimumEndTick + (int)MathF.Round(
+            RunActionAwarenessReadTicks * (1f - Math.Clamp(profile.Awareness, 0f, 1f)));
+
+    /// <summary>
+    /// The back showing run: a backfield player behind the line, moving downhill, or running across the
+    /// quarterback at the mesh. Ties resolve to the lowest roster slot.
+    /// </summary>
+    private static PlayerSnapshot? FindRunActionBack(
+        MatchSnapshot previous, Vector2[] initialOffenseAlignments, PlayerSnapshot passer)
+    {
+        Vector2 passerPos = Planar(passer.PositionMeters);
+        for (int slot = 1; slot < initialOffenseAlignments.Length && slot < OffenseCount; slot++)
+        {
+            if (initialOffenseAlignments[slot].X > RunActionBackfieldMeters)
+            {
+                continue;
+            }
+
+            PlayerSnapshot? back = FindPlayer(previous, slot + 1);
+            if (back is null || back.TeamId != passer.TeamId)
+            {
+                continue;
+            }
+
+            Vector2 position = Planar(back.PositionMeters);
+            Vector2 velocity = Planar(back.VelocityMetersPerSecond);
+            if (position.X > 0.3f || velocity.Length() < 1.8f)
+            {
+                continue;
+            }
+
+            bool downhill = velocity.X >= 1.2f;
+            bool crossingMesh = Vector2.Distance(position, passerPos) <= 2f && MathF.Abs(velocity.Y) >= 1.8f;
+            if (downhill || crossingMesh)
+            {
+                return back;
+            }
+        }
+
+        return null;
     }
 
     private static DefenseIntent PlanRunFitAndPursuit(

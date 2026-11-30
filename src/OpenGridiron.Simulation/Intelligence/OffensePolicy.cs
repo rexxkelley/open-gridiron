@@ -352,6 +352,15 @@ internal static partial class OffensePolicy
         Vector2 position = Planar(player);
         Vector2 anchor = new(slot.AlignmentMeters.X, slot.AlignmentMeters.Y);
 
+        if (PlayActionFake.IsFakeCarry(offense, assignment))
+        {
+            // A pass play's carry is a fake: ride the mesh, carry out the fake, then protect or check release.
+            PlayIntent fake = PlayActionFake.PlanBack(
+                offense, previous, player, tick, out DecisionReason fakeReason, out Vector2 fakeAim);
+            diagnostic = new PlayerDecisionDiagnostic(player.PlayerId, fakeReason, null, fakeAim);
+            return fake;
+        }
+
         if (assignment.Kind == AssignmentKind.Carry)
         {
             // Approach the exchange while the QB owns the ball. After the exchange, PlayRuntime routes
