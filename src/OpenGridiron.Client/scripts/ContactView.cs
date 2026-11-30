@@ -16,6 +16,10 @@ internal sealed record ContactPresentationProfile(string Role, float HeightMeter
     "Godot owns the attached nodes through the scene tree and reference-counts mesh resources.")]
 internal sealed class ContactView
 {
+    private static readonly Color MatchupWinning = new("#abf3bb");
+    private static readonly Color MatchupLosing = new("#ffae89");
+    private static readonly Color MatchupEven = new("#e5edf5");
+
     private readonly Dictionary<PlayerId, ContactActor> _actors = [];
     private readonly PlayerContactSnapshot[] _contacts;
     private readonly EngagementSnapshot?[] _engagements;
@@ -37,6 +41,9 @@ internal sealed class ContactView
     private readonly Material _engagementDefender = PracticeField.Material(new Color("#ff8d7a"));
     private readonly Material _targetMaterial = PracticeField.Material(new Color("#ed8df5"));
     private readonly Label3D _tackleHint;
+    private readonly MeshInstance3D _matchupRing;
+    private readonly StandardMaterial3D _matchupMaterial;
+    private readonly Label3D _matchupLeverage;
     private readonly PassingBallVisual _ball;
     private readonly TackleTurfSpray _turfSpray;
     private readonly Vector2 _halfExtents;
@@ -92,11 +99,12 @@ internal sealed class ContactView
     private bool _snapBall = true;
     private bool _capsuleMode;
     private bool _showBallLandingReticle = true;
+    private int _shownMatchupAdvantage = int.MinValue;
 
     public ContactView(Node3D scene, MatchSnapshot initial, SimulationConfiguration configuration,
         ContactOptions options, ContactDebug debug, IReadOnlyList<ContactBinding> bindings, Color homeUniform,
         Color awayUniform, IReadOnlyDictionary<PlayerId, ContactPresentationProfile>? profiles = null,
-        bool manageHud = true)
+        bool manageHud = true, bool allowRig = true)
     {
         int rosterSize = initial.Players.Count;
         if (initial.Players.Where((player, index) => player.PlayerId.Value != index + 1).Any())
@@ -171,7 +179,7 @@ internal sealed class ContactView
             }
 
             var actor = new ContactActor(scene, pose,
-                pose.TeamId.Value == 1 ? homeUniform : awayUniform, allowRig: true, height, radius, role);
+                pose.TeamId.Value == 1 ? homeUniform : awayUniform, allowRig, height, radius, role);
             _actors.Add(pose.PlayerId, actor);
             int index = RosterIndex(pose.PlayerId);
             if (index >= 0)
@@ -195,6 +203,31 @@ internal sealed class ContactView
             Visible = false
         };
         scene.AddChild(_tackleHint);
+        _matchupMaterial = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded
+        };
+        _matchupRing = new MeshInstance3D
+        {
+            Name = "BlockMatchupRing",
+            Mesh = new TorusMesh { InnerRadius = 0.49f, OuterRadius = 0.57f, Rings = 20, RingSegments = 6 },
+            Scale = new Vector3(1, 0.22f, 1),
+            MaterialOverride = _matchupMaterial,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false
+        };
+        _matchupLeverage = new Label3D
+        {
+            Name = "BlockMatchupLeverage",
+            Font = UiTheme.Heading,
+            Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
+            PixelSize = 0.010f,
+            FontSize = 30,
+            OutlineSize = 8,
+            Visible = false
+        };
+        scene.AddChild(_matchupRing);
+        scene.AddChild(_matchupLeverage);
 
         var hud = new CanvasLayer { Name = "ContactHud" };
         scene.AddChild(hud);
@@ -286,6 +319,7 @@ internal sealed class ContactView
         _lines.ClearSurfaces();
         _overlay.Visible = false;
         _tackleHint.Visible = false;
+        HideMatchupMarker();
         _ball.Reset();
         _turfSpray.Reset();
         foreach (ContactActor actor in _actors.Values)
@@ -323,8 +357,10 @@ internal sealed class ContactView
         _handoffFollowThrough = null;
         Array.Clear(_contacts);
         Array.Clear(_engagements);
+        HideMatchupMarker();
         foreach (ContactActor actor in _actors.Values)
         {
+            actor.SetEngagementPose(0f, 0f);
             actor.ReleaseHeldState();
         }
 
@@ -388,7 +424,7 @@ internal sealed class ContactView
     public void Present(MatchSnapshot previous, MatchSnapshot current, float alpha,
         IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, PlayerId? drivenPlayer,
         PlayerId? explicitTarget, PlayerId? protectPlayer, CommandRejection rejection, string message,
-        ContactIntent lastContact)
+        ContactIntent lastContact, bool showMatchup = true)
     {
         _previous = previous;
         _current = current;
@@ -423,7 +459,16 @@ internal sealed class ContactView
         ContactActor? owner = current.Passing?.Ball.Owner is { } ownerId ? ActorFor(ownerId) : null;
         _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, 1.0 / _tickRate,
             owner?.Hands, owner?.PlayingClip, owner?.Height ?? 0, _showBallLandingReticle);
-        PresentContactHands();
+        PresentContactPoses();
+        if (showMatchup && !_repEnded)
+        {
+            PresentMatchupMarker(drivenPlayer);
+        }
+        else
+        {
+            HideMatchupMarker();
+        }
+
         PresentBodyPolish(activeHandoff);
         _snapBall = false;
         var hud = (current.Tick.Value, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
@@ -554,6 +599,7 @@ internal sealed class ContactView
     {
         _previous = previous;
         _current = current;
+        _repEnded = current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         IndexContactStates();
         ApplyContactStates(motions, carrier);
         if (carrier is { } runner && current.Contact?.Diagnostics is { LastTackler: { } tackler } contact)
@@ -570,7 +616,8 @@ internal sealed class ContactView
             }
         }
 
-        PresentContactHands();
+        PresentContactPoses();
+        HideMatchupMarker();
         _cameraStepAdvance = true;
         _hudDirty = true;
     }
@@ -967,11 +1014,7 @@ internal sealed class ContactView
 
                 break;
             case SimulationEventKind.BlockShed:
-                if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? shedder))
-                {
-                    shedder.PlayBlockShed();
-                }
-
+                PresentBlockShed(simulationEvent.PlayerId);
                 break;
             case SimulationEventKind.CatchCompleted:
             case SimulationEventKind.Interception:
@@ -1370,7 +1413,101 @@ internal sealed class ContactView
         return nearest;
     }
 
-    private void PresentContactHands()
+    private void PresentBlockShed(PlayerId defender)
+    {
+        if (ActorFor(defender) is not { } shedder)
+        {
+            return;
+        }
+
+        // The event names the shedder. Recover the released blocker from the prior commit only
+        // when exactly one of the shedder's previous matchups ended.
+        PlayerId? released = null;
+        IReadOnlyList<EngagementSnapshot> active = _current.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>();
+        foreach (EngagementSnapshot pair in _previous.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>())
+        {
+            if (pair.Defender != defender ||
+                active.Any(retained => retained.Blocker == pair.Blocker && retained.Defender == defender))
+            {
+                continue;
+            }
+
+            if (released is not null)
+            {
+                released = null;
+                break;
+            }
+
+            released = pair.Blocker;
+        }
+
+        if (released is { } blocker && PoseFor(_previous, blocker) is { } priorBlocker &&
+            PoseFor(_previous, defender) is { } priorDefender)
+        {
+            Vector3 towardDefender = PracticeField.Point(priorDefender.PositionMeters - priorBlocker.PositionMeters);
+            shedder.PlayBlockShed(towardDefender);
+            int blockerIndex = RosterIndex(blocker);
+            if (blockerIndex >= 0 && _engagements[blockerIndex] is null &&
+                ContactStatusFor(blocker) is ContactStatus.Open or ContactStatus.Stumbled)
+            {
+                ActorFor(blocker)?.PlayBeatenBlock(towardDefender);
+            }
+        }
+        else
+        {
+            shedder.PlayBlockShed();
+        }
+    }
+
+    private void PresentMatchupMarker(PlayerId? drivenPlayer)
+    {
+        int index = drivenPlayer is { } id ? RosterIndex(id) : -1;
+        if (index < 0 || _contacts[index].Status != ContactStatus.Engaged ||
+            _rosterActors[index] is not { } controlled || _engagements[index] is not { } pair ||
+            ActorFor(controlled.PlayerId == pair.Blocker ? pair.Defender : pair.Blocker) is not { } opponent)
+        {
+            HideMatchupMarker();
+            return;
+        }
+
+        int advantage = MatchupAdvantage(pair, controlled.PlayerId);
+        if (advantage != _shownMatchupAdvantage)
+        {
+            (string text, Color color) = advantage switch
+            {
+                > 0 => ("WINNING", MatchupWinning),
+                < 0 => ("LOSING", MatchupLosing),
+                _ => ("EVEN", MatchupEven)
+            };
+            _matchupMaterial.AlbedoColor = color;
+            _matchupLeverage.Text = text;
+            _matchupLeverage.Modulate = color;
+            _shownMatchupAdvantage = advantage;
+        }
+
+        Vector3 ground = opponent.Root.Position;
+        ground.Y = 0.044f;
+        _matchupRing.Position = ground;
+        _matchupRing.Visible = true;
+        Vector3 side = Vector3.Up.Cross(ground - controlled.Root.Position).Normalized();
+        _matchupLeverage.Position = ground + side * 0.82f + Vector3.Up * 0.21f;
+        _matchupLeverage.Visible = true;
+    }
+
+    private void HideMatchupMarker()
+    {
+        _matchupRing.Visible = false;
+        _matchupLeverage.Visible = false;
+    }
+
+    private static int MatchupAdvantage(EngagementSnapshot pair, PlayerId player) => pair.Leverage switch
+    {
+        EngagementLeverage.BlockerAdvantage => player == pair.Blocker ? 1 : -1,
+        EngagementLeverage.DefenderAdvantage => player == pair.Defender ? 1 : -1,
+        _ => 0
+    };
+
+    private void PresentContactPoses()
     {
         PlayerId? carrierId = _current.Passing?.Ball.Owner;
         for (int index = 0; index < _rosterActors.Length; index++)
@@ -1380,6 +1517,7 @@ internal sealed class ContactView
                 continue;
             }
 
+            actor.SetEngagementPose(0f, 0f);
             PlayerHands? hands = actor.Hands;
             if (actor.InPhysicsTackle)
             {
@@ -1429,23 +1567,24 @@ internal sealed class ContactView
             }
 
             actor.SetVisualYawTarget(0f);
-            if (hands is null)
+            if (_repEnded || status != ContactStatus.Engaged || _engagements[index] is not { } pair ||
+                ActorFor(pair.Blocker == actor.PlayerId ? pair.Defender : pair.Blocker) is not { } opponent)
             {
+                hands?.SetContact(null, ContactGrip.None);
                 continue;
             }
 
-            EngagementSnapshot? engagement = _engagements[index];
-            if (engagement is { } pair && actor.PlayingClip is
-                ContactAnimationPlan.BlockEngage or ContactAnimationPlan.BlockDrive or
-                ContactAnimationPlan.BullRush or ContactAnimationPlan.BullRushDrive)
+            float lean = MatchupAdvantage(pair, actor.PlayerId) switch
             {
-                PlayerId opponent = pair.Blocker == actor.PlayerId ? pair.Defender : pair.Blocker;
-                hands.SetContact(ActorFor(opponent), ContactGrip.Block);
-            }
-            else
-            {
-                hands.SetContact(null, ContactGrip.None);
-            }
+                > 0 => 0.13f,
+                < 0 => 0.025f,
+                _ => 0.075f
+            };
+            float yaw = VisualYawOffsetToward(actor, opponent.Root.GlobalPosition, 0.80f);
+            actor.SetEngagementPose(yaw, lean);
+            bool blocking = actor.PlayingClip is ContactAnimationPlan.BlockEngage or ContactAnimationPlan.BlockDrive or
+                ContactAnimationPlan.BullRush or ContactAnimationPlan.BullRushDrive;
+            hands?.SetContact(blocking ? opponent : null, blocking ? ContactGrip.Block : ContactGrip.None);
         }
     }
 
@@ -1557,7 +1696,7 @@ internal sealed class ContactView
         PlayerContactSnapshot contact = index >= 0 && _contacts[index].Player == id
             ? _contacts[index]
             : new PlayerContactSnapshot(id, ContactStatus.Open, 1);
-        EngagementSnapshot? engagement = index >= 0 ? _engagements[index] : null;
+        EngagementSnapshot? engagement = !_repEnded && index >= 0 ? _engagements[index] : null;
         bool isCarrier = (carrier ?? _current.Passing?.Ball.Owner) == id;
         bool protect = _protectPlayer == id && isCarrier;
         float speed = motions is not null && motions.TryGetValue(id, out PracticeMotion motion)

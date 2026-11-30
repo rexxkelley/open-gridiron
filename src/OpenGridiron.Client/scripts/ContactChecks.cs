@@ -38,6 +38,7 @@ internal static class ContactChecks
         CheckCarrierAnimations(riggedActor);
         CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
         CheckImpactMotion(riggedActor);
+        CheckLineEngagementPolish(practice);
         CheckPairedPoseSampling(riggedActor);
         CheckActivePhysicsTackle(riggedActor, view.Actors.Values.Skip(1).First());
         CheckPresentationActions(riggedActor);
@@ -70,6 +71,133 @@ internal static class ContactChecks
         GD.Print($"OPENGRIDIRON_CONTACT_VIEW players={view.Actors.Count} contact_rigs={view.ContactRigCount} " +
             $"capsules={view.CapsuleCount} unbound={view.UnboundClipCount} drills_ended={terminal}/4 " +
             $"ball_asset={view.HasBallAsset}");
+    }
+
+    private static void CheckLineEngagementPolish(Node3D host)
+    {
+        var options = new ContactOptions(ContactDrillKind.LineBattle, Blockers: 1, Defenders: 1);
+        using var drill = ContactDrill.Create(options);
+        options = ContactDrill.Resolve(options);
+        var blocker = new PlayerId(2);
+        var defender = new PlayerId(3);
+        PlayerSnapshot[] players =
+        [
+            new(new EntityId(2), blocker, new TeamId(1), NumVector3.Zero, NumVector3.Zero, 0f),
+            new(new EntityId(3), defender, new TeamId(2), new NumVector3(0.72f, 0.36f, 0f), NumVector3.Zero, -Math.PI)
+        ];
+        MatchSnapshot initial = new(drill.Snapshot.MatchId, new SimulationTick(0), players);
+        var motions = new Dictionary<PlayerId, PracticeMotion> { [blocker] = default, [defender] = default };
+
+        foreach (bool allowRig in new[] { true, false })
+        {
+            var scene = new Node3D();
+            host.AddChild(scene);
+            try
+            {
+                var view = new ContactView(scene, initial, drill.Configuration, options, ContactDebug.Off,
+                    [], Colors.Blue, Colors.Red, manageHud: false, allowRig: allowRig);
+                var marker = scene.GetNode<MeshInstance3D>("BlockMatchupRing");
+                var verdict = scene.GetNode<Label3D>("BlockMatchupLeverage");
+                ContactActor ol = view.Actors[blocker];
+                ContactActor dl = view.Actors[defender];
+                Require(ol.ShowingRig == allowRig && dl.ShowingRig == allowRig,
+                    "The line presentation exercises an imported rig and a plain capsule without a rig.");
+                Transform3D olRoot = ol.Root.Transform;
+                Transform3D dlRoot = dl.Root.Transform;
+
+                MatchSnapshot block = MakeEngagement(1, EngagementLeverage.BlockerAdvantage);
+                view.Commit(new StepResult(block,
+                    [new SimulationEvent(block.Tick, 0, SimulationEventKind.ContactEngaged, blocker)], []),
+                    initial, motions, null);
+                Present(initial, block, blocker);
+                Advance(ol, dl, 18);
+                Vector3 drive = (dlRoot.Origin - olRoot.Origin).Normalized();
+                float olLeadingLean = (olRoot.Basis * ol.ContactVisualTransform.Basis.Y).Dot(drive);
+                float dlTrailingLean = (dlRoot.Basis * dl.ContactVisualTransform.Basis.Y).Dot(-drive);
+                Require(olLeadingLean > 0.10f && dlTrailingLean > 0.01f && olLeadingLean > dlTrailingLean,
+                    "Both actors lean toward the committed opponent, with the leading actor driving harder.");
+                Require((olRoot.Basis * ol.ContactVisualTransform.Basis.Z).Dot(drive) > 0.97f &&
+                    (dlRoot.Basis * dl.ContactVisualTransform.Basis.Z).Dot(-drive) > 0.97f,
+                    "Both contact pivots turn toward an angled matchup.");
+                Require(marker.Visible && verdict.Visible && verdict.Text == "WINNING" &&
+                    marker.Position.X == dlRoot.Origin.X && marker.Position.Z == dlRoot.Origin.Z,
+                    "The controlled blocker sees its opponent marked with winning leverage.");
+                Present(block, block, defender);
+                Require(marker.Visible && verdict.Text == "LOSING" && marker.Position.X == olRoot.Origin.X,
+                    "Switching control relocates the marker and reverses the displayed leverage.");
+                Present(block, block, defender, showMatchup: false);
+                Require(!marker.Visible && !verdict.Visible, "The optional matchup cue can be hidden during contact.");
+
+                Present(block, block, defender);
+                view.ReleaseContactForAfterPlay();
+                Require(!marker.Visible && !verdict.Visible, "The whistle clears the matchup cue immediately.");
+                Advance(ol, dl, 45);
+                Require(ol.ContactVisualTransform.IsEqualApprox(Transform3D.Identity) &&
+                    dl.ContactVisualTransform.IsEqualApprox(Transform3D.Identity),
+                    "The whistle releases both line pivots before the actors regroup.");
+
+                MatchSnapshot neutral = MakeEngagement(2, EngagementLeverage.Neutral);
+                view.Commit(new StepResult(neutral, [], []), block, motions, null);
+                Present(block, neutral, defender);
+                Require(verdict.Visible && verdict.Text == "EVEN", "An even matchup is named explicitly.");
+
+                MatchSnapshot rush = MakeEngagement(3, EngagementLeverage.DefenderAdvantage);
+                view.Commit(new StepResult(rush, [], []), neutral, motions, null);
+                Present(neutral, rush, defender);
+                Advance(ol, dl, 18);
+                Require(verdict.Text == "WINNING" && (dlRoot.Basis * dl.ContactVisualTransform.Basis.Y).Dot(-drive) >
+                    (olRoot.Basis * ol.ContactVisualTransform.Basis.Y).Dot(drive),
+                    "Committed defender leverage transfers the drive and the marker to the rusher.");
+
+                MatchSnapshot shed = new(initial.MatchId, new SimulationTick(4), players);
+                view.Commit(new StepResult(shed, [new SimulationEvent(shed.Tick, 0, SimulationEventKind.BlockShed, defender)], []),
+                    rush, motions, null);
+                Present(rush, shed, defender);
+                Require(!marker.Visible && !verdict.Visible, "The matchup marker disappears on the committed shed.");
+                if (allowRig)
+                {
+                    Require(ol.LastStartedClip == ContactAnimationPlan.Stumble &&
+                        dl.LastStartedClip == ContactAnimationPlan.BlockShed,
+                        "A committed shed animates the victorious defender and the beaten blocker.");
+                }
+
+                Advance(ol, dl, 6);
+                Require(ol.ContactVisualTransform.Origin.Length() > 0.05f &&
+                    (allowRig || dl.ContactVisualTransform.Origin.Length() > 0.05f),
+                    "The body reacts to the shed, including the plain-capsule rusher.");
+                Advance(ol, dl, 60);
+                Require(ol.ContactVisualTransform.IsEqualApprox(Transform3D.Identity) &&
+                    dl.ContactVisualTransform.IsEqualApprox(Transform3D.Identity),
+                    "Both visuals release the engagement pose after the shed.");
+                Require(ol.Root.Transform == olRoot && dl.Root.Transform == dlRoot,
+                    "Leverage changes and block sheds leave committed player position and heading intact.");
+
+                void Present(MatchSnapshot previous, MatchSnapshot current, PlayerId controlled, bool showMatchup = true) =>
+                    view.Present(previous, current, 1f, motions, false, controlled, null, null,
+                        CommandRejection.None, string.Empty, default, showMatchup);
+            }
+            finally
+            {
+                scene.Free();
+            }
+        }
+
+        GD.Print("OPENGRIDIRON_LINE_ENGAGEMENT_OK rig=True plain_capsule=True leverage=True shed=True marker_opt_out=True");
+
+        MatchSnapshot MakeEngagement(long tick, EngagementLeverage leverage) =>
+            new(initial.MatchId, new SimulationTick(tick), players, contact: new ContactSnapshot(
+                [new PlayerContactSnapshot(blocker, ContactStatus.Engaged, 1f),
+                 new PlayerContactSnapshot(defender, ContactStatus.Engaged, 1f)],
+                [new EngagementSnapshot(blocker, defender, leverage, new SimulationTick(1))]));
+
+        static void Advance(ContactActor blocker, ContactActor defender, int frames)
+        {
+            for (int frame = 0; frame < frames; frame++)
+            {
+                blocker.AdvanceAnimation(1.0 / 60);
+                defender.AdvanceAnimation(1.0 / 60);
+            }
+        }
     }
 
     private static void CheckPairedPoseSampling(ContactActor actor)

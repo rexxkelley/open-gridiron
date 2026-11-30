@@ -2731,8 +2731,10 @@ public sealed partial class ExhibitionController : Node3D
 
         float alpha = phase == PlayPhase.Live ? (float)Math.Clamp(_tickAccumulator, 0, 1) : 1f;
         _playView.SetPlayArtInspect(phase == PlayPhase.PreSnap && PracticeInput.IsPlayArtInspectHeld());
+        bool hasHumanControl = ControlOf(controllingDefense ? OtherTeam(snap.Possession) : snap.Possession) ==
+            ControlMode.Human;
         _playView.Present(_previousPlaySnapshot, _currentPlaySnapshot, alpha, _motions, _paused,
-            CommandRejection.None, string.Empty, _protectBallHeld ? controlled : null);
+            CommandRejection.None, string.Empty, _protectBallHeld ? controlled : null, hasHumanControl);
         ApplyPlayActorCues(snap, _currentPlaySnapshot);
         bool preSnap = phase == PlayPhase.PreSnap;
         _playView.TrackCamera(delta,

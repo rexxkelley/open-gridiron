@@ -49,6 +49,7 @@ public sealed record GameplayFeelConfig
     public bool ShowPreSnapRoutes { get; init; } = true;
     public bool ShowReceiverBadges { get; init; } = true;
     public bool ShowBallLandingReticle { get; init; } = true;
+    public bool ShowBlockMatchupMarker { get; init; } = true;
     public bool QuickAdvanceOnPrimary { get; init; } = true;
 
     /// <summary>

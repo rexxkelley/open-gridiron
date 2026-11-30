@@ -763,7 +763,7 @@ internal sealed class PlayView
 
     public void Present(MatchSnapshot previous, MatchSnapshot current, float alpha,
         IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, CommandRejection rejection,
-        string message, PlayerId? protectPlayer = null)
+        string message, PlayerId? protectPlayer = null, bool hasHumanControl = true)
     {
         _current = current;
         _world.SetDebug(ContactDebugFor(_debug));
@@ -779,8 +779,10 @@ internal sealed class PlayView
         PlayerId? identityTarget = _feel.ShowReceiverBadges && !FilmVisible
             ? null
             : _frame?.SelectedTarget;
+        bool showMatchup = _feel.ShowBlockMatchupMarker && hasHumanControl &&
+            (playingDefense || !_options.ScriptedQuarterback) && (_frame?.Phase ?? PlayPhase.Live) == PlayPhase.Live;
         _world.Present(previous, current, alpha, motions, paused, drivenActor, identityTarget, protectPlayer,
-            rejection, message, default);
+            rejection, message, default, showMatchup);
 
         UpdatePlayArtVisibility();
 

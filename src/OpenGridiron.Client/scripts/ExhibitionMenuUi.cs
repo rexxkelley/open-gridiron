@@ -73,6 +73,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     private readonly CheckButton _routesToggle;
     private readonly CheckButton _badgesToggle;
     private readonly CheckButton _reticleToggle;
+    private readonly CheckButton _blockMatchupToggle;
 
     public ExhibitionMenuUi() : this(TeamCatalog.LoadDefaultTeams().Teams, GameplayFeelConfig.Default)
     {
@@ -113,7 +114,8 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
             _homeCard, _homeCardStyle, _homeLogo, _homeNameLabel, _homeIdentityLabel, _homeControlButton,
             _quarterLengthButton, _overtimeButton, _kickoffButton) = BuildSetupScreen(root);
         (_settingsPanel, _masterSlider, _sfxSlider, _muteToggle, _hapticsToggle, _shakeToggle,
-            _routesToggle, _badgesToggle, _reticleToggle, _settingsCloseButton) = BuildSettingsModal(root);
+            _routesToggle, _badgesToggle, _reticleToggle, _blockMatchupToggle, _settingsCloseButton) =
+            BuildSettingsModal(root);
 
         RefreshTeamCards();
         RefreshMatchSettings();
@@ -711,7 +713,8 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     }
 
     private (Control Panel, HSlider Master, HSlider Sfx, CheckButton Mute, CheckButton Haptics,
-        CheckButton Shake, CheckButton Routes, CheckButton Badges, CheckButton Reticle, Button CloseBtn)
+        CheckButton Shake, CheckButton Routes, CheckButton Badges, CheckButton Reticle, CheckButton BlockMatchup,
+        Button CloseBtn)
         BuildSettingsModal(Control parent)
     {
         var center = new CenterContainer
@@ -765,6 +768,9 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         CheckButton reticle = AddToggleRow(vbox, "Ball Landing Reticle");
         reticle.Toggled += pressed => UpdateFeel(_feel with { ShowBallLandingReticle = pressed });
 
+        CheckButton blockMatchup = AddToggleRow(vbox, "Block Matchup Marker");
+        blockMatchup.Toggled += pressed => UpdateFeel(_feel with { ShowBlockMatchupMarker = pressed });
+
         HSlider pads = AddSliderRow(vbox, "Shoulder Pad Size");
         pads.SetValueNoSignal(_feel.PlayerShoulderPads);
         pads.ValueChanged += value => UpdateFeel(_feel with { PlayerShoulderPads = (float)value });
@@ -790,7 +796,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         closeBtn.Pressed += CloseSettings;
         vbox.AddChild(closeBtn);
 
-        return (center, master, sfx, mute, haptics, shake, routes, badges, reticle, closeBtn);
+        return (center, master, sfx, mute, haptics, shake, routes, badges, reticle, blockMatchup, closeBtn);
     }
 
     private void CloseSettings()
@@ -884,6 +890,7 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         _routesToggle.SetPressedNoSignal(_feel.ShowPreSnapRoutes);
         _badgesToggle.SetPressedNoSignal(_feel.ShowReceiverBadges);
         _reticleToggle.SetPressedNoSignal(_feel.ShowBallLandingReticle);
+        _blockMatchupToggle.SetPressedNoSignal(_feel.ShowBlockMatchupMarker);
     }
 
     private void UpdateFeel(GameplayFeelConfig updated)

@@ -5,6 +5,14 @@
 - The revised dive brings the shoulders and hands inside the original reach at impact. It preserves the one-second duration, the 0.483-second impact marker and the stationary ground root. The existing rig and all other event markers retain their conventions.
 - Possession, tackle outcomes, player transforms and flight remain simulation-authoritative.
 
+## Line engagements
+
+The rig and capsule turn and lean toward a committed blocking opponent. The actor with leverage adds more forward lean as the authority drives the pair. On a committed shed, the rusher plays the shed clip and an identifiable beaten blocker stumbles forward. Capsules show the same release with a short body impulse.
+
+The Block Matchup Marker setting controls a single turf ring at the controlled player's opponent and a WINNING, EVEN or LOSING label from the controlled player's perspective. With multiple blockers, the marker follows the first pair in committed order. The cue closes with the engagement. In 11v11 practice a feel configuration can set `ShowBlockMatchupMarker` to `false`.
+
+The line-battle check prints `OPENGRIDIRON_LINE_ENGAGEMENT_OK` when both the imported rig and plain capsule show a change of leverage, a shed and release, and preserve the player root and heading. The line-battle drill uses Tab to switch control to either lineman.
+
 ## Measurements
 
 The Godot fixture samples the imported contact clips after the initial crossfade and at the authored impact markers. It compares distances from each palm to its contact target before and after applying the visual fit. Each drill tests a block, wrap and dive at 0 and approximately plus or minus 24 degrees, using the drill's player sizes.
