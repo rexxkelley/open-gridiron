@@ -75,7 +75,8 @@ internal static class AfterPlayChecks
         });
         PlayerId[] grounded = [new(5), new(14), new(15)];
         AfterPlaySetup setup = Setup(whistle, AfterPlayOutcome.Tackle, grounded, carrier: new PlayerId(5),
-            receiver: null, defender: null) with { FirstDown = true, YardsGained = 12 };
+            receiver: null, defender: null) with
+        { FirstDown = true, YardsGained = 12 };
         var plan = new AfterPlayChoreography(setup);
         float drop = SweepContinuity(plan, whistle, "tackle");
         RequireDeterministic(setup);
@@ -135,7 +136,8 @@ internal static class AfterPlayChecks
             _ => p
         });
         AfterPlaySetup setup = Setup(whistle, AfterPlayOutcome.Touchdown, grounded: [], carrier: new PlayerId(2),
-            receiver: null, defender: null) with { OffenseScored = true, SpotMeters = new FieldPoint(48, 4, 0) };
+            receiver: null, defender: null) with
+        { OffenseScored = true, SpotMeters = new FieldPoint(48, 4, 0) };
         var plan = new AfterPlayChoreography(setup);
         float drop = SweepContinuity(plan, whistle, "touchdown");
         RequireDeterministic(setup);
