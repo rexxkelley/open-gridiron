@@ -572,7 +572,15 @@ internal sealed class PlayAudio
         _crowdAmbienceVoice.VolumeDb = Mathf.LinearToDb(linear);
         if (!_crowdAmbienceVoice.Playing)
         {
-            _crowdAmbienceVoice.Play();
+            // The constructor runs before the controller joins the scene tree; Play() would be refused there.
+            if (_crowdAmbienceVoice.IsInsideTree())
+            {
+                _crowdAmbienceVoice.Play();
+            }
+            else
+            {
+                _crowdAmbienceVoice.Autoplay = true;
+            }
         }
     }
 
