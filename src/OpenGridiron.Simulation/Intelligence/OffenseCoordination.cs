@@ -186,7 +186,7 @@ internal static class OffenseCoordination
         ComputeConceptTiming(offense, qbProfile, out int dropTicks, out float dropDepth, out int firstReadTick);
         if (fullField)
         {
-            firstReadTick += 14;
+            firstReadTick += 8;
         }
         // A rusher coming clean is a hot read: an aware quarterback sees him early and gets the ball out before he
         // arrives. Recognition distance grows with awareness, so a slow read still ends in a sack.
@@ -211,7 +211,7 @@ internal static class OffenseCoordination
             qbPos, nearestRusher, leftEdgeThreat, rightEdgeThreat, interiorThreat,
             out DecisionReason pocketReason, out Vector2 pocketAim);
 
-        if (tick < firstReadTick && (!urgentPressure || tick < 54))
+        if (tick < firstReadTick && (!urgentPressure || tick < 38))
         {
             decision = DecisionTrace.Read;
             diagnostic = new PlayerDecisionDiagnostic(
@@ -336,12 +336,12 @@ internal static class OffenseCoordination
         }
 
         // 7. Escape / Scramble evaluation under heavy pressure or late progression
-        bool wantsEscape = (effectivePressure < 2.05f && tick >= 96 && !trapped) ||
-            (tick >= 198 && !trapped);
+        bool wantsEscape = (effectivePressure < 2.35f && tick >= 72 && !trapped) ||
+            (tick >= 165 && !trapped);
         if (wantsEscape && TryFindEscapeLane(previous, qbPos, out Vector2 escapeTarget, out float escapeClearance))
         {
             // Mobile / lower-pocket-patience QBs commit to scramble when lane is open; trapped QBs cannot teleport
-            float escapeThreshold = effectivePressure < HeavyPressureMeters ? 1.85f : 2.65f;
+            float escapeThreshold = effectivePressure < HeavyPressureMeters ? 1.65f : 2.35f;
             if (escapeClearance >= escapeThreshold)
             {
                 nextScrambleCommitted = true;
@@ -353,6 +353,50 @@ internal static class OffenseCoordination
                 return new PlayIntent(
                     new MoveIntent(Axis(dir.X), Axis(dir.Y), Sprint: dir.X > 0.25f),
                     default, default);
+            }
+        }
+
+        // 7b. Emergency hot release under imminent sack pressure when no clean primary/checkdown opened:
+        // get the ball out to the shallowest reachable eligible receiver rather than standing frozen for a sack.
+        if (urgentPressure && tick >= 66 && pressureDist < HeavyPressureMeters + 0.45f)
+        {
+            PlayerSnapshot? hotTarget = null;
+            float bestHotDist = float.MaxValue;
+            float bestHotSep = 0f;
+            for (int readIdx = 0; readIdx < primaryCount; readIdx++)
+            {
+                int slotIndex = progressionSlots[readIdx];
+                PlayerSnapshot? receiver = FindPlayer(previous, slotIndex + 1);
+                if (receiver is null)
+                {
+                    continue;
+                }
+
+                Vector2 recPos = Planar(receiver);
+                float range = Vector2.Distance(qbPos, recPos);
+                if (range > 18f)
+                {
+                    continue;
+                }
+
+                float sep = NearestOpponentDistance(previous, receiver, recPos);
+                if (sep >= 0.75f && range < bestHotDist)
+                {
+                    hotTarget = receiver;
+                    bestHotDist = range;
+                    bestHotSep = sep;
+                }
+            }
+
+            if (hotTarget is not null)
+            {
+                decision = DecisionTrace.Throw;
+                diagnostic = new PlayerDecisionDiagnostic(
+                    qb.PlayerId, DecisionReason.PressureHotRead, hotTarget.PlayerId, Planar(hotTarget),
+                    bestHotSep, pressureDist, bestHotSep);
+                return new PlayIntent(
+                    pocketMove, default,
+                    new BallIntent(BallActionKind.Pass, hotTarget.PlayerId, PassStyle.Bullet));
             }
         }
 

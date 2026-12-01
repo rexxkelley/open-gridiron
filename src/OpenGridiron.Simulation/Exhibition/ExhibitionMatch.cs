@@ -92,6 +92,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private bool _hotRouteUsed;
     private PlayDefinition? _preparedOffensePlay;
     private TryOption _tryOption;
+    private KickIntent? _plannedAiKick;
     private ReturnVariant? _returnCall;
     private MatchRunner? _runner;
     private ImmutableArray<RosterPlayerDefinition> _activeOffenseLineup = [];
@@ -712,6 +713,9 @@ public sealed partial class ExhibitionMatch : IDisposable
         return command.ProtectionSlide is { } slide && slide != ProtectionSlide.None && CanSetProtectionSlide();
     }
 
+    /// <summary>True when the exhibition has a live pre-snap planned fourth-down AI kick.</summary>
+    public KickKind? PlannedAiKickKind => _plannedAiKick?.Kind;
+
     private bool CanSelectScrimmage() => _phase == ExhibitionPhase.PlaySelection &&
         !_down.IsKickoff && (!_down.IsTryAttempt || _tryOption == TryOption.TwoPoint);
 
@@ -893,7 +897,24 @@ public sealed partial class ExhibitionMatch : IDisposable
                 }
                 else if (CanSelectScrimmage())
                 {
-                    SelectAiPlays();
+                    // When both sides are AI on fourth down and the coach elects to punt or kick a field goal,
+                    // commit the kick directly into PreSnap so the unit lines up as a kicking team instead of
+                    // briefly forming a scrimmage shotgun before switching to special teams.
+                    if (_down.Down == 4 && _offenseId is null && _plannedAiKick is null &&
+                        Control(_possession) == ControlMode.Ai &&
+                        Control(ScrimmageSpots.Other(_possession)) == ControlMode.Ai &&
+                        _specialTeams is not null &&
+                        _coach?.SelectKick(Snapshot, _possession, _coachRandom.Next()) is { } planned &&
+                        planned.IsValid() && CanKick(_possession, planned.Kind))
+                    {
+                        _plannedAiKick = planned;
+                        _preSnapTick = _tick;
+                        _phase = ExhibitionPhase.PreSnap;
+                    }
+                    else
+                    {
+                        SelectAiPlays();
+                    }
                 }
 
                 break;
@@ -1323,7 +1344,12 @@ public sealed partial class ExhibitionMatch : IDisposable
             return;
         }
 
-        if (_specialTeams is not null && Control(kicking) == ControlMode.Ai &&
+        if (_plannedAiKick is { } plannedKick && CanKick(kicking, plannedKick.Kind))
+        {
+            _plannedAiKick = null;
+            ResolveKick(plannedKick);
+        }
+        else if (_specialTeams is not null && Control(kicking) == ControlMode.Ai &&
             _coach?.SelectKick(Snapshot, kicking, _coachRandom.Next()) is { } choice && choice.IsValid() &&
             CanKick(kicking, choice.Kind))
         {
@@ -1581,6 +1607,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _historyHash = null;
         _defensiveStrength = null;
         _preparedOffensePlay = null;
+        _plannedAiKick = null;
         _returnCall = null;
     }
 
@@ -1648,6 +1675,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 ? new { kickoff.StartTick, kickoff.FlightTicks, kickoff.ReturnTicks, kickoff.Outcome }
                 : null,
             _tryOption,
+            _plannedAiKick,
             HomeFatigueState = FatigueHashEntries(_homeTeam, _homeFatigue),
             AwayFatigueState = FatigueHashEntries(_awayTeam, _awayFatigue),
             Administration = _administrationRandom.State,

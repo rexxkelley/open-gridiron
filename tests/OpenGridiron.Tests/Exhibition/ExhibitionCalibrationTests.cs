@@ -119,7 +119,7 @@ public sealed class ExhibitionCalibrationTests(ITestOutputHelper output)
             $"{label}: games={cohort.Games.Length} completed={cohort.Completed} ticks={cohort.TotalTicks} " +
             $"ppg={cohort.PointsPerTeamGame:F2} points_home={cohort.TotalHomePoints} points_away={cohort.TotalAwayPoints} " +
             $"completion={cohort.CompletionRate * 100:F1}% yards_rush={cohort.YardsPerRush:F2} " +
-            $"sack={cohort.SackRate * 100:F1}% turnovers={cohort.TurnoversPerTeamGame:F2} " +
+            $"sack={cohort.SackRate * 100:F1}% ypp={(cohort.TotalRushingYards + cohort.TotalNetPassingYards) / Math.Max(1, cohort.TotalRushAttempts + cohort.TotalPassAttempts + (long)Math.Round(cohort.SackRate * cohort.TotalPassAttempts / Math.Max(1e-9, 1 - cohort.SackRate))):F2} turnovers={cohort.TurnoversPerTeamGame:F2} " +
             $"penalties={cohort.PenaltiesPerTeamGame:F2} plays={cohort.PlaysPerTeamGame:F1} " +
             $"kickoffs={cohort.TotalKickoffs} punts={cohort.TotalPunts}"));
         foreach (string team in Teams)

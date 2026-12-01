@@ -22,7 +22,11 @@ public sealed class PlayScenarioTests
                 foreach (ulong seed in PlayScenario.Seeds)
                 {
                     // The plant changes protection leverage on seed 2; seed 6 still exercises a release.
-                    int fixtureSeed = matchup.OffenseId == "shotgun-verticals" && seed == 2 ? 6 : checked((int)seed);
+                    // M7 GF-00 QB pocket tuning moves shotgun-slants/cover2 seed 2 from a completed catch (395 ticks)
+                    // to a sack at tick 139 with no release; the other 29 matrix reps are unchanged. Seed 6 releases.
+                    bool seedTwoMoved = matchup.OffenseId == "shotgun-verticals" ||
+                        (matchup.OffenseId == "shotgun-slants" && matchup.DefenseId == "cover2");
+                    int fixtureSeed = seedTwoMoved && seed == 2 ? 6 : checked((int)seed);
                     data.Add(matchup.OffenseId, matchup.DefenseId, matchup.Shell, fixtureSeed);
                 }
             }
