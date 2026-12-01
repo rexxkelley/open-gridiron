@@ -30,7 +30,13 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly PanelContainer _playClockPanel;
     private readonly StyleBoxFlat _playClockStyle;
     private readonly Label _playClockLabel;
+    private readonly PanelContainer _downDistanceStripPanel;
+    private readonly StyleBoxFlat _downDistanceStripStyle;
     private readonly Label _downDistanceLabel;
+    private string _currentDownDistanceText = "1ST & 10 · OWN 25";
+    private double _firstDownFlashTimer;
+    private double _firstDownFlashElapsed;
+    private Color _firstDownFlashColor = UiTheme.Positive;
 
     // Compact bottom-left active player / ball-carrier / stamina / wear pill
     private readonly PanelContainer _identityPanel;
@@ -43,11 +49,32 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Label _identityConditionLabel;
     private PlayClockVisualState _lastPlayClockState = PlayClockVisualState.Inactive;
 
-    // Compact top-left drive & situational match stats pill
+    // Compact top-left drive & situational match stats pill (GF-02: hidden by default behind GameplayFeelConfig)
     private readonly PanelContainer _matchStatsPanel;
     private readonly Label _matchStatsLabel;
+    private GameplayFeelConfig _feel = GameplayFeelConfig.Default;
+    private string _latestMatchStatsText = string.Empty;
     private bool _matchStatsWanted;
     private bool _matchStatsSuppressed;
+    private ExhibitionBoxScore? _latestBoxScore;
+    private TeamDefinition? _latestHomeTeam;
+    private TeamDefinition? _latestAwayTeam;
+
+    // Compact top-right scoring-drive card (GF-04: TD/FG crest, plays, yards, time of possession)
+    private readonly PanelContainer _scoringDrivePanel;
+    private readonly StyleBoxFlat _scoringDriveStyle;
+    private readonly TextureRect _scoringDriveCrest;
+    private readonly Label _scoringDriveTitleLabel;
+    private readonly Label _scoringDriveTeamLabel;
+    private readonly Label _scoringDrivePlaysValue;
+    private readonly Label _scoringDrivePlaysUnit;
+    private readonly Label _scoringDriveYardsValue;
+    private readonly Label _scoringDriveTopValue;
+    private readonly Dictionary<string, Texture2D> _teamCrestCache = new(StringComparer.Ordinal);
+    private ScoringDriveCardData? _activeScoringDriveCard;
+    private double _scoringDriveTimer;
+    private double _scoringDriveElapsed;
+    private (TeamSide Scorer, int DriveNumber, ResultCueCategory Category, double DurationSeconds)? _pendingScoringDrive;
 
     // Original text-only home-field pressure cue for the visiting offense (OGR-FILM-24)
     private readonly HomeFieldPressureCue _homeFieldPressureCue;
@@ -179,17 +206,32 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _awayTimeoutsLabel.VerticalAlignment = VerticalAlignment.Center;
         subRow.AddChild(_awayTimeoutsLabel);
 
+        _downDistanceStripStyle = UiTheme.Chip(new Color("#00000000"));
+        _downDistanceStripStyle.ContentMarginLeft = 8;
+        _downDistanceStripStyle.ContentMarginRight = 8;
+        _downDistanceStripStyle.ContentMarginTop = 0;
+        _downDistanceStripStyle.ContentMarginBottom = 0;
+        _downDistanceStripPanel = new PanelContainer
+        {
+            Name = "DownDistanceStrip",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        _downDistanceStripPanel.AddThemeStyleboxOverride("panel", _downDistanceStripStyle);
+        subRow.AddChild(_downDistanceStripPanel);
+
         _downDistanceLabel = new Label
         {
             Name = "DownDistanceLabel",
-            Text = "1ST & 10 · OWN 25",
+            Text = _currentDownDistanceText,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
         UiTheme.Style(_downDistanceLabel, UiTheme.Label, 11, UiTheme.TextPrimary);
-        subRow.AddChild(_downDistanceLabel);
+        _downDistanceStripPanel.AddChild(_downDistanceLabel);
 
         _playClockStyle = UiTheme.Chip(new Color("#00000000"));
         _playClockStyle.ContentMarginLeft = 6;
@@ -344,6 +386,12 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
         _homeFieldPressureCue = new HomeFieldPressureCue(this);
 
+        // 1d. Top-right scoring-drive card (GF-04): compact TD/FG drive summary with team crest, plays, yards, TOP.
+        // Positioned in the top-right gutter (clear of top-center scorebug/banner and bottom extra-point setup).
+        (_scoringDrivePanel, _scoringDriveStyle, _scoringDriveCrest, _scoringDriveTitleLabel, _scoringDriveTeamLabel,
+            _scoringDrivePlaysValue, _scoringDrivePlaysUnit, _scoringDriveYardsValue, _scoringDriveTopValue) =
+            BuildScoringDriveCard();
+
         // 2. Result / big-play banner: compact broadcast ribbon cleanly below the scorebug.
         _bannerStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: new Color("#0a101be6"));
         _bannerStyle.ContentMarginLeft = 22;
@@ -427,12 +475,34 @@ public sealed partial class ExhibitionHud : CanvasLayer
     internal string IdentityConditionText => _identityConditionLabel.Text;
     internal bool IsMatchStatsVisible => _matchStatsPanel.Visible;
     internal string MatchStatsText => _matchStatsLabel.Text;
+    internal bool ShowDeveloperHudEnabled => _feel.ShowDeveloperHud;
     internal bool IsHomeFieldPressureCueVisible => _homeFieldPressureCue.Visible;
     internal string HomeFieldPressureCueText => _homeFieldPressureCue.Text;
+    internal bool IsFirstDownFlashVisible => _firstDownFlashTimer > 0;
+    internal double FirstDownFlashRemainingSeconds => _firstDownFlashTimer;
+    internal bool IsScoringDriveCardVisible => _scoringDrivePanel.Visible;
+    internal ScoringDriveCardData? ActiveScoringDriveCard => _activeScoringDriveCard;
+    internal bool HasScoringDriveCrestTexture =>
+        _scoringDriveCrest.Texture is { } texture && texture.GetWidth() > 0 && texture.GetHeight() > 0;
+    internal string ScoringDriveHeadlineText => _scoringDriveTitleLabel.Text;
+    internal string ScoringDriveTeamText => _scoringDriveTeamLabel.Text;
+    internal string ScoringDrivePlaysText => _scoringDrivePlaysValue.Text;
+    internal string ScoringDrivePlaysUnitText => _scoringDrivePlaysUnit.Text;
+    internal string ScoringDriveYardsText => _scoringDriveYardsValue.Text;
+    internal string ScoringDriveTopText => _scoringDriveTopValue.Text;
+    internal Rect2 ScoringDriveRectForCheck => _scoringDrivePanel.GetGlobalRect();
     internal bool BannerVisible => _bannerPanel.Visible;
     internal string BannerTitleText => _bannerTitle.Text;
     internal string BannerDetailText => _bannerDetail.Text;
     internal ExhibitionResultCue? LastDisplayedCue { get; private set; }
+
+    /// <summary>Applies presentation HUD preferences from <see cref="GameplayFeelConfig"/> (GF-02).</summary>
+    public void ApplyFeelConfig(GameplayFeelConfig feel)
+    {
+        ArgumentNullException.ThrowIfNull(feel);
+        _feel = feel;
+        RefreshMatchStatsPanel();
+    }
 
     public override void _Process(double delta)
     {
@@ -444,7 +514,17 @@ public sealed partial class ExhibitionHud : CanvasLayer
     {
         if (_bannerTimer <= 0 && _bannerPanel.Visible)
         {
-            HideBanner();
+            HideBannerCore();
+        }
+
+        if (_firstDownFlashTimer <= 0 && _downDistanceStripStyle.BgColor.A > 0f)
+        {
+            HideFirstDownFlash();
+        }
+
+        if (_scoringDriveTimer <= 0 && _scoringDrivePanel.Visible)
+        {
+            HideScoringDriveCard();
         }
     }
 
@@ -458,7 +538,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         foreach ((string name, Control control) in new (string, Control)[]
                  {
                      ("scorebug", _scorebugPanel), ("banner", _bannerPanel), ("ticker", _matchStatsPanel),
-                     ("player-card", _identityPanel), ("pressure-cue", _homeFieldPressureCue.Panel)
+                     ("scoring-drive", _scoringDrivePanel), ("player-card", _identityPanel),
+                     ("pressure-cue", _homeFieldPressureCue.Panel)
                  })
         {
             if (control.IsVisibleInTree())
@@ -470,23 +551,33 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
     /// <summary>
     /// The caller sheet carries the same drive line as the top-left ticker, so the ticker steps aside while the sheet
-    /// is up and its slot goes to the caller's previous-play card.
+    /// is up and its slot goes to the caller's previous-play card. Opening the caller sheet also dismisses any
+    /// lingering scoring-drive card before extra-point / next-play selection.
     /// </summary>
     public void SetMatchStatsSuppressed(bool suppressed)
     {
         _matchStatsSuppressed = suppressed;
-        _matchStatsPanel.Visible = _matchStatsWanted && !suppressed;
+        RefreshMatchStatsPanel();
+        if (suppressed)
+        {
+            HideScoringDriveCard();
+        }
     }
 
     private void AdvanceNotifications(double delta)
     {
-        if (_bannerTimer > 0 && double.IsFinite(delta) && delta > 0)
+        if (!double.IsFinite(delta) || delta <= 0)
+        {
+            return;
+        }
+
+        if (_bannerTimer > 0)
         {
             _bannerElapsed += delta;
             _bannerTimer -= delta;
             if (_bannerTimer <= 0)
             {
-                HideBanner();
+                HideBannerCore();
             }
             else
             {
@@ -494,6 +585,45 @@ public sealed partial class ExhibitionHud : CanvasLayer
                 float fadeOut = (float)Math.Clamp(_bannerTimer / 0.28, 0.0, 1.0);
                 float alpha = MathF.Min(fadeIn, fadeOut);
                 _bannerPanel.Modulate = new Color(1f, 1f, 1f, alpha);
+            }
+        }
+
+        if (_firstDownFlashTimer > 0)
+        {
+            _firstDownFlashElapsed += delta;
+            _firstDownFlashTimer -= delta;
+            if (_firstDownFlashTimer <= 0)
+            {
+                HideFirstDownFlash();
+            }
+            else
+            {
+                float fadeIn = (float)Math.Clamp(_firstDownFlashElapsed / 0.08, 0.0, 1.0);
+                float fadeOut = (float)Math.Clamp(_firstDownFlashTimer / 0.25, 0.0, 1.0);
+                float strength = MathF.Min(fadeIn, fadeOut);
+                _downDistanceStripStyle.BgColor = new Color(
+                    _firstDownFlashColor.R, _firstDownFlashColor.G, _firstDownFlashColor.B, 0.92f * strength);
+                Color labelColor = strength >= 0.35f
+                    ? UiTheme.ContrastOn(_firstDownFlashColor)
+                    : UiTheme.TextPrimary;
+                _downDistanceLabel.AddThemeColorOverride("font_color", labelColor);
+            }
+        }
+
+        if (_scoringDriveTimer > 0)
+        {
+            _scoringDriveElapsed += delta;
+            _scoringDriveTimer -= delta;
+            if (_scoringDriveTimer <= 0)
+            {
+                HideScoringDriveCard();
+            }
+            else
+            {
+                float fadeIn = (float)Math.Clamp(_scoringDriveElapsed / 0.14, 0.0, 1.0);
+                float fadeOut = (float)Math.Clamp(_scoringDriveTimer / 0.28, 0.0, 1.0);
+                float alpha = MathF.Min(fadeIn, fadeOut);
+                _scoringDrivePanel.Modulate = new Color(1f, 1f, 1f, alpha);
             }
         }
     }
@@ -551,11 +681,27 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _playClockLabel.AddThemeColorOverride("font_color", clockFg);
         _playClockStyle.BgColor = clockBg;
 
-        _downDistanceLabel.Text = snapshot.Phase == ExhibitionPhase.Final
+        _currentDownDistanceText = snapshot.Phase == ExhibitionPhase.Final
             ? "FINAL"
             : snapshot.Phase == ExhibitionPhase.Halftime
                 ? "HALFTIME"
                 : SituationDisplayFormatter.FormatDownDistance(snapshot);
+        if (_firstDownFlashTimer <= 0)
+        {
+            _downDistanceLabel.Text = _currentDownDistanceText;
+        }
+
+        // GF-04: ensure the scoring-drive card clears before extra-point setup, pre-snap, live play, or modals.
+        bool dismissScoringCard =
+            (snapshot.Phase == ExhibitionPhase.PlaySelection && snapshot.DownDistance.IsTryAttempt) ||
+            (snapshot.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay && snapshot.KickLive?.Outcome is null) ||
+            snapshot.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
+                ExhibitionPhase.OvertimeCoinToss;
+        if (dismissScoringCard)
+        {
+            HideScoringDriveCard();
+        }
+
         _homeFieldPressureCue.Sync(snapshot);
     }
 
@@ -571,19 +717,34 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(away);
 
+        _latestBoxScore = boxScore;
+        _latestHomeTeam = home;
+        _latestAwayTeam = away;
+
         bool show = snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap or
             ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall or ExhibitionPhase.BetweenPlays or
             ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak;
         _matchStatsWanted = show;
-        _matchStatsPanel.Visible = show && !_matchStatsSuppressed;
-        if (!show)
-        {
-            _matchStatsLabel.Text = string.Empty;
-            return;
-        }
+        _latestMatchStatsText = show
+            ? ExhibitionResultCueProjector.FormatMatchStatsStrip(
+                snapshot, boxScore, activeDrive, home, away, showDeveloperReadouts: true)
+            : string.Empty;
+        RefreshMatchStatsPanel();
 
-        _matchStatsLabel.Text = ExhibitionResultCueProjector.FormatMatchStatsStrip(
-            snapshot, boxScore, activeDrive, home, away);
+        if (_pendingScoringDrive is { } pending &&
+            ExhibitionResultCueProjector.FindScoringDriveCard(
+                boxScore, pending.Scorer, pending.DriveNumber, pending.Category, home, away) is { } resolvedCard)
+        {
+            _pendingScoringDrive = null;
+            ShowScoringDriveCard(resolvedCard, pending.DurationSeconds);
+        }
+    }
+
+    private void RefreshMatchStatsPanel()
+    {
+        bool visible = _matchStatsWanted && !_matchStatsSuppressed && _feel.ShowDeveloperHud;
+        _matchStatsPanel.Visible = visible;
+        _matchStatsLabel.Text = visible ? _latestMatchStatsText : string.Empty;
     }
 
     internal void UpdatePlayerIdentity(
@@ -642,7 +803,117 @@ public sealed partial class ExhibitionHud : CanvasLayer
     {
         ArgumentNullException.ThrowIfNull(cue);
         LastDisplayedCue = cue;
-        ShowBanner(cue.Title, cue.Detail, cue.AccentColor, cue.DurationSeconds, isResultCue: true);
+
+        switch (ExhibitionResultCueProjector.PresentationFor(cue.Category))
+        {
+            case ResultCuePresentation.CenterBanner:
+                HideFirstDownFlash();
+                HideScoringDriveCard();
+                ShowBanner(cue.Title, cue.Detail, cue.AccentColor, cue.DurationSeconds, isResultCue: true);
+                break;
+            case ResultCuePresentation.ScorebugStripFlash:
+                HideBannerCore();
+                HideScoringDriveCard();
+                ShowFirstDownFlash(cue);
+                break;
+            default:
+                if (cue.IsPlayResult)
+                {
+                    HideBannerCore();
+                    HideFirstDownFlash();
+                    HideScoringDriveCard();
+                }
+
+                break;
+        }
+
+        if (cue.Category is ResultCueCategory.Touchdown or ResultCueCategory.FieldGoalGood)
+        {
+            if (cue.ScoringDrive is { } card)
+            {
+                ShowScoringDriveCard(card, cue.DurationSeconds);
+            }
+            else if (cue.Category == ResultCueCategory.FieldGoalGood &&
+                     cue.ScoringTeam is { } scorer &&
+                     cue.DriveNumber is { } driveNumber)
+            {
+                if (_latestBoxScore is not null && _latestHomeTeam is not null && _latestAwayTeam is not null &&
+                    ExhibitionResultCueProjector.FindScoringDriveCard(
+                        _latestBoxScore, scorer, driveNumber, cue.Category, _latestHomeTeam, _latestAwayTeam) is { } resolved)
+                {
+                    ShowScoringDriveCard(resolved, cue.DurationSeconds);
+                }
+                else
+                {
+                    _pendingScoringDrive = (scorer, driveNumber, cue.Category, cue.DurationSeconds);
+                }
+            }
+        }
+    }
+
+    private void ShowFirstDownFlash(ExhibitionResultCue cue)
+    {
+        double duration = double.IsFinite(cue.DurationSeconds) && cue.DurationSeconds > 0
+            ? Math.Min(cue.DurationSeconds, ExhibitionResultCueProjector.FirstDownFlashMaxDurationSeconds)
+            : ExhibitionResultCueProjector.FirstDownFlashMaxDurationSeconds;
+        _firstDownFlashColor = cue.AccentColor;
+        _firstDownFlashTimer = duration;
+        _firstDownFlashElapsed = 0;
+        _downDistanceStripStyle.BgColor = new Color(
+            _firstDownFlashColor.R, _firstDownFlashColor.G, _firstDownFlashColor.B, 0.92f);
+        _downDistanceLabel.AddThemeColorOverride("font_color", UiTheme.ContrastOn(_firstDownFlashColor));
+        _downDistanceLabel.Text = "FIRST DOWN!";
+    }
+
+    private void HideFirstDownFlash()
+    {
+        _firstDownFlashTimer = 0;
+        _firstDownFlashElapsed = 0;
+        _downDistanceStripStyle.BgColor = new Color("#00000000");
+        _downDistanceLabel.AddThemeColorOverride("font_color", UiTheme.TextPrimary);
+        _downDistanceLabel.Text = _currentDownDistanceText;
+    }
+
+    private void ShowScoringDriveCard(ScoringDriveCardData card, double durationSeconds)
+    {
+        _activeScoringDriveCard = card;
+        _pendingScoringDrive = null;
+        Color accent = new(card.Team.PrimaryColorHex);
+        _scoringDriveStyle.BorderColor = accent;
+        _scoringDriveCrest.Texture = GetOrLoadTeamCrest(card.Team);
+        _scoringDriveTitleLabel.Text = card.Headline;
+        _scoringDriveTitleLabel.AddThemeColorOverride("font_color", UiTheme.Gold);
+        _scoringDriveTeamLabel.Text = card.Team.Abbreviation;
+        _scoringDrivePlaysValue.Text = card.PlaysText;
+        _scoringDrivePlaysUnit.Text = card.PlaysUnitText;
+        _scoringDriveYardsValue.Text = card.YardsText;
+        _scoringDriveTopValue.Text = card.TimeOfPossessionText;
+        _scoringDrivePanel.Modulate = Colors.White;
+        _scoringDrivePanel.Visible = true;
+        _scoringDriveTimer = double.IsFinite(durationSeconds) && durationSeconds > 0 ? durationSeconds : 2.6;
+        _scoringDriveElapsed = 0;
+    }
+
+    internal void HideScoringDriveCard()
+    {
+        _scoringDrivePanel.Visible = false;
+        _scoringDrivePanel.Modulate = Colors.White;
+        _scoringDriveTimer = 0;
+        _scoringDriveElapsed = 0;
+        _activeScoringDriveCard = null;
+        _pendingScoringDrive = null;
+    }
+
+    private Texture2D GetOrLoadTeamCrest(TeamDefinition team)
+    {
+        if (_teamCrestCache.TryGetValue(team.Id, out Texture2D? cached))
+        {
+            return cached;
+        }
+
+        Texture2D loaded = ExhibitionMenuUi.LoadTeamLogoTexture(team);
+        _teamCrestCache[team.Id] = loaded;
+        return loaded;
     }
 
     public void ShowBanner(string title, string detail, Color accent, double durationSeconds = 2.2,
@@ -670,9 +941,21 @@ public sealed partial class ExhibitionHud : CanvasLayer
         {
             _bannerTimer = 0.25;
         }
+
+        if (_scoringDrivePanel.Visible)
+        {
+            HideScoringDriveCard();
+        }
     }
 
     public void HideBanner()
+    {
+        HideBannerCore();
+        HideFirstDownFlash();
+        HideScoringDriveCard();
+    }
+
+    private void HideBannerCore()
     {
         _bannerPanel.Visible = false;
         _bannerPanel.Modulate = Colors.White;
@@ -693,9 +976,12 @@ public sealed partial class ExhibitionHud : CanvasLayer
         HidePostgame();
         LastDisplayedCue = null;
         _identityPanel.Visible = false;
-        _matchStatsPanel.Visible = false;
+        _latestMatchStatsText = string.Empty;
+        _latestBoxScore = null;
+        _latestHomeTeam = null;
+        _latestAwayTeam = null;
         _matchStatsWanted = false;
-        _matchStatsLabel.Text = string.Empty;
+        RefreshMatchStatsPanel();
         _homeFieldPressureCue.Hide();
     }
 
@@ -833,6 +1119,102 @@ public sealed partial class ExhibitionHud : CanvasLayer
     public void HidePostgame() => _postgameRoot.Visible = false;
 
     public void SetExportStatus(string message) => _exportStatusLabel.Text = message;
+
+    private (PanelContainer Panel, StyleBoxFlat Style, TextureRect Crest, Label Title, Label TeamAbbr,
+        Label PlaysValue, Label PlaysUnit, Label YardsValue, Label TopValue) BuildScoringDriveCard()
+    {
+        StyleBoxFlat style = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: new Color("#0a101be8"));
+        style.ContentMarginLeft = 12;
+        style.ContentMarginRight = 14;
+        style.ContentMarginTop = 8;
+        style.ContentMarginBottom = 8;
+
+        var panel = new PanelContainer
+        {
+            Name = "ScoringDriveCard",
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetLeft = -316,
+            OffsetRight = -16,
+            OffsetTop = 12,
+            OffsetBottom = 96,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        panel.AddThemeStyleboxOverride("panel", style);
+        AddChild(panel);
+
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 12);
+        panel.AddChild(row);
+
+        var crest = new TextureRect
+        {
+            Name = "ScoringDriveCrest",
+            CustomMinimumSize = new Vector2(44, 44),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        row.AddChild(crest);
+
+        var body = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        body.AddThemeConstantOverride("separation", 4);
+        row.AddChild(body);
+
+        var header = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        header.AddThemeConstantOverride("separation", 6);
+        body.AddChild(header);
+
+        Label title = UiTheme.Text("SCORING DRIVE", UiTheme.Label, 10, UiTheme.Gold, uppercase: true);
+        title.Name = "ScoringDriveTitle";
+        title.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        header.AddChild(title);
+
+        Label teamAbbr = UiTheme.Text(string.Empty, UiTheme.Heading, 11, UiTheme.TextSecondary, uppercase: true);
+        teamAbbr.Name = "ScoringDriveTeamAbbr";
+        teamAbbr.HorizontalAlignment = HorizontalAlignment.Right;
+        header.AddChild(teamAbbr);
+
+        var metrics = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        metrics.AddThemeConstantOverride("separation", 14);
+        body.AddChild(metrics);
+
+        (Label playsValue, Label playsUnit) = AddDriveMetricColumn(metrics, "ScoringDrivePlays", "0", "PLAYS");
+        (Label yardsValue, _) = AddDriveMetricColumn(metrics, "ScoringDriveYards", "0", "YARDS");
+        (Label topValue, _) = AddDriveMetricColumn(metrics, "ScoringDriveTop", "0:00", "TIME");
+
+        return (panel, style, crest, title, teamAbbr, playsValue, playsUnit, yardsValue, topValue);
+    }
+
+    private static (Label Value, Label Unit) AddDriveMetricColumn(
+        HBoxContainer parent, string namePrefix, string initialValue, string unitText)
+    {
+        var col = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        col.AddThemeConstantOverride("separation", 0);
+        parent.AddChild(col);
+
+        Label value = UiTheme.Text(initialValue, UiTheme.Display, 18, UiTheme.TextPrimary);
+        value.Name = $"{namePrefix}Value";
+        col.AddChild(value);
+
+        Label unit = UiTheme.Text(unitText, UiTheme.Label, 9, UiTheme.TextMuted, uppercase: true);
+        unit.Name = $"{namePrefix}Unit";
+        col.AddChild(unit);
+
+        return (value, unit);
+    }
 
     private static (ColorRect Accent, Label PossDot, Label Abbr, Label Score)
         BuildTeamBugSlot(HBoxContainer parent, string abbr, bool mirrored)

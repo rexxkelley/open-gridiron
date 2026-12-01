@@ -220,6 +220,9 @@ internal static class ConditionAndStatsChecks
             "A downed live punt must read PUNT DOWNED.");
         Require(Cue(KickKind.Kickoff, KickResultKind.Downed).Title == "KICK DOWNED",
             "A downed kickoff keeps its kickoff wording.");
+        ExhibitionResultCue blockedPunt = Cue(KickKind.Punt, KickResultKind.Blocked);
+        Require(blockedPunt.Category == ResultCueCategory.KickBlocked && blockedPunt.Title == "PUNT BLOCKED!",
+            $"A blocked live punt must project to KickBlocked / PUNT BLOCKED!, got {blockedPunt.Category} / '{blockedPunt.Title}'.");
     }
 
     private static void CheckPlayResultCuesScorebugStatsAndZeroStale(Node3D host, ExhibitionSnapshot baseSnapshot)
@@ -397,12 +400,54 @@ internal static class ConditionAndStatsChecks
             Require(timeoutCue.Category == ResultCueCategory.Timeout && timeoutCue.Title == "TIMEOUT",
                 "Timeout event must produce TIMEOUT cue.");
 
-            // i) MatchStats strip parity with ExhibitionBoxScore
+            // i) GF-02: Developer readouts (drive chip & stats strip) are hidden by default and restored by GameplayFeelConfig toggle.
+            Require(!GameplayFeelConfig.Default.ShowDeveloperHud,
+                "GameplayFeelConfig.Default.ShowDeveloperHud must default to false (GF-02).");
+            string emptyDriveChip = ExhibitionResultCueProjector.FormatDriveChip(
+                tdCommit.After, recorder.GetActiveDrive(), home, away, showDeveloperReadouts: false);
+            string emptyStrip = ExhibitionResultCueProjector.FormatMatchStatsStrip(
+                tdCommit.After, boxAfterTd, recorder.GetActiveDrive(), home, away, showDeveloperReadouts: false);
+            Require(emptyDriveChip.Length == 0 && emptyStrip.Length == 0,
+                "FormatDriveChip and FormatMatchStatsStrip must return empty text when developer readouts are off.");
+
+            string tempFeelPath = Path.Combine(Path.GetTempPath(), $"og-gf02-{Guid.NewGuid():N}.json");
+            try
+            {
+                File.WriteAllText(tempFeelPath, "{\"showDeveloperHud\": true}");
+                GameplayFeelConfig loadedOn = GameplayFeelConfig.Load(tempFeelPath);
+                Require(loadedOn.ShowDeveloperHud, "GameplayFeelConfig.Load must honor showDeveloperHud=true.");
+
+                File.WriteAllText(tempFeelPath, "{}");
+                GameplayFeelConfig loadedDefault = GameplayFeelConfig.Load(tempFeelPath);
+                Require(!loadedDefault.ShowDeveloperHud, "GameplayFeelConfig.Load must default showDeveloperHud to false.");
+            }
+            finally
+            {
+                if (File.Exists(tempFeelPath))
+                {
+                    File.Delete(tempFeelPath);
+                }
+            }
+
             hud.UpdateMatchStats(tdCommit.After, boxAfterTd, recorder.GetActiveDrive(), home, away);
+            Require(!hud.IsMatchStatsVisible && hud.MatchStatsText.Length == 0,
+                $"HUD MatchStatsPill must stay hidden by default under GF-02, got visible={hud.IsMatchStatsVisible}, text='{hud.MatchStatsText}'.");
+
+            hud.ApplyFeelConfig(GameplayFeelConfig.Default with { ShowDeveloperHud = true });
             Require(hud.IsMatchStatsVisible &&
                     hud.MatchStatsText.Contains($"{away.Abbreviation} 65y", StringComparison.Ordinal) &&
                     hud.MatchStatsText.Contains($"{home.Abbreviation} -10y", StringComparison.Ordinal),
-                $"HUD MatchStatsText must agree with BoxScore totals, got '{hud.MatchStatsText}'.");
+                $"Toggling ShowDeveloperHud=true must restore HUD MatchStatsText with BoxScore parity, got '{hud.MatchStatsText}'.");
+
+            hud.ApplyFeelConfig(GameplayFeelConfig.Default);
+            Require(!hud.IsMatchStatsVisible && hud.MatchStatsText.Length == 0,
+                "Toggling ShowDeveloperHud back to false must hide the developer readout immediately.");
+
+            // j) GF-03: Exhaustive cue-category routing check covering every ResultCueCategory value.
+            CheckAllResultCueCategories(hud, home, away, awayBallReg);
+
+            // k) GF-04: Scoring-drive card (crest, plays, yards, TOP) matches box score and never overlaps extra-point setup.
+            CheckScoringDriveCard(hud, tdCommit, tdCue, boxAfterTd, fgCommit, fgCue, boxAfterFg, home, away);
         }
         finally
         {
@@ -410,7 +455,7 @@ internal static class ConditionAndStatsChecks
             hud.QueueFree();
         }
 
-        // 2. End-to-end live AI exhibition run + Rematch: verify 1 cue per play, 2MW, Stats parity, and zero stale banners!
+        // 2. End-to-end live AI exhibition run + Rematch: verify 1 cue per play, GF-02/03/04 invariants, and zero stale banners!
         ExhibitionConfig gameConfig = baseSnapshot.Config with
         {
             HomeTeamId = home.Id,
@@ -426,8 +471,10 @@ internal static class ConditionAndStatsChecks
         try
         {
             bool sawTwoMinuteWarning = false;
-            bool sawNonScoringPlayCue = false;
-            bool sawStatsOnHud = false;
+            bool sawBigNonScoringBanner = false;
+            bool sawFirstDownStripFlash = false;
+            bool sawRoutineNoBanner = false;
+            bool sawScoringDriveCard = false;
 
             for (int tick = 0; tick < 80_000 && controller.Match.Snapshot.Phase != ExhibitionPhase.Final; tick++)
             {
@@ -437,35 +484,81 @@ internal static class ConditionAndStatsChecks
                 }
 
                 ExhibitionCommit commit = controller.AdvanceOneAuthoritativeTick();
+                Require(!controller.Hud.IsMatchStatsVisible,
+                    "GF-02: Default AI exhibition must never show the developer MatchStatsPill.");
+
                 if (commit.After.Phase == ExhibitionPhase.LivePlay && !commit.After.DownDistance.IsKickoff)
                 {
-                    Require(!controller.Hud.BannerVisible,
-                        $"Stale result banner '{controller.Hud.BannerTitleText}' must remain hidden during LivePlay (before={commit.Before.Phase}, after={commit.After.Phase}).");
+                    Require(!controller.Hud.BannerVisible && !controller.Hud.IsFirstDownFlashVisible &&
+                            !controller.Hud.IsScoringDriveCardVisible,
+                        $"Stale HUD cue must remain hidden during LivePlay (banner='{controller.Hud.BannerTitleText}', flash={controller.Hud.IsFirstDownFlashVisible}, card={controller.Hud.IsScoringDriveCardVisible}).");
+                }
+
+                if (commit.After.DownDistance.IsTryAttempt &&
+                    commit.After.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay)
+                {
+                    Require(!controller.Hud.IsScoringDriveCardVisible,
+                        $"GF-04: Scoring-drive card must never overlap extra-point setup (phase={commit.After.Phase}).");
                 }
 
                 if (commit.Events.Any(static e => e.Kind == ExhibitionEventKind.TwoMinuteWarning))
                 {
-                    sawTwoMinuteWarning = controller.Hud.BannerVisible &&
-                        controller.Hud.BannerTitleText == "TWO-MINUTE WARNING";
+                    sawTwoMinuteWarning = controller.Hud.LastDisplayedCue is
+                    {
+                        Category: ResultCueCategory.TwoMinuteWarning,
+                        Title: "TWO-MINUTE WARNING"
+                    } && !controller.Hud.BannerVisible;
                 }
 
-                if (controller.Hud.IsMatchStatsVisible && controller.Stats.BuildBoxScore().Home.Plays > 0)
+                if (commit.Play is not null && controller.Hud.LastDisplayedCue is { IsPlayResult: true } cue)
                 {
-                    sawStatsOnHud = true;
-                }
+                    ResultCuePresentation expected = ExhibitionResultCueProjector.PresentationFor(cue.Category);
+                    if (expected == ResultCuePresentation.ScorebugStripFlash)
+                    {
+                        Require(!controller.Hud.BannerVisible && controller.Hud.IsFirstDownFlashVisible &&
+                                controller.Hud.FirstDownFlashRemainingSeconds <= ExhibitionResultCueProjector.FirstDownFlashMaxDurationSeconds,
+                            $"GF-03: FirstDown must flash the scorebug strip (<=1.2s) with no centre banner.");
+                        sawFirstDownStripFlash = true;
+                    }
+                    else if (expected == ResultCuePresentation.None)
+                    {
+                        Require(!controller.Hud.BannerVisible && !controller.Hud.IsFirstDownFlashVisible,
+                            $"GF-03: Routine cue category {cue.Category} must not show a centre banner or first-down flash.");
+                        sawRoutineNoBanner = true;
+                    }
+                    else if (expected == ResultCuePresentation.CenterBanner &&
+                             commit.Play.Ruling.ScoringKind == ScoringKind.None)
+                    {
+                        Require(controller.Hud.BannerVisible,
+                            $"GF-03: Big non-scoring moment {cue.Category} must show a centre banner.");
+                        sawBigNonScoringBanner = true;
+                    }
 
-                if (commit.Play is not null &&
-                    commit.Play.Ruling.ScoringKind == ScoringKind.None &&
-                    controller.Hud.BannerVisible)
-                {
-                    sawNonScoringPlayCue = true;
+                    if (controller.Hud.IsScoringDriveCardVisible && controller.Hud.ActiveScoringDriveCard is { } card)
+                    {
+                        ExhibitionBoxScore liveBox = controller.Stats.BuildBoxScore();
+                        DriveSummary? matching = liveBox.Drives.LastOrDefault(d =>
+                            d.DriveNumber == card.DriveNumber && d.Team == (card.Team.Id == home.Id ? TeamSide.Home : TeamSide.Away));
+                        Require(matching is not null &&
+                                matching.Plays == card.Plays &&
+                                ExhibitionResultCueProjector.FormatWholeYards(matching.Yards) == card.YardsText &&
+                                ExhibitionResultCueProjector.FormatClockTicks(matching.TimeOfPossessionTicks) == card.TimeOfPossessionText &&
+                                controller.Hud.HasScoringDriveCrestTexture,
+                            $"GF-04: Live scoring-drive card must match BoxScore.Drives (card={card.Plays}/{card.YardsText}/{card.TimeOfPossessionText}).");
+                        sawScoringDriveCard = true;
+                    }
                 }
             }
 
             Require(controller.Match.Snapshot.Phase == ExhibitionPhase.Final, "AI game must reach Final.");
-            Require(sawTwoMinuteWarning, "180s regulation game must surface TWO-MINUTE WARNING cue.");
-            Require(sawNonScoringPlayCue, "Non-scoring scrimmage plays must surface committed result cues.");
-            Require(sawStatsOnHud, "HUD MatchStatsPill must display live team/drive totals during gameplay.");
+            Require(sawTwoMinuteWarning, "180s regulation game must record TWO-MINUTE WARNING cue without a centre banner.");
+            Require(sawFirstDownStripFlash, "180s regulation game must flash the scorebug strip on a FirstDown without a centre banner.");
+            Require(sawRoutineNoBanner, "180s regulation game must suppress centre banners on routine plays.");
+            Require(sawBigNonScoringBanner, "180s regulation game must show centre banners for big non-scoring moments (sacks/turnovers/missed kicks).");
+            if (controller.Stats.BuildBoxScore().ScoringPlays.Any(static s => s.Kind is ScoringKind.Touchdown or ScoringKind.FieldGoal))
+            {
+                Require(sawScoringDriveCard, "Scoring plays in the live game must surface the GF-04 scoring-drive card.");
+            }
 
             // Strictly 1 result cue per completed play in the match!
             IReadOnlyList<ExhibitionResultCue> cues = controller.ResultCueHistoryForCheck;
@@ -476,24 +569,209 @@ internal static class ConditionAndStatsChecks
             Require(uniquePlays.Count == cues.Count,
                 "Duplicate result cues were emitted for the same (MatchId, PlayNumber).");
 
-            // Rematch must clear all transient banners, cue history, and match stats with zero stale notifications!
+            // Rematch must clear all transient banners, strip flashes, scoring-drive cards, cue history, and match stats!
             int oldMatchId = controller.Match.Snapshot.MatchId.Value;
             controller.Hud.ShowBanner("STALE TEST", "Should clear on rematch", Colors.Red, 5.0);
             Require(controller.Hud.BannerVisible, "Test banner must be visible before rematch.");
             controller.PerformRematchForCheck();
             Require(!controller.Hud.BannerVisible &&
+                    !controller.Hud.IsFirstDownFlashVisible &&
+                    !controller.Hud.IsScoringDriveCardVisible &&
                     controller.Hud.LastDisplayedCue is null &&
                     controller.ResultCueHistoryForCheck.Count == 0 &&
                     controller.Match.Snapshot.MatchId.Value == oldMatchId + 1 &&
                     controller.Match.Snapshot.Score.HomeScore == 0 &&
                     controller.Match.Snapshot.Score.AwayScore == 0,
-                "Rematch must clear all transient banners and stats with zero stale notifications.");
+                "Rematch must clear all transient banners, flashes, drive cards, and stats with zero stale notifications.");
         }
         finally
         {
             host.RemoveChild(controller);
             controller.QueueFree();
         }
+    }
+
+    private static void CheckAllResultCueCategories(
+        ExhibitionHud hud,
+        TeamDefinition home,
+        TeamDefinition away,
+        ExhibitionSnapshot scoreboardSnapshot)
+    {
+        HashSet<ResultCueCategory> expectedBanners =
+        [
+            ResultCueCategory.Touchdown,
+            ResultCueCategory.FieldGoalGood,
+            ResultCueCategory.ExtraPointGood,
+            ResultCueCategory.TwoPointGood,
+            ResultCueCategory.Safety,
+            ResultCueCategory.Interception,
+            ResultCueCategory.FumbleLost,
+            ResultCueCategory.TurnoverOnDowns,
+            ResultCueCategory.Sack,
+            ResultCueCategory.FieldGoalMissed,
+            ResultCueCategory.ExtraPointMissed,
+            ResultCueCategory.KickBlocked
+        ];
+
+        ResultCueCategory[] allCategories = Enum.GetValues<ResultCueCategory>();
+        Require(allCategories.Length >= 25,
+            $"Expected full ResultCueCategory coverage (>=25 categories), found {allCategories.Length}.");
+
+        hud.UpdateScoreboard(scoreboardSnapshot, home, away);
+        string liveDownDistance = hud.DownDistanceText;
+
+        int playNum = 100;
+        foreach (ResultCueCategory category in allCategories)
+        {
+            hud.ResetTransientState();
+            hud.UpdateScoreboard(scoreboardSnapshot, home, away);
+
+            ResultCuePresentation expected = expectedBanners.Contains(category)
+                ? ResultCuePresentation.CenterBanner
+                : category == ResultCueCategory.FirstDown
+                    ? ResultCuePresentation.ScorebugStripFlash
+                    : ResultCuePresentation.None;
+
+            ResultCuePresentation actual = ExhibitionResultCueProjector.PresentationFor(category);
+            Require(actual == expected,
+                $"GF-03: PresentationFor({category}) expected {expected}, got {actual}.");
+
+            bool isPlayResult = category is not (ResultCueCategory.TwoMinuteWarning or ResultCueCategory.Timeout or
+                ResultCueCategory.QuarterEnded or ResultCueCategory.CoinToss);
+            double duration = category == ResultCueCategory.FirstDown ? 1.9 : 2.0; // Oversized FirstDown must still cap at <=1.2s.
+            var cue = new ExhibitionResultCue(1, playNum++, isPlayResult, category,
+                category.ToString().ToUpperInvariant(), "Detail", Colors.Gold, duration, 0.5);
+            hud.ShowResultCue(cue);
+
+            switch (expected)
+            {
+                case ResultCuePresentation.CenterBanner:
+                    Require(hud.BannerVisible && !hud.IsFirstDownFlashVisible,
+                        $"GF-03: Category {category} must show a centre banner without flashing the first-down strip.");
+                    break;
+                case ResultCuePresentation.ScorebugStripFlash:
+                    Require(!hud.BannerVisible && hud.IsFirstDownFlashVisible,
+                        "GF-03: FirstDown must flash the scorebug down-and-distance strip and suppress the centre banner.");
+                    Require(hud.FirstDownFlashRemainingSeconds > 0 &&
+                            hud.FirstDownFlashRemainingSeconds <= ExhibitionResultCueProjector.FirstDownFlashMaxDurationSeconds,
+                        $"GF-03: FirstDown strip flash duration must be <= 1.2s, got {hud.FirstDownFlashRemainingSeconds:0.###}s.");
+                    Require(hud.DownDistanceText == "FIRST DOWN!",
+                        $"GF-03: Scorebug strip must show FIRST DOWN! during flash, got '{hud.DownDistanceText}'.");
+                    // Scoreboard refresh ticks during the flash must not clobber the flash text.
+                    hud.UpdateScoreboard(scoreboardSnapshot, home, away);
+                    Require(hud.DownDistanceText == "FIRST DOWN!",
+                        "GF-03: UpdateScoreboard must preserve active FirstDown strip flash until it expires.");
+                    hud.AdvanceNotificationsForCheck(1.25);
+                    Require(!hud.IsFirstDownFlashVisible && hud.DownDistanceText == liveDownDistance,
+                        $"GF-03: After 1.25s, FirstDown strip flash must clear and restore '{liveDownDistance}', got '{hud.DownDistanceText}'.");
+                    break;
+                default:
+                    Require(!hud.BannerVisible && !hud.IsFirstDownFlashVisible,
+                        $"GF-03: Category {category} must not show a centre banner or first-down strip flash.");
+                    break;
+            }
+        }
+    }
+
+    private static void CheckScoringDriveCard(
+        ExhibitionHud hud,
+        ExhibitionCommit tdCommit,
+        ExhibitionResultCue tdCue,
+        ExhibitionBoxScore boxAfterTd,
+        ExhibitionCommit fgCommit,
+        ExhibitionResultCue fgCue,
+        ExhibitionBoxScore boxAfterFg,
+        TeamDefinition home,
+        TeamDefinition away)
+    {
+        hud.ResetTransientState();
+        hud.UpdateScoreboard(tdCommit.After with { Phase = ExhibitionPhase.BetweenPlays }, home, away);
+
+        // 1. Touchdown scoring-drive card matches BoxScore.Drives (2 plays, 65 yds, 1:00) and displays team crest.
+        DriveSummary tdDrive = boxAfterTd.Drives.Last(d => d.Team == TeamSide.Away && d.DriveNumber == 2);
+        hud.ShowResultCue(tdCue);
+        Require(hud.IsScoringDriveCardVisible &&
+                hud.HasScoringDriveCrestTexture &&
+                hud.ScoringDriveHeadlineText == "SCORING DRIVE" &&
+                hud.ScoringDriveTeamText == away.Abbreviation &&
+                hud.ScoringDrivePlaysText == tdDrive.Plays.ToString(CultureInfo.InvariantCulture) &&
+                hud.ScoringDrivePlaysUnitText == "PLAYS" &&
+                hud.ScoringDriveYardsText == ExhibitionResultCueProjector.FormatWholeYards(tdDrive.Yards) &&
+                hud.ScoringDriveTopText == ExhibitionResultCueProjector.FormatClockTicks(tdDrive.TimeOfPossessionTicks),
+            $"GF-04: TD scoring-drive card mismatch: visible={hud.IsScoringDriveCardVisible}, crest={hud.HasScoringDriveCrestTexture}, " +
+            $"plays={hud.ScoringDrivePlaysText}, yards={hud.ScoringDriveYardsText}, top={hud.ScoringDriveTopText}.");
+
+        // Spatial non-overlap against scorebug, banner, and bottom extra-point setup areas.
+        Rect2 cardRect = hud.ScoringDriveRectForCheck;
+        Rect2 scorebugRect = hud.ScorebugRectForCheck;
+        Require(!cardRect.Intersects(scorebugRect),
+            $"GF-04: Scoring-drive card {cardRect} must not intersect scorebug {scorebugRect}.");
+        foreach ((string name, Rect2 rect) in hud.VisibleSurfacesForCheck())
+        {
+            if (name != "scoring-drive")
+            {
+                Require(!cardRect.Intersects(rect),
+                    $"GF-04: Scoring-drive card {cardRect} must not intersect HUD surface '{name}' {rect}.");
+            }
+        }
+
+        // Temporal guarantee: entering extra-point PlaySelection or PreSnap, or opening the caller sheet, dismisses the card.
+        hud.UpdateScoreboard(tdCommit.After with { Phase = ExhibitionPhase.PlaySelection }, home, away);
+        Require(!hud.IsScoringDriveCardVisible,
+            "GF-04: Scoring-drive card must dismiss when entering extra-point PlaySelection setup.");
+
+        hud.ShowResultCue(tdCue);
+        Require(hud.IsScoringDriveCardVisible, "GF-04: Scoring-drive card must reappear on TD cue.");
+        hud.UpdateScoreboard(tdCommit.After with { Phase = ExhibitionPhase.PreSnap }, home, away);
+        Require(!hud.IsScoringDriveCardVisible,
+            "GF-04: Scoring-drive card must dismiss when entering extra-point PreSnap setup.");
+
+        hud.ShowResultCue(tdCue);
+        hud.SetMatchStatsSuppressed(true);
+        Require(!hud.IsScoringDriveCardVisible,
+            "GF-04: Scoring-drive card must dismiss when the play-caller/try-choice sheet opens.");
+        hud.SetMatchStatsSuppressed(false);
+
+        // 2. Field goal scoring-drive card matches BoxScore.Drives (1 play, 0 yds, 0:20) and handles singular "PLAY".
+        DriveSummary fgDrive = boxAfterFg.Drives.Last(d => d.Team == TeamSide.Home && d.DriveNumber == 3);
+        hud.UpdateScoreboard(fgCommit.After with { Phase = ExhibitionPhase.BetweenPlays }, home, away);
+        hud.ShowResultCue(fgCue);
+        Require(hud.IsScoringDriveCardVisible &&
+                hud.HasScoringDriveCrestTexture &&
+                hud.ScoringDriveHeadlineText == "FIELD GOAL DRIVE" &&
+                hud.ScoringDriveTeamText == home.Abbreviation &&
+                hud.ScoringDrivePlaysText == fgDrive.Plays.ToString(CultureInfo.InvariantCulture) &&
+                hud.ScoringDrivePlaysUnitText == "PLAY" &&
+                hud.ScoringDriveYardsText == ExhibitionResultCueProjector.FormatWholeYards(fgDrive.Yards) &&
+                hud.ScoringDriveTopText == ExhibitionResultCueProjector.FormatClockTicks(fgDrive.TimeOfPossessionTicks),
+            $"GF-04: FG scoring-drive card mismatch: plays={hud.ScoringDrivePlaysText} {hud.ScoringDrivePlaysUnitText}, " +
+            $"yards={hud.ScoringDriveYardsText}, top={hud.ScoringDriveTopText}.");
+
+        // 3. Live field goal path (ProjectKickoffOutcomeCue without embedded ScoringDrive) resolves from BoxScore!
+        hud.ResetTransientState();
+        hud.UpdateScoreboard(fgCommit.After with { Phase = ExhibitionPhase.DeadBall }, home, away);
+        hud.UpdateMatchStats(fgCommit.After with { Phase = ExhibitionPhase.DeadBall }, boxAfterFg, null, home, away);
+        ExhibitionResultCue liveFgCue = ExhibitionResultCueProjector.ProjectKickoffOutcomeCue(
+            fgCommit.Before, fgCommit.After, fgCommit.Play!.Kick!, ImmutableArray<ExhibitionEvent>.Empty, home, away);
+        hud.ShowResultCue(liveFgCue);
+        Require(hud.IsScoringDriveCardVisible &&
+                hud.ScoringDrivePlaysText == "1" &&
+                hud.ScoringDriveYardsText == "0" &&
+                hud.ScoringDriveTopText == "0:20",
+            "GF-04: Live FieldGoalGood cue must resolve and display the committed BoxScore drive summary.");
+
+        // 4. Fractional-yard rounding parity with GameReportExporter (MidpointRounding.AwayFromZero: 42.5 -> 43).
+        var halfYardDrive = new DriveSummary(9, TeamSide.Home, 1, 18000, 25f, 5, 42.5f, 5400, PlayOutcomeKind.Touchdown, 6);
+        ScoringDriveCardData roundedCard = ScoringDriveCardData.FromDrive(home, ResultCueCategory.Touchdown, halfYardDrive);
+        Require(roundedCard.YardsText == "43" && roundedCard.TimeOfPossessionText == "1:30",
+            $"GF-04: Half-yard drive must match box-score rounding (43 yds, 1:30), got {roundedCard.YardsText} yds, {roundedCard.TimeOfPossessionText}.");
+
+        // 5. Defensive touchdown without an offensive drive does not show an empty scoring-drive card.
+        ExhibitionResultCue pickSixCue = new(1, 99, true, ResultCueCategory.Touchdown,
+            "PICK-SIX TOUCHDOWN!", $"{home.City} {home.Name} +6", Colors.Blue, 2.8, 1.45);
+        hud.ShowResultCue(pickSixCue);
+        Require(hud.BannerVisible && !hud.IsScoringDriveCardVisible,
+            "GF-04: Defensive TD with no offensive DriveSummary must show the banner without a bogus drive card.");
     }
 
     private static ExhibitionCommit SyntheticPlayCommit(
