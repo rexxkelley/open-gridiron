@@ -245,3 +245,34 @@ were integrated:
 - `dotnet format OpenGridiron.sln --verify-no-changes --no-restore`: exit 0.
 - `actionlint 1.7.12` on `.github/workflows/ci.yml` and
   `.github/workflows/benchmarks.yml`: exit 0.
+
+## Review capture (M7 GF-01)
+
+One command records the AI-vs-AI review through Godot Movie Maker at 1280×720 and 30 fps with audio, then builds a
+24-tile frame sheet. It needs a GPU window, so it does not run headless. Local authoring tooling only: it is not part
+of CI or release builds.
+
+```powershell
+.\scripts\capture-review.ps1                      # 7200 frames = 4 minutes -> TestResults/review-capture/
+.\scripts\capture-review.ps1 -Frames 1350         # 45-second smoke run
+.\scripts\capture-review.ps1 -OutDir D:\captures\after-gf02 -NoSheet
+```
+
+Outputs in the output directory: `review.avi` (MJPEG video plus PCM audio), `review.sheet.png`, and
+`capture-log.txt`. The sheet comes from `scripts/review-frame-sheet.ps1`, which uses `ffmpeg` from `PATH` or the
+WinGet package folder (`winget install Gyan.FFmpeg`) and also prints the mean and max audio level; without ffmpeg,
+pass `-NoSheet` and keep the `.avi`.
+
+The fixture is fixed in `ReviewFinalCapture.cs`: Harbor Sentinels (home) vs Cascadia Timber, both AI, seed 42, 300 s
+quarters, default gameplay feel. Godot's `--fixed-fps 30` gives every frame the same delta, so the production
+controller loop produces the same play sequence on every run. `capture-log.txt` records the final snapshot, the box
+score, every result cue and a SHA-256 over them; two runs on the same build must print the same `sha256=`. Its
+`look` lines record the live renderer, anti-aliasing and the effective `WorldEnvironment` (tonemap, SSAO, SSIL, glow,
+colour adjustment) and the vignette, which shows whether the M7 grade is active in the capture.
+
+Equivalent manual command (the window flags precede `--`, the review flags follow it):
+
+```powershell
+& "C:\Program Files\Godot 4\Godot_v4.7.2-stable_mono_win64_console.exe" --path src/OpenGridiron.Client `
+    --write-movie out/review.avi --fixed-fps 30 --resolution 1280x720 -- --review-movie out --review-frames 7200
+```

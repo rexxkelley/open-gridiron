@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Stats;
 using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Client;
@@ -682,6 +685,101 @@ public sealed partial class MainMenuRouter
         }
 
         throw new InvalidOperationException($"{tag}: the full game did not reach Final.");
+    }
+
+    /// <summary>Fixed review fixture: teams, seed and quarter length never change so every capture is comparable.</summary>
+    internal const ulong ReviewMovieSeed = 42;
+
+    /// <summary>
+    /// Movie Maker review (<c>--review-movie &lt;dir&gt; [--review-frames N]</c>, default 7200 frames = 4 minutes at
+    /// 30 fps). Runs the production exhibition AI vs AI on the fixed fixture, lets the controller's own
+    /// <c>_Process</c> loop play it, then writes <c>capture-log.txt</c> (final snapshot, box score, result cues and a
+    /// SHA-256 over them). Under <c>--fixed-fps</c> every frame has the same delta, so two runs match exactly.
+    /// </summary>
+    private async void RunReviewMovieCapture(string outputDir, string frames)
+    {
+        try
+        {
+            if (!int.TryParse(frames, NumberStyles.Integer, CultureInfo.InvariantCulture, out int target) ||
+                target is < 1 or > 1_000_000)
+            {
+                throw new ArgumentException($"--review-frames must be 1..1000000, got '{frames}'.");
+            }
+
+            Directory.CreateDirectory(outputDir);
+            TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+            TeamDefinition home = catalog.Teams[1];
+            TeamDefinition away = catalog.Teams[0];
+            var config = new ExhibitionConfig(home.Id, away.Id, ControlMode.Ai, ControlMode.Ai,
+                RulesetCatalog.Pro2025, ReviewMovieSeed, 300, OvertimeEnabled: false);
+            StartExhibition(config, GameplayFeelConfig.Default);
+            ExhibitionController controller = _exhibition!;
+
+            for (int frame = 0; frame < target; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            }
+
+            ExhibitionSnapshot s = controller.Match.Snapshot;
+            var body = new StringBuilder();
+            body.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                $"fixture home={home.Id} away={away.Id} seed={ReviewMovieSeed} quarter=300 frames={target}"));
+            body.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                $"final phase={s.Phase} play={s.PlayNumber} tick={s.GameTick.Value} score={s.Score.HomeScore}-{s.Score.AwayScore}"));
+            body.AppendLine(GameReportExporter.FormatSummaryText(controller.Stats.BuildBoxScore(), s, home, away));
+            foreach (ExhibitionResultCue cue in controller.ResultCueHistoryForCheck)
+            {
+                body.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                    $"cue play={cue.PlayNumber} {cue.Category} | {cue.Title} | {cue.Detail}"));
+            }
+
+            string text = body.ToString();
+            string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+            File.WriteAllText(Path.Combine(outputDir, "capture-log.txt"),
+                text + "sha256=" + hash + System.Environment.NewLine + DescribeLookSettings());
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_REVIEW_MOVIE_OK frames={target} play={s.PlayNumber} score={s.Score.HomeScore}-{s.Score.AwayScore} sha256={hash}"));
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    /// <summary>Reads the live environment so a capture proves which M7 grade and quality settings were active.</summary>
+    private string DescribeLookSettings()
+    {
+        var look = new StringBuilder();
+        Viewport viewport = GetViewport();
+        look.AppendLine(string.Create(CultureInfo.InvariantCulture,
+            $"look movie_feature={OS.HasFeature("movie")} renderer={RenderingServer.GetCurrentRenderingMethod()} " +
+            $"driver={RenderingServer.GetCurrentRenderingDriverName()} size={viewport.GetVisibleRect().Size} " +
+            $"msaa3d={viewport.Msaa3D} screen_space_aa={viewport.ScreenSpaceAA}"));
+        foreach (Node node in GetTree().Root.FindChildren("*", "WorldEnvironment", owned: false))
+        {
+            if (node is WorldEnvironment { Environment: { } env })
+            {
+                look.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                    $"look env={node.Name} tonemap={env.TonemapMode} exposure={env.TonemapExposure:0.##} " +
+                    $"ssao={env.SsaoEnabled} ssil={env.SsilEnabled} glow={env.GlowEnabled} " +
+                    $"adjust={env.AdjustmentEnabled} sat={env.AdjustmentSaturation:0.##} contrast={env.AdjustmentContrast:0.##}"));
+            }
+        }
+
+        if (viewport.FindWorld3D()?.Environment is { } active)
+        {
+            look.AppendLine(string.Create(CultureInfo.InvariantCulture,
+                $"look effective_world_env tonemap={active.TonemapMode} ssao={active.SsaoEnabled} ssil={active.SsilEnabled} glow={active.GlowEnabled} adjust={active.AdjustmentEnabled}"));
+        }
+
+        foreach (Node node in GetTree().Root.FindChildren(StadiumPresentation.VignetteName, "CanvasLayer", owned: false))
+        {
+            look.AppendLine(string.Create(CultureInfo.InvariantCulture, $"look vignette={node.Name} visible={((CanvasLayer)node).Visible}"));
+        }
+
+        return look.ToString();
     }
 
     /// <summary>Ruleset progression, except the first drive after the opening kickoff starts at the forced down.</summary>
