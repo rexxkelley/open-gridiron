@@ -52,7 +52,14 @@ internal sealed class PlayCameraRig
 {
     internal const float StandardPreSnapFovDegrees = 58f;
     internal const float PlayArtPullbackFovDegrees = 61f;
-    internal const float LiveFollowFovDegrees = 56f;
+    // GF-13: live play tightens through FOV (56 -> 48 deg, ~19% taller players) rather than distance, so the
+    // settled camera keeps its >=10 m stand-off behind the carrier.
+    internal const float LiveFollowFovDegrees = 48f;
+
+    // GF-13: pre-snap starts 15% closer and lets outside receivers sit nearer the frame edge; formation framing
+    // still backs the camera out for wide sets.
+    internal const float PreSnapDistanceScale = 0.85f;
+    internal const float OffensePreSnapHorizontalMargin = 0.88f;
     internal const float PassFlightFovDegrees = 57f;
     internal const float TurnoverConfirmDelaySeconds = 0.08f;
     internal const float TurnoverSwingArcSeconds = 0.72f;
@@ -361,7 +368,7 @@ internal sealed class PlayCameraRig
         out float pitch,
         out float fov)
     {
-        float baseDistance = ClampSetting(context.PreSnapDistance, GameplayFeelConfig.Default.PreSnapDistanceMeters, 10f, 30f);
+        float baseDistance = ClampSetting(context.PreSnapDistance, GameplayFeelConfig.Default.PreSnapDistanceMeters, 10f, 30f) * PreSnapDistanceScale;
         float basePitch = ClampSetting(context.PreSnapPitch, GameplayFeelConfig.Default.PreSnapPitchDegrees, 18f, 75f);
         float pullbackDistDelta = ClampSetting(context.PlayArtPullbackDistance, GameplayFeelConfig.Default.PlayArtPullbackDistanceMeters, 0f, 18f);
         float pullbackPitchDelta = ClampSetting(context.PlayArtPullbackPitch, GameplayFeelConfig.Default.PlayArtPullbackPitchDegrees, 0f, 25f);
@@ -386,7 +393,7 @@ internal sealed class PlayCameraRig
         {
             standardDistance = MathF.Max(standardDistance,
                 FramingDistance(standardAim, formationSubjects[i], standardPitch, StandardPreSnapFovDegrees, aspect, sign,
-                    horizontalMargin: context.PlayingDefense ? 0.92f : 0.76f, verticalMargin: 0.86f));
+                    horizontalMargin: context.PlayingDefense ? 0.92f : OffensePreSnapHorizontalMargin, verticalMargin: 0.86f));
         }
 
         if (context.PlayingDefense)
