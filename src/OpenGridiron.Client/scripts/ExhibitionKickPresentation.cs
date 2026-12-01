@@ -1304,9 +1304,10 @@ internal sealed class ExhibitionKickPresentation
         {
             returnPos.X = MathF.Min(returnPos.X * dir, fieldEnd - 2f) * dir;
         }
+
         float arcSign = landingG.Z >= 0f ? -1f : 1f;
         float arcWeight = MathF.Sin(u * MathF.PI);
-        Vector3 camPos = setupPos.Lerp(returnPos, u) + new Vector3(0f, 6.0f * arcWeight, arcSign * 22.0f * arcWeight);
+        Vector3 camPos = setupPos.Lerp(returnPos, u) + new Vector3(0f, 3.0f * arcWeight, arcSign * 16.5f * arcWeight);
         Vector3 focus = setupFocus.Lerp(returnFocus, u);
         float fov = Mathf.Lerp(setupFov, returnFov, u);
         return BuildCameraPose(camPos, focus, fov);

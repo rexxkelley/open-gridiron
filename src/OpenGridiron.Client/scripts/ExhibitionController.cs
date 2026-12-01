@@ -45,6 +45,7 @@ public sealed partial class ExhibitionController : Node3D
     private readonly Dictionary<PlayerId, PracticeMotion> _motions = [];
 
     private readonly Camera3D _overviewCamera;
+    private readonly PlayAudio _stadiumAudio;
     private bool? _gamepadReceiverPrompts;
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
@@ -80,6 +81,8 @@ public sealed partial class ExhibitionController : Node3D
     private readonly HashSet<PlayerId> _liveKickKickingPlayers = [];
     private readonly List<ContactActor> _liveKickSpecialists = [];
     private ContactActor? _liveKickStriker;
+    private PlayerId? _liveKickKickerId;
+    private bool _liveKickStrikeSoundPlayed;
     private readonly HashSet<PlayerId> _liveKickReceivingPlayers = [];
     private bool _kickBannerShown;
     private bool _pendingGather;
@@ -212,6 +215,9 @@ public sealed partial class ExhibitionController : Node3D
         };
         _scrimmageMarkers = new FieldScrimmageMarkers(this, FieldDimensions.Reference);
         _strengthCue = new DefensiveStrengthCue(this);
+        _stadiumAudio = new PlayAudio(this, new PlayAudioSettings(
+            _feel.MasterVolume, _feel.SfxVolume, _feel.Muted, _feel.HapticsEnabled, _feel.HapticsIntensity),
+            enableCrowdAmbience: true);
         AddChild(_hud);
         AddChild(_playCaller);
         AddChild(_kickMeter);
@@ -298,6 +304,8 @@ public sealed partial class ExhibitionController : Node3D
         _feel = feel;
         StadiumPresentation.ApplyLook(feel);
         _playView?.ApplyFeelConfig(feel);
+        _stadiumAudio.ApplySettings(new PlayAudioSettings(
+            feel.MasterVolume, feel.SfxVolume, feel.Muted, feel.HapticsEnabled, feel.HapticsIntensity));
     }
 
     public override void _ExitTree()
@@ -1067,6 +1075,19 @@ public sealed partial class ExhibitionController : Node3D
         {
             _phaseHoldSeconds = Math.Max(_phaseHoldSeconds, cue.HoldSeconds);
         }
+
+        float crowdIntensity = cue.Category switch
+        {
+            ResultCueCategory.Touchdown or ResultCueCategory.Safety => 1.0f,
+            ResultCueCategory.Interception or ResultCueCategory.FumbleLost or ResultCueCategory.TurnoverOnDowns => 0.90f,
+            ResultCueCategory.FieldGoalGood or ResultCueCategory.Sack => 0.72f,
+            ResultCueCategory.FirstDown or ResultCueCategory.ExtraPointGood or ResultCueCategory.TwoPointGood => 0.45f,
+            _ => 0f
+        };
+        if (crowdIntensity > 0f)
+        {
+            _stadiumAudio.OnCrowdSwell(crowdIntensity);
+        }
     }
 
     private void SyncUiAndWorld(ExhibitionSnapshot snap, bool force)
@@ -1572,10 +1593,19 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
+    /// <summary>Same predicate as the result cue: a returned kick that ends on a goal line is a return touchdown.</summary>
+    internal static bool IsKickReturnTouchdown(KickOutcomeSnapshot outcome) =>
+        outcome.ResultKind == KickResultKind.Returned &&
+        MathF.Abs(outcome.FinalSpotXMeters) >= (float)FieldDimensions.Reference.GoalLineXMeters - 0.01f;
+
     internal static double LiveKickOutcomeHoldSeconds(KickOutcomeSnapshot outcome) => outcome.ResultKind switch
     {
+        KickResultKind.Returned when IsKickReturnTouchdown(outcome) => 2.1,
+        KickResultKind.Returned => 0.95,
+        KickResultKind.FairCatch or KickResultKind.Touchback20 or KickResultKind.Touchback35 or
+            KickResultKind.OutOfBounds or KickResultKind.Short => 0.95,
         KickResultKind.OnsideRecoveredKicking or KickResultKind.OnsideRecoveredReceiving => 1.1,
-        _ when outcome.Kind is KickKind.FieldGoal or KickKind.ExtraPoint => 0.9,
+        _ when outcome.Kind is KickKind.FieldGoal or KickKind.ExtraPoint => 1.0,
         _ => 0
     };
 
@@ -1618,6 +1648,8 @@ public sealed partial class ExhibitionController : Node3D
             _liveKickControlledOverride = null;
             _liveKickTackleBuffer = 0;
             _liveKickOutcomeShown = false;
+            _liveKickStrikeSoundPlayed = false;
+            _liveKickKickerId = null;
             _lastLiveControlledEntity = live.ControlledPlayer;
             // The scrimmage camera's last basis must not latch onto the special-teams view.
             _inputStabilizer.Reset();
@@ -1648,6 +1680,7 @@ public sealed partial class ExhibitionController : Node3D
                     KickKind.FieldGoal or KickKind.ExtraPoint => player.PositionMeters.X * attackSign,
                     _ => System.Numerics.Vector3.DistanceSquared(player.PositionMeters, live.Ball.PositionMeters)
                 });
+            _liveKickKickerId = kicker?.PlayerId;
             _liveStrikeLeg = kicker is not null && _activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? actor)
                 ? ExhibitionKickLeg.Attach(actor.Root)
                 : null;
@@ -1678,6 +1711,12 @@ public sealed partial class ExhibitionController : Node3D
             _liveKickStriker = null;
         }
 
+        if (!_liveKickStrikeSoundPlayed && live.Phase != KickLivePhase.Setup)
+        {
+            _liveKickStrikeSoundPlayed = true;
+            _stadiumAudio.OnKickStrike();
+        }
+
         if (_liveStrikeLeg is { } leg)
         {
             leg.Phase = Math.Clamp((live.ElapsedTicks - _liveStrikeTick + 15f) / 34f, 0f, 1f);
@@ -1691,15 +1730,29 @@ public sealed partial class ExhibitionController : Node3D
         _hud.UpdateScoreboard(commit.After, _bundle.HomeTeam, _bundle.AwayTeam);
         if (live.Outcome is { } outcome)
         {
+            if (!_liveKickOutcomeShown)
+            {
+                _stadiumAudio.OnWhistle();
+                if (IsKickReturnTouchdown(outcome))
+                {
+                    PlayerId? scorerId = LivePlayerIdForEntity(live, live.Ball.Carrier);
+                    foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+                    {
+                        bool scoringTeam = _liveKickReceivingPlayers.Contains(id);
+                        actor.QueueScoreReaction(id == scorerId, scoringTeam);
+                    }
+                }
+            }
+
             if (live.Players.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Completed)
             {
-                _liveKickHoldSeconds = 0.72;
+                _liveKickHoldSeconds = Math.Max(_liveKickHoldSeconds, 0.95);
                 _tickAccumulator = 0;
             }
             else if (!_liveKickOutcomeShown && LiveKickOutcomeHoldSeconds(outcome) is > 0 and var hold)
             {
-                // Presentation-only beat so the recovery or kick through the uprights reads before the next caller
-                // covers the field. The authority result is already committed.
+                // Presentation-only beat so the recovery, return score or kick through the uprights reads before
+                // the next caller covers the field. The authority result is already committed.
                 _liveKickHoldSeconds = hold;
                 _tickAccumulator = 0;
             }
@@ -1788,6 +1841,14 @@ public sealed partial class ExhibitionController : Node3D
 
         PlayerId? controlled = _liveKickControlledOverride ??
             LivePlayerIdForEntity(live, live.ControlledPlayer);
+        // On place kicks where the defense is AI-controlled, spotlight the kicker rather than a defensive back.
+        if (live.Kind is KickKind.FieldGoal or KickKind.ExtraPoint &&
+            _liveKickKickerId is { } kickerId &&
+            ControlOf(OtherTeam(_liveKickKickingSide)) == ControlMode.Ai)
+        {
+            controlled = kickerId;
+        }
+
         PlayerId? carrier = LivePlayerIdForEntity(live, live.Ball.Carrier);
         foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
         {
@@ -1887,6 +1948,8 @@ public sealed partial class ExhibitionController : Node3D
 
         _liveKickSpecialists.Clear();
         _liveKickStriker = null;
+        _liveKickKickerId = null;
+        _liveKickStrikeSoundPlayed = false;
         _kickPresentation?.Hide();
         if (last is not null)
         {
@@ -2132,6 +2195,12 @@ public sealed partial class ExhibitionController : Node3D
             return KickKind.Kickoff;
         }
 
+        if (snap.Phase == ExhibitionPhase.PreSnap && snap.ActivePlaySnapshot is null &&
+            _bundle.Match.PlannedAiKickKind is { } plannedAiKick)
+        {
+            return plannedAiKick;
+        }
+
         return snap.Phase == ExhibitionPhase.PreSnap && snap.DownDistance.IsTryAttempt && snap.ActivePlaySnapshot is null
             ? KickKind.ExtraPoint : null;
     }
@@ -2289,7 +2358,7 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         Transform3D target = ExhibitionHuddleTransition.CameraAt(after.DownDistance);
-        if (_playView.Camera.GlobalTransform.Origin.DistanceTo(target.Origin) > 45f)
+        if (_playView.Camera.GlobalTransform.Origin.DistanceTo(target.Origin) > 95f)
         {
             return;
         }
@@ -2395,6 +2464,7 @@ public sealed partial class ExhibitionController : Node3D
         _playView?.Reset(_currentPlaySnapshot);
         RefreshPlayMotions(snap: true);
         _playView?.Camera.MakeCurrent();
+        _hud.DismissStaleResultBanner();
         PresentActivePlay(0);
     }
 
@@ -2543,6 +2613,9 @@ public sealed partial class ExhibitionController : Node3D
 
         bool controllingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
             ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
+        bool hasHumanControl = ControlOf(controllingDefense ? OtherTeam(snap.Possession) : snap.Possession) ==
+            ControlMode.Human;
+        _playView.SetHumanControl(hasHumanControl);
         _activeRosterIdentities = RosterIdentityResolver.ResolveFromAuthoritative(
             _bundle.Match,
             snap.Possession,

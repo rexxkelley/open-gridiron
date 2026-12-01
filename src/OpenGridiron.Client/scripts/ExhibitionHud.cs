@@ -58,6 +58,9 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Label _bannerTitle;
     private readonly Label _bannerDetail;
     private double _bannerTimer;
+    private double _bannerDuration;
+    private double _bannerElapsed;
+    private bool _bannerIsResultCue;
 
     // Coin toss modal
     private readonly Control _coinTossRoot;
@@ -341,21 +344,21 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
         _homeFieldPressureCue = new HomeFieldPressureCue(this);
 
-        // 2. Result / big-play banner: broadcast lower-third ribbon just below the scorebug.
-        _bannerStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: UiTheme.SurfaceSolid);
-        _bannerStyle.ContentMarginLeft = 28;
-        _bannerStyle.ContentMarginRight = 28;
-        _bannerStyle.ContentMarginTop = 8;
-        _bannerStyle.ContentMarginBottom = 9;
+        // 2. Result / big-play banner: compact broadcast ribbon cleanly below the scorebug.
+        _bannerStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: new Color("#0a101be6"));
+        _bannerStyle.ContentMarginLeft = 22;
+        _bannerStyle.ContentMarginRight = 22;
+        _bannerStyle.ContentMarginTop = 5;
+        _bannerStyle.ContentMarginBottom = 6;
 
         _bannerPanel = new PanelContainer
         {
             Name = "BroadcastBanner",
             AnchorLeft = 0.5f,
             AnchorRight = 0.5f,
-            OffsetLeft = -250,
-            OffsetRight = 250,
-            OffsetTop = 76,
+            OffsetLeft = -210,
+            OffsetRight = 210,
+            OffsetTop = 74,
             Visible = false,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
@@ -367,11 +370,11 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _bannerPanel.AddChild(bannerVbox);
 
         _bannerTitle = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        UiTheme.Style(_bannerTitle, UiTheme.Display, 28, UiTheme.TextPrimary, uppercase: true);
+        UiTheme.Style(_bannerTitle, UiTheme.Display, 22, UiTheme.TextPrimary, uppercase: true);
         bannerVbox.AddChild(_bannerTitle);
 
         _bannerDetail = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        UiTheme.Style(_bannerDetail, UiTheme.Label, 12, UiTheme.TextSecondary, uppercase: true);
+        UiTheme.Style(_bannerDetail, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
         bannerVbox.AddChild(_bannerDetail);
 
         // 3. Coin Toss Modal
@@ -479,12 +482,18 @@ public sealed partial class ExhibitionHud : CanvasLayer
     {
         if (_bannerTimer > 0 && double.IsFinite(delta) && delta > 0)
         {
+            _bannerElapsed += delta;
             _bannerTimer -= delta;
             if (_bannerTimer <= 0)
             {
-                _bannerPanel.Visible = false;
-                _bannerTitle.Text = string.Empty;
-                _bannerDetail.Text = string.Empty;
+                HideBanner();
+            }
+            else
+            {
+                float fadeIn = (float)Math.Clamp(_bannerElapsed / 0.14, 0.0, 1.0);
+                float fadeOut = (float)Math.Clamp(_bannerTimer / 0.28, 0.0, 1.0);
+                float alpha = MathF.Min(fadeIn, fadeOut);
+                _bannerPanel.Modulate = new Color(1f, 1f, 1f, alpha);
             }
         }
     }
@@ -633,23 +642,44 @@ public sealed partial class ExhibitionHud : CanvasLayer
     {
         ArgumentNullException.ThrowIfNull(cue);
         LastDisplayedCue = cue;
-        ShowBanner(cue.Title, cue.Detail, cue.AccentColor, cue.DurationSeconds);
+        ShowBanner(cue.Title, cue.Detail, cue.AccentColor, cue.DurationSeconds, isResultCue: true);
     }
 
-    public void ShowBanner(string title, string detail, Color accent, double durationSeconds = 2.2)
+    public void ShowBanner(string title, string detail, Color accent, double durationSeconds = 2.2,
+        bool isResultCue = false)
     {
         _bannerStyle.BorderColor = accent;
         _bannerTitle.Text = title;
         _bannerDetail.Text = detail;
         _bannerDetail.Visible = !string.IsNullOrWhiteSpace(detail);
         _bannerPanel.Visible = true;
+        _bannerPanel.Modulate = Colors.White;
         _bannerTimer = durationSeconds;
+        _bannerDuration = durationSeconds;
+        _bannerElapsed = 0;
+        _bannerIsResultCue = isResultCue;
+    }
+
+    /// <summary>
+    /// Smoothly dismisses a lingering play-result banner when the next play reaches its set pre-snap alignment,
+    /// without disturbing active pre-snap adjustment cues (audibles, hot routes, defender steps).
+    /// </summary>
+    public void DismissStaleResultBanner()
+    {
+        if (_bannerPanel.Visible && _bannerIsResultCue && _bannerTimer > 0.25)
+        {
+            _bannerTimer = 0.25;
+        }
     }
 
     public void HideBanner()
     {
         _bannerPanel.Visible = false;
+        _bannerPanel.Modulate = Colors.White;
         _bannerTimer = 0;
+        _bannerDuration = 0;
+        _bannerElapsed = 0;
+        _bannerIsResultCue = false;
         _bannerTitle.Text = string.Empty;
         _bannerDetail.Text = string.Empty;
     }

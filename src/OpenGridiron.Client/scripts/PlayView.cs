@@ -81,6 +81,7 @@ internal sealed class PlayView
     private PlayDebug _debug;
     private PlayerId _focus = PlayDrill.QuarterbackId;
     private bool _controllingDefense;
+    private bool _hasHumanControl = true;
     private bool _inspectingPlayArt;
     private PracticeMotion _focusMotion;
     private double _elapsedSeconds;
@@ -493,6 +494,17 @@ internal sealed class PlayView
         UpdatePlayArtVisibility();
     }
 
+    public void SetHumanControl(bool hasHumanControl)
+    {
+        if (_hasHumanControl == hasHumanControl)
+        {
+            return;
+        }
+
+        _hasHumanControl = hasHumanControl;
+        UpdatePlayArtVisibility();
+    }
+
     public void SetPlayArtInspect(bool inspecting)
     {
         if (_inspectingPlayArt == inspecting)
@@ -511,7 +523,7 @@ internal sealed class PlayView
     private void UpdatePlayArtVisibility()
     {
         bool preSnap = (_frame?.Phase ?? PlayPhase.PreSnap) == PlayPhase.PreSnap;
-        bool show = preSnap && (_feel.ShowPreSnapRoutes || _inspectingPlayArt);
+        bool show = preSnap && _hasHumanControl && (_feel.ShowPreSnapRoutes || _inspectingPlayArt);
         bool showRoutes = show && !_controllingDefense && _current.Intelligence is not null;
         bool showDefense = show && _controllingDefense && _current.Intelligence is not null &&
             _defensiveStrength is not null;
@@ -766,6 +778,7 @@ internal sealed class PlayView
         string message, PlayerId? protectPlayer = null, bool hasHumanControl = true)
     {
         _current = current;
+        _hasHumanControl = hasHumanControl;
         _world.SetDebug(ContactDebugFor(_debug));
         bool playingDefense = _controllingDefense;
         PlayerId drivenActor = _focus;
@@ -1069,7 +1082,7 @@ internal sealed class PlayView
         ForwardPassState passEligibility = ForwardPassEligibility.Evaluate(_options, current);
         bool canPassLive = phase == PlayPhase.Live && passEligibility.CanThrowForwardPass;
         bool preSnapEligible = phase == PlayPhase.PreSnap && _eligibleOrder.Count > 0;
-        bool showPassPrompts = !playingDefense && !SuppressPassPrompts && (preSnapEligible || canPassLive);
+        bool showPassPrompts = _hasHumanControl && !playingDefense && !SuppressPassPrompts && (preSnapEligible || canPassLive);
 
         // Determine active throw profile color (for aiming/charging/preparing/in-flight cues).
         PassStyle activeStyle = ResolveActivePassStyle(current);
@@ -1211,7 +1224,7 @@ internal sealed class PlayView
         bool showProfileCue = false;
         string cueText = string.Empty;
         Color textColor = styleColor;
-        if (!playingDefense && !FilmVisible && phase == PlayPhase.Live &&
+        if (_hasHumanControl && !playingDefense && !FilmVisible && phase == PlayPhase.Live &&
             _world.Actors.TryGetValue(PlayDrill.QuarterbackId, out ContactActor? qbActor))
         {
             if (passEligibility.CanThrowForwardPass && _frame is { ThrowChargeFraction: > 0.01f } chargingFrame)

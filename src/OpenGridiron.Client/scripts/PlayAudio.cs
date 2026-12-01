@@ -49,6 +49,8 @@ internal sealed class PlayAudio
         HandoffPat,
         RefereeWhistle,
         TurfFootstep,
+        KickStrike,
+        CrowdSwell,
         UiSelect,
         UiTarget,
         UiSwitch
@@ -58,18 +60,21 @@ internal sealed class PlayAudio
     private readonly AudioStreamPlayer[] _sfxVoices = [];
     private readonly AudioStreamPlayer? _whistleVoice;
     private readonly AudioStreamPlayer? _footstepVoice;
+    private readonly AudioStreamPlayer? _crowdAmbienceVoice;
+    private readonly AudioStreamPlayer? _crowdSwellVoice;
     private readonly Dictionary<SoundCue, AudioStreamWav> _streams = [];
     private readonly Dictionary<SoundCue, double> _lastPlayedSeconds = [];
     private int _nextVoiceIndex;
     private double _footstepTimer;
     private bool _leftFoot;
 
-    public PlayAudio(Node parent, PlayAudioSettings? settings = null)
+    public PlayAudio(Node parent, PlayAudioSettings? settings = null, bool enableCrowdAmbience = false)
     {
         ArgumentNullException.ThrowIfNull(parent);
         Settings = ClampSettings(settings ?? new PlayAudioSettings());
+        bool movieCapture = OS.HasFeature("movie");
         _headless = DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase) ||
-            AudioServer.GetDriverName().Equals("Dummy", StringComparison.OrdinalIgnoreCase);
+            (!movieCapture && AudioServer.GetDriverName().Equals("Dummy", StringComparison.OrdinalIgnoreCase));
         if (_headless)
         {
             return;
@@ -93,6 +98,20 @@ internal sealed class PlayAudio
         root.AddChild(_footstepVoice);
 
         SynthesizeAllCues();
+
+        if (enableCrowdAmbience)
+        {
+            _crowdSwellVoice = new AudioStreamPlayer { Name = "CrowdSwellVoice" };
+            root.AddChild(_crowdSwellVoice);
+
+            _crowdAmbienceVoice = new AudioStreamPlayer
+            {
+                Name = "CrowdAmbienceVoice",
+                Stream = BuildCrowdAmbience()
+            };
+            root.AddChild(_crowdAmbienceVoice);
+            UpdateCrowdAmbienceLevel();
+        }
     }
 
     public PlayAudioSettings Settings { get; private set; }
@@ -106,6 +125,10 @@ internal sealed class PlayAudio
         if (Settings.Muted)
         {
             StopAll();
+        }
+        else
+        {
+            UpdateCrowdAmbienceLevel();
         }
     }
 
@@ -124,6 +147,57 @@ internal sealed class PlayAudio
 
         PlayCue(SoundCue.SnapThump, gain: 0.90f, pitch: 1.0f, cooldownSeconds: 0.08);
         Vibrate(weak: 0.24f, strong: 0.14f, durationSeconds: 0.07f);
+    }
+
+    public void OnKickStrike(float power = 0.85f)
+    {
+        if (_headless)
+        {
+            return;
+        }
+
+        float p = Math.Clamp(power, 0.35f, 1f);
+        PlayCue(SoundCue.KickStrike, gain: Mathf.Lerp(0.75f, 1.02f, p), pitch: Mathf.Lerp(0.92f, 1.08f, p),
+            cooldownSeconds: 0.12);
+        Vibrate(weak: 0.36f, strong: 0.28f, durationSeconds: 0.09f);
+    }
+
+    public void OnWhistle()
+    {
+        if (_headless)
+        {
+            return;
+        }
+
+        PlayWhistle();
+    }
+
+    public void OnCrowdSwell(float intensity = 0.75f)
+    {
+        if (_headless || Settings.Muted || _crowdSwellVoice is null ||
+            !_streams.TryGetValue(SoundCue.CrowdSwell, out AudioStreamWav? stream))
+        {
+            return;
+        }
+
+        double now = NowSeconds();
+        if (_lastPlayedSeconds.TryGetValue(SoundCue.CrowdSwell, out double prior) && now - prior < 0.85)
+        {
+            return;
+        }
+
+        float clamped = Math.Clamp(intensity, 0.2f, 1f);
+        float linear = EffectiveSfxGain(Mathf.Lerp(0.24f, 0.56f, clamped));
+        if (linear <= 0.001f)
+        {
+            return;
+        }
+
+        _lastPlayedSeconds[SoundCue.CrowdSwell] = now;
+        _crowdSwellVoice.Stream = stream;
+        _crowdSwellVoice.VolumeDb = Mathf.LinearToDb(linear);
+        _crowdSwellVoice.PitchScale = Mathf.Lerp(0.94f, 1.06f, clamped);
+        _crowdSwellVoice.Play();
     }
 
     public void OnUiClick(PlayUiSound kind)
@@ -322,6 +396,8 @@ internal sealed class PlayAudio
 
         _whistleVoice?.Stop();
         _footstepVoice?.Stop();
+        _crowdAmbienceVoice?.Stop();
+        _crowdSwellVoice?.Stop();
         _footstepTimer = 0;
 
         Godot.Collections.Array<int> pads = Input.GetConnectedJoypads();
@@ -472,9 +548,32 @@ internal sealed class PlayAudio
         _streams[SoundCue.HandoffPat] = BuildHandoffPat();
         _streams[SoundCue.RefereeWhistle] = BuildRefereeWhistle();
         _streams[SoundCue.TurfFootstep] = BuildTurfFootstep();
+        _streams[SoundCue.KickStrike] = BuildKickStrike();
+        _streams[SoundCue.CrowdSwell] = BuildCrowdSwell();
         _streams[SoundCue.UiSelect] = BuildUiSelect();
         _streams[SoundCue.UiTarget] = BuildUiTarget();
         _streams[SoundCue.UiSwitch] = BuildUiSwitch();
+    }
+
+    private void UpdateCrowdAmbienceLevel()
+    {
+        if (_crowdAmbienceVoice is null)
+        {
+            return;
+        }
+
+        float linear = EffectiveSfxGain(0.11f);
+        if (Settings.Muted || linear <= 0.001f)
+        {
+            _crowdAmbienceVoice.Stop();
+            return;
+        }
+
+        _crowdAmbienceVoice.VolumeDb = Mathf.LinearToDb(linear);
+        if (!_crowdAmbienceVoice.Playing)
+        {
+            _crowdAmbienceVoice.Play();
+        }
     }
 
     private static AudioStreamWav BuildSnapThump() => Synthesize(0.095f, 0x101u, static (float t, float dur, ref uint rng) =>
@@ -668,6 +767,64 @@ internal sealed class PlayAudio
             float thud = MathF.Sin(Mathf.Tau * Mathf.Lerp(135f, 65f, MathF.Min(1f, t / 0.035f)) * t) * 0.42f;
             return (lp * 0.72f + thud) * env;
         });
+    }
+
+    private static AudioStreamWav BuildKickStrike()
+    {
+        float lp = 0f;
+        return Synthesize(0.165f, 0xE1Fu, (float t, float dur, ref uint rng) =>
+        {
+            _ = dur;
+            float env = SmoothAttack(t, 0.003f) * MathF.Exp(-t * 26f);
+            float freq = Mathf.Lerp(148f, 44f, MathF.Min(1f, t / 0.075f));
+            float thump = MathF.Sin(Mathf.Tau * freq * t) * 0.88f;
+            float raw = NextNoise(ref rng);
+            lp += (raw - lp) * 0.24f;
+            float leather = lp * MathF.Exp(-t * 58f) * 0.58f;
+            return (thump + leather) * env;
+        });
+    }
+
+    private static AudioStreamWav BuildCrowdSwell()
+    {
+        float lp1 = 0f;
+        float lp2 = 0f;
+        float hp = 0f;
+        return Synthesize(2.35f, 0xC40u, (float t, float dur, ref uint rng) =>
+        {
+            float rise = SmoothAttack(t, 0.22f);
+            float sustain = t < 0.65f ? 1f : MathF.Exp(-(t - 0.65f) * 1.65f);
+            float tail = t > dur - 0.25f ? MathF.Max(0f, (dur - t) / 0.25f) : 1f;
+            float raw = NextNoise(ref rng);
+            lp1 += (raw - lp1) * 0.14f;
+            lp2 += (lp1 - lp2) * 0.08f;
+            hp += (lp1 - hp) * 0.015f;
+            float cheer = (lp1 - hp) * 1.15f + lp2 * 0.75f;
+            float shimmer = 0.88f + 0.12f * MathF.Sin(Mathf.Tau * 3.1f * t);
+            return cheer * rise * sustain * tail * shimmer * 0.85f;
+        });
+    }
+
+    private static AudioStreamWav BuildCrowdAmbience()
+    {
+        const float duration = 4.0f;
+        float lp1 = 0f;
+        float lp2 = 0f;
+        AudioStreamWav stream = Synthesize(duration, 0xC41u, (float t, float dur, ref uint rng) =>
+        {
+            float raw = NextNoise(ref rng);
+            lp1 += (raw - lp1) * 0.09f;
+            lp2 += (lp1 - lp2) * 0.045f;
+            // Gentle crossfade window near boundaries so the seamless loop never clicks.
+            float edge = MathF.Min(t / 0.12f, (dur - t) / 0.12f);
+            float loopEnv = edge < 1f ? 0.85f + 0.15f * MathF.Max(0f, edge) : 1f;
+            float swell = 0.88f + 0.12f * MathF.Sin(Mathf.Tau * t / dur);
+            return (lp1 * 0.55f + lp2 * 0.65f) * loopEnv * swell * 0.65f;
+        });
+        stream.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
+        stream.LoopBegin = 0;
+        stream.LoopEnd = stream.Data.Length / 2;
+        return stream;
     }
 
     private static AudioStreamWav BuildUiSelect() => Synthesize(0.065f, 0xF01u, static (float t, float dur, ref uint rng) =>

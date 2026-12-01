@@ -207,11 +207,12 @@ internal sealed class ContactActor
         _label = new Label3D
         {
             Text = _identity,
-            Position = new Vector3(0, _height + 0.42f, 0),
+            Position = new Vector3(0, _height + 0.56f, 0),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-            PixelSize = 0.012f,
-            FontSize = 40,
-            OutlineSize = 8,
+            PixelSize = 0.0072f,
+            FontSize = 28,
+            OutlineSize = 6,
+            OutlineModulate = new Color(0.03f, 0.05f, 0.08f, 0.92f),
             Modulate = Colors.White
         };
         _root.AddChild(_label);
