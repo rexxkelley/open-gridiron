@@ -29,11 +29,63 @@ internal enum ResultCueCategory
     NoGain,
     Touchback,
     KickPlay,
+    KickBlocked,
     PenaltyEnforced,
     TwoMinuteWarning,
     Timeout,
     QuarterEnded,
     CoinToss
+}
+
+internal enum ResultCuePresentation
+{
+    None,
+    ScorebugStripFlash,
+    CenterBanner
+}
+
+/// <summary>
+/// Read-only scoring-drive summary projected directly from a committed <see cref="DriveSummary"/>
+/// for the GF-04 scoring-drive card.
+/// </summary>
+internal sealed record ScoringDriveCardData(
+    TeamDefinition Team,
+    ResultCueCategory Category,
+    int DriveNumber,
+    int Plays,
+    float Yards,
+    long TimeOfPossessionTicks,
+    int Points,
+    string Headline,
+    string PlaysText,
+    string PlaysUnitText,
+    string YardsText,
+    string TimeOfPossessionText)
+{
+    public static ScoringDriveCardData FromDrive(TeamDefinition team, ResultCueCategory category, DriveSummary drive)
+    {
+        ArgumentNullException.ThrowIfNull(team);
+        ArgumentNullException.ThrowIfNull(drive);
+
+        string headline = category == ResultCueCategory.FieldGoalGood ? "FIELD GOAL DRIVE" : "SCORING DRIVE";
+        string playsText = drive.Plays.ToString(CultureInfo.InvariantCulture);
+        string playsUnitText = drive.Plays == 1 ? "PLAY" : "PLAYS";
+        string yardsText = ExhibitionResultCueProjector.FormatWholeYards(drive.Yards);
+        string topText = ExhibitionResultCueProjector.FormatClockTicks(drive.TimeOfPossessionTicks);
+        return new ScoringDriveCardData(
+            team,
+            category,
+            drive.DriveNumber,
+            drive.Plays,
+            drive.Yards,
+            drive.TimeOfPossessionTicks,
+            drive.Points,
+            headline,
+            playsText,
+            playsUnitText,
+            yardsText,
+            topText);
+    }
 }
 
 internal sealed record ExhibitionResultCue(
@@ -45,7 +97,10 @@ internal sealed record ExhibitionResultCue(
     string Detail,
     Color AccentColor,
     double DurationSeconds,
-    double HoldSeconds);
+    double HoldSeconds,
+    ScoringDriveCardData? ScoringDrive = null,
+    TeamSide? ScoringTeam = null,
+    int? DriveNumber = null);
 
 /// <summary>
 /// Pure read-only projector mapping committed <see cref="ExhibitionCommit"/>, <see cref="ExhibitionEvent"/>,
@@ -54,11 +109,79 @@ internal sealed record ExhibitionResultCue(
 /// </summary>
 internal static class ExhibitionResultCueProjector
 {
+    internal const double FirstDownFlashMaxDurationSeconds = 1.2;
+
     private static readonly Color Gold = new("#ffd36e");
     private static readonly Color Red = new("#ff6b6b");
     private static readonly Color Green = new("#73e896");
     private static readonly Color Blue = new("#58bfff");
     private static readonly Color Slate = new("#9cc2da");
+
+    /// <summary>
+    /// Maps each <see cref="ResultCueCategory"/> to its broadcast HUD presentation surface (GF-03).
+    /// First downs flash the scorebug down-and-distance strip; centre banners are reserved strictly
+    /// for scores, turnovers, sacks, missed/blocked kicks, and safeties.
+    /// </summary>
+    internal static ResultCuePresentation PresentationFor(ResultCueCategory category) => category switch
+    {
+        ResultCueCategory.Touchdown
+            or ResultCueCategory.FieldGoalGood
+            or ResultCueCategory.ExtraPointGood
+            or ResultCueCategory.TwoPointGood
+            or ResultCueCategory.Safety
+            or ResultCueCategory.Interception
+            or ResultCueCategory.FumbleLost
+            or ResultCueCategory.TurnoverOnDowns
+            or ResultCueCategory.Sack
+            or ResultCueCategory.FieldGoalMissed
+            or ResultCueCategory.ExtraPointMissed
+            or ResultCueCategory.KickBlocked => ResultCuePresentation.CenterBanner,
+        ResultCueCategory.FirstDown => ResultCuePresentation.ScorebugStripFlash,
+        ResultCueCategory.TwoPointFailed
+            or ResultCueCategory.LossOfYards
+            or ResultCueCategory.IncompletePass
+            or ResultCueCategory.Gain
+            or ResultCueCategory.NoGain
+            or ResultCueCategory.Touchback
+            or ResultCueCategory.KickPlay
+            or ResultCueCategory.PenaltyEnforced
+            or ResultCueCategory.TwoMinuteWarning
+            or ResultCueCategory.Timeout
+            or ResultCueCategory.QuarterEnded
+            or ResultCueCategory.CoinToss => ResultCuePresentation.None,
+        _ => ResultCuePresentation.None
+    };
+
+    /// <summary>
+    /// Projects a scoring-drive card from a committed <see cref="ExhibitionBoxScore"/> when a scoring
+    /// cue arrives through a live-kick path that does not carry the box score directly.
+    /// </summary>
+    internal static ScoringDriveCardData? FindScoringDriveCard(
+        ExhibitionBoxScore boxScore,
+        TeamSide scorer,
+        int driveNumber,
+        ResultCueCategory category,
+        TeamDefinition home,
+        TeamDefinition away)
+    {
+        ArgumentNullException.ThrowIfNull(boxScore);
+        ArgumentNullException.ThrowIfNull(home);
+        ArgumentNullException.ThrowIfNull(away);
+
+        if (category is not (ResultCueCategory.Touchdown or ResultCueCategory.FieldGoalGood))
+        {
+            return null;
+        }
+
+        DriveSummary? drive = FindScoringDrive(boxScore, scorer, driveNumber);
+        if (drive is null)
+        {
+            return null;
+        }
+
+        TeamDefinition scorerTeam = scorer == TeamSide.Home ? home : away;
+        return ScoringDriveCardData.FromDrive(scorerTeam, category, drive);
+    }
 
     public static ExhibitionResultCue? ProjectPlayCue(
         ExhibitionCommit commit,
@@ -107,6 +230,9 @@ internal static class ExhibitionResultCueProjector
             DriveSummary? drive = !isKickReturnTd && !isDefensiveTd
                 ? FindScoringDrive(boxScore, scorer, commit.Before.DriveNumber)
                 : null;
+            ScoringDriveCardData? scoringDrive = drive is not null
+                ? ScoringDriveCardData.FromDrive(scorerTeam, ResultCueCategory.Touchdown, drive)
+                : null;
             string detail = drive is not null
                 ? string.Create(CultureInfo.InvariantCulture,
                     $"{scorerTeam.Abbreviation} +{ruling.PointsAwarded} · {FormatDriveSummary(drive)}")
@@ -117,7 +243,8 @@ internal static class ExhibitionResultCueProjector
                         $"{scorerTeam.City} {scorerTeam.Name} +{ruling.PointsAwarded} · {FormatSignedYards(ruling.YardsGained)}");
 
             return new ExhibitionResultCue(matchId, playNumber, true, ResultCueCategory.Touchdown,
-                title, detail, accent, DurationSeconds: 2.8, HoldSeconds: 1.45);
+                title, detail, accent, DurationSeconds: 2.8, HoldSeconds: 1.45,
+                ScoringDrive: scoringDrive, ScoringTeam: scorer, DriveNumber: commit.Before.DriveNumber);
         }
 
         if (ruling.ScoringKind == ScoringKind.FieldGoal)
@@ -127,13 +254,17 @@ internal static class ExhibitionResultCueProjector
             Color accent = new(scorerTeam.PrimaryColorHex);
             int fgYards = (int)MathF.Round(100f - play.StartingSituation.LineOfScrimmageYardsFromOwnGoal + 17f);
             DriveSummary? drive = FindScoringDrive(boxScore, scorer, commit.Before.DriveNumber);
+            ScoringDriveCardData? scoringDrive = drive is not null
+                ? ScoringDriveCardData.FromDrive(scorerTeam, ResultCueCategory.FieldGoalGood, drive)
+                : null;
             string detail = drive is not null
                 ? string.Create(CultureInfo.InvariantCulture,
                     $"{scorerTeam.Abbreviation} +{ruling.PointsAwarded} · {FormatDriveSummary(drive)}")
                 : string.Create(CultureInfo.InvariantCulture, $"{scorerTeam.Abbreviation} +{ruling.PointsAwarded}");
             return new ExhibitionResultCue(matchId, playNumber, true, ResultCueCategory.FieldGoalGood,
                 string.Create(CultureInfo.InvariantCulture, $"{fgYards} YD FIELD GOAL GOOD!"),
-                detail, accent, DurationSeconds: 2.5, HoldSeconds: 1.25);
+                detail, accent, DurationSeconds: 2.5, HoldSeconds: 1.25,
+                ScoringDrive: scoringDrive, ScoringTeam: scorer, DriveNumber: commit.Before.DriveNumber);
         }
 
         if (ruling.ScoringKind == ScoringKind.Safety)
@@ -321,7 +452,7 @@ internal static class ExhibitionResultCueProjector
                 Red, DurationSeconds: 2.0, HoldSeconds: 1.0);
         }
 
-        // 8. First down gain
+        // 8. First down gain (flashes the scorebug down-and-distance strip for <= 1.2 s instead of a centre banner)
         if (ruling.FirstDownEarned)
         {
             string playType = ruling.Completion ? "pass" : "run";
@@ -329,7 +460,7 @@ internal static class ExhibitionResultCueProjector
                 "FIRST DOWN!",
                 string.Create(CultureInfo.InvariantCulture,
                     $"{offenseTeam.Abbreviation} {playType} {FormatSignedYards(ruling.YardsGained)} · {nextSituation}{declinedSuffix}"),
-                Green, DurationSeconds: 1.9, HoldSeconds: 1.0);
+                Green, DurationSeconds: 1.15, HoldSeconds: 1.0);
         }
 
         // 9. Positive gain or no gain
@@ -420,12 +551,15 @@ internal static class ExhibitionResultCueProjector
             };
             return new ExhibitionResultCue(matchId, playNumber, true, category, placeTitle, placeDetail,
                 new Color(good ? kickingTeam.PrimaryColorHex : receivingTeam.PrimaryColorHex),
-                DurationSeconds: 2.4, HoldSeconds: 0);
+                DurationSeconds: 2.4, HoldSeconds: 0,
+                ScoringTeam: good ? kicking : null,
+                DriveNumber: fieldGoal && good ? before.DriveNumber : null);
         }
 
         string title = kick.ResultKind switch
         {
             KickResultKind.Touchback20 or KickResultKind.Touchback35 => "TOUCHBACK",
+            KickResultKind.Blocked => kick.Kind == KickKind.Punt ? "PUNT BLOCKED!" : "KICK BLOCKED!",
             KickResultKind.Returned => string.Create(CultureInfo.InvariantCulture,
                 $"RETURNED TO THE {DisplayYard(kick.FinalSpotXMeters)}"),
             KickResultKind.FairCatch => "FAIR CATCH",
@@ -438,11 +572,16 @@ internal static class ExhibitionResultCueProjector
         string detail = kick.ResultKind == KickResultKind.Returned
             ? string.Create(CultureInfo.InvariantCulture, $"{receivingTeam.Abbreviation} · {kick.ReturnYards:0} YD RETURN")
             : string.Create(CultureInfo.InvariantCulture, $"{receivingTeam.Abbreviation} ball");
-        return new ExhibitionResultCue(matchId, playNumber, true,
-            kick.ResultKind is KickResultKind.Touchback20 or KickResultKind.Touchback35
-                ? ResultCueCategory.Touchback
-                : ResultCueCategory.KickPlay,
-            title, detail, new Color(kickingTeam.PrimaryColorHex), DurationSeconds: 2.2, HoldSeconds: 0);
+        ResultCueCategory kickCategory = kick.ResultKind switch
+        {
+            KickResultKind.Touchback20 or KickResultKind.Touchback35 => ResultCueCategory.Touchback,
+            KickResultKind.Blocked => ResultCueCategory.KickBlocked,
+            _ => ResultCueCategory.KickPlay
+        };
+        return new ExhibitionResultCue(matchId, playNumber, true, kickCategory,
+            title, detail,
+            new Color(kickCategory == ResultCueCategory.KickBlocked ? receivingTeam.PrimaryColorHex : kickingTeam.PrimaryColorHex),
+            DurationSeconds: 2.2, HoldSeconds: 0);
     }
 
     public static ExhibitionResultCue? ProjectEventCue(
@@ -506,14 +645,20 @@ internal static class ExhibitionResultCueProjector
         ExhibitionBoxScore boxScore,
         DriveSummary? activeDrive,
         TeamDefinition home,
-        TeamDefinition away)
+        TeamDefinition away,
+        bool showDeveloperReadouts = true)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(boxScore);
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(away);
 
-        string driveText = FormatDriveChip(snapshot, activeDrive, home, away);
+        if (!showDeveloperReadouts)
+        {
+            return string.Empty;
+        }
+
+        string driveText = FormatDriveChip(snapshot, activeDrive, home, away, showDeveloperReadouts: true);
         TeamSide offSide = snapshot.Possession;
         TeamDefinition offDef = offSide == TeamSide.Home ? home : away;
         TeamGameStats offStats = offSide == TeamSide.Home ? boxScore.Home : boxScore.Away;
@@ -552,7 +697,7 @@ internal static class ExhibitionResultCueProjector
         PlayerGameStats? offQb = boxScore.Players.FirstOrDefault(p => p.Team == offSide && p.Player.Value == 1);
         int offSacksTaken = boxScore.Players.Where(p => p.Team == offSide).Sum(static p => p.SacksTaken);
 
-        string driveChip = FormatDriveChip(snapshot, activeDrive, home, away);
+        string driveChip = FormatDriveChip(snapshot, activeDrive, home, away, showDeveloperReadouts: true);
         string qbPart = offQb is not null
             ? string.Create(CultureInfo.InvariantCulture,
                 $"QB {offQb.PassCompletions}/{offQb.PassAttempts} {offQb.PassingYards:0}y {offQb.PassingTouchdowns}TD {offQb.InterceptionsThrown}INT")
@@ -570,15 +715,25 @@ internal static class ExhibitionResultCueProjector
         ArgumentNullException.ThrowIfNull(drive);
         string playsWord = drive.Plays == 1 ? "play" : "plays";
         return string.Create(CultureInfo.InvariantCulture,
-            $"{drive.Plays} {playsWord}, {drive.Yards:0} yds, {FormatClockTicks(drive.TimeOfPossessionTicks)}");
+            $"{drive.Plays} {playsWord}, {FormatWholeYards(drive.Yards)} yds, {FormatClockTicks(drive.TimeOfPossessionTicks)}");
     }
 
-    private static string FormatDriveChip(
+    internal static string FormatDriveChip(
         ExhibitionSnapshot snapshot,
         DriveSummary? activeDrive,
         TeamDefinition home,
-        TeamDefinition away)
+        TeamDefinition away,
+        bool showDeveloperReadouts = true)
     {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(home);
+        ArgumentNullException.ThrowIfNull(away);
+
+        if (!showDeveloperReadouts)
+        {
+            return string.Empty;
+        }
+
         if (activeDrive is { Plays: > 0 } drive)
         {
             TeamDefinition dTeam = drive.Team == TeamSide.Home ? home : away;
@@ -631,7 +786,10 @@ internal static class ExhibitionResultCueProjector
             ? string.Create(CultureInfo.InvariantCulture,
                 $"{nextTeam.Abbreviation} · {kick.ReturnYards:0} yd return · {nextSituation}")
             : string.Create(CultureInfo.InvariantCulture, $"{nextTeam.Abbreviation} ball · {nextSituation}");
-        return new ExhibitionResultCue(matchId, playNumber, true, ResultCueCategory.KickPlay,
+        ResultCueCategory category = kick.ResultKind == KickResultKind.Blocked
+            ? ResultCueCategory.KickBlocked
+            : ResultCueCategory.KickPlay;
+        return new ExhibitionResultCue(matchId, playNumber, true, category,
             title, detail, new Color(nextTeam.PrimaryColorHex), DurationSeconds: 2.1, HoldSeconds: 0.9);
     }
 
@@ -641,7 +799,7 @@ internal static class ExhibitionResultCueProjector
         KickResultKind.MissedWideLeft => "WIDE LEFT",
         KickResultKind.MissedWideRight => "WIDE RIGHT",
         KickResultKind.Short => "SHORT",
-        KickResultKind.Blocked => "KICK BLOCKED!",
+        KickResultKind.Blocked => kick.Kind == KickKind.Punt ? "PUNT BLOCKED!" : "KICK BLOCKED!",
         KickResultKind.Returned => string.Create(CultureInfo.InvariantCulture,
             $"RETURNED TO THE {DisplayYard(kick.FinalSpotXMeters)}"),
         KickResultKind.FairCatch => "FAIR CATCH",
@@ -680,7 +838,10 @@ internal static class ExhibitionResultCueProjector
         };
     }
 
-    private static string FormatClockTicks(long ticks)
+    internal static string FormatWholeYards(float yards) =>
+        MathF.Round(yards, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture);
+
+    internal static string FormatClockTicks(long ticks)
     {
         long seconds = Math.Max(0L, ticks) / ExhibitionMatch.TickRateHz;
         return string.Create(CultureInfo.InvariantCulture, $"{seconds / 60}:{seconds % 60:00}");

@@ -53,6 +53,12 @@ public sealed record GameplayFeelConfig
     public bool QuickAdvanceOnPrimary { get; init; } = true;
 
     /// <summary>
+    /// Shows developer/diagnostic HUD readouts (top-left live drive chip and team/QB stat ticker).
+    /// Off by default to keep the broadcast frame clean; scoring-drive summaries appear on the GF-04 card.
+    /// </summary>
+    public bool ShowDeveloperHud { get; init; }
+
+    /// <summary>
     /// Player look (presentation only): shoulder-pad bulk from low-profile (0) to oversized (1), and how strongly
     /// roster size drives the lean-to-lineman body build (0 gives every player the same athletic build).
     /// </summary>
