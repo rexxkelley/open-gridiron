@@ -60,8 +60,8 @@ internal static class PlayRouteGeometry
     }
 
     /// <summary>
-    /// Depth-scaled route polyline in world space for one offensive slot. Lateral mirroring follows the
-    /// play-local anchor exactly as <c>ReceiverRoutes</c> does, then the frame applies the attack sign.
+    /// World-space route art preserves authored breaks and extends running routes to the field boundary.
+    /// Curl routes retain their authored stopping point.
     /// </summary>
     internal static Vector3[] RouteWorldPoints(PlayOptions options, PlaySlot slot, PlayAssignment assignment,
         MatchSnapshot? snapshot)
@@ -100,7 +100,47 @@ internal static class PlayRouteGeometry
             path[index] = anchor + PracticeField.Point(frame.Offset(localOffset));
         }
 
-        return path;
+        return options.UsesFullField ? CompleteFieldRoute(path, assignment.Route) : path;
+    }
+
+    private static Vector3[] CompleteFieldRoute(Vector3[] path, RouteKind route)
+    {
+        for (int index = 1; index < path.Length; index++)
+        {
+            Vector3 start = path[index - 1];
+            Vector3 segment = path[index] - start;
+            float boundary = BoundaryDistance(start, segment);
+            if (boundary <= 1f)
+            {
+                path[index] = start + segment * boundary;
+                return path[..(index + 1)];
+            }
+        }
+
+        if (route == RouteKind.Curl)
+        {
+            return path;
+        }
+
+        Vector3 end = path[^1];
+        Vector3 direction = path[^1] - path[^2];
+        float distance = BoundaryDistance(end, direction);
+        return float.IsFinite(distance) && distance > 0f ? [.. path, end + direction * distance] : path;
+    }
+
+    private static float BoundaryDistance(Vector3 point, Vector3 direction)
+    {
+        float endLine = (float)FieldDimensions.Reference.EndLineXMeters;
+        float sideline = (float)FieldDimensions.Reference.SidelineYMeters;
+        return Mathf.Max(0f, Mathf.Min(AxisBoundary(point.X, direction.X, endLine),
+            AxisBoundary(point.Z, direction.Z, sideline)));
+    }
+
+    private static float AxisBoundary(float origin, float direction, float limit)
+    {
+        return Mathf.Abs(direction) < 0.0001f
+            ? float.PositiveInfinity
+            : (Mathf.Sign(direction) * limit - origin) / direction;
     }
 
     /// <summary>True when the authored play hands the ball to slot 1 rather than slot 0.</summary>

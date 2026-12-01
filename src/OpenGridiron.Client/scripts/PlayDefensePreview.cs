@@ -35,8 +35,8 @@ internal sealed class PlayDefensePreview
     private readonly Material _robberFill = ZoneMaterial("#e07bff", 0.16f);
     private readonly Material _robberLine = ZoneMaterial("#eea4ff", 0.74f);
     private readonly Material _manLine = OverlayMaterial("#ffd36e");
-    private readonly Material _rushLine = OverlayMaterial("#ff8d7a");
-    private readonly Material _containLine = OverlayMaterial("#ffc86b");
+    private readonly Material _rushLine = ZoneMaterial("#e4bb78", 0.72f);
+    private readonly Material _containLine = ZoneMaterial("#ffc86b", 0.82f);
     private readonly Dictionary<DefenseZoneFamily, Color> _zoneColors = new()
     {
         [DefenseZoneFamily.Deep] = new Color("#9aa7ff"),
@@ -164,14 +164,16 @@ internal sealed class PlayDefensePreview
 
         foreach (DefensePressureArt path in _diagram.Pressure)
         {
-            Vector3 start = WorldPoint(path.StartMeters, 0.55f);
-            Vector3 end = WorldPoint(path.EndMeters, 0.55f);
+            Vector3 start = WorldPoint(path.StartMeters, TurfHeight + 0.015f);
+            Vector3 end = WorldPoint(path.EndMeters, TurfHeight + 0.015f);
             if (start.DistanceSquaredTo(end) < 0.01f)
             {
                 continue;
             }
 
-            DrawArrow(start, end, 0.12f, path.Label == "CONTAIN" ? _containLine : _rushLine);
+            // Show the approach and its direction without stacking full-length ribbons in the backfield.
+            Vector3 tip = start.MoveToward(end, 2.15f);
+            DrawArrow(start, tip, 0.075f, path.Label == "CONTAIN" ? _containLine : _rushLine);
         }
     }
 

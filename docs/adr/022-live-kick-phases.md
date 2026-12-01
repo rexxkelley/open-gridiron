@@ -18,6 +18,8 @@ At the whistle `LiveKickPlay` produces the existing `KickOutcomeSnapshot`. `Exhi
 
 Keeping the pre-resolved `KickoffSequence` playback is rejected because no player decision affects the return and the visible line merge is a direct consequence. Fixing only the actor offsets would leave the outcome scripted. Reusing the scrimmage `PlayRuntime` wholesale is rejected for this slice because kick flight, catch windows and punt protection are different enough to need a dedicated runtime; the movement, snapshot and intent contracts stay shared.
 
+On returns, coverage preserves its lanes before closing on a projected intercept. Defenders who are passed can rejoin pursuit, and tackle reach includes distance a closing defender can gain in one simulation tick. The punter takes a short downfield follow-through before joining coverage.
+
 The live phase adds per-tick AI and snapshot allocation. The runtime must stay deterministic, sorted and allocation-bounded on the hot path. [The committed kick tape](../../tests/OpenGridiron.Tests/Kicking/Fixtures/live-kick-v1.json) replays three return directions and a punt fair catch from recorded inputs and checks the final snapshot and ruling. The tick-by-tick test also compares two runs at full float precision. This fixture is separate from the existing scrimmage replay format.
 
 The kickoff unit uses one deep returner. An untouched kick into the end zone is treated as a touchback; the alpha has no explicit kneel or end-zone return on a kick. Laterals remain outside this slice.

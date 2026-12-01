@@ -166,8 +166,7 @@ public sealed partial class LiveKickPlay
         {
             LiveActor cover = _actors[i];
             if (cover.Role is not (LiveRole.KickoffCoverage or LiveRole.KickoffSafety) ||
-                cover.EngagedWith >= 0 || _elapsedTicks < cover.MissedTackleUntilTick ||
-                (runner.X - cover.Position.X) * _start.KickingAttackSign < -1.7f)
+                cover.EngagedWith >= 0 || _elapsedTicks < cover.MissedTackleUntilTick)
             {
                 continue;
             }
@@ -297,9 +296,19 @@ public sealed partial class LiveKickPlay
     private void DriveAtRunner(LiveActor defender, Vector2 runner, Vector2 runnerVelocity)
     {
         Vector2 offset = runner - Ground(defender);
-        float closing = MathF.Max(3f, defender.SprintSpeed - runnerVelocity.X * _start.KickingAttackSign);
-        float arrival = Math.Clamp((offset.Length() - 2f) / closing, 0, 0.52f);
-        Vector2 aim = offset + runnerVelocity * arrival;
+        float distance = offset.Length();
+        if (distance < 0.01f)
+        {
+            return;
+        }
+
+        float awaySpeed = Vector2.Dot(runnerVelocity, offset / distance);
+        float closing = MathF.Max(3f, defender.SprintSpeed - awaySpeed);
+        float arrival = Math.Clamp((distance - defender.TackleReach) / closing, 0, 0.75f);
+        Vector2 intercept = runner + runnerVelocity * arrival;
+        intercept.X = Math.Clamp(intercept.X, -Goal, Goal);
+        intercept.Y = Math.Clamp(intercept.Y, -Sideline, Sideline);
+        Vector2 aim = intercept - Ground(defender);
         if (aim.LengthSquared() > 0.01f)
         {
             SteerDirection(defender, Vector2.Normalize(aim), defender.SprintSpeed);

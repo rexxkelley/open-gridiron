@@ -545,7 +545,8 @@ public sealed partial class LiveKickPlay : IDisposable
         float jitter = (Unit(ref _random) - 0.5f) * (IsPlaceRole(role) ? 0.15f : 1.2f) * side;
         float speedScale = 0.96f + 0.08f * Unit(ref _random);
         float releaseJitter = Unit(ref _random);
-        float y = Math.Clamp(position.Y * side + jitter, -Sideline + 0.8f, Sideline - 0.8f);
+        float y = role == LiveRole.PuntPunter ? 0f :
+            Math.Clamp(position.Y * side + jitter, -Sideline + 0.8f, Sideline - 0.8f);
         var spot = new Vector3(Math.Clamp(position.X, -EndLine + 0.05f, EndLine - 0.05f), y, 0);
         int selectionOrder = actors.Count;
         int releaseTick = role switch
@@ -841,6 +842,13 @@ public sealed partial class LiveKickPlay : IDisposable
         for (int index = 0; index < _actors.Length; index++)
         {
             LiveActor actor = _actors[index];
+            if (actor.Role == LiveRole.PuntPunter && _elapsedTicks - _launchTick <= 18)
+            {
+                // Finish the kicking stride before turning toward the coverage landmark.
+                SteerDirection(actor, new Vector2(_start.KickingAttackSign, 0), actor.MaxSpeed * 0.45f);
+                continue;
+            }
+
             if (HasMovementControl(index))
             {
                 MoveControlled(actor);
@@ -918,23 +926,35 @@ public sealed partial class LiveKickPlay : IDisposable
                 continue;
             }
 
-            Vector2 target;
-            float speed;
             if (actor.KickingTeam)
             {
-                target = actor.IsSafety || actor.Role is LiveRole.KickoffKicker or LiveRole.PuntPunter or
-                    LiveRole.PuntProtector or LiveRole.PuntProtection
-                    ? ContainTarget(actor)
-                    : PursuitTarget(actor);
-                speed = actor.SprintSpeed;
+                LiveActor carrier = _actors[_carrierIndex];
+                Vector2 runner = Ground(carrier);
+                Vector2 velocity = XY(carrier.Velocity);
+                float depth = (runner.X - actor.Position.X) * _start.KickingAttackSign;
+                bool deeperAssignment = actor.IsSafety ||
+                    actor.Role is LiveRole.PuntPunter or LiveRole.PuntProtector or LiveRole.PuntProtection;
+                if (deeperAssignment && depth > 6f)
+                {
+                    Steer(actor, ContainTarget(actor), actor.SprintSpeed, braking: false);
+                }
+                else if (depth > 0f && Vector2.DistanceSquared(runner, Ground(actor)) > 12f * 12f)
+                {
+                    // Keep the lane while there is still room to close. Switch to the runner once the play
+                    // is within tackling range or the carrier has gone past this defender.
+                    Vector2 lane = runner + velocity * 0.22f;
+                    lane.Y += Math.Clamp(actor.Lane - runner.Y, -8f, 8f) * 0.35f;
+                    Steer(actor, lane, actor.SprintSpeed, braking: false);
+                }
+                else
+                {
+                    DriveAtRunner(actor, runner, velocity);
+                }
             }
             else
             {
-                target = BlockerTarget(actor);
-                speed = actor.SprintSpeed;
+                Steer(actor, BlockerTarget(actor), actor.SprintSpeed, braking: false);
             }
-
-            Steer(actor, target, speed, braking: false);
         }
     }
 
@@ -1044,17 +1064,6 @@ public sealed partial class LiveKickPlay : IDisposable
             : new Vector2(_ballPosition.X, _ballPosition.Y);
         float lateral = Math.Clamp(actor.Lane * 0.35f, -6f, 6f);
         return new Vector2(carrier.X - _start.KickingAttackSign * 9f, carrier.Y + lateral);
-    }
-
-    private Vector2 PursuitTarget(LiveActor actor)
-    {
-        LiveActor carrier = _actors[_carrierIndex];
-        var projected = new Vector2(
-            carrier.Position.X + carrier.Velocity.X * 0.22f,
-            carrier.Position.Y + carrier.Velocity.Y * 0.22f);
-        float leverage = Math.Clamp(actor.Lane - carrier.Position.Y, -8f, 8f) * 0.35f;
-        projected.Y += leverage;
-        return projected;
     }
 
     private Vector2 CatchTarget(LiveActor actor)
@@ -1896,16 +1905,22 @@ public sealed partial class LiveKickPlay : IDisposable
         Vector2 offset = Ground(carrier) - Ground(defender);
         float distance = offset.Length();
         float reach = defender.TackleReach + 0.16f * MathF.Max(0, aggression);
-        if (distance > reach || distance < 0.001f)
+        if (distance < 0.001f || distance > reach + (defender.SprintSpeed + carrier.SprintSpeed) * TickSeconds)
         {
             return;
         }
 
         Vector2 bearing = offset / distance;
+        float closing = Vector2.Dot(XY(defender.Velocity - carrier.Velocity), bearing);
+        // A closing defender can reach the carrier during this tick, including from the rear.
+        if (distance > reach + MathF.Max(0, closing) * TickSeconds || closing < -1.4f)
+        {
+            return;
+        }
+
         var facing = new Vector2((float)Math.Cos(defender.Heading), (float)Math.Sin(defender.Heading));
         float angle = Vector2.Dot(facing, bearing);
-        float closing = Vector2.Dot(XY(defender.Velocity - carrier.Velocity), bearing);
-        if (angle < -0.10f || closing < -1.4f)
+        if (angle < -0.10f)
         {
             return;
         }

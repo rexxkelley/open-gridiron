@@ -413,7 +413,9 @@ internal static class PlayChecks
                     player => player.PlayerId == new PlayerId(outSlot.Slot + 1));
                 Vector3 anchor = PracticeField.Point(receiver.PositionMeters);
                 Vector3[] path = PlayRouteGeometry.RouteWorldPoints(options, outSlot, outRoute, initial);
-                Require(path.Length == 4, "The out route preview must publish its authored polyline.");
+                Require(path.Length == 5, "The out route must preserve its authored breaks and extend to the sideline.");
+                Require(MathF.Abs(MathF.Abs(path[^1].Z) - (float)FieldDimensions.Reference.SidelineYMeters) < 0.01f,
+                    "The full-field out route must end at the first sideline.");
                 Require(Near(path[0], anchor), string.Create(CultureInfo.InvariantCulture,
                     $"Route preview must start on the receiver at LOS {lineOfScrimmage:R}m sign {attackSign}."));
 
@@ -442,6 +444,15 @@ internal static class PlayChecks
                     attackSign * outSlot.AlignmentMeters.Y, 0));
                 Require(Near(fallback[0], expected),
                     "Without a snapshot the preview must fall back to the scrimmage-frame alignment.");
+
+                Vector3[] streak = PlayRouteGeometry.RouteWorldPoints(options, outSlot,
+                    outRoute with { Route = RouteKind.Streak }, initial);
+                Require(MathF.Abs(streak[^1].X - attackSign * (float)FieldDimensions.Reference.EndLineXMeters) < 0.01f,
+                    "The full-field streak must reach the attacking end line.");
+                Vector3[] curl = PlayRouteGeometry.RouteWorldPoints(options, outSlot,
+                    outRoute with { Route = RouteKind.Curl }, initial);
+                Require(curl.Length == 4 && curl[^1].X * attackSign < curl[^2].X * attackSign,
+                    "A curl must sit at its authored landmark after turning back.");
             }
         }
 

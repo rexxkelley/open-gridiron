@@ -410,7 +410,7 @@ public sealed record PlayDiagramModel(
                             [p0, p1],
                             HasArrowhead: true,
                             HasBlockCap: false,
-                            Dashed: false));
+                            Dashed: isBlitzRusher));
                         break;
                     }
 
@@ -770,8 +770,8 @@ public sealed partial class PlayDiagramControl : Control
         DiagramStrokeKind.Motion => (new Color("#6de3ec"), large ? 1.6f : 1.3f),
         DiagramStrokeKind.RunBlock => (new Color("#8ce99a"), large ? 1.6f : 1.2f),
         DiagramStrokeKind.PassProtect => (new Color("#7a9cb3"), large ? 1.5f : 1.1f),
-        DiagramStrokeKind.Rush => (new Color("#ff9e64"), large ? 2.0f : 1.5f),
-        DiagramStrokeKind.Blitz => (new Color("#ff3b5c"), large ? 2.7f : 2.1f),
+        DiagramStrokeKind.Rush => (new Color("#e4bb78bb"), large ? 1.7f : 1.3f),
+        DiagramStrokeKind.Blitz => (new Color("#e4bb78"), large ? 1.9f : 1.5f),
         DiagramStrokeKind.ZoneDropStem => (new Color("#74c0fc"), large ? 1.7f : 1.3f),
         DiagramStrokeKind.ManLink => (new Color("#f472b6"), large ? 2.1f : 1.6f),
         DiagramStrokeKind.Contain => (new Color("#fbbf24"), large ? 2.0f : 1.5f),

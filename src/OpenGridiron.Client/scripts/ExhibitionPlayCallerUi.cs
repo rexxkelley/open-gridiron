@@ -89,9 +89,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private const float ReturnPanelBottomOffset = 146f;
     private const float CallerSheetTopOffset = -500f;
     private const float CompactSheetTopOffset = -330f;
+    private const float KickChoiceSheetTopOffset = -270f;
+    private const float TallPlayCardHeight = 170f;
+    private const float PlayGridMinimumHeight = 224f;
     internal const float ReturnPanelBottomOffsetForCheck = ReturnPanelBottomOffset;
     private readonly Label _returnTitle;
-    private readonly Label _returnStatus;
     private readonly Dictionary<ReturnVariant, Button> _returnButtons = [];
     private ReturnVariant? _committedReturn;
 
@@ -366,7 +368,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 224),
+            CustomMinimumSize = new Vector2(0, PlayGridMinimumHeight),
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled
         };
         gridColumn.AddChild(_gridScroll);
@@ -635,9 +637,6 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         returnBox.AddThemeConstantOverride("separation", 4);
         _returnPanel.AddChild(returnBox);
 
-        var returnHeader = new HBoxContainer();
-        returnHeader.AddThemeConstantOverride("separation", 8);
-        returnBox.AddChild(returnHeader);
         _returnTitle = new Label
         {
             Name = "ReturnCallTitle",
@@ -645,7 +644,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         UiTheme.Style(_returnTitle, UiTheme.Heading, 13, UiTheme.Gold, uppercase: true);
-        returnHeader.AddChild(_returnTitle);
+        returnBox.AddChild(_returnTitle);
 
         var returnRow = new HBoxContainer();
         returnRow.AddThemeConstantOverride("separation", 5);
@@ -670,15 +669,6 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             returnRow.AddChild(button);
             _returnButtons[variant] = button;
         }
-
-        _returnStatus = new Label
-        {
-            Name = "ReturnCallStatus",
-            Text = "CALL A RETURN",
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        UiTheme.Style(_returnStatus, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
-        returnHeader.AddChild(_returnStatus);
     }
 
     public event Action<string>? OffensePlaySelected;
@@ -880,7 +870,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _callerPanel.Visible = true;
         Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
-        _callerHeader.Text = $"{team.Abbreviation} · KICKOFF CALL";
+        _callerHeader.Text = "SELECT KICK";
         _situationLabel.Text = FormatSituation(snapshot);
         _timeoutButton.Visible = false;
         _lastSecondKickButton.Visible = false;
@@ -1008,7 +998,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         bool wasVisible = _returnPanel.Visible;
         _snapshot = snapshot;
         _committedReturn = committed;
-        _returnTitle.Text = $"{team.Abbreviation} · {(kickoff ? "KICKOFF RETURN" : "PUNT RETURN")}";
+        _returnTitle.Text = kickoff ? "KICKOFF RETURN" : "PUNT RETURN";
         foreach ((ReturnVariant variant, Button button) in _returnButtons)
         {
             bool offered = !kickoff || variant != ReturnVariant.FairCatch;
@@ -1019,9 +1009,6 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 : ReturnCallLabel(variant);
         }
 
-        _returnStatus.Text = committed is { } call
-            ? $"CALLED: {ReturnCallLabel(call)}"
-            : "CALL A RETURN";
         _returnPanel.Visible = !_isSuspendedForPause;
 
         // Keyboard / gamepad receivers drive the strip with focus when nothing else on screen owns input (no caller
@@ -1728,6 +1715,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _visibleSubFilterLabels.Clear();
         _emptyStateLabel.Visible = false;
         _gridScroll.Visible = true;
+        bool kickChoice = _showingKickoff || _showingTryDefense;
+        _inspectorPanel.Visible = !kickChoice;
+        _gridScroll.CustomMinimumSize = new Vector2(0, kickChoice ? TallPlayCardHeight : PlayGridMinimumHeight);
 
         Color accent = _callingTeamDef is not null ? new Color(_callingTeamDef.PrimaryColorHex) : new Color("#4ebaff");
         Button? focusTarget = null;
@@ -1737,7 +1727,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _tabsRow.Visible = false;
             _subFiltersRow.Visible = false;
             _playGrid.Columns = 2;
-            _hintLabel.Text = "Left / Right or D-Pad: Choose Kickoff   |   Enter / A: Confirm";
+            _hintLabel.Text = "←/→ or D-pad Select  ·  Enter/A Confirm";
 
             var stdItem = new PlayCallerCardItem(
                 Key: "kickoff-standard",
@@ -1745,8 +1735,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Title: "Standard Kickoff",
                 FormationLabel: "Kickoff Coverage",
                 ConceptBadge: "SPECIAL TEAMS",
-                DetailSummary: "Deep boot into dynamic landing zone",
-                CoachReason: "RECOMMENDED",
+                DetailSummary: string.Empty,
+                CoachReason: null,
                 Play: null,
                 Metadata: null,
                 KickKind: KickKind.Kickoff);
@@ -1756,10 +1746,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 Title: _canOnside ? "Onside Kick" : "Onside Kick (Must Trail)",
                 FormationLabel: "Hands Team",
                 ConceptBadge: "SPECIAL TEAMS",
-                DetailSummary: _canOnside
-                    ? "Attempt short 10-yard recovery kick (Trailing)"
-                    : "Only legal when trailing in the 4th quarter",
-                CoachReason: _canOnside ? "AGGRESSIVE" : null,
+                DetailSummary: string.Empty,
+                CoachReason: null,
                 Play: null,
                 Metadata: null,
                 KickKind: KickKind.OnsideKick);
@@ -1781,7 +1769,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _tabsRow.Visible = false;
             _subFiltersRow.Visible = false;
             _playGrid.Columns = 2;
-            _hintLabel.Text = "Left / Right or D-Pad: Choose Block or Safe   |   Enter / A: Confirm";
+            _hintLabel.Text = "←/→ or D-pad Select  ·  Enter/A Confirm";
 
             PlayDefinition block = _tryBlock!;
             PlayDefinition safe = _trySafe!;
@@ -2075,7 +2063,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         WireGridFocusNeighbors();
         // Two-card special-teams and try choices use a compact sheet; full play books use the tall one. The panel
         // grows upward if its content ever needs more room.
-        _callerPanel.OffsetTop = _tabsRow.Visible ? CallerSheetTopOffset : CompactSheetTopOffset;
+        _callerPanel.OffsetTop = _tabsRow.Visible ? CallerSheetTopOffset
+            : kickChoice ? KickChoiceSheetTopOffset
+            : CompactSheetTopOffset;
 
         if (!_isSuspendedForPause && focusTarget is not null && IsInsideTree())
         {
@@ -2091,7 +2081,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             FocusMode = Control.FocusModeEnum.All,
             Disabled = disabled,
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, tallCard ? 170 : 122),
+            CustomMinimumSize = new Vector2(0, tallCard ? TallPlayCardHeight : 122),
             ClipText = true
         };
 
@@ -2158,7 +2148,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         cardVbox.MoveChild(diagram, 0);
 
         // Bottom metadata row: Formation + Concept/Shell Badge
-        var metaRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        var metaRow = new HBoxContainer
+        {
+            Visible = !_showingKickoff && !_showingTryDefense,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
         metaRow.AddThemeConstantOverride("separation", 4);
         cardVbox.AddChild(metaRow);
 
@@ -2431,6 +2425,15 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     private void ApplyMatchupAndOpponentInfo()
     {
+        if (_showingKickoff || _showingTryDefense)
+        {
+            _opponentInfoLabel.Visible = false;
+            _previousMatchup = null;
+            _matchupWanted = false;
+            SyncMatchupVisibility();
+            return;
+        }
+
         // The defense sees only public pre-call information; the projection carries no play identity.
         if (!_showingOffense && _snapshot is not null && _offenseBook is not null)
         {
@@ -2510,7 +2513,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private void ApplyCallerInfoStrip()
     {
         _statsSummaryLabel.Text = _statsSummary;
-        _statsSummaryLabel.Visible = !string.IsNullOrWhiteSpace(_statsSummary);
+        _conditionLabel.Visible = !_showingKickoff && !_showingTryDefense;
+        _statsSummaryLabel.Visible = _conditionLabel.Visible && !string.IsNullOrWhiteSpace(_statsSummary);
+        if (!_conditionLabel.Visible)
+        {
+            return;
+        }
+
         if (_teamCondition is not { } cond)
         {
             _conditionLabel.Text = "UNIT COND: 100% AVG · ALL STARTERS ACTIVE";

@@ -59,6 +59,11 @@ Use `Label.Uppercase` for caps so the label's `Text` stays unchanged for checks 
 - **Bottom band.** Caller sheet, centered at 1200 base px. It is tall for play books and compact
   for two-card special-teams and try choices, and grows upward if its content needs more room.
   The pre-snap bar sits bottom-right, the player card bottom-left and the kick meter bottom-right.
+  The kick meter shows power, accuracy and the current control prompt. Aim is shown on the field.
+  Kickoff and place-kick defense choices show the play diagrams and omit the playbook inspector.
+- **Field art.** Continuing receiver routes reach the first sideline or end line. Curls retain their
+  stop landmarks. Defensive pressure uses short amber arrows on the turf, with dashed blitz
+  strokes on the play cards.
 - The scorebug stays at the top. A bottom bug would collide with the pre-snap control bar and cover
   the quarterback in the default camera.
 

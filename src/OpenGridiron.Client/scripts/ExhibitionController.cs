@@ -1635,15 +1635,23 @@ public sealed partial class ExhibitionController : Node3D
             view.BeginLive(commit.Before, live, kind);
             EnsureLiveKickPlayView(commit.Before, live, kind);
             _liveStrikeTick = LiveKickPlay.ScheduledStrikeTick(kind);
+            int attackSign = commit.Before.DownDistance.AttackSign < 0 ? -1 : 1;
+            float line = (commit.Before.DownDistance.LineOfScrimmageYardsFromOwnGoal - 50f) *
+                (float)FootballUnits.MetersPerYard * attackSign;
+            FieldPosition puntMark = ExhibitionKickPresentation.Origin(KickKind.Punt, line, attackSign) with { Z = 0 };
             PlayerSnapshot? kicker = live.Players.Players
                 .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId))
-                .MinBy(player => kind is KickKind.Punt or KickKind.FieldGoal or KickKind.ExtraPoint
-                    ? player.PositionMeters.X * (commit.Before.DownDistance.AttackSign < 0 ? -1 : 1)
-                    : System.Numerics.Vector3.DistanceSquared(player.PositionMeters, live.Ball.PositionMeters));
+                .MinBy(player => kind switch
+                {
+                    // The punt safety can line up behind the punter. Identify the specialist by the punt mark.
+                    KickKind.Punt => FieldPosition.DistanceSquared(player.PositionMeters, puntMark),
+                    KickKind.FieldGoal or KickKind.ExtraPoint => player.PositionMeters.X * attackSign,
+                    _ => System.Numerics.Vector3.DistanceSquared(player.PositionMeters, live.Ball.PositionMeters)
+                });
             _liveStrikeLeg = kicker is not null && _activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? actor)
                 ? ExhibitionKickLeg.Attach(actor.Root)
                 : null;
-            PresentLiveKickSpecialists(kind, kicker, live, commit.Before.DownDistance.AttackSign < 0 ? -1 : 1);
+            PresentLiveKickSpecialists(kind, kicker, live, attackSign);
             _playWorldRoot?.Show();
             _playView?.SetPaused(false);
             _playView?.CommitLiveKick(live, live);

@@ -355,7 +355,25 @@ internal static class KickAimChecks
         var kickerArea = new Rect2(viewport.X * 0.40f, viewport.Y * 0.38f, viewport.X * 0.20f, viewport.Y * 0.50f);
         Require(!panel.Intersects(kickerArea),
             $"The meter must leave the kicker, holder and tee visible: panel={panel}, kicker area={kickerArea}.");
-        controller.KickMeter.Close();
+        foreach (KickKind kind in new[]
+                 {
+                     KickKind.Kickoff, KickKind.OnsideKick, KickKind.Punt, KickKind.FieldGoal, KickKind.ExtraPoint
+                 })
+        {
+            ExhibitionKickMeter meter = controller.KickMeter;
+            Require(meter.Open(fieldGoal, kind, kind.ToString(), Accent), $"The meter must open for {kind}.");
+            bool canCancel = kind is KickKind.FieldGoal or KickKind.Punt;
+            Require(meter.ControlsForCheck.Contains("Lock power", StringComparison.Ordinal) &&
+                    meter.ControlsForCheck.Contains("Cancel", StringComparison.Ordinal) == canCancel &&
+                    !meter.ShowsTimingNeedleForCheck,
+                $"The {kind} meter must show only the available power-stage controls.");
+            meter.ConfirmForCheck();
+            Require(meter.ControlsForCheck.Contains("Space/A Kick", StringComparison.Ordinal) &&
+                    meter.ControlsForCheck.Contains("Cancel", StringComparison.Ordinal) == canCancel &&
+                    meter.ShowsTimingNeedleForCheck,
+                $"The {kind} meter must show the kick prompt and timing needle once power is locked.");
+            meter.Close();
+        }
     }
 
     private static float ViewportHeight(ExhibitionController controller) =>

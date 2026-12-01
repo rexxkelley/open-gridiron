@@ -228,6 +228,35 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
         Assert.True(outcome.HangTimeSeconds < 1.3f);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void PunterFacesDownfieldThroughTheStrike(int attackSign)
+    {
+        KickLiveStart original = PuntStart(seed: 42, power: 0.75f, aim: 0);
+        using var play = new LiveKickPlay(original with
+        {
+            KickingAttackSign = attackSign,
+            KickSpotX = original.KickSpotX * attackSign,
+            LineOfScrimmageX = original.LineOfScrimmageX * attackSign
+        });
+        PlayerId punter = play.Snapshot.Players.Players.Where(player => player.TeamId == new TeamId(1))
+            .Single(player => player.PositionMeters.X == original.KickSpotX * attackSign &&
+                player.PositionMeters.Y == 0f).PlayerId;
+        int strike = LiveKickPlay.ScheduledStrikeTick(KickKind.Punt);
+        for (int tick = 1; tick <= strike + 18; tick++)
+        {
+            play.Advance();
+            if (tick >= strike)
+            {
+                Assert.Equal(KickLivePhase.Flight, play.Snapshot.Phase);
+                PlayerSnapshot pose = play.Snapshot.Players.Players.Single(player => player.PlayerId == punter);
+                Assert.True(Math.Cos(pose.HeadingRadians) * attackSign > 0.99,
+                    $"Punter turned away from the kick at tick {tick} in direction {attackSign}.");
+            }
+        }
+    }
+
     [Fact]
     public void FairCatchStopsThePuntAtTheCatch()
     {
@@ -430,6 +459,38 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
         Assert.Equal(tackler, manual.Snapshot.Players.Contact?.Diagnostics?.LastTackler);
         Assert.Equal(TackleOutcome.Completed, manual.Snapshot.Players.Contact?.Diagnostics?.LastTackleOutcome);
         Assert.NotEqual(tackler, noTackle.Snapshot.Players.Contact?.Diagnostics?.LastTackler);
+    }
+
+    [Theory]
+    [InlineData(KickKind.Kickoff, 1)]
+    [InlineData(KickKind.Punt, 3)]
+    public void CoverageCanFinishAChaseFromBehind(KickKind kind, int seed)
+    {
+        KickLiveStart start = kind == KickKind.Punt ? PuntStart((ulong)seed, 0.75f, 0.08f)
+            : KickoffStart((ulong)seed, 0.12f, power: 0.82f);
+        using var play = new LiveKickPlay(start);
+        Assert.True(AdvanceUntil(play, KickLivePhase.Return, 600) >= 0);
+
+        EntityId? carrier = play.Snapshot.Ball.Carrier;
+        PlayerId returner = play.Snapshot.Players.Players.Single(player => player.EntityId == carrier).PlayerId;
+        MatchSnapshot before;
+        do
+        {
+            before = play.Snapshot.Players;
+            // The returner reverses the initial return direction. Coverage must track the cutback.
+            play.Submit(returner, new MoveIntent(1, 0, Sprint: true), default);
+            play.Advance();
+        } while (!play.Complete);
+
+        Assert.Equal(KickResultKind.Returned, play.Outcome!.ResultKind);
+        ContactDiagnostics tackle = Assert.IsType<ContactDiagnostics>(play.Snapshot.Players.Contact?.Diagnostics);
+        Assert.Equal(TackleOutcome.Completed, tackle.LastTackleOutcome);
+        PlayerSnapshot runner = before.Players.Single(player => player.PlayerId == returner);
+        PlayerSnapshot pursuer = before.Players.Single(player => player.PlayerId == tackle.LastTackler);
+        Vector3 separation = runner.PositionMeters - pursuer.PositionMeters;
+        Assert.True(Vector3.Dot(separation, runner.VelocityMetersPerSecond) > 2f, "Tackler was behind the runner.");
+        Assert.True(Vector3.Dot(separation, pursuer.VelocityMetersPerSecond - runner.VelocityMetersPerSecond) > 0f,
+            "Tackler was closing the gap.");
     }
 
     [Fact]

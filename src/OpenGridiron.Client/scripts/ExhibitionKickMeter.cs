@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kicking;
@@ -10,8 +9,7 @@ namespace OpenGridiron.Client;
 /// <summary>
 /// Original three-cue kicking flow: place the aim, lock the power sweep, then strike on the timing
 /// sweep. It submits only a validated <see cref="KickIntent"/>; the authoritative resolver still
-/// decides make, miss, return, spot and possession. The aim ruler, expected carry, weather and calm
-/// wind status are read-only presentation derived from committed rules and a noise-free preview.
+/// decides make, miss, return, spot and possession. The on-field aim guide uses a read-only preview.
 /// </summary>
 public sealed partial class ExhibitionKickMeter : CanvasLayer
 {
@@ -28,29 +26,18 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
     private const float PowerSpeedPerSecond = 1.15f;
     private const float AccuracySpeedPerSecond = 2.10f;
     private const float PreviewIntervalSeconds = 0.05f;
-    internal const float PanelTopOffsetForCheck = -354f;
+    internal const float PanelTopOffsetForCheck = -156f;
     private const float PanelBottomOffset = -18f;
-    private const float PanelWidth = 432f;
+    private const float PanelWidth = 320f;
     private const float PanelSideMargin = 16f;
 
     private readonly PanelContainer _panel;
     private readonly StyleBoxFlat _panelStyle;
     private readonly Label _titleLabel;
-    private readonly Label _profileLabel;
-    private readonly Label _attemptLabel;
-    private readonly Label _weatherLabel;
-    private readonly Label _aimLabel;
-    private readonly KickAimTrack _aimTrack;
-    private readonly Label _aimDetailLabel;
     private readonly Label _powerHeader;
-    private readonly Label _powerValueLabel;
-    private readonly Label _powerDetailLabel;
     private readonly ProgressBar _powerBar;
     private readonly Label _accuracyHeader;
     private readonly KickTimingTrack _accuracyTrack;
-    private readonly Label _accuracyDetailLabel;
-    private readonly Label _windLabel;
-    private readonly Label _noticeLabel;
     private readonly Label _hintLabel;
 
     private MeterStage _stage = MeterStage.Hidden;
@@ -65,7 +52,6 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
     private float _accuracyDirection = 1f;
     private float _aimOffsetRadians;
     private float _previewClock;
-    private float _noticeSeconds;
 
     public ExhibitionKickMeter()
     {
@@ -103,113 +89,17 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         vbox.AddThemeConstantOverride("separation", 5);
         _panel.AddChild(vbox);
 
-        var header = new HBoxContainer();
-        vbox.AddChild(header);
+        _titleLabel = new Label { Text = "FIELD GOAL" };
+        UiTheme.Style(_titleLabel, UiTheme.Display, 18, UiTheme.TextPrimary, uppercase: true);
+        vbox.AddChild(_titleLabel);
 
-        _titleLabel = new Label
-        {
-            Text = "FIELD GOAL",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
-        };
-        UiTheme.Style(_titleLabel, UiTheme.Display, 22, UiTheme.TextPrimary, uppercase: true);
-        header.AddChild(_titleLabel);
-
-        _profileLabel = new Label
-        {
-            Text = "PLACEMENT",
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        UiTheme.Style(_profileLabel, UiTheme.Label, 10, UiTheme.Accent, uppercase: true);
-        header.AddChild(_profileLabel);
-
-        var info = new HBoxContainer();
-        vbox.AddChild(info);
-
-        _attemptLabel = new Label
-        {
-            Text = "43 YD ATTEMPT",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
-        };
-        UiTheme.Style(_attemptLabel, UiTheme.Heading, 13, UiTheme.TextPrimary, uppercase: true);
-        info.AddChild(_attemptLabel);
-
-        _weatherLabel = new Label
-        {
-            Text = "WEATHER: CLEAR",
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        UiTheme.Style(_weatherLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
-        info.AddChild(_weatherLabel);
-
-        var aimHeader = new HBoxContainer();
-        vbox.AddChild(aimHeader);
-
-        _aimLabel = new Label
-        {
-            Text = "AIM CENTER",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
-        };
-        UiTheme.Style(_aimLabel, UiTheme.Heading, 14, UiTheme.Gold, uppercase: true);
-        aimHeader.AddChild(_aimLabel);
-
-        _windLabel = new Label
-        {
-            Text = "WIND: CALM",
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        UiTheme.Style(_windLabel, UiTheme.Label, 10, UiTheme.Info, uppercase: true);
-        aimHeader.AddChild(_windLabel);
-
-        _aimTrack = new KickAimTrack
-        {
-            Name = "KickAimRuler",
-            CustomMinimumSize = new Vector2(0, 42)
-        };
-        vbox.AddChild(_aimTrack);
-
-        var aimEdges = new HBoxContainer();
-        vbox.AddChild(aimEdges);
-        var leftEdge = new Label { Text = "◀ LEFT", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        var centerEdge = new Label { Text = "CENTER", HorizontalAlignment = HorizontalAlignment.Center };
-        var rightEdge = new Label
-        {
-            Text = "RIGHT ▶",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        foreach (Label edge in new[] { leftEdge, centerEdge, rightEdge })
-        {
-            UiTheme.Style(edge, UiTheme.Label, 9, UiTheme.TextMuted);
-            aimEdges.AddChild(edge);
-        }
-
-        _aimDetailLabel = new Label
-        {
-            Text = "CROSSES CENTER",
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        UiTheme.Style(_aimDetailLabel, UiTheme.Body, 12, UiTheme.TextSecondary);
-        vbox.AddChild(_aimDetailLabel);
-
-        var powerHeader = new HBoxContainer();
-        vbox.AddChild(powerHeader);
-
-        _powerHeader = new Label { Text = "1. POWER", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        UiTheme.Style(_powerHeader, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
-        powerHeader.AddChild(_powerHeader);
-
-        _powerValueLabel = new Label
-        {
-            Text = "15%",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            CustomMinimumSize = new Vector2(64, 0)
-        };
-        UiTheme.Style(_powerValueLabel, UiTheme.Display, 18, UiTheme.Positive);
-        powerHeader.AddChild(_powerValueLabel);
+        _powerHeader = new Label { Text = "POWER" };
+        UiTheme.Style(_powerHeader, UiTheme.Label, 11, UiTheme.Gold, uppercase: true);
+        vbox.AddChild(_powerHeader);
 
         _powerBar = new ProgressBar
         {
+            Name = "KickPowerBar",
             MinValue = 0,
             MaxValue = 100,
             Value = 0,
@@ -222,28 +112,9 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         _powerBar.AddThemeStyleboxOverride("fill", powerFill);
         vbox.AddChild(_powerBar);
 
-        _powerDetailLabel = new Label
-        {
-            Text = "EXPECTED CARRY -- YD",
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        UiTheme.Style(_powerDetailLabel, UiTheme.Body, 12, UiTheme.TextSecondary);
-        vbox.AddChild(_powerDetailLabel);
-
-        var accuracyHeader = new HBoxContainer();
-        vbox.AddChild(accuracyHeader);
-
-        _accuracyHeader = new Label { Text = "2. STRIKE TIMING", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _accuracyHeader = new Label { Text = "ACCURACY" };
         UiTheme.Style(_accuracyHeader, UiTheme.Label, 11, UiTheme.TextSecondary, uppercase: true);
-        accuracyHeader.AddChild(_accuracyHeader);
-
-        _accuracyDetailLabel = new Label
-        {
-            Text = "CENTER IS TRUE",
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        UiTheme.Style(_accuracyDetailLabel, UiTheme.Label, 10, UiTheme.Positive, uppercase: true);
-        accuracyHeader.AddChild(_accuracyDetailLabel);
+        vbox.AddChild(_accuracyHeader);
 
         _accuracyTrack = new KickTimingTrack
         {
@@ -252,18 +123,9 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         };
         vbox.AddChild(_accuracyTrack);
 
-        _noticeLabel = new Label
-        {
-            Text = string.Empty,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Visible = false
-        };
-        UiTheme.Style(_noticeLabel, UiTheme.Heading, 12, UiTheme.Gold, uppercase: true);
-        vbox.AddChild(_noticeLabel);
-
         _hintLabel = new Label
         {
-            Text = "A/D or Left Stick: Aim   |   Space / Enter / A: Lock Power   |   Esc / B: Cancel",
+            Name = "KickMeterControls",
             HorizontalAlignment = HorizontalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart
         };
@@ -276,7 +138,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
 
     /// <summary>
     /// Optional read-only forecast provider. The controller wires it to the real special-teams
-    /// resolver; leaving it unset simply hides expected carry and aim-crossing detail.
+    /// resolver; the preview feeds the on-field aim guide.
     /// </summary>
     public Func<ExhibitionSnapshot, TeamSide, int, KickIntent, KickPreviewSnapshot?>? PreviewSource { get; set; }
 
@@ -289,7 +151,8 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
     internal bool IsAccuracyStageForCheck => _stage == MeterStage.Accuracy;
     internal bool AimOnTargetForCheck => _readout?.AimOnTarget ?? false;
     internal Rect2 PanelRectForCheck => _panel.GetGlobalRect();
-    internal const float PanelWidthForCheck = PanelWidth;
+    internal string ControlsForCheck => _hintLabel.Text;
+    internal bool ShowsTimingNeedleForCheck => _accuracyTrack.ShowNeedle;
     internal KickIntent CurrentIntentForCheck => BuildCurrentIntent();
 
     /// <summary>Opens the meter for the current committed situation. Refuses to cover the coin toss.</summary>
@@ -312,10 +175,9 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         _accuracyDirection = 1f;
         _aimOffsetRadians = 0f;
         _previewClock = PreviewIntervalSeconds;
-        _noticeSeconds = 0;
         _titleLabel.Text = title;
         _panelStyle.BorderColor = accentColor;
-        _hintLabel.Text = "Left/Right or Left Stick: Aim   |   Space / Enter / A: Lock Power   |   Esc / B: Cancel";
+        UpdateStageCues();
         UpdatePreview(force: true);
         UpdateVisuals();
         Visible = true;
@@ -328,9 +190,6 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         _snapshot = null;
         _preview = null;
         _readout = null;
-        _noticeSeconds = 0;
-        _noticeLabel.Text = string.Empty;
-        _noticeLabel.Visible = false;
         Visible = false;
     }
 
@@ -416,7 +275,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             @event is InputEventJoypadButton { ButtonIndex: JoyButton.A };
         bool cancel = @event is InputEventKey { PhysicalKeycode: Key.Escape } ||
             @event is InputEventJoypadButton { ButtonIndex: JoyButton.B };
-        if (cancel && _kind is KickKind.FieldGoal or KickKind.Punt)
+        if (cancel && CanCancel)
         {
             Close();
             KickCancelled?.Invoke();
@@ -441,8 +300,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             _stage = MeterStage.Accuracy;
             _accuracyValue = -0.85f;
             _accuracyDirection = 1f;
-            ShowNotice(string.Create(CultureInfo.InvariantCulture, $"POWER LOCKED {_lockedPower * 100f:0}%"));
-            _hintLabel.Text = "Left/Right or Left Stick: Fine Aim   |   Space / Enter / A: Strike   |   Esc / B: Cancel";
+            UpdateStageCues();
             UpdatePreview(force: true);
             UpdateVisuals();
             return;
@@ -499,13 +357,6 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             }
         }
 
-        _noticeSeconds = MathF.Max(0, _noticeSeconds - delta);
-        if (_noticeSeconds <= 0f && _noticeLabel.Visible)
-        {
-            _noticeLabel.Text = string.Empty;
-            _noticeLabel.Visible = false;
-        }
-
         _previewClock += delta;
         if (_previewClock >= PreviewIntervalSeconds)
         {
@@ -549,59 +400,25 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             : _snapshot.DownDistance.AttackSign;
         _preview = PreviewSource?.Invoke(_snapshot, kicking, direction, intent);
         _readout = KickMeterModel.Describe(_snapshot, _kind, intent, _preview);
-        bool goalKick = _kind is KickKind.FieldGoal or KickKind.ExtraPoint;
-        float halfWidth = _snapshot.Config.Ruleset.WidthMeters * 0.5f;
-        float extent = goalKick ? MathF.Max(halfWidth * 1.6f, 4f) : (float)FieldDimensions.Reference.SidelineYMeters;
-        _aimTrack.Configure(goalKick, direction,
-            goalKick
-                ? _preview?.EndLineCrossingYMeters ?? 0
-                : _preview?.LandingSpotMeters.Y ?? 0,
-            halfWidth, extent, _readout?.AimOnTarget ?? false);
+    }
+
+    private bool CanCancel => _kind is KickKind.FieldGoal or KickKind.Punt;
+
+    private void UpdateStageCues()
+    {
+        bool aiming = _stage == MeterStage.Power;
+        _powerHeader.AddThemeColorOverride("font_color", aiming ? UiTheme.Gold : UiTheme.TextSecondary);
+        _accuracyHeader.AddThemeColorOverride("font_color", aiming ? UiTheme.TextSecondary : UiTheme.Gold);
+        _accuracyTrack.ShowNeedle = !aiming;
+        string action = aiming ? "Lock power" : "Kick";
+        string cancel = CanCancel ? "  ·  Esc/B Cancel" : string.Empty;
+        _hintLabel.Text = $"←/→ or Stick Aim  ·  Space/A {action}{cancel}";
     }
 
     private void UpdateVisuals()
     {
-        if (_readout is not { } readout)
-        {
-            return;
-        }
-
-        float shownPower = _stage == MeterStage.Accuracy ? _lockedPower : _powerValue;
-        _powerBar.Value = shownPower * 100f;
-        _powerValueLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{shownPower * 100f:0}%");
-        _powerValueLabel.AddThemeColorOverride("font_color",
-            readout.PowerReaches ? UiTheme.Positive : UiTheme.Gold);
-        _attemptLabel.Text = readout.Attempt;
-        _profileLabel.Text = $"{readout.Profile} · {readout.Style}";
-        _weatherLabel.Text = readout.Weather;
-        _windLabel.Text = readout.Wind;
-        _aimLabel.Text = readout.Aim;
-        _aimLabel.AddThemeColorOverride("font_color",
-            readout.AimOnTarget ? UiTheme.Gold : UiTheme.Danger);
-        _aimDetailLabel.Text = readout.AimDetail;
-        _aimDetailLabel.AddThemeColorOverride("font_color",
-            readout.AimOnTarget ? UiTheme.TextSecondary : new Color("#ffb0a8"));
-        _powerDetailLabel.Text = $"{readout.Distance}\n{readout.Verdict}";
-        _powerDetailLabel.AddThemeColorOverride("font_color",
-            readout.PowerReaches ? UiTheme.Positive : UiTheme.Gold);
+        _powerBar.Value = (_stage == MeterStage.Accuracy ? _lockedPower : _powerValue) * 100f;
         _accuracyTrack.Value = _accuracyValue;
-        float absolute = MathF.Abs(_accuracyValue);
-        string timing = absolute <= 0.18f ? "CENTER · TRUE"
-            : absolute <= 0.5f ? "EDGE · RISK"
-            : "OFF CENTER · WIDE RISK";
-        _accuracyDetailLabel.Text = string.Create(CultureInfo.InvariantCulture,
-            $"{timing} · {absolute * 100f:0}%");
-        _accuracyDetailLabel.AddThemeColorOverride("font_color",
-            absolute <= 0.18f ? UiTheme.Positive
-            : absolute <= 0.5f ? UiTheme.Gold
-            : UiTheme.Danger);
-    }
-
-    private void ShowNotice(string text)
-    {
-        _noticeLabel.Text = text;
-        _noticeLabel.Visible = true;
-        _noticeSeconds = 0.9f;
     }
 
     private static float ReadAimAxis()
@@ -627,81 +444,14 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
     }
 }
 
-/// <summary>Ground-plane aim ruler: posts (or sideline) and the current crossing/landing lateral.</summary>
-internal sealed partial class KickAimTrack : Control
-{
-    private const float TrailColor = 0.90f;
-    private bool _goalKick;
-    private int _direction = 1;
-    private float _lateralMeters;
-    private float _halfWidthMeters = 2.8194f;
-    private float _extentMeters = 26.67f;
-    private bool _onTarget;
-
-    public void Configure(bool goalKick, int direction, float lateralMeters, float halfWidthMeters,
-        float extentMeters, bool onTarget)
-    {
-        _goalKick = goalKick;
-        _direction = direction < 0 ? -1 : 1;
-        _lateralMeters = float.IsFinite(lateralMeters) ? lateralMeters : 0;
-        _halfWidthMeters = MathF.Max(0.5f, halfWidthMeters);
-        _extentMeters = MathF.Max(_halfWidthMeters * 1.4f, extentMeters);
-        _onTarget = onTarget;
-        QueueRedraw();
-    }
-
-    public override void _Draw()
-    {
-        Vector2 size = Size;
-        if (size.X < 20 || size.Y < 12)
-        {
-            return;
-        }
-
-        float left = 6f;
-        float right = size.X - 6f;
-        float center = (left + right) * 0.5f;
-        float y = size.Y * 0.5f;
-        float half = (right - left) * 0.5f;
-        DrawRect(new Rect2(left, y - 9f, right - left, 18f), new Color("#ffffff12"));
-
-        if (_goalKick)
-        {
-            float postHalf = MathF.Min(half * 0.92f, _halfWidthMeters / _extentMeters * half);
-            DrawRect(new Rect2(center - postHalf, y - 9f, postHalf * 2f, 18f), new Color("#2ea04366"));
-            DrawLine(new Vector2(center - postHalf, y - 13f), new Vector2(center - postHalf, y + 13f),
-                new Color("#e9f4ff"), 2f);
-            DrawLine(new Vector2(center + postHalf, y - 13f), new Vector2(center + postHalf, y + 13f),
-                new Color("#e9f4ff"), 2f);
-            DrawLine(new Vector2(center, y - 9f), new Vector2(center, y + 9f), new Color("#ffffff55"), 1f);
-        }
-        else
-        {
-            float sideline = MathF.Min(half * 0.96f, _extentMeters / _extentMeters * half);
-            DrawLine(new Vector2(center - sideline, y - 12f), new Vector2(center - sideline, y + 12f),
-                new Color("#ff8a80aa"), 2f);
-            DrawLine(new Vector2(center + sideline, y - 12f), new Vector2(center + sideline, y + 12f),
-                new Color("#ff8a80aa"), 2f);
-            DrawLine(new Vector2(center, y - 9f), new Vector2(center, y + 9f), new Color("#ffffff55"), 1f);
-        }
-
-        // The map is from the kicker's perspective: positive lateral is his left, drawn on the left.
-        float lateral = Math.Clamp(_direction * _lateralMeters, -_extentMeters, _extentMeters);
-        float x = center - lateral / _extentMeters * half;
-        Color needle = _onTarget ? UiTheme.Positive : UiTheme.Danger;
-        DrawLine(new Vector2(x, y - 14f), new Vector2(x, y + 14f), needle, 3f);
-        DrawCircle(new Vector2(x, y), 4f, needle, filled: true, width: -1f, antialiased: true);
-        DrawLine(new Vector2(left, y + 16f), new Vector2(right, y + 16f),
-            new Color(needle, TrailColor * 0.25f), 1f);
-    }
-}
-
 /// <summary>Timing sweep with a green strike window and amber edge windows.</summary>
 internal sealed partial class KickTimingTrack : Control
 {
     private const float SweetWindow = 0.18f;
     private const float EdgeWindow = 0.50f;
     private float _value;
+
+    public bool ShowNeedle { get; set; }
 
     public float Value
     {
@@ -732,6 +482,11 @@ internal sealed partial class KickTimingTrack : Control
         DrawRect(new Rect2(center - SweetWindow * half, y - 7f, SweetWindow * 2f * half, 14f),
             new Color("#2ea04399"));
         DrawLine(new Vector2(center, y - 9f), new Vector2(center, y + 9f), new Color("#ffffffbb"), 1f);
+        if (!ShowNeedle)
+        {
+            return;
+        }
+
         float x = center + _value * half;
         Color needle = MathF.Abs(_value) <= SweetWindow ? UiTheme.Positive
             : MathF.Abs(_value) <= EdgeWindow ? UiTheme.Gold
