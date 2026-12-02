@@ -2,6 +2,52 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-7 — QB throw planning, possession and catching (module 2.4b)
+
+**Paths:**
+- C#: `tests/OpenGridiron.Tests/Golden/**` (vector exporters only; no simulation code changes), `playlab/goldens/vectors/{quarterback,catching,possession}.json`.
+- Rust: `playlab-core/src/{quarterback,catching,possession}.rs`, `lib.rs`, `num.rs` (additions only), and new CLI subcommands.
+
+You may commit with the `phase2:` prefix, staging explicit paths only. Another agent edits `docs/coverage-v2.md` and `playlab-core/src/coverage/` concurrently.
+
+**C# references:** `Passing/{Quarterback,Catching,Possession,PassingRuntime}.cs`, the ball-arrival part of `ReceiverRoutes.Predict` if `Quarterback.Plan` needs it, `docs/review/phase-0-notes/kernel-movement.md` §3.
+
+1. **C# Tier-1 vectors** (test-project exporters, following the style of the existing `vectors/*.json`), with math tape entries per case (D-069) so the Rust replay is exact:
+   - `Quarterback.Plan`: about 150 cases across styles, ranges and elevations, including the infeasible-`BestApproximation` branch and dispersion with all RNG draws recorded (site + actor).
+   - `Catching.Check` + `Catching.Resolve`: about 200 cases covering every envelope branch (height band, reach, alignment, relative speed) and the roll.
+   - `Possession`: snap/hold hand socket and snap reception, about 50 cases.
+
+   Each file lists the branches it covers. Commit the exporter and the vector files.
+2. **Rust ports** with exact expression shapes, generic over `M: Math`, with no allocation. RNG draws go through `SplitMix64` with C#-matching `DrawSite`s.
+3. **CLI checks:** `quarterback-vectors`, `catching-vectors` and `possession-vectors`, replaying with `TapeMath`. They must be **bit-exact** on every output, every draw (site, actor, value) and every branch. Exit non-zero otherwise.
+
+**Gates:** fmt, clippy -D warnings, test, wasm32, detcheck, all vector commands, `replay-stages` still 148/148. Paste the output.
+
+## P2-8 — Coverage v2 design (module 2.6 design; D-011, D-012, D-016, D-025)
+
+**Paths:** `docs/coverage-v2.md` (new), `playlab-core/src/coverage/**` (types only), `playlab-core/src/lib.rs` (add the module line only). You may commit with the `phase2:` prefix, staging explicit paths only. Another agent edits other `playlab-core` files and `tests/`.
+
+This is a design ticket: write the doc and serde types; do **not** write simulation behavior yet.
+
+1. **Doc.** `docs/coverage-v2.md` is a data-driven coverage model a coach would recognize:
+   - **Receiver numbering:** #1/#2/#3 outside-in per side, backfield, and strength determination. Include how motion, trips/bunch and empty sets re-number.
+   - **Per-defender responsibilities:**
+     - man: technique (press, off, bail), leverage (inside, outside, head-up, trail) and help-aware leverage;
+     - zone: a landmark relative to the LOS, hash and numbers, plus drop depth, width, eyes/key and carry rules;
+     - pattern-match rules: "carry #2 vertical past 10 yards", "wall #2, take #3 to the flat", "MOD/MEG/Cone", Cover 3 "match" (Rip/Liz), Quarters (Read/Solo/Poach), Cover 2 "trap";
+     - pass-off/exchange triggers;
+     - blitz/rush: gap and path, contain, spy, green-dog, plus exchange (fire zone) rules.
+   - **Triggers and the state machine:** route recognition (vertical, out, in, under), the depth and time thresholds, and what happens when no defender accepts a receiver.
+   - **Ruleset-tagged applicability:** formats, roster size, field and hash.
+   - A **worked example per coverage**: Cover 0, 1, 2, 2-Man, 3 (Sky/Cloud/Match), 4 (Quarters), 6, Tampa 2, a fire-zone pressure, and Robber/Bracket. Each lists every defender's job and how it responds to 2×2 verticals, 3×1 trips, mesh crossers and a flat-wheel.
+   - **Validation rules:** every eligible receiver accounted for, no two deep defenders owning the same third unless intended, and so on.
+   - **Engine primitives needed:** what the Rust engine must implement (observation inputs, outputs), kept deliberately small.
+   - **Assumptions and ambiguities** listed for owner review (AGENTS rule: never resolve silently).
+2. **Types.** Serde types for the coverage document (no_std + alloc; `ts`/`json-schema` features, mirroring the schema module), plus a validator implementing the doc's validation rules.
+3. **Examples.** Encode at least Cover 1, Cover 3 Match and Quarters as JSON in `playlab/content/coverages/` (new directory), each passing the validator. Add a test that loads all three.
+
+**Gates:** fmt, clippy -D warnings (also with `--features ts,json-schema`), test, wasm32. Paste the output.
+
 ## P2-6 — v4 trace replay harness: locomotion + ball stages (D-069, D-071, D-072)
 
 **Paths:** `playlab/crates/**`, `playlab/README.md`. **Do not commit.** Another agent is committing C# and goldens.
