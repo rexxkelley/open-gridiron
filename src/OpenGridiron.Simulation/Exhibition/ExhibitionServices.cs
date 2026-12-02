@@ -28,7 +28,7 @@ public sealed class BaselineGameProgression : IGameProgression
     {
         int direction = ruling.PossessionChanged ? -previous.AttackSign : previous.AttackSign;
         float spot = Math.Clamp(ScrimmageSpots.OwnYards(ruling.SpotMeters.X, direction), 0.001f, 99.999f);
-        return ruling.PossessionChanged || ruling.FirstDownEarned
+        return ruling.PossessionChanged || ruling.FirstDownEarned || ruling.OutcomeKind == PlayOutcomeKind.Touchback
             ? StartSeries(spot, direction)
             : AtSpot(ruling.ReplayDown ? previous.Down : Math.Min(previous.Down + 1, 4), spot,
                 previous.LineToGainYardsFromOwnGoal, direction);

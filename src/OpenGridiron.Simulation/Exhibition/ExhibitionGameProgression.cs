@@ -88,7 +88,10 @@ public sealed class ExhibitionGameProgression : IGameProgression
 
         if (ruling.OutcomeKind == PlayOutcomeKind.Touchback && !previous.IsKickoff)
         {
-            return StartSeries(Ruleset.ScrimmageTouchbackYards, direction);
+            // A scrimmage touchback can return the ball to the snapping offense (a defensive return fumbled out
+            // through the offense's end zone), so the ruling's possession decides the direction.
+            return StartSeries(Ruleset.ScrimmageTouchbackYards,
+                ruling.PossessionChanged ? -previous.AttackSign : previous.AttackSign);
         }
 
         if (previous.IsKickoff || previous.IsTryAttempt)

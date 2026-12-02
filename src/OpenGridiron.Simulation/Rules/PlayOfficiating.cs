@@ -149,10 +149,13 @@ public static class PlayOfficiating
         else if (runner is null && spot.X * direction >= ScrimmageSpots.Goal &&
             (outOfBounds is not null || fumble is not null || release is not null))
         {
+            // The possessor is the impetus team (it last held or fumbled the ball). Dead behind its opponent's
+            // goal line is a touchback for the opponent, whichever side snapped it; behind its own goal line is
+            // the safety above.
             outcome = PlayOutcomeKind.Touchback;
             reason = DeadBallReason.Touchback;
-            possessor = ScrimmageSpots.Other(offense);
-            possessionChanged = true;
+            possessor = ScrimmageSpots.Other(possessor);
+            possessionChanged = possessor != offense;
             spot = new Vector3(ScrimmageSpots.WorldX(rules.ScrimmageTouchbackYards, -direction), 0, 0);
         }
 
