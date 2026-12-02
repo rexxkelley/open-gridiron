@@ -170,7 +170,7 @@ public static class ForwardPassEligibility
     public static ForwardPassState Evaluate(
         PlayOptions options,
         MatchSnapshot snapshot,
-        bool previouslyCrossedLineOfScrimmage = false,
+        bool? previouslyCrossedLineOfScrimmage = null,
         bool forwardPassThrown = false)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -215,7 +215,10 @@ public static class ForwardPassEligibility
                 ForwardPassIneligibilityReason.PastLineOfScrimmage, distanceBehind, halfWidth);
         }
 
-        bool crossedAndRetreated = previouslyCrossedLineOfScrimmage ||
+        // The authority passes its tracked crossing; escaping the pocket is not crossing the line. Only a
+        // snapshot-only caller (presentation) infers a crossing from the published Scramble trace, which the
+        // runtime also uses for a CPU escape behind the line, so that inference is not authoritative.
+        bool crossedAndRetreated = previouslyCrossedLineOfScrimmage ??
             snapshot.Intelligence?.BallDecision == DecisionTrace.Scramble;
         if (crossedAndRetreated)
         {
@@ -237,7 +240,7 @@ public static class ForwardPassEligibility
     public static bool CanThrowForwardPass(
         PlayOptions options,
         MatchSnapshot snapshot,
-        bool previouslyCrossedLineOfScrimmage = false,
+        bool? previouslyCrossedLineOfScrimmage = null,
         bool forwardPassThrown = false) =>
         Evaluate(options, snapshot, previouslyCrossedLineOfScrimmage, forwardPassThrown).CanThrowForwardPass;
 
@@ -250,7 +253,7 @@ public static class ForwardPassEligibility
         PlayOptions options,
         MatchSnapshot snapshot,
         BallIntent intent,
-        bool previouslyCrossedLineOfScrimmage = false,
+        bool? previouslyCrossedLineOfScrimmage = null,
         bool forwardPassThrown = false)
     {
         ArgumentNullException.ThrowIfNull(options);

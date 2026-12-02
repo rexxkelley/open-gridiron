@@ -172,17 +172,25 @@ internal static class OffenseCoordination
             out float effectivePressure, out float leftEdgeThreat, out float rightEdgeThreat,
             out float interiorThreat, out bool trapped);
 
-        // 3. Committed Scramble continuation (or once QB has crossed past -2.5m running forward)
-        if (scrambleCommitted || (qbPos.X >= -2.5f && qbVel.X > 1.5f))
+        // 3. Committed Scramble continuation (or once QB has crossed past -2.5m running forward). The escape
+        //    commitment is not a line crossing: while still behind the line he keeps reading on the run.
+        bool scrambling = scrambleCommitted || (qbPos.X >= -2.5f && qbVel.X > 1.5f);
+        MoveIntent scrambleMove = default;
+        PlayerDecisionDiagnostic scrambleDiagnostic = default;
+        if (scrambling)
         {
             nextScrambleCommitted = true;
-            MoveIntent scrambleMove = PlanBallCarrier(
+            scrambleMove = PlanBallCarrier(
                 offense, previous, qb, new Vector2(qbPos.X + 8f, qbPos.Y), qbProfile,
                 out DecisionReason carryReason, out Vector2 carryAim);
-            decision = DecisionTrace.Scramble;
-            diagnostic = new PlayerDecisionDiagnostic(
+            scrambleDiagnostic = new PlayerDecisionDiagnostic(
                 qb.PlayerId, carryReason, null, carryAim, 1f, pressureDist, 0f);
-            return new PlayIntent(scrambleMove, default, default);
+            if (qbPos.X > ForwardPassEligibility.LineOfScrimmageCrossingEpsilonMeters)
+            {
+                decision = DecisionTrace.Scramble;
+                diagnostic = scrambleDiagnostic;
+                return new PlayIntent(scrambleMove, default, default);
+            }
         }
 
         // 4. Concept-aware dropback depth and rhythm timing
@@ -200,7 +208,7 @@ internal static class OffenseCoordination
             (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f) || hotRusher;
 
         MoveIntent drop = DropbackMove(offense, qbPos, tick, dropTicks, dropDepth);
-        if (drop != default && (!urgentPressure || !offense.Shotgun &&
+        if (!scrambling && drop != default && (!urgentPressure || !offense.Shotgun &&
             tick <= 16 && nearestRusher is not null && nearestRusher.PositionMeters.X >= 0.25f))
         {
             decision = DecisionTrace.Dropback;
@@ -215,7 +223,7 @@ internal static class OffenseCoordination
             qbPos, nearestRusher, leftEdgeThreat, rightEdgeThreat, interiorThreat,
             out DecisionReason pocketReason, out Vector2 pocketAim);
 
-        if (tick < firstReadTick && (!urgentPressure || tick < 38))
+        if (!scrambling && tick < firstReadTick && (!urgentPressure || tick < 38))
         {
             decision = DecisionTrace.Read;
             diagnostic = new PlayerDecisionDiagnostic(
@@ -230,7 +238,7 @@ internal static class OffenseCoordination
         int readCap = Math.Max(1, primaryCount);
         int progressionDwell = Math.Clamp((int)MathF.Round(24f - 10f * qbProfile.ReactionSpeed), 12, 24);
         int elapsedReadTicks = Math.Max(0, tick - firstReadTick);
-        int unlockedReads = urgentPressure ? readCap : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, readCap);
+        int unlockedReads = urgentPressure || scrambling ? readCap : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, readCap);
 
         // Post-snap safety read: with no deep safety the ball must come out now, so every
         // read is live at once; otherwise the shell shows where the coverage is thin.
@@ -314,10 +322,17 @@ internal static class OffenseCoordination
                 qb.PlayerId, bestReason, bestTarget.PlayerId, Planar(bestTarget),
                 bestScore, pressureDist, bestSeparation);
             // Set feet when throwing from a clean pocket so release accuracy reflects planted mechanics
-            MoveIntent releaseMove = urgentPressure ? pocketMove : default;
+            MoveIntent releaseMove = scrambling ? scrambleMove : urgentPressure ? pocketMove : default;
             return new PlayIntent(
                 releaseMove, default,
                 new BallIntent(BallActionKind.Pass, bestTarget.PlayerId, bestStyle));
+        }
+
+        if (scrambling)
+        {
+            decision = DecisionTrace.Scramble;
+            diagnostic = scrambleDiagnostic;
+            return new PlayIntent(scrambleMove, default, default);
         }
 
         // 6. Checkdown evaluation (after progressing through primary reads OR under urgent pressure)
