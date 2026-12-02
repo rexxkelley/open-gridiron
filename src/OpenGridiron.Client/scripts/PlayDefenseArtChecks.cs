@@ -199,8 +199,16 @@ internal static class PlayDefenseArtChecks
         Require(view.DefenseArtZoneCount > 0 && view.DefenseArtManCount == 0 &&
                 view.DefenseArtPressureCount > 0,
             "The Cover 2 diagram must publish zones and pressure without inventing man matchups.");
-        Require(view.DefenseArtBannerText.Contains("COVER 2", StringComparison.Ordinal),
-            "The defense banner must name the executed coverage.");
+        Require(view.DefenseArtBannerText.Contains("COVER 2", StringComparison.Ordinal) &&
+                !view.DefenseArtBannerText.Contains('\n') && view.DefenseArtLabelCount == 0,
+            "GF-10: the default defense art names the coverage only and draws no zone, man or pressure text.");
+        view.SetPlayArtInspect(true);
+        view.Present(snapshot, snapshot, 1, motions, paused: false, CommandRejection.None, "defense inspect");
+        Require(view.DefenseArtLabelCount > 0 && view.DefenseArtBannerText.Contains("PRESSURE", StringComparison.Ordinal),
+            "Inspect mode must restore the zone labels and the full coverage key.");
+        view.SetPlayArtInspect(false);
+        view.Present(snapshot, snapshot, 1, motions, paused: false, CommandRejection.None, "defense default");
+        Require(view.DefenseArtLabelCount == 0, "Leaving inspect mode must hide the defense labels.");
 
         var flipOptions = options with { DefensiveStrengthCall = DefensiveStrengthCall.Flip };
         using MatchRunner flipped = PlayDrill.Create(flipOptions);

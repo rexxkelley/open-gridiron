@@ -290,8 +290,9 @@ internal static class PlayAssignmentArtChecks
             mikeActor.SetRosterIdentity(new ActorRosterIdentity(
                 new PlayerId(17), rosterMike, "LB", 1f));
             PresentPreSnap(view, current, currentSnapshot, motions, selectedTarget: new PlayerId(3));
-            int checks = CheckPreSnapArt(view, currentSnapshot, rosterMike);
+            int checks = CheckPreSnapArt(view, currentSnapshot);
             checks += CheckReceiverBadges(view, current, rosterReceiver);
+            checks += CheckInspectText(view, current, currentSnapshot, motions, rosterMike);
             view.GamepadReceiverPrompts = PracticeInput.ReceiverPromptDevice(
                 new InputEventJoypadButton { Pressed = true, ButtonIndex = JoyButton.A });
             PresentPreSnap(view, current, currentSnapshot, motions, selectedTarget: new PlayerId(3));
@@ -316,8 +317,8 @@ internal static class PlayAssignmentArtChecks
             view.Reset(optionRunner.Snapshot);
             PresentPreSnap(view, option, optionRunner.Snapshot, motions, selectedTarget: null);
             Require(Row(view, new PlayerId(bubble.ReadTargetSlot + 1)).Branch &&
-                view.OffenseArtLabelCount >= 2,
-                "The mirrored RPO must render both the carry and the authored pass-read branch.");
+                view.OffenseArtIconCount >= 2 && view.OffenseArtLabelCount == 0,
+                "The mirrored RPO must render both the carry and the authored pass-read branch as icons, not text.");
             checks++;
 
             view.SetOptions(current);
@@ -330,7 +331,7 @@ internal static class PlayAssignmentArtChecks
             view.Present(currentSnapshot, currentSnapshot, 1, motions, false, CommandRejection.None,
                 "snap cleanup");
             Require(!view.OffenseAssignmentArtVisible && !view.ProtectionArtVisible &&
-                view.OffenseArtLabelCount == 0,
+                view.OffenseArtLabelCount == 0 && view.OffenseArtIconCount == 0,
                 "The assignment and protection art must clear on the snap.");
             string clearedBadge = view.ReceiverBadgeText(new PlayerId(3));
             Require(!clearedBadge.Contains('\n'), "Pre-snap receiver labels must clear at the snap.");
@@ -352,8 +353,7 @@ internal static class PlayAssignmentArtChecks
         }
     }
 
-    private static int CheckPreSnapArt(
-        PlayView view, MatchSnapshot snapshot, RosterPlayerDefinition rosterMike)
+    private static int CheckPreSnapArt(PlayView view, MatchSnapshot snapshot)
     {
         Require(view.OffenseAssignmentArtVisible,
             "The human offense must see its own assignment art before the snap.");
@@ -387,15 +387,32 @@ internal static class PlayAssignmentArtChecks
             "The balanced 4-3 Mike must be the middle linebacker over the ball.");
         Require(view.ProtectionProtectors == 5,
             "The shotgun protection must publish five protectors.");
-        Require(view.ProtectionBannerText.Contains("MIKE", StringComparison.Ordinal) &&
+        Require(view.ProtectionMikeRingVisible && !view.ProtectionBannerVisible && !view.ProtectionMikeLabelVisible &&
+            view.OffenseArtLabelCount == 0,
+            "GF-10: the default pre-snap art marks the Mike with a ring and draws no BOX/MIKE/RUN text.");
+        return 1;
+    }
+
+    private static int CheckInspectText(
+        PlayView view, PlayOptions options, MatchSnapshot snapshot,
+        IReadOnlyDictionary<PlayerId, PracticeMotion> motions, RosterPlayerDefinition rosterMike)
+    {
+        view.SetPlayArtInspect(true);
+        PresentPreSnap(view, options, snapshot, motions, selectedTarget: new PlayerId(3));
+        Require(view.ProtectionBannerVisible && view.ProtectionMikeLabelVisible &&
+            view.ProtectionBannerText.Contains("MIKE", StringComparison.Ordinal) &&
             view.ProtectionBannerText.Contains("BOX 7", StringComparison.Ordinal),
-            "The field banner must publish the Mike reference and the box count.");
+            "Inspect mode must restore the Mike reference and the box count text.");
         Require(view.ProtectionMikeLabelText.Contains("MIKE", StringComparison.Ordinal) &&
             view.ProtectionMikeLabelText.Contains(
                 FormattableString.Invariant($"#{rosterMike.JerseyNumber}"), StringComparison.Ordinal) &&
             view.ProtectionMikeLabelText.Contains(
                 ActorRosterIdentity.FormatShortName(rosterMike.Name), StringComparison.Ordinal),
-            "The Mike label must publish the roster identity above the designated defender.");
+            "Inspect mode must publish the roster identity above the designated defender.");
+        view.SetPlayArtInspect(false);
+        PresentPreSnap(view, options, snapshot, motions, selectedTarget: new PlayerId(3));
+        Require(!view.ProtectionBannerVisible && !view.ProtectionMikeLabelVisible,
+            "Leaving inspect mode must hide the text again.");
         return 1;
     }
 
@@ -411,17 +428,22 @@ internal static class PlayAssignmentArtChecks
             string text = view.ReceiverBadgeText(eligible[index]);
             Require(text.StartsWith(expected + " ", StringComparison.Ordinal),
                 $"Receiver P{eligible[index].Value} must start with binding '{expected}', read '{text}'.");
-            Require(text.Contains('\n'),
-                "A pre-snap receiver label must include the assignment on its second line.");
+            Require(!text.Contains('\n') && !text.Contains('#', StringComparison.Ordinal) &&
+                !text.Contains('·', StringComparison.Ordinal),
+                $"GF-09: a pre-snap receiver label is binding plus last name only, read '{text}'.");
         }
 
         string target = view.ReceiverBadgeText(new PlayerId(3));
-        Require(target.Contains("TGT SLANT", StringComparison.Ordinal),
-            "The selected receiver label must publish the primary slant.");
-        Require(target.Contains(FormattableString.Invariant($"#{receiver.JerseyNumber}"), StringComparison.Ordinal),
-            "The selected receiver label must publish the roster jersey identity.");
-        Require(target.Contains(ActorRosterIdentity.FormatShortName(receiver.Name), StringComparison.Ordinal),
-            "The selected receiver label must publish the roster name.");
+        string lastName = ActorRosterIdentity.FormatLastName(receiver.Name);
+        Require(target.EndsWith(" " + lastName, StringComparison.Ordinal) &&
+            !target.Contains("TGT", StringComparison.Ordinal) &&
+            !target.Contains("SLANT", StringComparison.Ordinal),
+            "The selected receiver label must be the last name only; the slant reads from the route line.");
+        Require(lastName.Length > 0 && !lastName.Contains(' ', StringComparison.Ordinal) &&
+            ActorRosterIdentity.FormatLastName("Miro Naylor") == "Naylor" &&
+            ActorRosterIdentity.FormatLastName("Cher") == "Cher" &&
+            ActorRosterIdentity.FormatLastName(" ") == "Player",
+            "FormatLastName must return the final name part and fall back safely.");
         return 1;
     }
 
@@ -458,8 +480,9 @@ internal static class PlayAssignmentArtChecks
                 static row => row.Kind is AssignmentKind.PassRoute or AssignmentKind.CheckRelease &&
                     row.Route == RouteKind.Slant),
             "The previous slant must disappear after the audible.");
-        Require(view.ReceiverBadgeText(new PlayerId(3)).Contains("TGT STREAK", StringComparison.Ordinal),
-            "The receiver label must follow the committed audible.");
+        Require(Row(view, new PlayerId(3)).LabelText == "TGT STREAK" &&
+            !view.ReceiverBadgeText(new PlayerId(3)).Contains("STREAK", StringComparison.Ordinal),
+            "The route row must follow the committed audible while the badge stays name-only.");
         return 1;
     }
 
@@ -522,8 +545,12 @@ internal static class PlayAssignmentArtChecks
             "A committed pre-snap shift must publish its planar motion distance.");
         Require(view.OffenseArtMotionTraceCount > 0,
             "A committed pre-snap shift must draw a motion trace.");
-        Require(view.OffenseArtLabelCount > 0,
-            "The motion trace must publish its MOTION label.");
+        Require(view.OffenseArtIconCount > 0 && view.OffenseArtLabelCount == 0,
+            "The motion trace must draw as an icon without a MOTION text label.");
+        view.SetPlayArtInspect(true);
+        PresentPreSnap(view, options, moved, motions, selectedTarget: new PlayerId(4));
+        Require(view.OffenseArtLabelCount > 0, "Inspect mode must restore the MOTION label.");
+        view.SetPlayArtInspect(false);
 
         PlaySlot slot = verticals.Slots.Single(static candidate => candidate.Slot == 3);
         PlayAssignment assignment = verticals.Assignments.Single(static candidate => candidate.Slot == 3);
@@ -575,10 +602,16 @@ internal static class PlayAssignmentArtChecks
             "Every run blocker must publish a BLK assignment row.");
         Require(view.OffenseArtRows.Any(static row => row.Kind == AssignmentKind.Carry && row.Tag == "RUN"),
             "The carry must publish a RUN path marker.");
-        Require(view.OffenseArtLabelCount > 0, "The run lane must publish its RUN label.");
-        Require(view.ProtectionBannerText.Contains("RUN LEFT", StringComparison.Ordinal) &&
+        Require(view.OffenseArtIconCount > 0 && view.OffenseArtLabelCount == 0 && !view.ProtectionBannerVisible,
+            "The run lane must draw as lines and icons without RUN/BLK text.");
+        view.SetPlayArtInspect(true);
+        PresentPreSnap(view, options, snapshot, motions, selectedTarget: null);
+        Require(view.OffenseArtLabelCount > 0, "Inspect mode must restore the RUN label.");
+        Require(view.ProtectionBannerVisible &&
+            view.ProtectionBannerText.Contains("RUN LEFT", StringComparison.Ordinal) &&
             view.ProtectionBannerText.Contains("BLK", StringComparison.Ordinal),
-            "The run banner must publish the run side and blocking numbers.");
+            "Inspect mode must publish the run side and blocking numbers.");
+        view.SetPlayArtInspect(false);
         return 1;
     }
 

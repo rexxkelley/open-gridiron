@@ -38,6 +38,8 @@ internal sealed class PlayRoutePreview
     private IReadOnlyList<OffenseArtRow> _rows = [];
     private int _branchCount;
     private int _motionCount;
+    private int _iconCount;
+    private bool _inspecting;
 
     public PlayRoutePreview(Node3D scene)
     {
@@ -57,6 +59,8 @@ internal sealed class PlayRoutePreview
     public IReadOnlyList<OffenseArtRow> Rows => _rows;
     public int BranchCount => _branchCount;
     public int MotionCount => _motionCount;
+    /// <summary>Ground icons (run lane cap, option read diamond, motion trace) drawn for the current play.</summary>
+    public int IconCount => _root.Visible ? _iconCount : 0;
     public int VisibleLabelCount => _root.Visible ? _labels.Count(static label => label.Visible) : 0;
 
     public void SetVisible(bool visible)
@@ -67,10 +71,12 @@ internal sealed class PlayRoutePreview
         }
     }
 
-    public void Rebuild(PlayOptions options, PlayerId? selectedTarget, MatchSnapshot? snapshot = null)
+    /// <param name="inspecting">GF-10: the default art is lines and icons only; inspect mode adds the text labels.</param>
+    public void Rebuild(PlayOptions options, PlayerId? selectedTarget, MatchSnapshot? snapshot = null,
+        bool inspecting = false)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (ReferenceEquals(_options, options) && _selectedTarget == selectedTarget &&
+        if (ReferenceEquals(_options, options) && _selectedTarget == selectedTarget && _inspecting == inspecting &&
             ReferenceEquals(_snapshot, snapshot) && _lineOfScrimmageXMeters == options.LineOfScrimmageXMeters &&
             _attackSign == options.AttackSign)
         {
@@ -78,6 +84,8 @@ internal sealed class PlayRoutePreview
         }
 
         _mesh.ClearSurfaces();
+        _iconCount = 0;
+        _inspecting = inspecting;
         _rows = PlayOffenseArt.Build(options, snapshot, selectedTarget);
         _branchCount = _rows.Count(static row => row.Branch);
         _motionCount = _rows.Count(static row => PlayOffenseArt.IsMotionRow(row));
@@ -128,6 +136,7 @@ internal sealed class PlayRoutePreview
                 DrawRouteMarker(path[^1], row.Family);
                 if (PlayOffenseArt.IsOptionRead(offense, row.Slot))
                 {
+                    DrawReadDiamond(path[^1]);
                     usedLabels = AddLabel(usedLabels, "RPO READ", path[^1], new Color("#ffd36e"));
                 }
 
@@ -153,6 +162,7 @@ internal sealed class PlayRoutePreview
             if (PlayOffenseArt.IsMotionRow(row))
             {
                 DrawMotionTrace(row);
+                _iconCount++;
                 usedLabels = AddLabel(usedLabels, "⇢ MOTION",
                     PracticeField.Point(row.AuthoredMeters).Lerp(PracticeField.Point(row.AnchorMeters), 0.25f),
                     new Color("#ffd36e"));
@@ -195,8 +205,9 @@ internal sealed class PlayRoutePreview
             DrawRibbon(path, 0.14f, _run);
         }
 
-        string label = offense.Concept == PlayConcept.RunPassOption ? "▶ GIVE" : "▶ RUN";
-        return AddLabel(usedLabels, label, end, new Color("#ffab4c"));
+        bool give = offense.Concept == PlayConcept.RunPassOption;
+        DrawRunCap(end, path[^1] - path[^2], give);
+        return AddLabel(usedLabels, give ? "▶ GIVE" : "▶ RUN", end, new Color("#ffab4c"));
     }
 
     private void DrawRoute(Vector3[] path, Material material, float width)
@@ -271,6 +282,46 @@ internal sealed class PlayRoutePreview
                 _mesh.SurfaceEnd();
                 break;
         }
+    }
+
+    /// <summary>Open diamond around a route end: the quarterback's option read, replacing the "RPO READ" text.</summary>
+    private void DrawReadDiamond(Vector3 endpoint)
+    {
+        Vector3 center = endpoint + Vector3.Up * (TurfHeight + 0.016f);
+        const float reach = 0.52f;
+        _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _primary);
+        AddLine(center + new Vector3(reach, 0f, 0f), center + new Vector3(0f, 0f, reach));
+        AddLine(center + new Vector3(0f, 0f, reach), center + new Vector3(-reach, 0f, 0f));
+        AddLine(center + new Vector3(-reach, 0f, 0f), center + new Vector3(0f, 0f, -reach));
+        AddLine(center + new Vector3(0f, 0f, -reach), center + new Vector3(reach, 0f, 0f));
+        _mesh.SurfaceEnd();
+        _iconCount++;
+    }
+
+    /// <summary>Double chevron behind the run arrow (a ring for an option give): replaces "RUN"/"GIVE" text.</summary>
+    private void DrawRunCap(Vector3 end, Vector3 direction, bool give)
+    {
+        Vector3 center = end + Vector3.Up * (TurfHeight + 0.014f);
+        if (give)
+        {
+            DrawGroundRing(center, 0.34f, _handoff);
+        }
+        else if (direction.LengthSquared() > 0.0001f)
+        {
+            Vector3 forward = direction.Normalized();
+            Vector3 side = forward.Cross(Vector3.Up).Normalized();
+            _mesh.SurfaceBegin(Mesh.PrimitiveType.Lines, _run);
+            foreach (float back in (ReadOnlySpan<float>)[0.55f, 0.95f])
+            {
+                Vector3 tip = center - forward * back;
+                AddLine(tip, tip - forward * 0.22f + side * 0.3f);
+                AddLine(tip, tip - forward * 0.22f - side * 0.3f);
+            }
+
+            _mesh.SurfaceEnd();
+        }
+
+        _iconCount++;
     }
 
     private void DrawBranchMarker(Vector3[] path)
@@ -358,6 +409,11 @@ internal sealed class PlayRoutePreview
 
     private int AddLabel(int index, string text, Vector3 position, Color color)
     {
+        if (!_inspecting)
+        {
+            return index;
+        }
+
         Label3D label = LabelAt(index);
         label.Text = text;
         label.Position = position + Vector3.Up * LabelHeight;
