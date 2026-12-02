@@ -198,7 +198,8 @@ public sealed class BatchFiveOffenseScenarios(ITestOutputHelper output)
     {
         PlayDefinition offense = PlayScenario.LoadOffense("shotgun-inside-zone");
         PlayDefinition bear = PlayScenario.LoadDefense("goal-line-bear");
-        PlayRep rep = PlayScenario.Run(new PlayOptions(offense, bear, Seed: 43, FullField: true));
+        // D-064 contact slop moved the seed-43 pursuit; seed 47 is the first later seed with the same penetration.
+        PlayRep rep = PlayScenario.Run(new PlayOptions(offense, bear, Seed: 47, FullField: true));
         SimulationEvent down = Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.CarrierDowned);
         Assert.Equal(new PlayerId(2), down.PlayerId);
         Assert.Single(rep.Events, fact => fact.Kind == SimulationEventKind.HandoffCompleted);
@@ -220,7 +221,8 @@ public sealed class BatchFiveOffenseScenarios(ITestOutputHelper output)
         Assert.Equal(new PlayerId(2), exchange.PlayerId);
         Assert.Equal(exchange.PlayerId, boundary.PlayerId);
         Assert.Equal(boundary.Tick, end.Tick);
-        Assert.Equal(514, end.Tick.Value);
+        // D-064 contact slop moved the boundary crossing from tick 514.
+        Assert.Equal(518, end.Tick.Value);
         Assert.True(rep.FinalSnapshot.Players[1].PositionMeters.X >= Field.X);
         Assert.All(rep.Ticks.Where(step => step.Tick >= exchange.Tick.Value),
             step => Assert.Equal(exchange.PlayerId, step.Snapshot.Passing!.Ball.Owner));

@@ -61,4 +61,12 @@ threshold, and evaluated contest and recovery candidates. Contact replay reconst
 versioned `ContactOptions` and compares hashes and ordered events each tick. [M3 contact
 contract](milestones/M3-contact-contract.md).
 
+Detection uses a 3 mm contact slop (`ContactGeometry.ContactSlopMeters`, D-064). A pair whose start centers
+are more than 3 mm inside the radius sum is interpenetrating and contacts at fraction zero. A pair inside the
+radius sum by up to 3 mm is touching and contacts at fraction zero only while closing. A pair outside the
+radius sum contacts only if its sweep reaches the 3 mm depth inside the tick, and it then reports the fraction
+at which it first touched the radius sum. The physical effect is bounded at 3 mm. A resting or separating
+touch inside the slop is not position-corrected, and a shallow graze registers one tick later if the pair
+keeps closing. The solver's resting separations therefore sit away from every detection threshold.
+
 `GetDiagnostics()` exposes tick and elapsed simulated time, entity count, buffer occupancy and capacity, admission and execution rejection counts and last reasons, superseded and applied counts, committed system executions and snapshots, replay ticks, checkpoint captures and state validation failures. Checkpoint capture includes captures made by hash requests. Counters are per runner instance. Initialization or restoration accounts for the first published snapshot.

@@ -173,7 +173,8 @@ public sealed class BatchFiveDefenseScenarios(ITestOutputHelper output)
     [Theory]
     [InlineData("shotgun-inside-zone", 2)]
     [InlineData("shotgun-outside-zone", 23)]
-    [InlineData("weak-i-counter", 42)]
+    // D-064 contact slop turned seed 42 into an assisted tackle; seed 43 keeps a completed one.
+    [InlineData("weak-i-counter", 43)]
     public void MirroredRunsHandOffAndResolveThePursuit(string offense, int seed)
     {
         Run(1);

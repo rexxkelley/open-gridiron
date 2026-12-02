@@ -39,10 +39,10 @@ public sealed class ScrambleThrowTests
     public void CpuQuarterbackScramblesAcrossTheLineOfScrimmage()
     {
         // D-058(c): prove CPU scramble runs exist again — a committed scrambler who does not get an open window
-        // keeps running and crosses the line of scrimmage.
+        // keeps running and crosses the line of scrimmage. D-064 contact slop moved this run from seed 9 to 123.
         var options = new PlayOptions(
             PlayScenario.LoadOffense("two-minute-out"), PlayScenario.LoadDefense("cover1-blitz"),
-            Seed: 9, LineOfScrimmageXMeters: 0f, AttackSign: 1, FullField: true);
+            Seed: 123, LineOfScrimmageXMeters: 0f, AttackSign: 1, FullField: true);
         using MatchRunner runner = PlayDrill.Create(options);
         bool sawScramble = false;
         bool crossedOnScramble = false;

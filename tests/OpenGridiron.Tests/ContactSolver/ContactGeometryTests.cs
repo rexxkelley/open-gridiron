@@ -3,6 +3,7 @@
 using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
+using OpenGridiron.Simulation.Kernel;
 using Xunit;
 
 namespace OpenGridiron.Tests.Contact;
@@ -174,5 +175,80 @@ public sealed class ContactGeometryTests
         Assert.ThrowsAny<ArgumentException>(() => ContactGeometry.SweptFraction(valid, valid, 0));
         Assert.ThrowsAny<ArgumentException>(() => ContactGeometry.SweptFraction(valid, valid, float.NaN));
         Assert.ThrowsAny<ArgumentException>(() => ContactGeometry.SweptFraction(nanPosition, valid, ContactScenario.StepSeconds));
+    }
+
+    [Fact]
+    public void OverlapPredicateIsNotEvaluatedAtTheSolversRestingSeparation()
+    {
+        // D-064: a body steering into a stationary one at 0.1 m/s comes to rest inside the radius sum because
+        // the solver corrects 80% of the end-pose overlap per tick. Neither the pressing ticks nor the released
+        // resting pair may sit within 10x the D-038 relative margin (1e-4) of the overlap threshold.
+        const float press = 0.1f;
+        float first = -0.36f;
+        float second = 0.35f;
+        var observed = new List<PredicateMargin>();
+        int restingCount;
+        Action<PredicateMargin>? previous = PredicateMargins.Observer;
+        PredicateMargins.Observer = observed.Add;
+        try
+        {
+            for (int tick = 0; tick < 120; tick++)
+            {
+                ContactBody[] bodies = [
+                    ContactScenario.EndBody(0, first, 0, press, 0),
+                    ContactScenario.EndBody(1, second, 0, 0, 0)];
+                (ContactManifold[] candidates, int count) = ContactScenario.Detect(bodies);
+                ContactBody[] resolved = ContactScenario.Apply(bodies,
+                    ContactScenario.Solve(bodies, candidates.AsSpan(0, count)));
+                first = resolved[0].PositionMeters.X;
+                second = resolved[1].PositionMeters.X;
+            }
+
+            (_, restingCount) = ContactScenario.Detect(
+                ContactScenario.Body(0, first, 0), ContactScenario.Body(1, second, 0));
+        }
+        finally
+        {
+            PredicateMargins.Observer = previous;
+        }
+
+        foreach (PredicateMargin margin in observed.Where(static m => m.Site == MarginSite.ContactStartsOverlapping))
+        {
+            double relative = Math.Abs(margin.Value - margin.Threshold) / margin.Threshold;
+            Assert.True(relative >= 1e-3, $"Overlap margin {relative:R} at distance {margin.Value:R} vs {margin.Threshold:R}.");
+        }
+
+        Assert.Contains(observed, static m => m.Site == MarginSite.ContactStartsOverlapping);
+        Assert.InRange(0.7f - (second - first), 1e-5f, ContactGeometry.ContactSlopMeters);
+        Assert.Equal(0, restingCount);
+    }
+
+    [Fact]
+    public void ContactSlopSeparatesTouchingFromInterpenetratingPairs()
+    {
+        const float radius = 0.7f;
+        float slop = ContactGeometry.ContactSlopMeters;
+        float touching = radius - 0.5f * slop;
+        float deep = radius - 2f * slop;
+
+        Assert.Equal(ContactGeometry.NoContactFraction, ContactGeometry.SweptFraction(
+            ContactScenario.Body(0, 0, 0), ContactScenario.Body(1, touching, 0), ContactScenario.StepSeconds));
+        Assert.Equal(ContactGeometry.NoContactFraction, ContactGeometry.SweptFraction(
+            ContactScenario.Body(0, 0, 0, -0.2f, 0), ContactScenario.Body(1, touching, 0), ContactScenario.StepSeconds));
+        Assert.Equal(0f, ContactGeometry.SweptFraction(
+            ContactScenario.Body(0, 0, 0, 0.2f, 0), ContactScenario.Body(1, touching, 0), ContactScenario.StepSeconds));
+        Assert.Equal(0f, ContactGeometry.SweptFraction(
+            ContactScenario.Body(0, 0, 0), ContactScenario.Body(1, deep, 0), ContactScenario.StepSeconds));
+        Assert.Equal(0f, ContactGeometry.SweptFraction(
+            ContactScenario.Body(0, 0, 0, -0.2f, 0), ContactScenario.Body(1, deep, 0), ContactScenario.StepSeconds));
+
+        // From 1 mm outside: a 3.3 mm sweep ends inside the slop band and waits for the band rule next tick, while
+        // an 8.3 mm sweep reaches the slop depth and reports its first touch of the radius sum.
+        float outside = radius + 0.001f;
+        Assert.Equal(ContactGeometry.NoContactFraction, ContactGeometry.SweptFraction(
+            ContactScenario.Body(0, 0, 0, 0.2f, 0), ContactScenario.Body(1, outside, 0), ContactScenario.StepSeconds));
+        Assert.InRange(ContactGeometry.SweptFraction(
+            ContactScenario.Body(0, 0, 0, 0.5f, 0), ContactScenario.Body(1, outside, 0), ContactScenario.StepSeconds),
+            0.11f, 0.13f);
     }
 }

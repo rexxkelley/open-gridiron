@@ -27,6 +27,14 @@ internal static class ContactGeometry
     /// <summary>Returned by <see cref="SweptFraction"/> when no first touch occurs inside the tick.</summary>
     internal const float NoContactFraction = -1f;
 
+    /// <summary>
+    /// D-064 contact slop. A pair whose start centers are inside the combined radius by no more than this depth
+    /// is touching, not interpenetrating: it is a contact only while closing. A sweep from outside the radius
+    /// sum registers only once it reaches this depth inside the tick. The solver's resting separations therefore
+    /// never sit on a detection threshold. Mirrored as the same constant in the Rust port.
+    /// </summary>
+    internal const float ContactSlopMeters = 0.003f;
+
     private const double MinimumRelativeMotionSquared = 1e-18;
     private const float CoincidentCenterEpsilonMeters = 1e-7f;
     private const float InverseSquareRootTwo = 0.70710678f;
@@ -146,72 +154,85 @@ internal static class ContactGeometry
     }
 
     /// <summary>
-    /// Earliest time the relative center distance reaches the combined disc radius inside the swept tick.
+    /// Earliest time the relative center distance reaches the combined disc radius inside the swept tick, subject
+    /// to the <see cref="ContactSlopMeters"/> band rules.
     /// The centers move linearly from <paramref name="startDelta"/> to <paramref name="endDelta"/>; the
     /// calculation is exact for a constant-velocity tick and therefore cannot tunnel at any supported M1
     /// speed.
     /// </summary>
     private static float FirstTouchFraction(Vector2 startDelta, Vector2 endDelta, float radius, int actor)
     {
-        float constant = startDelta.LengthSquared() - radius * radius;
-        if (PredicateMargins.Observer is not null)
-        {
-            // D-056: physical units, |distance - radiusSum| / radiusSum.
-            PredicateMargins.Observe(MarginSite.ContactStartsOverlapping, actor,
-                Math.Sqrt((double)startDelta.X * startDelta.X + (double)startDelta.Y * startDelta.Y), radius);
-        }
-        if (constant <= 0)
-        {
-            return 0;
-        }
-
+        float startDistanceSquared = startDelta.LengthSquared();
+        float constant = startDistanceSquared - radius * radius;
+        float overlapRadius = radius - ContactSlopMeters;
+        float overlapConstant = startDistanceSquared - overlapRadius * overlapRadius;
         Vector2 travel = endDelta - startDelta;
         double quadratic = (double)travel.X * travel.X + (double)travel.Y * travel.Y;
-        if (quadratic <= MinimumRelativeMotionSquared)
-        {
-            return NoContactFraction;
-        }
-
         double linear = 2.0 * ((double)startDelta.X * travel.X + (double)startDelta.Y * travel.Y);
+        bool moving = quadratic > MinimumRelativeMotionSquared;
+        bool approaching = moving && linear < 0;
         if (PredicateMargins.Observer is not null)
         {
             double startDist = Math.Sqrt((double)startDelta.X * startDelta.X + (double)startDelta.Y * startDelta.Y);
             double travelDist = Math.Sqrt(quadratic);
-            // Triangle inequality: changing the sign of approach cannot create a hit
-            // when the sweep is too short to cover the initial gap.
-            if (startDist <= radius + travelDist)
+            if (!approaching)
+            {
+                // D-056/D-064: physical units against the slop depth. An approaching pair resolves to fraction zero
+                // on both sides of this threshold, so only a resting or separating pair can flip it.
+                PredicateMargins.Observe(MarginSite.ContactStartsOverlapping, actor, startDist, overlapRadius);
+            }
+
+            // The approach sign decides a pair inside the slop band, and a pair outside it only when the sweep is
+            // long enough to reach the slop depth (triangle inequality).
+            if (moving && overlapConstant >= 0 && (constant <= 0 || startDist <= overlapRadius + travelDist))
             {
                 PredicateMargins.ObserveScaled(MarginSite.ContactSweepApproaching, actor,
                     linear, 0.0, 2.0 * startDist * travelDist);
             }
         }
-        if (linear >= 0)
+
+        if (overlapConstant < 0)
+        {
+            // Genuine pre-existing interpenetration deeper than the slop.
+            return 0;
+        }
+
+        if (constant <= 0)
+        {
+            // Touching within the slop: a contact only while the pair is still closing.
+            return approaching ? 0 : NoContactFraction;
+        }
+
+        if (!approaching)
         {
             return NoContactFraction;
         }
 
+        // From outside the radius sum, the sweep is a hit only if it reaches the slop depth inside this tick. A
+        // shallower graze is resolved next tick by the slop band if the pair is still closing.
+        double reachDiscriminant = linear * linear - 4.0 * quadratic * overlapConstant;
+        if (PredicateMargins.Observer is not null && -linear / (2.0 * quadratic) <= 1.0)
+        {
+            // Past the tick end the reach root is past it too, so the sign only decides inside the tick.
+            PredicateMargins.ObserveScaled(MarginSite.ContactSweepDiscriminant, actor,
+                reachDiscriminant, 0.0, 4.0 * quadratic * overlapRadius * overlapRadius);
+        }
+
+        if (reachDiscriminant < 0)
+        {
+            return NoContactFraction;
+        }
+
+        double reachFraction = (-linear - Math.Sqrt(reachDiscriminant)) / (2.0 * quadratic);
+        PredicateMargins.Observe(MarginSite.ContactSweepHitBound, actor, reachFraction, 1.0);
+        if (reachFraction > 1.0)
+        {
+            return NoContactFraction;
+        }
+
+        // Reaching the slop depth implies crossing the radius sum first; report that first-touch fraction.
         double discriminant = linear * linear - 4.0 * quadratic * constant;
-        if (PredicateMargins.Observer is not null)
-        {
-            double closestFraction = -linear / (2.0 * quadratic);
-            if (closestFraction <= 1.0)
-            {
-                PredicateMargins.ObserveScaled(MarginSite.ContactSweepDiscriminant, actor,
-                    discriminant, 0.0, 4.0 * quadratic * radius * radius);
-            }
-        }
-        if (discriminant < 0)
-        {
-            return NoContactFraction;
-        }
-
         double fraction = (-linear - Math.Sqrt(discriminant)) / (2.0 * quadratic);
-        PredicateMargins.Observe(MarginSite.ContactSweepHitBound, actor, fraction, 1.0);
-        if (fraction > 1.0)
-        {
-            return NoContactFraction;
-        }
-
         return (float)Math.Clamp(fraction, 0.0, 1.0);
     }
 
