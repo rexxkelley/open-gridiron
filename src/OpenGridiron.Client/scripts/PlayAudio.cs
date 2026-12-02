@@ -2,6 +2,7 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Strategy;
 
 namespace OpenGridiron.Client;
 
@@ -32,8 +33,10 @@ internal sealed class PlayAudio
 {
     private const int SampleRate = 22050;
     private const int PooledVoiceCount = 10;
+    private const int MaxTrackedEventKeys = 4096;
+    private const int MaxTrackedWhistleMatches = 256;
 
-    private enum SoundCue
+    internal enum SoundCue
     {
         SnapThump,
         ThrowWhoosh,
@@ -44,6 +47,8 @@ internal sealed class PlayAudio
         BlockEngage,
         BlockShedRip,
         TackleImpact,
+        TackleWrap,
+        BigHitImpact,
         BrokenTackle,
         FumblePop,
         HandoffPat,
@@ -51,10 +56,31 @@ internal sealed class PlayAudio
         TurfFootstep,
         KickStrike,
         CrowdSwell,
+        ThirdDownCrowdBuild,
         UiSelect,
         UiTarget,
         UiSwitch
     }
+
+    internal readonly record struct ContactImpactAudio(
+        SoundCue Cue,
+        float Gain,
+        float Pitch,
+        float WeakHaptic,
+        float StrongHaptic,
+        float HapticDurationSeconds);
+
+    internal readonly record struct DispatchedAudioCue(
+        int MatchId,
+        long Tick,
+        SoundCue Cue,
+        float Gain,
+        float Pitch,
+        float WeakHaptic,
+        float StrongHaptic);
+
+    private readonly record struct CommittedEventKey(int MatchId, long Tick, int Ordinal);
+    private readonly record struct TickCueKey(int MatchId, long Tick, SoundCue Cue);
 
     private readonly bool _headless;
     private readonly AudioStreamPlayer[] _sfxVoices = [];
@@ -62,8 +88,15 @@ internal sealed class PlayAudio
     private readonly AudioStreamPlayer? _footstepVoice;
     private readonly AudioStreamPlayer? _crowdAmbienceVoice;
     private readonly AudioStreamPlayer? _crowdSwellVoice;
+    private readonly AudioStreamPlayer? _crowdBuildVoice;
     private readonly Dictionary<SoundCue, AudioStreamWav> _streams = [];
     private readonly Dictionary<SoundCue, double> _lastPlayedSeconds = [];
+    private readonly HashSet<CommittedEventKey> _committedEvents = [];
+    private readonly Queue<CommittedEventKey> _committedEventOrder = [];
+    private readonly HashSet<TickCueKey> _committedTickCues = [];
+    private readonly Queue<TickCueKey> _committedTickCueOrder = [];
+    private readonly HashSet<int> _whistleMatches = [];
+    private readonly Queue<int> _whistleMatchOrder = [];
     private int _nextVoiceIndex;
     private double _footstepTimer;
     private bool _leftFoot;
@@ -72,9 +105,10 @@ internal sealed class PlayAudio
     {
         ArgumentNullException.ThrowIfNull(parent);
         Settings = ClampSettings(settings ?? new PlayAudioSettings());
-        bool movieCapture = OS.HasFeature("movie");
-        _headless = DisplayServer.GetName().Equals("headless", StringComparison.OrdinalIgnoreCase) ||
-            (!movieCapture && AudioServer.GetDriverName().Equals("Dummy", StringComparison.OrdinalIgnoreCase));
+        _headless = ResolveHeadless(
+            DisplayServer.GetName(),
+            AudioServer.GetDriverName(),
+            OS.HasFeature("movie"));
         if (_headless)
         {
             return;
@@ -99,6 +133,13 @@ internal sealed class PlayAudio
 
         SynthesizeAllCues();
 
+        _crowdBuildVoice = new AudioStreamPlayer
+        {
+            Name = "ThirdDownCrowdBuildVoice",
+            Stream = _streams[SoundCue.ThirdDownCrowdBuild]
+        };
+        root.AddChild(_crowdBuildVoice);
+
         if (enableCrowdAmbience)
         {
             _crowdSwellVoice = new AudioStreamPlayer { Name = "CrowdSwellVoice" };
@@ -117,6 +158,13 @@ internal sealed class PlayAudio
     public PlayAudioSettings Settings { get; private set; }
     public bool IsHeadless => _headless;
     public bool Muted => Settings.Muted;
+    public bool ThirdDownCrowdBuildActive { get; private set; }
+    public float ThirdDownCrowdBuildIntensity { get; private set; }
+    internal List<DispatchedAudioCue>? DispatchLogForCheck { get; set; }
+
+    internal static bool ResolveHeadless(string displayDriver, string audioDriver, bool movieCapture) =>
+        string.Equals(displayDriver, "headless", StringComparison.OrdinalIgnoreCase) ||
+        (!movieCapture && string.Equals(audioDriver, "Dummy", StringComparison.OrdinalIgnoreCase));
 
     public void ApplySettings(PlayAudioSettings settings)
     {
@@ -129,6 +177,7 @@ internal sealed class PlayAudio
         else
         {
             UpdateCrowdAmbienceLevel();
+            UpdateCrowdBuildLevel();
         }
     }
 
@@ -138,8 +187,24 @@ internal sealed class PlayAudio
         return Settings.Muted;
     }
 
+    /// <summary>
+    /// Resets per-play audio state when starting a new rep or play (subsides crowd build and clears
+    /// replay deduplication keys). Separate from <see cref="StopAll"/> so muting never drops deduplication.
+    /// </summary>
+    public void ResetPlayState()
+    {
+        OnThirdDownCrowdBuild(active: false, intensity: 0f);
+        _committedEvents.Clear();
+        _committedEventOrder.Clear();
+        _committedTickCues.Clear();
+        _committedTickCueOrder.Clear();
+        _whistleMatches.Clear();
+        _whistleMatchOrder.Clear();
+    }
+
     public void OnSnap()
     {
+        OnThirdDownCrowdBuild(active: false, intensity: 0f);
         if (_headless)
         {
             return;
@@ -164,12 +229,87 @@ internal sealed class PlayAudio
 
     public void OnWhistle()
     {
+        OnThirdDownCrowdBuild(active: false, intensity: 0f);
         if (_headless)
         {
             return;
         }
 
         PlayWhistle();
+    }
+
+    /// <summary>
+    /// Builds or subsides procedural stadium crowd tension before 3rd/4th-down snaps for the home defense.
+    /// Respects <see cref="PlayAudioSettings.MasterVolume"/>, <see cref="PlayAudioSettings.SfxVolume"/>,
+    /// <see cref="PlayAudioSettings.Muted"/>, and headless silence.
+    /// </summary>
+    public void OnThirdDownCrowdBuild(bool active, float intensity = 0.75f)
+    {
+        float clamped = float.IsFinite(intensity) ? Math.Clamp(intensity, 0f, 1f) : 0.75f;
+        ThirdDownCrowdBuildActive = active && clamped > 0.001f;
+        ThirdDownCrowdBuildIntensity = ThirdDownCrowdBuildActive ? clamped : 0f;
+        UpdateCrowdBuildLevel();
+    }
+
+    /// <summary>
+    /// Evaluates the committed exhibition snapshot and activates the 3rd/4th-down crowd build only during
+    /// pre-snap when the home defense is on the field in a non-neutral venue. Subsides at snap or play end.
+    /// </summary>
+    public void UpdatePreSnapCrowdBuild(ExhibitionSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        (bool active, float intensity) = ResolveThirdDownCrowdBuild(snapshot);
+        OnThirdDownCrowdBuild(active, intensity);
+    }
+
+    internal static (bool Active, float Intensity) ResolveThirdDownCrowdBuild(ExhibitionSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Config.NeutralSite ||
+            snapshot.Phase != ExhibitionPhase.PreSnap ||
+            snapshot.Possession != TeamSide.Away ||
+            snapshot.DownDistance.IsKickoff ||
+            snapshot.DownDistance.IsTryAttempt ||
+            snapshot.DownDistance.Down < 3)
+        {
+            return (false, 0f);
+        }
+
+        float intensity = snapshot.DownDistance.Down >= 4 ? 0.78f : 0.56f;
+        HomeFieldPressureAssessment pressure = HomeFieldPressureEvaluator.Evaluate(snapshot);
+        if (pressure.Applies)
+        {
+            intensity += pressure.Heat * 0.08f;
+        }
+
+        if (snapshot.DownDistance.YardsToGain >= 7f)
+        {
+            intensity += 0.06f;
+        }
+
+        return (true, Math.Clamp(intensity, 0.45f, 1.0f));
+    }
+
+    internal float EffectiveCrowdBuildGain() =>
+        _headless ? 0f : ComputeCrowdBuildGain(Settings, ThirdDownCrowdBuildActive, ThirdDownCrowdBuildIntensity);
+
+    internal static float ComputeCrowdBuildGain(PlayAudioSettings settings, bool active, float intensity)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!active || settings.Muted)
+        {
+            return 0f;
+        }
+
+        float clamped = float.IsFinite(intensity) ? Math.Clamp(intensity, 0f, 1f) : 0f;
+        if (clamped <= 0.001f)
+        {
+            return 0f;
+        }
+
+        PlayAudioSettings safe = ClampSettings(settings);
+        float cueGain = Mathf.Lerp(0.14f, 0.40f, clamped);
+        return Mathf.Clamp(safe.MasterVolume * safe.SfxVolume * cueGain, 0f, 1.2f);
     }
 
     public void OnCrowdSwell(float intensity = 0.75f)
@@ -220,22 +360,47 @@ internal sealed class PlayAudio
     {
         ArgumentNullException.ThrowIfNull(result);
         ArgumentNullException.ThrowIfNull(previous);
-        if (_headless || result.Events.Count == 0)
+        MatchSnapshot current = result.Snapshot;
+        bool snapshotBecameDead = !IsSnapshotDeadBall(previous) && IsSnapshotDeadBall(current);
+        if (result.Events.Count == 0 && !snapshotBecameDead)
         {
             return;
         }
 
-        MatchSnapshot current = result.Snapshot;
+        int matchId = current.MatchId.Value;
+        long tick = current.Tick.Value;
         float closingSpeed = current.Contact?.Diagnostics?.LastClosingSpeedMetersPerSecond ?? 5.0f;
+        TackleOutcome tackleOutcome = current.Contact?.Diagnostics?.LastTackleOutcome ?? TackleOutcome.None;
+        TackleReason tackleReason = current.Contact?.Diagnostics?.LastTackleReason ?? TackleReason.None;
         PassStyle passStyle = current.Passing?.Diagnostics.Style ?? previous.Passing?.Diagnostics.Style ?? PassStyle.Touch;
+
+        bool hasSackInStep = false;
+        for (int i = 0; i < result.Events.Count; i++)
+        {
+            if (result.Events[i].Kind == SimulationEventKind.QuarterbackSacked)
+            {
+                hasSackInStep = true;
+                break;
+            }
+        }
+
+        bool deadBallInStep = snapshotBecameDead;
+        bool tackleImpactDispatched = false;
 
         foreach (SimulationEvent fact in result.Events)
         {
+            if (!TryRecordCommittedEvent(new CommittedEventKey(matchId, fact.Tick.Value, fact.Ordinal)))
+            {
+                continue;
+            }
+
             switch (fact.Kind)
             {
                 case SimulationEventKind.SnapStarted:
-                    PlayCue(SoundCue.SnapThump, gain: 0.90f, pitch: 1.0f, cooldownSeconds: 0.08);
-                    Vibrate(weak: 0.24f, strong: 0.14f, durationSeconds: 0.07f);
+                    _whistleMatches.Remove(matchId);
+                    OnThirdDownCrowdBuild(active: false, intensity: 0f);
+                    DispatchCommittedCue(matchId, tick, SoundCue.SnapThump, gain: 0.90f, pitch: 1.0f,
+                        cooldownSeconds: 0.08, weakHaptic: 0.24f, strongHaptic: 0.14f, hapticDurationSeconds: 0.07f);
                     break;
 
                 case SimulationEventKind.PassReleased:
@@ -246,57 +411,68 @@ internal sealed class PlayAudio
                             PassStyle.Lob => (0.76f, 0.82f),
                             _ => (0.88f, 1.00f)
                         };
-                        PlayCue(SoundCue.ThrowWhoosh, gain, pitch, cooldownSeconds: 0.06);
-                        Vibrate(weak: 0.26f, strong: 0.10f, durationSeconds: 0.065f);
+                        DispatchCommittedCue(matchId, tick, SoundCue.ThrowWhoosh, gain, pitch, cooldownSeconds: 0.06,
+                            weakHaptic: 0.26f, strongHaptic: 0.10f, hapticDurationSeconds: 0.065f);
                         break;
                     }
 
                 case SimulationEventKind.CatchCompleted:
-                    PlayCue(SoundCue.CatchPop, gain: 0.92f, pitch: 1.0f, cooldownSeconds: 0.05);
-                    Vibrate(weak: 0.30f, strong: 0.16f, durationSeconds: 0.08f);
+                    DispatchCommittedCue(matchId, tick, SoundCue.CatchPop, gain: 0.92f, pitch: 1.0f,
+                        cooldownSeconds: 0.05, weakHaptic: 0.30f, strongHaptic: 0.16f, hapticDurationSeconds: 0.08f);
                     break;
 
                 case SimulationEventKind.Interception:
-                    PlayCue(SoundCue.InterceptionSting, gain: 0.95f, pitch: 1.0f, cooldownSeconds: 0.10);
-                    Vibrate(weak: 0.45f, strong: 0.40f, durationSeconds: 0.15f);
+                    DispatchCommittedCue(matchId, tick, SoundCue.InterceptionSting, gain: 0.95f, pitch: 1.0f,
+                        cooldownSeconds: 0.10, weakHaptic: 0.45f, strongHaptic: 0.40f, hapticDurationSeconds: 0.15f);
                     break;
 
                 case SimulationEventKind.CatchFailed:
-                    PlayCue(SoundCue.DropThud, gain: 0.82f, pitch: 1.0f, cooldownSeconds: 0.06);
+                    DispatchCommittedCue(matchId, tick, SoundCue.DropThud, gain: 0.82f, pitch: 1.0f,
+                        cooldownSeconds: 0.06);
                     break;
 
                 case SimulationEventKind.PassDefended:
-                    PlayCue(SoundCue.PassBreakupSwat, gain: 0.90f, pitch: 1.0f, cooldownSeconds: 0.05);
-                    Vibrate(weak: 0.34f, strong: 0.18f, durationSeconds: 0.07f);
+                    DispatchCommittedCue(matchId, tick, SoundCue.PassBreakupSwat, gain: 0.90f, pitch: 1.0f,
+                        cooldownSeconds: 0.05, weakHaptic: 0.34f, strongHaptic: 0.18f, hapticDurationSeconds: 0.07f);
                     break;
 
                 case SimulationEventKind.ContactEngaged:
-                    PlayCue(SoundCue.BlockEngage, gain: 0.72f, pitch: 1.0f, cooldownSeconds: 0.055);
-                    if (InvolvesFocus(current, fact.PlayerId, focusPlayer))
                     {
-                        Vibrate(weak: 0.38f, strong: 0.26f, durationSeconds: 0.075f);
+                        float blockClosing = ResolveEngagementClosingSpeed(previous, current, fact.PlayerId, closingSpeed);
+                        ContactImpactAudio impact = ResolveBlockImpact(blockClosing);
+                        bool vibrate = InvolvesFocus(current, fact.PlayerId, focusPlayer);
+                        DispatchCommittedCue(matchId, tick, impact.Cue, impact.Gain, impact.Pitch,
+                            cooldownSeconds: 0.055,
+                            weakHaptic: vibrate ? impact.WeakHaptic : 0f,
+                            strongHaptic: vibrate ? impact.StrongHaptic : 0f,
+                            hapticDurationSeconds: vibrate ? impact.HapticDurationSeconds : 0f);
+                        break;
                     }
-
-                    break;
 
                 case SimulationEventKind.BlockShed:
-                    PlayCue(SoundCue.BlockShedRip, gain: 0.84f, pitch: 1.0f, cooldownSeconds: 0.06);
-                    if (fact.PlayerId == focusPlayer || InvolvesFocus(previous, fact.PlayerId, focusPlayer))
                     {
-                        Vibrate(weak: 0.42f, strong: 0.22f, durationSeconds: 0.08f);
+                        bool vibrate = fact.PlayerId == focusPlayer || InvolvesFocus(previous, fact.PlayerId, focusPlayer);
+                        DispatchCommittedCue(matchId, tick, SoundCue.BlockShedRip, gain: 0.84f, pitch: 1.0f,
+                            cooldownSeconds: 0.06,
+                            weakHaptic: vibrate ? 0.42f : 0f,
+                            strongHaptic: vibrate ? 0.22f : 0f,
+                            hapticDurationSeconds: vibrate ? 0.08f : 0f);
+                        break;
                     }
-
-                    break;
 
                 case SimulationEventKind.TackleAttempted:
                     {
-                        float t = ClosingIntensity(closingSpeed);
-                        PlayCue(SoundCue.TackleImpact, gain: Mathf.Lerp(0.62f, 0.95f, t),
-                            pitch: Mathf.Lerp(0.92f, 1.14f, t), cooldownSeconds: 0.065);
-                        if (fact.PlayerId == focusPlayer || current.Passing?.Ball.Owner == focusPlayer)
+                        if (!tackleImpactDispatched)
                         {
-                            Vibrate(weak: Mathf.Lerp(0.32f, 0.65f, t), strong: Mathf.Lerp(0.28f, 0.70f, t),
-                                durationSeconds: Mathf.Lerp(0.09f, 0.16f, t));
+                            ContactImpactAudio impact = ResolveTackleImpact(
+                                closingSpeed, tackleOutcome, tackleReason, isDowning: false, isSack: false);
+                            bool vibrate = fact.PlayerId == focusPlayer || current.Passing?.Ball.Owner == focusPlayer;
+                            DispatchCommittedCue(matchId, tick, impact.Cue, impact.Gain, impact.Pitch,
+                                cooldownSeconds: 0.065,
+                                weakHaptic: vibrate ? impact.WeakHaptic : 0f,
+                                strongHaptic: vibrate ? impact.StrongHaptic : 0f,
+                                hapticDurationSeconds: vibrate ? impact.HapticDurationSeconds : 0f);
+                            tackleImpactDispatched = true;
                         }
 
                         break;
@@ -305,41 +481,67 @@ internal sealed class PlayAudio
                 case SimulationEventKind.CarrierDowned:
                 case SimulationEventKind.QuarterbackSacked:
                     {
-                        float t = ClosingIntensity(closingSpeed);
-                        PlayCue(SoundCue.TackleImpact, gain: Mathf.Lerp(0.76f, 1.08f, t),
-                            pitch: Mathf.Lerp(0.86f, 1.08f, t), cooldownSeconds: 0.065);
-                        Vibrate(weak: Mathf.Lerp(0.45f, 0.80f, t), strong: Mathf.Lerp(0.50f, 0.95f, t),
-                            durationSeconds: Mathf.Lerp(0.14f, 0.24f, t));
+                        deadBallInStep = true;
+                        if (!tackleImpactDispatched)
+                        {
+                            bool isSack = fact.Kind == SimulationEventKind.QuarterbackSacked || hasSackInStep;
+                            ContactImpactAudio impact = ResolveTackleImpact(
+                                closingSpeed, tackleOutcome, tackleReason, isDowning: true, isSack: isSack);
+                            DispatchCommittedCue(matchId, tick, impact.Cue, impact.Gain, impact.Pitch,
+                                cooldownSeconds: 0.065,
+                                weakHaptic: impact.WeakHaptic,
+                                strongHaptic: impact.StrongHaptic,
+                                hapticDurationSeconds: impact.HapticDurationSeconds);
+                            tackleImpactDispatched = true;
+                        }
+
                         break;
                     }
 
                 case SimulationEventKind.TackleBroken:
                     {
                         float t = ClosingIntensity(closingSpeed);
-                        PlayCue(SoundCue.BrokenTackle, gain: 0.92f, pitch: Mathf.Lerp(0.95f, 1.08f, t),
-                            cooldownSeconds: 0.07);
-                        Vibrate(weak: 0.55f, strong: Mathf.Lerp(0.45f, 0.78f, t), durationSeconds: 0.14f);
+                        DispatchCommittedCue(matchId, tick, SoundCue.BrokenTackle, gain: Mathf.Lerp(0.84f, 0.98f, t),
+                            pitch: Mathf.Lerp(0.95f, 1.08f, t), cooldownSeconds: 0.07,
+                            weakHaptic: 0.55f, strongHaptic: Mathf.Lerp(0.45f, 0.78f, t),
+                            hapticDurationSeconds: 0.14f);
                         break;
                     }
 
                 case SimulationEventKind.FumbleForced:
-                    PlayCue(SoundCue.FumblePop, gain: 1.00f, pitch: 1.0f, cooldownSeconds: 0.08);
-                    Vibrate(weak: 0.70f, strong: 0.85f, durationSeconds: 0.20f);
+                    DispatchCommittedCue(matchId, tick, SoundCue.FumblePop, gain: 1.00f, pitch: 1.0f,
+                        cooldownSeconds: 0.08, weakHaptic: 0.70f, strongHaptic: 0.85f, hapticDurationSeconds: 0.20f);
                     break;
 
                 case SimulationEventKind.HandoffCompleted:
-                    PlayCue(SoundCue.HandoffPat, gain: 0.82f, pitch: 1.0f, cooldownSeconds: 0.06);
-                    Vibrate(weak: 0.22f, strong: 0.12f, durationSeconds: 0.06f);
+                    DispatchCommittedCue(matchId, tick, SoundCue.HandoffPat, gain: 0.82f, pitch: 1.0f,
+                        cooldownSeconds: 0.06, weakHaptic: 0.22f, strongHaptic: 0.12f, hapticDurationSeconds: 0.06f);
                     break;
 
                 case SimulationEventKind.PracticeRepEnded:
-                    PlayWhistle();
-                    Vibrate(weak: 0.18f, strong: 0.08f, durationSeconds: 0.11f);
+                case SimulationEventKind.BallOut:
+                case SimulationEventKind.Touchdown:
+                case SimulationEventKind.Safety:
+                case SimulationEventKind.CarrierGaveUp:
+                    deadBallInStep = true;
+                    break;
+
+                case SimulationEventKind.BallGrounded:
+                    if (IsSnapshotDeadBall(current))
+                    {
+                        deadBallInStep = true;
+                    }
+
                     break;
 
                 default:
                     break;
             }
+        }
+
+        if (deadBallInStep)
+        {
+            DispatchCommittedWhistle(matchId, tick);
         }
     }
 
@@ -398,6 +600,12 @@ internal sealed class PlayAudio
         _footstepVoice?.Stop();
         _crowdAmbienceVoice?.Stop();
         _crowdSwellVoice?.Stop();
+        if (_crowdBuildVoice is not null)
+        {
+            _crowdBuildVoice.Autoplay = false;
+            _crowdBuildVoice.Stop();
+        }
+
         _footstepTimer = 0;
 
         Godot.Collections.Array<int> pads = Input.GetConnectedJoypads();
@@ -405,6 +613,113 @@ internal sealed class PlayAudio
         {
             Input.StopJoyVibration(pads[0]);
         }
+    }
+
+    private void DispatchCommittedCue(
+        int matchId,
+        long tick,
+        SoundCue cue,
+        float gain,
+        float pitch,
+        double cooldownSeconds,
+        float weakHaptic = 0f,
+        float strongHaptic = 0f,
+        float hapticDurationSeconds = 0f)
+    {
+        if (!TryRecordTickCue(new TickCueKey(matchId, tick, cue)))
+        {
+            return;
+        }
+
+        if (Settings.Muted || EffectiveSfxGain(gain) <= 0.001f)
+        {
+            return;
+        }
+
+        DispatchLogForCheck?.Add(new DispatchedAudioCue(
+            matchId, tick, cue, gain, pitch, weakHaptic, strongHaptic));
+        if (_headless)
+        {
+            return;
+        }
+
+        PlayCue(cue, gain, pitch, cooldownSeconds);
+        if (hapticDurationSeconds > 0f && (weakHaptic > 0f || strongHaptic > 0f))
+        {
+            Vibrate(weakHaptic, strongHaptic, hapticDurationSeconds);
+        }
+    }
+
+    private void DispatchCommittedWhistle(int matchId, long tick)
+    {
+        OnThirdDownCrowdBuild(active: false, intensity: 0f);
+        if (!TryRecordWhistleMatch(matchId) || !TryRecordTickCue(new TickCueKey(matchId, tick, SoundCue.RefereeWhistle)))
+        {
+            return;
+        }
+
+        if (Settings.Muted || EffectiveSfxGain(0.76f) <= 0.001f)
+        {
+            return;
+        }
+
+        DispatchLogForCheck?.Add(new DispatchedAudioCue(
+            matchId, tick, SoundCue.RefereeWhistle, 0.76f, 1.0f, 0.18f, 0.08f));
+        if (_headless)
+        {
+            return;
+        }
+
+        PlayWhistle();
+        Vibrate(weak: 0.18f, strong: 0.08f, durationSeconds: 0.11f);
+    }
+
+    private bool TryRecordCommittedEvent(CommittedEventKey key)
+    {
+        if (!_committedEvents.Add(key))
+        {
+            return false;
+        }
+
+        _committedEventOrder.Enqueue(key);
+        while (_committedEventOrder.Count > MaxTrackedEventKeys)
+        {
+            _committedEvents.Remove(_committedEventOrder.Dequeue());
+        }
+
+        return true;
+    }
+
+    private bool TryRecordTickCue(TickCueKey key)
+    {
+        if (!_committedTickCues.Add(key))
+        {
+            return false;
+        }
+
+        _committedTickCueOrder.Enqueue(key);
+        while (_committedTickCueOrder.Count > MaxTrackedEventKeys)
+        {
+            _committedTickCues.Remove(_committedTickCueOrder.Dequeue());
+        }
+
+        return true;
+    }
+
+    private bool TryRecordWhistleMatch(int matchId)
+    {
+        if (!_whistleMatches.Add(matchId))
+        {
+            return false;
+        }
+
+        _whistleMatchOrder.Enqueue(matchId);
+        while (_whistleMatchOrder.Count > MaxTrackedWhistleMatches)
+        {
+            _whistleMatches.Remove(_whistleMatchOrder.Dequeue());
+        }
+
+        return true;
     }
 
     private void PlayWhistle()
@@ -518,10 +833,132 @@ internal sealed class PlayAudio
         return false;
     }
 
-    private static float ClosingIntensity(float closingSpeedMetersPerSecond) =>
+    internal static bool IsSnapshotDeadBall(MatchSnapshot snapshot) =>
+        snapshot.Passing?.Ball.Phase == BallPhase.Dead ||
+        snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
+
+    internal static float ClosingIntensity(float closingSpeedMetersPerSecond) =>
         float.IsFinite(closingSpeedMetersPerSecond)
             ? Mathf.Clamp((closingSpeedMetersPerSecond - 2.0f) / 9.0f, 0f, 1f)
             : 0.4f;
+
+    internal static ContactImpactAudio ResolveTackleImpact(
+        float closingSpeedMetersPerSecond,
+        TackleOutcome outcome,
+        TackleReason reason,
+        bool isDowning,
+        bool isSack)
+    {
+        float t = ClosingIntensity(closingSpeedMetersPerSecond);
+        bool isWrap = !isSack && (
+            outcome is TackleOutcome.Wrapped or TackleOutcome.DraggingCarrier or TackleOutcome.Assisted ||
+            reason == TackleReason.WrapHeld ||
+            (!isDowning && t < 0.35f));
+        bool isBigHit = !isWrap && (t >= 0.65f || (isSack && t >= 0.45f));
+
+        if (isWrap)
+        {
+            return new ContactImpactAudio(
+                Cue: SoundCue.TackleWrap,
+                Gain: Mathf.Lerp(isDowning ? 0.64f : 0.54f, isDowning ? 0.88f : 0.78f, t),
+                Pitch: Mathf.Lerp(0.88f, 1.02f, t),
+                WeakHaptic: Mathf.Lerp(isDowning ? 0.32f : 0.24f, isDowning ? 0.56f : 0.46f, t),
+                StrongHaptic: Mathf.Lerp(isDowning ? 0.28f : 0.20f, isDowning ? 0.54f : 0.42f, t),
+                HapticDurationSeconds: Mathf.Lerp(isDowning ? 0.11f : 0.08f, isDowning ? 0.17f : 0.13f, t));
+        }
+
+        if (isBigHit)
+        {
+            float sackBoost = isSack ? 0.04f : 0f;
+            return new ContactImpactAudio(
+                Cue: SoundCue.BigHitImpact,
+                Gain: Math.Clamp(Mathf.Lerp(0.86f, 1.14f, t) + sackBoost, 0.80f, 1.18f),
+                Pitch: Mathf.Lerp(0.84f, 1.06f, t),
+                WeakHaptic: Mathf.Lerp(0.56f, 0.86f, t),
+                StrongHaptic: Mathf.Lerp(0.64f, 0.98f, t),
+                HapticDurationSeconds: Mathf.Lerp(0.16f, 0.26f, t));
+        }
+
+        if (isDowning)
+        {
+            return new ContactImpactAudio(
+                Cue: SoundCue.TackleImpact,
+                Gain: Mathf.Lerp(0.76f, 1.06f, t),
+                Pitch: Mathf.Lerp(0.88f, 1.08f, t),
+                WeakHaptic: Mathf.Lerp(0.45f, 0.78f, t),
+                StrongHaptic: Mathf.Lerp(0.50f, 0.90f, t),
+                HapticDurationSeconds: Mathf.Lerp(0.14f, 0.23f, t));
+        }
+
+        return new ContactImpactAudio(
+            Cue: SoundCue.TackleImpact,
+            Gain: Mathf.Lerp(0.64f, 0.95f, t),
+            Pitch: Mathf.Lerp(0.92f, 1.14f, t),
+            WeakHaptic: Mathf.Lerp(0.32f, 0.65f, t),
+            StrongHaptic: Mathf.Lerp(0.28f, 0.70f, t),
+            HapticDurationSeconds: Mathf.Lerp(0.09f, 0.16f, t));
+    }
+
+    internal static ContactImpactAudio ResolveBlockImpact(float closingSpeedMetersPerSecond)
+    {
+        float t = ClosingIntensity(closingSpeedMetersPerSecond);
+        return new ContactImpactAudio(
+            Cue: SoundCue.BlockEngage,
+            Gain: Mathf.Lerp(0.52f, 0.94f, t),
+            Pitch: Mathf.Lerp(0.90f, 1.14f, t),
+            WeakHaptic: Mathf.Lerp(0.22f, 0.56f, t),
+            StrongHaptic: Mathf.Lerp(0.16f, 0.48f, t),
+            HapticDurationSeconds: Mathf.Lerp(0.055f, 0.115f, t));
+    }
+
+    private static float ResolveEngagementClosingSpeed(
+        MatchSnapshot previous, MatchSnapshot current, PlayerId actor, float fallbackSpeed)
+    {
+        foreach (EngagementSnapshot engagement in current.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>())
+        {
+            if (engagement.Blocker != actor && engagement.Defender != actor)
+            {
+                continue;
+            }
+
+            PlayerSnapshot? blocker = FindPlayer(previous, engagement.Blocker) ?? FindPlayer(current, engagement.Blocker);
+            PlayerSnapshot? defender = FindPlayer(previous, engagement.Defender) ?? FindPlayer(current, engagement.Defender);
+            if (blocker is null || defender is null)
+            {
+                break;
+            }
+
+            System.Numerics.Vector3 delta = defender.PositionMeters - blocker.PositionMeters;
+            float distSq = delta.X * delta.X + delta.Y * delta.Y;
+            if (distSq <= 1e-5f)
+            {
+                System.Numerics.Vector3 rel = blocker.VelocityMetersPerSecond - defender.VelocityMetersPerSecond;
+                return MathF.Sqrt(rel.X * rel.X + rel.Y * rel.Y);
+            }
+
+            float invDist = 1f / MathF.Sqrt(distSq);
+            float nx = delta.X * invDist;
+            float ny = delta.Y * invDist;
+            float closing = (blocker.VelocityMetersPerSecond.X - defender.VelocityMetersPerSecond.X) * nx +
+                (blocker.VelocityMetersPerSecond.Y - defender.VelocityMetersPerSecond.Y) * ny;
+            return MathF.Max(0f, closing);
+        }
+
+        return fallbackSpeed;
+    }
+
+    private static PlayerSnapshot? FindPlayer(MatchSnapshot snapshot, PlayerId playerId)
+    {
+        foreach (PlayerSnapshot player in snapshot.Players)
+        {
+            if (player.PlayerId == playerId)
+            {
+                return player;
+            }
+        }
+
+        return null;
+    }
 
     private static double NowSeconds() => Time.GetTicksMsec() * 0.001;
 
@@ -534,25 +971,73 @@ internal sealed class PlayAudio
 
     private void SynthesizeAllCues()
     {
-        _streams[SoundCue.SnapThump] = BuildSnapThump();
-        _streams[SoundCue.ThrowWhoosh] = BuildThrowWhoosh();
-        _streams[SoundCue.CatchPop] = BuildCatchPop();
-        _streams[SoundCue.InterceptionSting] = BuildInterceptionSting();
-        _streams[SoundCue.DropThud] = BuildDropThud();
-        _streams[SoundCue.PassBreakupSwat] = BuildPassBreakupSwat();
-        _streams[SoundCue.BlockEngage] = BuildBlockEngage();
-        _streams[SoundCue.BlockShedRip] = BuildBlockShedRip();
-        _streams[SoundCue.TackleImpact] = BuildTackleImpact();
-        _streams[SoundCue.BrokenTackle] = BuildBrokenTackle();
-        _streams[SoundCue.FumblePop] = BuildFumblePop();
-        _streams[SoundCue.HandoffPat] = BuildHandoffPat();
-        _streams[SoundCue.RefereeWhistle] = BuildRefereeWhistle();
-        _streams[SoundCue.TurfFootstep] = BuildTurfFootstep();
-        _streams[SoundCue.KickStrike] = BuildKickStrike();
-        _streams[SoundCue.CrowdSwell] = BuildCrowdSwell();
-        _streams[SoundCue.UiSelect] = BuildUiSelect();
-        _streams[SoundCue.UiTarget] = BuildUiTarget();
-        _streams[SoundCue.UiSwitch] = BuildUiSwitch();
+        foreach (SoundCue cue in Enum.GetValues<SoundCue>())
+        {
+            _streams[cue] = SynthesizeCue(cue);
+        }
+    }
+
+    internal static AudioStreamWav SynthesizeCueForCheck(SoundCue cue) => SynthesizeCue(cue);
+
+    private static AudioStreamWav SynthesizeCue(SoundCue cue) => cue switch
+    {
+        SoundCue.SnapThump => BuildSnapThump(),
+        SoundCue.ThrowWhoosh => BuildThrowWhoosh(),
+        SoundCue.CatchPop => BuildCatchPop(),
+        SoundCue.InterceptionSting => BuildInterceptionSting(),
+        SoundCue.DropThud => BuildDropThud(),
+        SoundCue.PassBreakupSwat => BuildPassBreakupSwat(),
+        SoundCue.BlockEngage => BuildBlockEngage(),
+        SoundCue.BlockShedRip => BuildBlockShedRip(),
+        SoundCue.TackleImpact => BuildTackleImpact(),
+        SoundCue.TackleWrap => BuildTackleWrap(),
+        SoundCue.BigHitImpact => BuildBigHitImpact(),
+        SoundCue.BrokenTackle => BuildBrokenTackle(),
+        SoundCue.FumblePop => BuildFumblePop(),
+        SoundCue.HandoffPat => BuildHandoffPat(),
+        SoundCue.RefereeWhistle => BuildRefereeWhistle(),
+        SoundCue.TurfFootstep => BuildTurfFootstep(),
+        SoundCue.KickStrike => BuildKickStrike(),
+        SoundCue.CrowdSwell => BuildCrowdSwell(),
+        SoundCue.ThirdDownCrowdBuild => BuildThirdDownCrowdBuild(),
+        SoundCue.UiSelect => BuildUiSelect(),
+        SoundCue.UiTarget => BuildUiTarget(),
+        SoundCue.UiSwitch => BuildUiSwitch(),
+        _ => throw new ArgumentOutOfRangeException(nameof(cue))
+    };
+
+    private void UpdateCrowdBuildLevel()
+    {
+        if (_headless || _crowdBuildVoice is null)
+        {
+            return;
+        }
+
+        float linear = ComputeCrowdBuildGain(Settings, ThirdDownCrowdBuildActive, ThirdDownCrowdBuildIntensity);
+        if (!ThirdDownCrowdBuildActive || Settings.Muted || linear <= 0.001f)
+        {
+            _crowdBuildVoice.Autoplay = false;
+            if (_crowdBuildVoice.Playing)
+            {
+                _crowdBuildVoice.Stop();
+            }
+
+            return;
+        }
+
+        _crowdBuildVoice.VolumeDb = Mathf.LinearToDb(linear);
+        _crowdBuildVoice.PitchScale = Mathf.Lerp(0.94f, 1.08f, ThirdDownCrowdBuildIntensity);
+        if (!_crowdBuildVoice.Playing)
+        {
+            if (_crowdBuildVoice.IsInsideTree())
+            {
+                _crowdBuildVoice.Play();
+            }
+            else
+            {
+                _crowdBuildVoice.Autoplay = true;
+            }
+        }
     }
 
     private void UpdateCrowdAmbienceLevel()
@@ -711,6 +1196,39 @@ internal sealed class PlayAudio
         });
     }
 
+    private static AudioStreamWav BuildTackleWrap()
+    {
+        float lp = 0f;
+        return Synthesize(0.145f, 0x91Au, (float t, float dur, ref uint rng) =>
+        {
+            _ = dur;
+            float env = MathF.Exp(-t * 24f) * SmoothAttack(t, 0.006f);
+            float subFreq = Mathf.Lerp(112f, 52f, MathF.Min(1f, t / 0.075f));
+            float body = MathF.Sin(Mathf.Tau * subFreq * t) * env * 0.66f;
+            float raw = NextNoise(ref rng);
+            lp += (raw - lp) * 0.18f;
+            float fabric = lp * MathF.Exp(-t * 28f) * 0.48f;
+            return body + fabric;
+        });
+    }
+
+    private static AudioStreamWav BuildBigHitImpact()
+    {
+        float lp = 0f;
+        return Synthesize(0.24f, 0x92Bu, (float t, float dur, ref uint rng) =>
+        {
+            _ = dur;
+            float subEnv = MathF.Exp(-t * 14.5f) * SmoothAttack(t, 0.0015f);
+            float subFreq = Mathf.Lerp(116f, 30f, MathF.Min(1f, t / 0.11f));
+            float sub = MathF.Sin(Mathf.Tau * subFreq * t) * subEnv * 1.02f;
+            float raw = NextNoise(ref rng);
+            lp += (raw - lp) * 0.40f;
+            float crunch = lp * MathF.Exp(-t * 28f) * 0.74f;
+            float crack = raw * MathF.Exp(-t * 110f) * 0.54f;
+            return sub + crunch + crack;
+        });
+    }
+
     private static AudioStreamWav BuildBrokenTackle()
     {
         float lp = 0f;
@@ -828,6 +1346,32 @@ internal sealed class PlayAudio
             float loopEnv = edge < 1f ? 0.85f + 0.15f * MathF.Max(0f, edge) : 1f;
             float swell = 0.88f + 0.12f * MathF.Sin(Mathf.Tau * t / dur);
             return (lp1 * 0.55f + lp2 * 0.65f) * loopEnv * swell * 0.65f;
+        });
+        stream.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
+        stream.LoopBegin = 0;
+        stream.LoopEnd = stream.Data.Length / 2;
+        return stream;
+    }
+
+    private static AudioStreamWav BuildThirdDownCrowdBuild()
+    {
+        const float duration = 3.0f;
+        float lp1 = 0f;
+        float lp2 = 0f;
+        float hp = 0f;
+        AudioStreamWav stream = Synthesize(duration, 0xC42u, (float t, float dur, ref uint rng) =>
+        {
+            float raw = NextNoise(ref rng);
+            lp1 += (raw - lp1) * 0.16f;
+            lp2 += (lp1 - lp2) * 0.06f;
+            hp += (lp1 - hp) * 0.018f;
+            float roar = (lp1 - hp) * 0.95f + lp2 * 0.85f;
+            // Subtle rhythmic stadium tension pulse and low-end bowl rumble.
+            float pulse = 0.82f + 0.18f * MathF.Sin(Mathf.Tau * 2.0f * t);
+            float rumble = MathF.Sin(Mathf.Tau * 58f * t) * 0.14f;
+            float edge = MathF.Min(t / 0.14f, (dur - t) / 0.14f);
+            float loopEnv = edge < 1f ? 0.85f + 0.15f * MathF.Max(0f, edge) : 1f;
+            return (roar * pulse + rumble) * loopEnv * 0.78f;
         });
         stream.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
         stream.LoopBegin = 0;
