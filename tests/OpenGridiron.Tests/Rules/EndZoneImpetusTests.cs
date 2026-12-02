@@ -16,12 +16,16 @@ namespace OpenGridiron.Tests.Rules;
 /// </summary>
 public sealed class EndZoneImpetusTests
 {
-    [Fact]
-    public void InterceptionReturnFumbledOutThroughTheOffenseEndZoneIsATouchbackForTheOffense()
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void InterceptionReturnFumbledOutThroughTheOffenseEndZoneIsATouchbackForTheOffense(int down)
     {
         // The defender (team 2, attacking -X) picks the pass off, returns it and fumbles it out of bounds behind
         // the offense's goal line: the defense's own impetus put the ball out behind its opponent's goal line.
-        PlayRuling ruling = Rule(-40f, new Vector3(-48f, ScrimmageSpots.Sideline, 0f));
+        // D-058(a): the touchback starts a new series before down progression, so 4th down is not a turnover on
+        // downs (NFL Rule 11-6-1 / NCAA 8-5-1: the touchback team snaps 1st-and-10 at its own 20).
+        PlayRuling ruling = Rule(-40f, new Vector3(-48f, ScrimmageSpots.Sideline, 0f), down);
 
         Assert.Equal(PlayOutcomeKind.Touchback, ruling.OutcomeKind);
         Assert.Equal(TeamSide.Home, ruling.NextPossessionTeam);
@@ -41,10 +45,27 @@ public sealed class EndZoneImpetusTests
     }
 
     [Fact]
-    public void OffenseKeepsTheBallOnATouchbackItDidNotGiveUp()
+    public void OffensiveSafetyKickoffIsReceivedByTheScoringOffense()
     {
-        PlayRuling ruling = Rule(-40f, new Vector3(-48f, ScrimmageSpots.Sideline, 0f));
+        // D-058(a): the team scored against (the defense) free-kicks to the scoring offense, which keeps attacking
+        // +X (NFL Rule 11-5-2 / NCAA 8-5-2). A kickoff state carries the receiving team's attack sign;
+        // GameProgressionTests.SafetyAwardsAFreeKickToTheScoringTeam is the ordinary-safety control.
+        PlayRuling ruling = Rule(40f, new Vector3(48f, ScrimmageSpots.Sideline, 0f));
         DownDistanceState previous = ExhibitionPolicyFixture.Down(3, spot: 40, lineToGain: 50);
+
+        DownDistanceState next = new ExhibitionGameProgression(RulesetCatalog.Pro2025).NextDown(previous, ruling);
+
+        Assert.True(next.IsKickoff);
+        Assert.Equal(1, next.AttackSign);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void OffenseKeepsTheBallOnATouchbackItDidNotGiveUp(int down)
+    {
+        PlayRuling ruling = Rule(-40f, new Vector3(-48f, ScrimmageSpots.Sideline, 0f), down);
+        DownDistanceState previous = ExhibitionPolicyFixture.Down(down, spot: 40, lineToGain: 50);
 
         foreach (IGameProgression progression in
             new IGameProgression[] { new ExhibitionGameProgression(RulesetCatalog.Pro2025), new BaselineGameProgression() })
@@ -56,7 +77,7 @@ public sealed class EndZoneImpetusTests
         }
     }
 
-    private static PlayRuling Rule(float fumbleX, Vector3 deadSpot)
+    private static PlayRuling Rule(float fumbleX, Vector3 deadSpot, int down = 1)
     {
         PlayerSnapshot quarterback = RulesFixture.Player(1, 1, -5f, 0f);
         PlayerSnapshot defender = RulesFixture.Player(12, 2, 10f, 0f);
@@ -72,6 +93,6 @@ public sealed class EndZoneImpetusTests
                 RulesFixture.Event(2, SimulationEventKind.Interception, 12),
                 RulesFixture.Event(3, SimulationEventKind.FumbleForced, 12),
                 RulesFixture.Event(4, SimulationEventKind.BallOut, 12)],
-            RulesetCatalog.Pro2025, RulesFixture.Down(), TeamSide.Home, RulesFixture.Clock());
+            RulesetCatalog.Pro2025, RulesFixture.Down(down), TeamSide.Home, RulesFixture.Clock());
     }
 }

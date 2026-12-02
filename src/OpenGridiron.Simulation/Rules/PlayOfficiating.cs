@@ -176,9 +176,12 @@ public static class PlayOfficiating
 
         spot = new Vector3(Math.Clamp(spot.X, -ScrimmageSpots.Goal, ScrimmageSpots.Goal),
             Math.Clamp(spot.Y, -ScrimmageSpots.Sideline, ScrimmageSpots.Sideline), 0);
-        bool firstDown = !down.IsTryAttempt && !possessionChanged && scoring == ScoringKind.None &&
+        bool touchback = outcome == PlayOutcomeKind.Touchback;
+        // A touchback starts a new series before down progression (D-058a), so it is never a first-down measurement
+        // or a turnover on downs.
+        bool firstDown = !down.IsTryAttempt && !touchback && !possessionChanged && scoring == ScoringKind.None &&
             !incomplete && ScrimmageSpots.OwnYards(spot.X, down.AttackSign) >= down.LineToGainYardsFromOwnGoal - 0.0001f;
-        if (!down.IsTryAttempt && !firstDown && !possessionChanged && scoring == ScoringKind.None && down.Down == 4)
+        if (!down.IsTryAttempt && !touchback && !firstDown && !possessionChanged && scoring == ScoringKind.None && down.Down == 4)
         {
             outcome = PlayOutcomeKind.TurnoverOnDowns;
             possessor = ScrimmageSpots.Other(offense);

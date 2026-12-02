@@ -78,7 +78,8 @@ public sealed class ExhibitionGameProgression : IGameProgression
         bool safety = ruling.OutcomeKind == PlayOutcomeKind.Safety || ruling.ScoringKind == ScoringKind.Safety;
         if (safety)
         {
-            int kickoffDirection = -previous.AttackSign;
+            // The scoring team receives in its own attack direction; an offensive safety keeps the possession.
+            int kickoffDirection = ruling.PossessionChanged ? -previous.AttackSign : previous.AttackSign;
             return StartSeries(Ruleset.FlyTouchbackYards, kickoffDirection) with { IsKickoff = true };
         }
 
