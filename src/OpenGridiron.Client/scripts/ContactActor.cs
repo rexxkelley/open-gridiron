@@ -1488,8 +1488,8 @@ internal sealed class ContactActor
     public void PrepareThrow(float seconds, PassStyle style = PassStyle.Touch, string? movingClip = null)
     {
         string clip = ThrowClip(style, movingClip);
-        _rig?.PlayOneShot(clip, blend: 0.06,
-            playbackScale: Mathf.Clamp(PassAnimationPlan.ReleaseSeconds(clip) / Math.Max(seconds, 0.016f), 0.5f, 3.0f));
+        (float seek, float scale) = PassAnimationPlan.Windup(clip, seconds);
+        _rig?.PlayOneShot(clip, seek, blend: 0.1, playbackScale: scale);
     }
 
     public void ReleaseThrow(PassStyle style = PassStyle.Touch, string? movingClip = null)
@@ -2460,10 +2460,12 @@ internal sealed class ContactRig
         }
 
         _locomotion.ClearMotion();
-        _player.Play(animation, blend);
+        // The mixer advances a crossfade in scaled clip time; scale it so the blend lasts its real-time length.
+        float scale = float.IsFinite(playbackScale) && playbackScale > 0 ? playbackScale : 1;
+        _player.Play(animation, blend * scale);
         Animation? played = _player.GetAnimation(animation);
         _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), update: false);
-        _player.SpeedScale = playbackScale;
+        _player.SpeedScale = scale;
         _playing = clip;
         LastStartedClip = clip;
         BodyPolish?.SetClip(PolishClipName);

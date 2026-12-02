@@ -246,24 +246,31 @@ def action_check():
         if action_name.startswith("Throw") or action_name == "CatchRun":
             assert travel > .25
         if action_name.startswith("Throw"):
-            release = {"ThrowBullet": 13, "ThrowRunLeft": 11, "ThrowRunRight": 11}.get(action_name, 19)
+            # The client fits the ball to the simulation's release origin on the release frame (0.20 m ahead,
+            # 0.16 m right, 82% of the height). The authored wrist meets it, so the presented arm is the authored
+            # one: well ahead of the shoulder, elbow up and forearm rising, after a cocked ball behind the ear.
+            release = {"Throw": 12, "ThrowBullet": 10, "ThrowLob": 14}.get(action_name, 11)
             assert action.pose_markers["Release"].frame == release
             point = hand_path[release - 1]
+            cocked = max(p.z for p in hand_path[:release - 1])
             scene.frame_set(release)
             shoulder = rig.pose.bones["UpperArm.R"]
             forearm = rig.pose.bones["Forearm.R"]
-            extension = (shoulder.tail - shoulder.head).normalized().dot((forearm.tail - forearm.head).normalized())
-            assert shoulder.head.y - point.y > .33, (action_name, shoulder.head.y - point.y)
-            assert extension > .15, (action_name, extension)
+            target = Vector((-.165, -.17, 1.483))
+            assert (point - target).length < .03, (action_name, point, target)
+            assert shoulder.head.y - point.y > .28, (action_name, shoulder.head.y - point.y)
+            assert forearm.head.z > shoulder.head.z - .13, (action_name, forearm.head.z, shoulder.head.z)
+            assert point.z > forearm.head.z + .08, (action_name, point.z, forearm.head.z)
+            assert cocked > (1.64 if action_name == "ThrowLob" else 1.55), (action_name, cocked)
             plant = "R" if action_name == "ThrowRunRight" else "L"
             foot = rig.pose.bones[f"Foot.{plant}"]
             deform = foot.matrix @ foot.bone.matrix_local.inverted()
             assert abs(min((deform @ vertex).z for vertex in boots[plant])) < .005, action_name
-            assert point.z > (1.77 if action_name == "ThrowLob" else 1.55)
             if action_name.startswith("ThrowRun"):
                 scene.frame_set(6)
                 assert rig.pose.bones["HandSocket.R"].head.z > forearm.head.z + .08, action_name
-            print(f"M2_RELEASE {action_name}: frame {release}, wrist height {point.z:.3f} m")
+            print(f"M2_RELEASE {action_name}: frame {release}, wrist {(point - target).length * 100:.1f} cm from "
+                  f"the release target, cocked wrist height {cocked:.3f} m")
         if action_name == "CatchHigh":
             assert max(heights) > 1.75
         if action_name == "CatchLow":
