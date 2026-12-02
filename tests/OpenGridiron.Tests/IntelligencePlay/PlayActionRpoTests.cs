@@ -27,6 +27,7 @@ public sealed class PlayActionRpoTests
     private const int MaximumTicks = 700;
     private const ulong GiveSeed = 42;
     private const ulong ThrowSeed = 43;
+    private const ulong KeepSeed = 50;
 
     public static TheoryData<string> NewConceptFiles => new()
     {
@@ -149,7 +150,7 @@ public sealed class PlayActionRpoTests
     [Theory]
     [InlineData("cover1", GiveSeed, DecisionTrace.Handoff, 2)]
     [InlineData("cover1", ThrowSeed, DecisionTrace.Throw, 6)]
-    [InlineData(RpoTrapId, GiveSeed, DecisionTrace.Carry, 1)]
+    [InlineData(RpoTrapId, KeepSeed, DecisionTrace.Carry, 1)]
     public void SeededRunPassOptionCommitsTheExpectedBranch(
         string defenseId, ulong seed, DecisionTrace expectedDecision, int expectedOwner)
     {
@@ -204,7 +205,7 @@ public sealed class PlayActionRpoTests
     [Fact]
     public void RunPassOptionKeepPullsTheBallAndRunsForTheQuarterback()
     {
-        Observation rep = Run(Options(RpoId, RpoTrapId, GiveSeed));
+        Observation rep = Run(Options(RpoId, RpoTrapId, KeepSeed));
 
         Assert.True(rep.ContainsDecision(DecisionTrace.Carry), "The keep branch never committed a carry.");
         Assert.DoesNotContain(rep.Events, static fact => fact.Kind == SimulationEventKind.HandoffCompleted);
@@ -286,7 +287,7 @@ public sealed class PlayActionRpoTests
     [Theory]
     [InlineData("cover1", GiveSeed)]
     [InlineData("cover1", ThrowSeed)]
-    [InlineData(RpoTrapId, GiveSeed)]
+    [InlineData(RpoTrapId, KeepSeed)]
     public void SeededRunPassOptionIsDeterministicInDecisionEventsAndHashes(string defenseId, ulong seed)
     {
         PlayOptions options = Options(RpoId, defenseId, seed);

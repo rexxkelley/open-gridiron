@@ -71,7 +71,7 @@ public sealed class ExpandedPlaybookScenarioTests
         PlayRep quick = Run("shotgun-slants", BaseTwoHigh, 3);
         PlayRep flood = Run("pistol-flood", BaseTwoHigh, 1);
         PlayRep deep = Run("singleback-post-corner", BaseTwoHigh, 2);
-        PlayRep screen = Run("shotgun-rb-screen", BaseTwoHigh, 4);
+        PlayRep screen = Run("shotgun-rb-screen", BaseTwoHigh, 20);
         PlayTick quickThrow = Release(quick);
         PlayTick floodThrow = Release(flood);
         PlayTick deepThrow = Release(deep);

@@ -23,6 +23,9 @@ internal static class OffenseCoordination
     private const float FreeRusherLaneMeters = 1.1f;
     private const float FreeRusherBaseMeters = 0.5f;
     private const float FreeRusherAwarenessMeters = 2.75f;
+    // The recognition distances above hold for a free rusher closing at this speed; a faster one is seen earlier,
+    // so the warning is the same time before he arrives.
+    private const float FreeRusherReferenceSpeed = 6.8f;
     private const float CriticalSackTrapMeters = 1.50f;
     private const float ThrowingLaneHalfWidthMeters = 1.35f;
     // Boot read and keep timing are measured from the end of the play-action sell, so a longer mesh delays the
@@ -190,8 +193,9 @@ internal static class OffenseCoordination
         }
         // A rusher coming clean is a hot read: an aware quarterback sees him early and gets the ball out before he
         // arrives. Recognition distance grows with awareness, so a slow read still ends in a sack.
-        float freeRusher = FreeRusherDistance(previous, qb);
-        bool hotRusher = freeRusher < FreeRusherBaseMeters + FreeRusherAwarenessMeters * qbProfile.Awareness;
+        float freeRusherSeconds = FreeRusherArrivalSeconds(previous, qb);
+        bool hotRusher = freeRusherSeconds <
+            (FreeRusherBaseMeters + FreeRusherAwarenessMeters * qbProfile.Awareness) / FreeRusherReferenceSpeed;
         bool urgentPressure = effectivePressure < HeavyPressureMeters ||
             (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f) || hotRusher;
 
@@ -1562,13 +1566,14 @@ internal static class OffenseCoordination
     }
 
     /// <summary>
-    /// Distance to the nearest defender who is closing on the quarterback with no blocker engaged on him and no
-    /// offensive player in his lane; 100 m when there is none. Reads only committed positions and engagements.
+    /// Seconds until the soonest defender who is closing on the quarterback with no blocker engaged on him and no
+    /// offensive player in his lane arrives at his closing speed; 100 s when there is none. Reads only committed
+    /// positions and engagements.
     /// </summary>
-    private static float FreeRusherDistance(MatchSnapshot previous, PlayerSnapshot qb)
+    private static float FreeRusherArrivalSeconds(MatchSnapshot previous, PlayerSnapshot qb)
     {
         Vector2 qbPos = Planar(qb);
-        float nearest = 100f;
+        float soonest = 100f;
         foreach (PlayerSnapshot defender in previous.Players)
         {
             if (defender.TeamId == qb.TeamId)
@@ -1579,17 +1584,22 @@ internal static class OffenseCoordination
             Vector2 position = Planar(defender);
             Vector2 toQb = qbPos - position;
             float distance = toQb.Length();
-            if (distance >= nearest || distance > FreeRusherScanMeters || distance < 0.05f ||
-                Vector2.Dot(PlanarVel(defender), toQb / distance) < FreeRusherClosingSpeed ||
+            if (distance > FreeRusherScanMeters || distance < 0.05f)
+            {
+                continue;
+            }
+
+            float closing = Vector2.Dot(PlanarVel(defender), toQb / distance);
+            if (closing < FreeRusherClosingSpeed || distance / closing >= soonest ||
                 IsEngagedDefender(previous, defender.PlayerId) || HasBlockerInLane(previous, qb, position, qbPos))
             {
                 continue;
             }
 
-            nearest = distance;
+            soonest = distance / closing;
         }
 
-        return nearest;
+        return soonest;
     }
 
     private static bool IsEngagedDefender(MatchSnapshot previous, PlayerId defender)

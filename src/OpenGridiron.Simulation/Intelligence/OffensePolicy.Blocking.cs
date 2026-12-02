@@ -399,6 +399,11 @@ internal static partial class OffensePolicy
     private const float BackPickupPremium = 2f;
     private const float DefiniteRusherDepthMeters = 2.2f;
     private const float DefiniteRusherPriority = 30f;
+    private const int LineRusherTier = 0;
+    private const int DepthRusherTier = 1;
+    private const int PossibleRusherTier = 2;
+    // A defender off the line counts as rushing only while he runs within about 25 degrees of the quarterback.
+    private const float DefiniteRushHeadingCosine = 0.9f;
     private const float BigOnBigPremium = 1f;
     private const float UnblockedHelpBonus = 1f;
 
@@ -480,18 +485,23 @@ internal static partial class OffensePolicy
             rows[rowCount++] = backSlot;
         }
 
-        // Men on the line or already rushing are counted first, as a unit. Only the protectors that count leaves
-        // free are then matched to linebackers at depth who may still drop, so a possible rusher can never pull a
-        // lineman off the down man he fits best.
-        Span<bool> definite = stackalloc bool[OpponentCount];
+        // Men on the line are counted first, as a unit; then men already rushing from depth take only the
+        // protectors the line count leaves free, so a blitzer still several metres off can never pull a lineman off
+        // the down man he fits best. Linebackers at depth who may still drop come last.
+        Span<int> tier = stackalloc int[OpponentCount];
         for (int column = 0; column < threatCount; column++)
         {
             Vector2 threat = opponentPositions[threats[column]];
+            Vector2 velocity = opponentVelocities[threats[column]];
             Vector2 toQuarterback = quarterback - threat;
             float closing = toQuarterback.LengthSquared() > 0.01f
-                ? Vector2.Dot(opponentVelocities[threats[column]], Vector2.Normalize(toQuarterback))
+                ? Vector2.Dot(velocity, Vector2.Normalize(toQuarterback))
                 : 0f;
-            definite[column] = threat.X <= DefiniteRusherDepthMeters || closing > 1.5f;
+            // Off the line, only a man running at the quarterback is already rushing. A cover defender trailing a
+            // shallow route also closes on the quarterback, but across the field.
+            tier[column] = threat.X <= DefiniteRusherDepthMeters ? LineRusherTier
+                : closing > 1.5f && closing >= DefiniteRushHeadingCosine * velocity.Length() ? DepthRusherTier
+                : PossibleRusherTier;
         }
 
         Span<bool> rowFree = stackalloc bool[OffenseSlotCount];
@@ -500,9 +510,9 @@ internal static partial class OffensePolicy
         Span<int> stageThreats = stackalloc int[OpponentCount];
         Span<float> matrix = stackalloc float[OffenseSlotCount * (OpponentCount + OffenseSlotCount)];
         Span<int> match = stackalloc int[OffenseSlotCount];
-        for (int stage = 0; stage < 2; stage++)
+        for (int stage = LineRusherTier; stage <= PossibleRusherTier; stage++)
         {
-            bool countingRushers = stage == 0;
+            bool countingRushers = stage != PossibleRusherTier;
             int stageRowCount = 0;
             for (int row = 0; row < rowCount; row++)
             {
@@ -515,7 +525,7 @@ internal static partial class OffensePolicy
             int stageThreatCount = 0;
             for (int column = 0; column < threatCount; column++)
             {
-                if (definite[column] == countingRushers)
+                if (tier[column] == stage)
                 {
                     stageThreats[stageThreatCount++] = column;
                 }

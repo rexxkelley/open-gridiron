@@ -224,8 +224,8 @@ public sealed class BatchFiveDefenseScenarios(ITestOutputHelper output)
             Assert.Equal(ContactRepState.Ended, result.RepState);
             if (offense == "shotgun-outside-zone")
             {
-                // Second-level defenders read the mesh before pursuing the runner.
-                Assert.Equal(4, attempts);
+                // Front and second-level defenders read the mesh before pursuing the runner.
+                Assert.Equal(5, attempts);
                 Assert.Equal(TackleOutcome.Completed, result.LastTackleOutcome);
             }
             else
