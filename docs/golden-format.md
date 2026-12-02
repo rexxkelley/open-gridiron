@@ -35,7 +35,7 @@ Remove-Item Env:OPENGRIDIRON_EXPORT_GOLDEN_VECTORS
 
 The matrix crosses 8 concepts with 8 coverages at two seeds per cell. The positive attack starts at midfield, or at the opponent's 35-yard line for four Two-man matchups whose midfield geometry began with bodies exactly touching. The negative attack starts at the opponent's 10-yard line. Outcome-targeted rows name a verified outcome in `notes` and pin it with `targetOutcome`.
 
-The selector examines consecutive seeds from the requested seed, advancing the seed for any sub-threshold case while keeping the play call and geometry. It preserves distinct matrix seeds within each matchup and requires a targeted row's outcome to occur. The manifest records each row's `requestedSeed` and selected `seed`, the source commit, SHA-256 of the corpus file bytes, build and environment identities, rejection counts, and SHA-256 of each **uncompressed** UTF-8 trace. Rejection counts by site count each rejected seed once per failing site, so they may overlap. Compare the manifest's OS, architecture, runtime and hardware indicators before comparing trace hashes.
+The selector examines consecutive seeds from the requested seed, advancing the seed for any sub-threshold case while keeping the play call and geometry. It preserves distinct matrix seeds within each matchup and requires a targeted row's outcome to occur. The manifest records each row's `requestedSeed` and selected `seed`, the source commit, SHA-256 of the corpus file bytes, build and environment identities, rejection counts, and SHA-256 of each **uncompressed** UTF-8 trace. Rejection counts by site count each rejected seed once per failing site, so they may overlap. Compare the manifest's OS, architecture, runtime and hardware indicators before comparing trace hashes. The committed corpus publishes 141 cases from 128 matrix rows and 13 targeted rows. On the recorded environment, 21 matrix rows changed seed through 26 rejected candidates. Their failing sites were `PlantPivotSpeed` and `ReversePivotSpeed` (15 each), `SprintAlignment` and `TurnLimit` (5 each), `CatchReach` (2), and `ContactStartsOverlapping` (1). Both generation runs reproduced all 141 trace hashes and totaled 739,746,512 uncompressed bytes and 80,694,623 gzip bytes each.
 
 ## Outcome coverage and seed search
 
@@ -44,26 +44,26 @@ dotnet run -c Release --project src/OpenGridiron.Cli -- golden --search empty-ch
 dotnet run -c Release --project src/OpenGridiron.Cli -- golden --search singleback-play-action cover3-blitz safety --los-x -45
 ```
 
-Search scans seeds from 0 through `N-1` in order and returns the first terminating hit that passes the margin rule. `--max-seeds` defaults to 2,000. `--los-x` and `--attack-sign` default to 0 m and +1. Output includes the inspected count, timeouts, rejection counts by site, the selected case JSON for the corpus, and its outcome evidence. A miss exits with verification failure. `targetOutcome` uses enum names in corpus JSON and kebab-case names on the command line.
+Search scans seeds from 0 through `N-1` in order and returns the first terminating hit that passes the margin rule. `--max-seeds` accepts 1 through 2,000 and defaults to 2,000. `--los-x` and `--attack-sign` default to 0 m and +1. Output includes the inspected count, timeouts, rejection counts by site, the selected case JSON for the corpus, and its outcome evidence. The 13 successful targeted searches rejected 232 candidates on margins. A miss exits with verification failure. `targetOutcome` uses enum names in corpus JSON and kebab-case names on the command line.
 
-| Search outcome | Targeted fixture | Seed |
-| --- | --- | ---: |
-| `interception` | Shotgun Slants vs. Cover 2 | 15 |
-| `pass-breakup` | Empty Choice vs. Cover 1 | 52 |
-| `incompletion` | Empty Choice vs. Cover 1 | 0 |
-| `forced-fumble-recovery` | Shotgun Outside Zone vs. Cover 1 | 185 |
-| `sack` | Shotgun Verticals vs. Cover 3 Blitz | 0 |
-| `quarterback-scramble-run` | No qualifying run in the bounded searches | |
-| `carrier-out-of-bounds` | Two-Minute Out vs. Cover 3 | 182 |
-| `broken-tackle` | Shotgun Inside Zone vs. Cover 3 | 23 |
-| `touchdown` | Shotgun Inside Zone vs. Dime Quarters, LOS 44.8 m | 0 |
-| `fifth-read-completion` | Empty Choice vs. Cover 2 | 170 |
-| `screen-running-back-completion` | Shotgun RB Screen vs. Cover 1 Blitz | 1 |
-| `play-action-completion` | Singleback Play Action vs. Cover 3 | 5 |
-| `safety` | Singleback Play Action vs. Cover 3 Blitz, LOS ?45 m | 0 |
-| `touchback` | Shotgun Verticals vs. Dime Two-Man, LOS 40 m | 45 |
+| Search outcome | Targeted fixture | Seed | Cases |
+| --- | --- | ---: | ---: |
+| `interception` | Shotgun Slants vs. Cover 2 | 15 | 4 |
+| `pass-breakup` | Empty Choice vs. Cover 1 | 52 | 1 |
+| `incompletion` | Empty Choice vs. Cover 1 | 0 | 32 |
+| `forced-fumble-recovery` | Shotgun Outside Zone vs. Cover 1 | 185 | 1 |
+| `sack` | Shotgun Verticals vs. Cover 3 Blitz | 0 | 30 |
+| `quarterback-scramble-run` | No qualifying run in the bounded searches | | 0 |
+| `carrier-out-of-bounds` | Two-Minute Out vs. Cover 3 | 182 | 1 |
+| `broken-tackle` | Shotgun Inside Zone vs. Cover 3 | 23 | 6 |
+| `touchdown` | Shotgun Inside Zone vs. Dime Quarters, LOS 44.8 m | 0 | 16 |
+| `fifth-read-completion` | Empty Choice vs. Cover 2 | 170 | 1 |
+| `screen-running-back-completion` | Shotgun RB Screen vs. Cover 1 Blitz | 1 | 13 |
+| `play-action-completion` | Singleback Play Action vs. Cover 3 | 5 | 2 |
+| `safety` | Singleback Play Action vs. Cover 3 Blitz, LOS ?45 m | 0 | 1 |
+| `touchback` | Shotgun Verticals vs. Dime Two-Man, LOS 40 m | 45 | 1 |
 
-The fifth-read result requires a fifth primary read selected on the committed pass-preparation tick and a completion to that receiver. A defensive breakup requires a pass-defense event followed by an incomplete ruling. A recovered forced fumble requires a recovery event after the forced fumble. A scramble run requires a committed scramble with QB possession and no subsequent throw, handoff or sack. Searches of seeds 0?1999 found no such run for Empty Choice against Cover 1 and Dime Two-Man, Shotgun Dagger against Nickel Split-Field, and Shotgun Verticals against Dime Quarters and Cover 4 Prevent. The Cover 4 Prevent search had one 900-tick timeout. Thirteen additional short searches varied concepts, coverages, field position and attack sign.
+The fifth-read result requires a fifth primary read selected on the committed pass-preparation tick and a completion to that receiver. A defensive breakup requires a pass-defense event followed by an incomplete ruling. A recovered forced fumble requires a recovery event after the forced fumble. A scramble run requires a committed scramble with QB possession and no subsequent throw, handoff or sack. Searches of seeds 0?1999 found no such run for Empty Choice against Cover 1 and Dime Two-Man, Shotgun Dagger against Nickel Split-Field, and Shotgun Verticals against Dime Quarters and Cover 4 Prevent. The Cover 4 Prevent search had one 900-tick timeout. Thirteen additional short searches varied concepts, coverages, field position and attack sign. Across all 15,200 scramble candidates, 3,277 had an ineligible margin and three timed out.
 
 ## Trace v2
 
@@ -167,7 +167,9 @@ The vector files carry an environment ID. The SplitMix64 case list is at the roo
 
 On .NET 10.0.3 Windows x64 with FMA available, `Vector3.Lerp` matches the componentwise evaluation `FusedMultiplyAdd(a, 1f - t, b * t)` in all 87 rows, including all 86 finite rows. Unfused `a * (1f - t) + b * t` matches 57 rows, and `a + (b - a) * t` matches 27. Fusing the other product matches 45 rows. The result characterizes this runtime and hardware path. Use the exported values and tolerance for C# parity and keep the Rust native-to-wasm rule independent.
 
-## Release benchmark
+## Release benchmarks
+
+### V1 reference run
 
 Measured on an AMD Ryzen 7 5800H with Radeon Graphics, 8 cores and 16 logical processors, with the .NET 10.0.103 SDK and .NET 10.0.3 Windows x64 runtime. One corpus pass warmed 51 cases. Three subsequent passes yielded 153 samples. Timing includes runner creation and each committed tick through the whistle. Playbook loading, decision diagnostics, draw logging, trace serialization, match administration and post-play officiating are outside the sample. Wall time uses `Stopwatch` and allocation uses `GC.GetAllocatedBytesForCurrentThread`. Percentiles use nearest rank.
 
@@ -176,3 +178,17 @@ Measured on an AMD Ryzen 7 5800H with Radeon Graphics, 8 cores and 16 logical pr
 | Wall time (ms) | | 20.372 | 67.139 |
 | Committed ticks | 210.25 | 209 | 306 |
 | Allocated bytes | 7,593,586 | 7,523,944 | 11,014,720 |
+
+### V2 runs
+
+Measured on the same Ryzen 7 5800H with .NET SDK 10.0.103 and .NET 10.0.3 Windows x64. Each Release run warmed all 141 selected cases, then timed 423 plays. Selection, diagnostic capture, officiating and serialization are outside the timed samples.
+
+| Run | Wall time p50 (ms/play) | Wall time p95 (ms/play) |
+| --- | ---: | ---: |
+| 1 | 13.218 | 52.411 |
+| 2 | 13.097 | 52.929 |
+| 3 | 13.309 | 52.806 |
+| Median | 13.218 | 52.806 |
+| Min?max | 13.097?13.309 | 52.411?52.929 |
+
+The run-to-run spreads were 0.212 ms at p50 and 0.518 ms at p95. Each run averaged 199.26 ticks per play (p50 192, p95 329) and about 7.19 MB allocated per play (p50 7,007,408 bytes, p95 11,844,632 bytes).
