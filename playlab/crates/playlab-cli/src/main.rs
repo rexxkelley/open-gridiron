@@ -12,6 +12,8 @@
 //!   contact kind, exact bits, max abs/ULP error per field; tolerances 1e-5 m, 1e-4 m/s).
 //! - `draw-sites <trace.json.gz>`: maps every draw site name in a C# golden trace onto
 //!   `rng::DrawSite`; fails on an unknown name (D-060).
+//! - `replay-stages <manifest.v4.json | trace.json.gz> [--stage locomotion|ball|all]`: replays the
+//!   locomotion and ball stages of v4 traces against their math tape, bit-exact (D-069, D-072).
 //! - `validate-plays <dir>`: validates all schema-v1 plays and prints playable subset & diagnostics.
 //! - `generate-schemas <out-dir>`: emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`).
 //!
@@ -20,6 +22,7 @@
 
 mod ball_cmd;
 mod locomotion_cmd;
+mod replay_cmd;
 mod schema_cmd;
 
 use playlab_core::math::LibmMath;
@@ -31,13 +34,24 @@ use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|ball-vectors|draw-sites|validate-plays|generate-schemas> <path>";
+const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|ball-vectors|draw-sites|validate-plays|generate-schemas> <path>
+       playlab-cli replay-stages <manifest.v4.json|trace.json.gz> [--stage locomotion|ball|all]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [cmd, path] = args.as_slice() else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+    let (cmd, path, stages) = match args.as_slice() {
+        [cmd, path] => (cmd, path, None),
+        [cmd, path, flags @ ..] if cmd == "replay-stages" => match replay_cmd::stages(flags) {
+            Some(stages) => (cmd, path, Some(stages)),
+            None => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
     };
     let result = match cmd.as_str() {
         "rng-vectors" | "numerics-vectors" | "libm-vectors" | "locomotion-vectors"
@@ -54,7 +68,8 @@ fn main() -> ExitCode {
                 .map_err(|e| format!("read {path}: {e}"))
                 .and_then(|text| run(&text))
         }
-        "draw-sites" => verify_draw_sites(Path::new(path)),
+        "draw-sites" => read_trace(Path::new(path)).and_then(|text| draw_sites_report(&text)),
+        "replay-stages" => replay_cmd::run(Path::new(path), stages.unwrap_or_default()),
         "validate-plays" => schema_cmd::validate_plays(Path::new(path)),
         "generate-schemas" => schema_cmd::generate_schemas(Path::new(path)),
         _ => {
@@ -194,22 +209,22 @@ fn f32_at(v: &Value, key: &str) -> Result<f32, String> {
 // ---------------------------------------------------------------------------------------------
 // draw-sites
 
-/// Reads a golden trace (`.json.gz`, or plain `.json`) and maps every `ticks[].draws[].site` onto
-/// [`DrawSite`] by name. Fails on an unknown name, an actor outside i32 or a value outside u64.
-fn verify_draw_sites(path: &Path) -> Result<String, String> {
+/// Reads a golden trace or manifest: gzip (by magic bytes) or plain UTF-8 JSON.
+fn read_trace(path: &Path) -> Result<String, String> {
     let raw = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let text = if raw.starts_with(&[0x1f, 0x8b]) {
+    if raw.starts_with(&[0x1f, 0x8b]) {
         let mut text = String::new();
         flate2::read::GzDecoder::new(raw.as_slice())
             .read_to_string(&mut text)
             .map_err(|e| format!("gunzip {}: {e}", path.display()))?;
-        text
+        Ok(text)
     } else {
-        String::from_utf8(raw).map_err(|e| format!("{}: {e}", path.display()))?
-    };
-    draw_sites_report(&text)
+        String::from_utf8(raw).map_err(|e| format!("{}: {e}", path.display()))
+    }
 }
 
+/// `draw-sites`: maps every `ticks[].draws[].site` of a golden trace onto [`DrawSite`] by name.
+/// Fails on an unknown name, an actor outside i32 or a value outside u64.
 fn draw_sites_report(text: &str) -> Result<String, String> {
     let doc: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
     let ticks = doc["ticks"].as_array().ok_or("missing \"ticks\" array")?;

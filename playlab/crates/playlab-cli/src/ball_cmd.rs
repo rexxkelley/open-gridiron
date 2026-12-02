@@ -38,7 +38,7 @@ struct Stats {
     inexact: Vec<String>,
 }
 
-fn vec3(v: &Value) -> Result<Vec3, String> {
+pub(super) fn vec3(v: &Value) -> Result<Vec3, String> {
     Ok(Vec3::new(
         f32_at(v, "xb")?,
         f32_at(v, "yb")?,
@@ -46,7 +46,7 @@ fn vec3(v: &Value) -> Result<Vec3, String> {
     ))
 }
 
-fn quat(v: &Value) -> Result<Quaternion, String> {
+pub(super) fn quat(v: &Value) -> Result<Quaternion, String> {
     Ok(Quaternion::new(
         f32_at(v, "xb")?,
         f32_at(v, "yb")?,
@@ -55,7 +55,7 @@ fn quat(v: &Value) -> Result<Quaternion, String> {
     ))
 }
 
-fn phase(v: &Value) -> Result<BallPhase, String> {
+pub(super) fn phase(v: &Value) -> Result<BallPhase, String> {
     use BallPhase::*;
     Ok(match v.as_str() {
         Some("Dead") => Dead,
@@ -93,7 +93,7 @@ fn snapshot(v: &Value) -> Result<BallSnapshot, String> {
     })
 }
 
-fn properties(v: &Value) -> Result<FootballProperties, String> {
+pub(super) fn properties(v: &Value) -> Result<FootballProperties, String> {
     let f = |k: &str| f32_at(v, &format!("{k}b"));
     Ok(FootballProperties {
         mass_kilograms: f("massKilograms")?,

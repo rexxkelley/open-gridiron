@@ -5,7 +5,7 @@ A deterministic Rust port of the OpenGridiron simulation. It is Apache-2.0; see 
 | Crate | What it is |
 |---|---|
 | `crates/playlab-core` | A `no_std` + `alloc` sim core. Default dependencies: `libm`, `serde`, `serde_json` (`alloc`, `float_roundtrip`). Optional non-default `ts` (`ts-rs`) and `json-schema` (`schemars`) features generate bindings without pulling `std` into default/wasm32 builds. Modules: `rng` (SplitMix64, C#-aligned `DrawSite`), `num` (math, `Vec2`/`Vec3`, `Quaternion`), `math` (injectable transcendental source: `LibmMath`, `TapeMath`), `detcheck` (determinism workload), `ruleset` (`Ruleset`, `Situation`, `FieldZone`), `schema` (v1 playbook loader, canonical serializer, migrator diagnostics), `kernel` (player state), `locomotion` (`PlayerLocomotion` port), `ball` (`FootballPhysics` port). |
-| `crates/playlab-cli` | Developer CLI. `rng-vectors`, `numerics-vectors`, `libm-vectors`, `locomotion-vectors` and `ball-vectors` check core against the C# Tier-1 vectors; `draw-sites <trace.json.gz>` maps every C# trace draw site onto `rng::DrawSite`; `validate-plays <dir>` validates schema-v1 plays and prints the playable subset and migrator counts; `generate-schemas <out-dir>` emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`). |
+| `crates/playlab-cli` | Developer CLI. `rng-vectors`, `numerics-vectors`, `libm-vectors`, `locomotion-vectors` and `ball-vectors` check core against the C# Tier-1 vectors; `draw-sites <trace.json.gz>` maps every C# trace draw site onto `rng::DrawSite`; `replay-stages <manifest.v4.json | trace.json.gz>` replays the locomotion and ball stages of v4 traces against their math tape (P2-6); `validate-plays <dir>` validates schema-v1 plays and prints the playable subset and migrator counts; `generate-schemas <out-dir>` emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`). |
 | `crates/playlab-detcheck` | A wasm32 `cdylib` that exports `detcheck_bytes(seed: u64) -> usize`, `detcheck_ptr() -> *const u8` and the digest `detcheck(seed: u64) -> u64`. It does not use wasm-bindgen. CI uses it. |
 
 ## Build and test
@@ -55,6 +55,7 @@ cargo run -p playlab-cli -- libm-vectors goldens/vectors/libm.json
 cargo run -p playlab-cli -- locomotion-vectors goldens/vectors/locomotion.json
 cargo run -p playlab-cli -- ball-vectors goldens/vectors/ball.json
 cargo run -p playlab-cli -- draw-sites <trace.json.gz>
+cargo run --release -p playlab-cli -- replay-stages goldens/out/manifest.v4.json [--stage locomotion|ball|all]
 ```
 
 `rng-vectors` expects this schema. Each list is the sequence from a fresh `SplitMix64(seed)`:
@@ -140,6 +141,31 @@ Tape wire format (the C# `SimMath` tape, P1-H, must use the same ids):
 - **Result** uses the same bit encoding as the args.
 
 Entries are in call order. Locomotion calls `atan2` (unless `keep_facing`), then `cos`, then `sin`, all f64. `from_axis_angle` calls `sinf` and then `cosf` for `float.SinCos`.
+
+## Stage replay of v4 traces (P2-6, D-071, D-072)
+
+`replay-stages` takes a v4 manifest (each case is read from `<dir>/<generation>/<file>`) or a single trace (`.json.gz` or `.json`). It replays the stages Rust has ported, each in isolation from the recorded inputs, using `TapeMath` over only that stage's `math[]` rows. Each tick is checked independently from committed trace state, so a divergence does not cascade.
+
+- **Locomotion (stage 1).** For every tick, `locomotion::advance` runs per player in ascending entity order. Inputs are the previous committed `state.players` (`initial` for tick 1), the tick's `plannedIntents[].move` and `resolved.ratings.physicals`. The step is `(f32)(1.0 / tickRateHz)` and the bounds are `resolved.practiceHalfExtents`. Every field of `proposedPlayers` must be bit-exact: IDs, position and velocity x/y/z, and heading.
+  - **Carrier stamina gate.** `plannedIntents` is captured *before* `MatchRunner`'s carrier stamina gate, so the harness reproduces the gate from the previous state:
+    - the carrier is the owner (1..=11) of a `Possessed` ball;
+    - it is rested when `latent.contact.stamina[slot] >= 0.2` (a null array counts as 1);
+    - a tired carrier loses `sprint`;
+    - burst is `commanded && rested`.
+  - **Gate coverage.** No v4 case exercises the gate or burst: there are no tired-carrier ticks and no commanded rows. The synthetic test covers it.
+- **Ball (stage 3, `FootballPhysics.Step`).** When the previous `state.ball` is `InFlight` or `Loose`, `ball::step` runs once, mirroring `ContactRuntime.AdvanceFlight`/`AdvanceLoose`. The bounds are the full-field end line and sideline from `metadata.configuration.field`, and `dt` is `1f / tickRateHz`. In v4 each such tick has exactly one `sinf`/`cosf` pair, and no other tick has stage-3 rows.
+  - **Comparison.** The trace does not record `Step`'s own output, only the committed ball. The step is therefore compared bit-exactly to `state.ball` only when contact adopted it unchanged: the ball is still `InFlight`/`Loose` and no `CatchFailed` or `PassDefended` event fired.
+  - **Tape-only ticks.** On catch, deflection and dead-ball ticks only the tape is checked. Recording the post-`Step` ball per tick would close this gap.
+- **Tape.** Every stage tape must be consumed exactly. A divergence reports the tick, the stage tape index, the `math[]` index, and the expected and actual calls. A leftover or exhausted tape fails. When the tape agrees but a field differs, the report names the tick, the player (or ball), the field and the expected and actual bits.
+- **Errors.** Malformed input exits 1 with a message and never panics. This covers wrong format or version, bad hex, out-of-range ids, non-finite poses or replayed results, and count mismatches. A bad `--stage` exits 2.
+
+Measured on `manifest.v4.json` (source `416d7f5`, generation `generation-85b37baccca4410d88a073cea2046ca8`, 148 cases):
+
+```
+replay-stages OK: cases bit-exact 148/148
+  locomotion: 625,856 poses, tape 1,545,943/1,545,943 consumed
+  ball:       6,188 steps (6,076 vs committed ball, 112 tape-only), tape 12,376/12,376 consumed
+```
 
 ## Rules for core
 

@@ -32,7 +32,7 @@ struct FieldStats {
     inexact: Vec<String>,
 }
 
-fn vec2(v: &Value) -> Result<Vec2, String> {
+pub(super) fn vec2(v: &Value) -> Result<Vec2, String> {
     Ok(Vec2::new(f32_at(v, "xb")?, f32_at(v, "yb")?))
 }
 
@@ -48,7 +48,7 @@ fn pose(v: &Value) -> Result<Pose, String> {
     })
 }
 
-fn physical(v: &Value) -> Result<PhysicalProperties, String> {
+pub(super) fn physical(v: &Value) -> Result<PhysicalProperties, String> {
     let f = |k: &str| f32_at(v, &format!("{k}b"));
     Ok(PhysicalProperties {
         mass_kilograms: f("massKilograms")?,

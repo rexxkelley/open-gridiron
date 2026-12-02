@@ -2,6 +2,30 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-6 — v4 trace replay harness: locomotion + ball stages (D-069, D-071, D-072)
+
+**Paths:** `playlab/crates/**`, `playlab/README.md`. **Do not commit.** Another agent is committing C# and goldens.
+
+**Trace v4 contract** (C# commit `416d7f5`; read `docs/golden-format.md` and `src/OpenGridiron.Cli/GoldenTrace.cs` / `GoldenJson.cs` to confirm):
+- `tick.math` is an array of `[stage, fn, width, arg0Bits, arg1Bits|null, resultBits]`.
+  - Bits are lowercase hex: 8 digits for f32, 16 for f64.
+  - Stages: Plan=0, Locomotion=1, Contact=2, Ball=3, Other=4.
+- `tick.proposedPlayers` holds the post-locomotion, pre-contact poses, in the same fields and order as `tick.state.players`.
+- Ball stage = `FootballPhysics.Step` only.
+- Files are `.json.gz` under `playlab/goldens/out/` once `manifest.v4.json` exists there.
+
+1. **`playlab-cli replay-stages <manifest.v4.json | trace.json.gz> [--stage locomotion|ball|all]`.**
+   - **Locomotion.** For each tick, take the previous tick's committed `state.players` (tick 0 = initial), the tick's planned intents (the same intents C# fed to locomotion; check `GoldenTrace` for which field) and each player's physical properties from the trace's resolved ratings. Run Rust `locomotion::advance` per player in ascending entity order with a `TapeMath` over that tick's **stage-1 entries only**, then compare every field bit-exactly with `proposedPlayers`.
+     - Carrier burst: C# passes it for the ball carrier. Find where it is derived (`MatchRunner` carrier stamina gate) and reproduce it from trace state, or report the gap.
+   - **Ball.** Wherever the trace has a ball `Step` input/output (check what P1-H recorded; if only the post-tick ball exists, report what is missing), replay with stage-3 entries and compare bit-exactly.
+   - **Output.** Per case: ticks checked, the first divergence (tick, player, field, expected/actual bits, or tape index), and whether the tape was fully consumed for that stage. Overall: `cases bit-exact N/M`. Exit non-zero on any divergence.
+   - **Errors.** No panics on bad input; malformed traces give clear errors.
+2. **gzip.** Use `flate2` (pure-Rust backend, MIT/Apache; pin exactly) in `playlab-cli` only; core stays no_std.
+3. **Tests.** Use a small synthetic v4 trace fixture built in a test (not a checked-in 5 MB file): one passing case, plus failing cases (a perturbed result bit, a missing tape entry).
+4. If `playlab/goldens/out/manifest.v4.json` exists when you finish, run the harness over all cases and paste the summary. If it does not exist yet, say so; the lead will run it.
+
+**Gates:** fmt, clippy -D warnings, test, wasm32 (core), detcheck. Paste the output.
+
 ## P2-5 — Math source injection (D-069)
 
 **Paths:** `playlab/crates/**`, `playlab/README.md`. **Do not commit**; another agent is committing C# paths.
