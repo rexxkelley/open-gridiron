@@ -17,13 +17,15 @@ internal enum AfterPlayOutcome
     Other
 }
 
-/// <summary>An authored dead-ball reaction clip.</summary>
+/// <summary>An authored dead-ball reaction or procedural after-play ground cue.</summary>
 internal enum AfterPlayReaction
 {
     None,
     CelebrateScore,
     CelebrateTeam,
-    Dejected
+    CelebrateTurnover,
+    Dejected,
+    PileFall
 }
 
 internal enum AfterPlayCueKind
@@ -76,8 +78,12 @@ internal sealed class AfterPlayChoreography
     private const float MaxCommittedSpeed = 11f;
     private const float CelebrateScoreSeconds = 2.3f;
     private const float CelebrateTeamSeconds = 1.8f;
+    private const float CelebrateTurnoverSeconds = 1.9f;
     private const float MinimumTeamReactionSeconds = 1.3f;
     private const float ScoreReactionDelay = 1.65f;
+    private const int MaxPilePlayers = 4;
+    private const float MaxPileCoastSeconds = 0.65f;
+    private const float PileCoastDeceleration = 13f;
 
     private readonly Track[] _tracks;
     private readonly Dictionary<PlayerId, int> _index = [];
@@ -97,6 +103,7 @@ internal sealed class AfterPlayChoreography
         }
 
         Outcome = setup.Outcome;
+        PlanPile(setup);
         PlanCoasts(setup);
         PlanGetUps(setup);
         PlanDestinations(setup);
@@ -109,6 +116,13 @@ internal sealed class AfterPlayChoreography
         float settle = 0;
         foreach (Track track in _tracks)
         {
+            if (track.InPile && !track.InitiallyGrounded)
+            {
+                float hold = track.GetUpAt > track.FallAt ? MathF.Max(0.45f, track.GetUpAt - track.FallAt) : 0.75f;
+                _cues.Add(new AfterPlayCue(track.FallAt, track.Whistle.PlayerId, AfterPlayCueKind.React,
+                    AfterPlayReaction.PileFall, hold));
+            }
+
             if (track.GetUpAt >= 0)
             {
                 _cues.Add(new AfterPlayCue(track.GetUpAt, track.Whistle.PlayerId, AfterPlayCueKind.GetUp,
@@ -121,7 +135,8 @@ internal sealed class AfterPlayChoreography
                 _cues.Add(new AfterPlayCue(track.ReactAt, track.Whistle.PlayerId, AfterPlayCueKind.React,
                     track.Reaction, track.ReactHold));
                 if (Outcome == AfterPlayOutcome.Touchdown &&
-                    track.Reaction is AfterPlayReaction.CelebrateScore or AfterPlayReaction.CelebrateTeam)
+                    track.Reaction is AfterPlayReaction.CelebrateScore or AfterPlayReaction.CelebrateTeam
+                        or AfterPlayReaction.CelebrateTurnover)
                 {
                     settle = MathF.Max(settle, track.ReactAt + track.ReactHold);
                 }
@@ -132,7 +147,8 @@ internal sealed class AfterPlayChoreography
 
         _cues.Sort(static (a, b) => a.AtSeconds != b.AtSeconds ? a.AtSeconds.CompareTo(b.AtSeconds)
             : a.Player.Value != b.Player.Value ? a.Player.Value.CompareTo(b.Player.Value)
-            : a.Kind.CompareTo(b.Kind));
+            : a.Kind != b.Kind ? a.Kind.CompareTo(b.Kind)
+            : a.Reaction.CompareTo(b.Reaction));
         SettledSeconds = MathF.Min(settle + 0.1f,
             Outcome == AfterPlayOutcome.Touchdown ? MaxTouchdownSeconds : MaxSettleSeconds);
     }
@@ -198,6 +214,17 @@ internal sealed class AfterPlayChoreography
     public bool IsGrounded(PlayerId player) =>
         _index.TryGetValue(player, out int i) && _tracks[i].GetUpAt >= 0 && ElapsedSeconds < _tracks[i].GetUpAt;
 
+    public bool IsInitiallyGrounded(PlayerId player) =>
+        _index.TryGetValue(player, out int i) && _tracks[i].InitiallyGrounded;
+
+    public bool IsInPile(PlayerId player) =>
+        _index.TryGetValue(player, out int i) && (_tracks[i].InitiallyGrounded || _tracks[i].InPile);
+
+    public float FallAt(PlayerId player) =>
+        _index.TryGetValue(player, out int i) && _tracks[i].InPile && !_tracks[i].InitiallyGrounded
+            ? _tracks[i].FallAt
+            : -1;
+
     public bool IsUpright(PlayerId player) =>
         _index.TryGetValue(player, out int i) &&
         (_tracks[i].GetUpAt < 0 || ElapsedSeconds >= _tracks[i].GetUpAt + GetUpSeconds);
@@ -222,11 +249,127 @@ internal sealed class AfterPlayChoreography
             _whistle.Intelligence);
     }
 
+    /// <summary>
+    /// On tackle plays, pulls nearby involved tacklers and engaged defenders near the tackle spot into the pile
+    /// deterministically so they go to the turf before staggered get-ups.
+    /// </summary>
+    private void PlanPile(AfterPlaySetup setup)
+    {
+        if (setup.Outcome != AfterPlayOutcome.Tackle)
+        {
+            return;
+        }
+
+        FieldPoint focus = setup.BallCarrier is { } carrierId && _index.TryGetValue(carrierId, out int carrierIndex)
+            ? _tracks[carrierIndex].Whistle.PositionMeters
+            : setup.SpotMeters;
+        int groundedCount = _tracks.Count(static track => track.InitiallyGrounded);
+        if (groundedCount >= MaxPilePlayers)
+        {
+            return;
+        }
+
+        ContactSnapshot? contact = setup.Whistle.Contact;
+        PlayerId? lastTackler = contact?.Diagnostics?.LastTackler;
+        Dictionary<PlayerId, ContactStatus>? statuses = null;
+        HashSet<PlayerId>? nearEngagement = null;
+        if (contact is not null)
+        {
+            statuses = new Dictionary<PlayerId, ContactStatus>(contact.Players.Count);
+            foreach (PlayerContactSnapshot player in contact.Players)
+            {
+                statuses[player.Player] = player.Status;
+            }
+
+            nearEngagement = [];
+            foreach (EngagementSnapshot engagement in contact.Engagements)
+            {
+                bool near = engagement.Blocker == setup.BallCarrier || engagement.Defender == setup.BallCarrier ||
+                    (_index.TryGetValue(engagement.Blocker, out int bi) &&
+                     FieldVector.DistanceSquared(Flat(_tracks[bi].Whistle.PositionMeters), Flat(focus)) <= 2.6f * 2.6f) ||
+                    (_index.TryGetValue(engagement.Defender, out int di) &&
+                     FieldVector.DistanceSquared(Flat(_tracks[di].Whistle.PositionMeters), Flat(focus)) <= 2.6f * 2.6f);
+                if (near)
+                {
+                    nearEngagement.Add(engagement.Blocker);
+                    nearEngagement.Add(engagement.Defender);
+                }
+            }
+        }
+
+        bool carrierOnOffense = setup.BallCarrier is { } bc ? bc.Value <= setup.OffenseSlots : !setup.PossessionChanged;
+        var candidates = new List<(int Priority, float DistSq, Track Track)>();
+        foreach (Track track in _tracks)
+        {
+            PlayerId id = track.Whistle.PlayerId;
+            if (track.InitiallyGrounded || id == setup.BallCarrier)
+            {
+                continue;
+            }
+
+            float distSq = FieldVector.DistanceSquared(Flat(track.Whistle.PositionMeters), Flat(focus));
+            float dist = MathF.Sqrt(distSq);
+            bool defender = (id.Value <= setup.OffenseSlots) != carrierOnOffense;
+            ContactStatus status = statuses is not null && statuses.TryGetValue(id, out ContactStatus st)
+                ? st
+                : ContactStatus.Open;
+            bool involved = nearEngagement?.Contains(id) == true;
+
+            int priority;
+            if (defender && lastTackler == id && dist <= 3.1f)
+            {
+                priority = 0;
+            }
+            else if (defender && status is ContactStatus.Downed or ContactStatus.Wrapping or ContactStatus.Wrapped
+                         or ContactStatus.Stumbled && dist <= 2.6f)
+            {
+                priority = 1;
+            }
+            else if (defender && (status == ContactStatus.Engaged || involved) && dist <= 2.35f)
+            {
+                priority = 2;
+            }
+            else if (defender && dist <= 2.15f)
+            {
+                priority = 3;
+            }
+            else if (!defender && (status == ContactStatus.Downed ||
+                                   (involved && dist <= 1.75f && Hash01(setup.Seed, id.Value, 11) > 0.25f)))
+            {
+                priority = 4;
+            }
+            else
+            {
+                continue;
+            }
+
+            candidates.Add((priority, distSq, track));
+        }
+
+        candidates.Sort(static (a, b) => a.Priority != b.Priority ? a.Priority.CompareTo(b.Priority)
+            : a.DistSq != b.DistSq ? a.DistSq.CompareTo(b.DistSq)
+            : a.Track.Whistle.PlayerId.Value.CompareTo(b.Track.Whistle.PlayerId.Value));
+
+        int order = 0;
+        foreach ((_, _, Track track) in candidates)
+        {
+            if (groundedCount >= MaxPilePlayers)
+            {
+                break;
+            }
+
+            track.InPile = true;
+            track.FallAt = 0.02f + 0.03f * order;
+            order++;
+            groundedCount++;
+        }
+    }
+
     private void PlanCoasts(AfterPlaySetup setup)
     {
         foreach (Track track in _tracks)
         {
-            if (track.GetUpAt >= 0 || track.Grounded)
+            if (track.InitiallyGrounded)
             {
                 continue;
             }
@@ -244,6 +387,16 @@ internal sealed class AfterPlayChoreography
                 speed = MaxCommittedSpeed;
             }
 
+            if (track.InPile)
+            {
+                float pileCoast = Math.Clamp(speed / PileCoastDeceleration, 0.26f, MaxPileCoastSeconds);
+                track.V0 = velocity;
+                track.CoastSeconds = pileCoast;
+                track.CoastHeading = Math.Atan2(velocity.Y, velocity.X);
+                track.GroundHeading = track.CoastHeading;
+                continue;
+            }
+
             float jitter = 0.9f + 0.2f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 1);
             float seconds = Math.Clamp(speed / AverageCoastDeceleration * jitter, MinimumCoastSeconds, MaxCoastSeconds);
 
@@ -253,7 +406,7 @@ internal sealed class AfterPlayChoreography
             float coast = speed * seconds * 0.5f;
             foreach (Track other in _tracks)
             {
-                if (!other.Grounded || ReferenceEquals(other, track))
+                if ((!other.InitiallyGrounded && !other.InPile) || ReferenceEquals(other, track))
                 {
                     continue;
                 }
@@ -267,8 +420,9 @@ internal sealed class AfterPlayChoreography
                 }
             }
 
+            float minCoast = MathF.Max(MinimumCoastSeconds, speed / 18f);
             track.V0 = velocity;
-            track.CoastSeconds = MathF.Max(MinimumCoastSeconds, Math.Min(seconds, 2 * coast / speed));
+            track.CoastSeconds = MathF.Max(minCoast, Math.Min(seconds, 2 * coast / speed));
             track.CoastHeading = Math.Atan2(velocity.Y, velocity.X);
         }
     }
@@ -276,16 +430,52 @@ internal sealed class AfterPlayChoreography
     private void PlanGetUps(AfterPlaySetup setup)
     {
         PlayerId? carrier = setup.BallCarrier;
+        FieldPoint focus = carrier is { } carrierId && _index.TryGetValue(carrierId, out int ci)
+            ? _tracks[ci].Whistle.PositionMeters
+            : setup.SpotMeters;
+
+        Track? carrierTrack = null;
+        var nonCarriers = new List<(int Tier, float DistSq, Track Track)>();
         foreach (Track track in _tracks)
         {
-            if (!track.Grounded)
+            if (!track.InitiallyGrounded && !track.InPile)
             {
                 continue;
             }
 
-            // Tacklers and pile bodies roll off first; the ball carrier takes a beat longer.
+            if (track.Whistle.PlayerId == carrier)
+            {
+                carrierTrack = track;
+            }
+            else
+            {
+                float distSq = FieldVector.DistanceSquared(Flat(track.Whistle.PositionMeters), Flat(focus));
+                nonCarriers.Add((track.InitiallyGrounded ? 0 : 1, distSq, track));
+            }
+        }
+
+        nonCarriers.Sort(static (a, b) => a.Tier != b.Tier ? a.Tier.CompareTo(b.Tier)
+            : a.DistSq != b.DistSq ? a.DistSq.CompareTo(b.DistSq)
+            : a.Track.Whistle.PlayerId.Value.CompareTo(b.Track.Whistle.PlayerId.Value));
+
+        float maxNonCarrierGetUp = 0;
+        for (int i = 0; i < nonCarriers.Count; i++)
+        {
+            Track track = nonCarriers[i].Track;
             float hash = Hash01(setup.Seed, track.Whistle.PlayerId.Value, 2);
-            track.GetUpAt = track.Whistle.PlayerId == carrier ? 1.15f + 0.3f * hash : 0.9f + 0.35f * hash;
+            float stagger = MathF.Min(0.28f, i * 0.10f + 0.06f * hash);
+            float minAfterCoast = track.CoastSeconds > 0 ? track.CoastSeconds + 0.20f : 0f;
+            track.GetUpAt = MathF.Max(0.86f + stagger, minAfterCoast);
+            maxNonCarrierGetUp = MathF.Max(maxNonCarrierGetUp, track.GetUpAt);
+        }
+
+        if (carrierTrack is not null)
+        {
+            // Tacklers and pile bodies roll off first; the ball carrier rises cleanly a beat later.
+            float hash = Hash01(setup.Seed, carrierTrack.Whistle.PlayerId.Value, 2);
+            float minAfterCoast = carrierTrack.CoastSeconds > 0 ? carrierTrack.CoastSeconds + 0.25f : 0f;
+            float afterTacklers = maxNonCarrierGetUp > 0 ? maxNonCarrierGetUp + 0.10f : 1.18f;
+            carrierTrack.GetUpAt = MathF.Min(1.48f, MathF.Max(1.20f + 0.24f * hash, MathF.Max(minAfterCoast, afterTacklers)));
         }
     }
 
@@ -299,6 +489,17 @@ internal sealed class AfterPlayChoreography
         float limit = (float)FieldDimensions.Reference.EndLineXMeters - 2.5f;
         float nextOffense = Math.Clamp(spot - nextSign * 6.9f, -limit, limit);
         float nextDefense = Math.Clamp(spot + nextSign * 5.0f, -limit, limit);
+
+        var groundedTracks = _tracks.Where(static track => track.GetUpAt >= 0)
+            .OrderBy(static track => track.GetUpAt)
+            .ThenBy(static track => track.Whistle.PlayerId.Value)
+            .ToArray();
+        var pileWalkSlots = new Dictionary<PlayerId, int>(groundedTracks.Length);
+        for (int i = 0; i < groundedTracks.Length; i++)
+        {
+            pileWalkSlots[groundedTracks[i].Whistle.PlayerId] = i;
+        }
+
         for (int i = 0; i < _tracks.Length; i++)
         {
             Track track = _tracks[i];
@@ -310,8 +511,11 @@ internal sealed class AfterPlayChoreography
             float radius = 3.2f + 0.8f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 4);
             track.Target = new FieldPoint(centerX + radius * MathF.Cos(angle), radius * MathF.Sin(angle), 0);
             track.WalkSpeed = 1.25f + 0.45f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 5);
+            float walkBeat = pileWalkSlots.TryGetValue(track.Whistle.PlayerId, out int rank)
+                ? 0.08f * MathF.Min(3, rank)
+                : 0f;
             track.MoveAt = track.GetUpAt >= 0
-                ? track.GetUpAt + GetUpSeconds + 0.1f
+                ? track.GetUpAt + GetUpSeconds + 0.1f + walkBeat
                 : track.CoastSeconds + 0.2f + 0.45f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 6);
         }
     }
@@ -339,16 +543,24 @@ internal sealed class AfterPlayChoreography
 
                 break;
             default:
-                if (setup.Interception && Standing(setup.BallCarrier) is { } interceptor)
+                if (setup.Interception || setup.PossessionChanged)
                 {
-                    React(interceptor, AfterPlayReaction.CelebrateTeam, interceptor.CoastSeconds + 0.1f,
-                        CelebrateTeamSeconds);
+                    PlanTurnover(setup);
                 }
-
-                if ((setup.FirstDown || setup.YardsGained >= 15) && !setup.PossessionChanged &&
-                    setup.BallCarrier is { } carrier && _index.TryGetValue(carrier, out int carrierIndex))
+                else if (setup.BallCarrier is { } carrier && _index.TryGetValue(carrier, out int carrierIndex))
                 {
-                    PlanTeammateCheck(setup, _tracks[carrierIndex], bigPlay: setup.YardsGained >= 20);
+                    if (setup.FirstDown || setup.YardsGained >= 15)
+                    {
+                        PlanTeammateCheck(setup, _tracks[carrierIndex], bigPlay: setup.YardsGained >= 20,
+                            maxDistance: 15f, walkSpeed: 2.8f);
+                    }
+                    else if (setup.Outcome == AfterPlayOutcome.Tackle &&
+                             _tracks.Count(static track => track.GetUpAt >= 0) >= 2)
+                    {
+                        // A run-play pile draws the nearest teammate over as a help-up / check-in beat.
+                        PlanTeammateCheck(setup, _tracks[carrierIndex], bigPlay: false,
+                            maxDistance: 8.5f, walkSpeed: 2.45f);
+                    }
                 }
 
                 break;
@@ -441,15 +653,62 @@ internal sealed class AfterPlayChoreography
         return true;
     }
 
-    /// <summary>On a first down or big gain the nearest standing teammate jogs over to the ball carrier.</summary>
-    private void PlanTeammateCheck(AfterPlaySetup setup, Track carrier, bool bigPlay)
+    /// <summary>
+    /// After a non-scoring takeaway, the recoverer/interceptor strikes a turnover pose, nearby teammates celebrate
+    /// and the losing side reacts dejectedly before jogging to their huddles.
+    /// </summary>
+    private void PlanTurnover(AfterPlaySetup setup)
     {
+        Track? recoverer = setup.BallCarrier is { } heroId && _index.TryGetValue(heroId, out int heroIndex)
+            ? _tracks[heroIndex]
+            : null;
+        bool recoveringOnOffense = recoverer is not null
+            ? recoverer.Whistle.PlayerId.Value <= setup.OffenseSlots
+            : !setup.PossessionChanged;
+        FieldPoint focus = recoverer?.StopPoint ?? setup.SpotMeters with { Z = 0 };
+        if (recoverer is not null)
+        {
+            float at = recoverer.GetUpAt >= 0
+                ? recoverer.GetUpAt + GetUpSeconds + 0.05f
+                : recoverer.CoastSeconds + 0.10f;
+            float hold = recoverer.GetUpAt >= 0 ? 1.35f : CelebrateTurnoverSeconds;
+            React(recoverer, AfterPlayReaction.CelebrateTurnover, at, hold);
+        }
+
+        var nearby = _tracks.Where(track => track != recoverer && track.GetUpAt < 0)
+            .OrderBy(track => FieldVector.DistanceSquared(Flat(track.StopPoint), Flat(focus)))
+            .ThenBy(track => track.Whistle.PlayerId.Value);
+        int joined = 0;
+        int dejected = 0;
+        foreach (Track track in nearby)
+        {
+            int id = track.Whistle.PlayerId.Value;
+            bool sameTeam = (id <= setup.OffenseSlots) == recoveringOnOffense;
+            if (sameTeam && joined < 3)
+            {
+                React(track, AfterPlayReaction.CelebrateTeam, track.CoastSeconds + 0.12f + 0.08f * joined,
+                    CelebrateTeamSeconds);
+                joined++;
+            }
+            else if (!sameTeam && dejected < 3)
+            {
+                React(track, AfterPlayReaction.Dejected, track.CoastSeconds + 0.18f, 1.6f);
+                track.WalkSpeed = 1.05f + 0.25f * Hash01(setup.Seed, id, 12);
+                dejected++;
+            }
+        }
+    }
+
+    /// <summary>On a first down, big gain or run-play pile the nearest standing teammate jogs over to the carrier.</summary>
+    private void PlanTeammateCheck(AfterPlaySetup setup, Track carrier, bool bigPlay, float maxDistance, float walkSpeed)
+    {
+        bool carrierOnOffense = carrier.Whistle.PlayerId.Value <= setup.OffenseSlots;
         Track? nearest = null;
-        float best = 15f;
+        float best = maxDistance;
         foreach (Track track in _tracks)
         {
             if (ReferenceEquals(track, carrier) || track.GetUpAt >= 0 ||
-                track.Whistle.PlayerId.Value > setup.OffenseSlots)
+                (track.Whistle.PlayerId.Value <= setup.OffenseSlots) != carrierOnOffense)
             {
                 continue;
             }
@@ -470,7 +729,7 @@ internal sealed class AfterPlayChoreography
         FieldVector away = Flat(nearest.StopPoint) - Flat(carrier.StopPoint);
         float angle = away.LengthSquared() > 0.01f ? MathF.Atan2(away.Y, away.X) : 0;
         nearest.Target = carrier.StopPoint + new FieldPoint(1.3f * MathF.Cos(angle), 1.3f * MathF.Sin(angle), 0);
-        nearest.WalkSpeed = 2.8f;
+        nearest.WalkSpeed = walkSpeed;
         nearest.MoveAt = nearest.CoastSeconds + 0.1f;
         if (bigPlay)
         {
@@ -516,7 +775,9 @@ internal sealed class AfterPlayChoreography
     private sealed class Track(PlayerSnapshot whistle, bool grounded)
     {
         public PlayerSnapshot Whistle { get; } = whistle;
-        public bool Grounded { get; } = grounded;
+        public bool InitiallyGrounded { get; } = grounded;
+        public bool InPile;
+        public float FallAt;
         public FieldPoint Anchor = whistle.PositionMeters with { Z = 0 };
         public FieldVector V0;
         public float CoastSeconds;
@@ -550,8 +811,8 @@ internal sealed class AfterPlayChoreography
         {
             get
             {
-                float restEnd = Reaction != AfterPlayReaction.None && ReactAt < MoveAt ? ReactAt + ReactHold
-                    : GetUpAt >= 0 ? MoveAt
+                float restEnd = GetUpAt >= 0 ? MoveAt
+                    : Reaction != AfterPlayReaction.None && ReactAt < MoveAt ? ReactAt + ReactHold
                     : CoastSeconds;
                 return MathF.Max(restEnd, MoveAt - TurnSeconds);
             }
@@ -581,9 +842,18 @@ internal sealed class AfterPlayChoreography
             FieldPoint position;
             FieldVector velocity = default;
             double heading;
-            if (GetUpAt >= 0 && t < MoveAt)
+            if (GetUpAt >= 0 && t < CoastSeconds)
             {
-                position = Anchor;
+                float s = t / CoastSeconds;
+                float travelled = CoastSeconds * (s - s * s * s + 0.5f * s * s * s * s);
+                position = Anchor + new FieldPoint(V0 * travelled, 0);
+                velocity = V0 * (1 - SmoothStep(s));
+                heading = LerpAngle(Whistle.HeadingRadians, CoastHeading,
+                    SmoothStep(t / MathF.Min(TurnSeconds, CoastSeconds)));
+            }
+            else if (GetUpAt >= 0 && t < MoveAt)
+            {
+                position = StopPoint;
                 heading = GroundHeading;
             }
             else if (t < CoastSeconds)

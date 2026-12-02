@@ -75,6 +75,9 @@ internal sealed class ContactActor
     private string? _pendingReaction;
     private float _pendingReactionDelay;
     private float _pendingReactionScale = 1;
+    private string? _capsuleReactionClip;
+    private float _capsuleReactionElapsed;
+    private float _capsuleReactionDuration;
     private ContactStatus _lastDebugStatus = (ContactStatus)(-1);
     private int _lastDebugBalanceRounded = -1;
 
@@ -118,7 +121,7 @@ internal sealed class ContactActor
         });
         AttachCapsuleJerseyNumbers(collisionRadius);
         _rig = allowRig ? ContactRig.Attach(_contactPivot, uniform, initial.PlayerId.Value) : null;
-        _rig?.SetDimensions(_height, collisionRadius);
+        ApplyVisualDimensions();
         AttachRigJerseyNumbers();
         if (_rig is not null)
         {
@@ -280,6 +283,9 @@ internal sealed class ContactActor
     public PlayerId PlayerId { get; }
     public float CollisionRadius { get; }
     public float Height => _height;
+    public Vector3 ModelVisualScale => _rig?.Model.Scale ?? Vector3.Zero;
+    public Vector3 CapsuleVisualScale => _capsuleBody.Scale;
+    public float VisualBuild => _rig?.Build ?? ComputeVisualBodyProfile(_roleLabel, CollisionRadius).Build;
     public bool HasRig => _rig is not null;
     public bool ShowingRig => _rig?.Visible == true;
     public PlayerHands? Hands => _capsuleMode ? null : _rig?.Hands;
@@ -314,6 +320,7 @@ internal sealed class ContactActor
         _roleLabel = identity.RoleLabel;
         _stamina = Math.Clamp(identity.Stamina, 0f, 1f);
         _identity = identity.FormatOverheadText(isControlled: false, isBallCarrier: false);
+        ApplyVisualDimensions();
         UpdateJerseyLabelsText();
         RefreshIdentityDisplay();
     }
@@ -324,6 +331,7 @@ internal sealed class ContactActor
         if (!string.IsNullOrWhiteSpace(roleLabel))
         {
             _roleLabel = roleLabel;
+            ApplyVisualDimensions();
         }
 
         if (!string.IsNullOrWhiteSpace(displayIdentity))
@@ -333,6 +341,75 @@ internal sealed class ContactActor
 
         UpdateJerseyLabelsText();
         RefreshIdentityDisplay();
+    }
+
+    private void ApplyVisualDimensions()
+    {
+        VisualBodyProfile profile = ComputeVisualBodyProfile(_roleLabel, CollisionRadius);
+        _capsuleBody.Scale = new Vector3(profile.WidthScale, _height / 1.85f, profile.DepthScale);
+        _rig?.SetDimensions(_height, CollisionRadius, profile);
+    }
+
+    internal readonly record struct VisualBodyProfile(float Build, float WidthScale, float DepthScale, float PadBoost);
+
+    internal static VisualBodyProfile ComputeVisualBodyProfile(string? roleLabel, float radiusMeters)
+    {
+        float rawBuild;
+        float padBoost;
+        float baseWidth;
+        float baseDepth;
+        switch ((roleLabel ?? string.Empty).Trim().ToUpperInvariant())
+        {
+            case "C" or "G" or "T" or "OL" or "OT" or "OG" or "OC" or "LS" or "BLOCKER":
+                rawBuild = 0.96f;
+                padBoost = 0.22f;
+                baseWidth = 1.11f;
+                baseDepth = 1.06f;
+                break;
+            case "DT" or "NT" or "DE" or "DL" or "RUSHER":
+                rawBuild = 0.88f;
+                padBoost = 0.19f;
+                baseWidth = 1.09f;
+                baseDepth = 1.05f;
+                break;
+            case "LB" or "MLB" or "ILB" or "OLB" or "TE" or "FB":
+                rawBuild = 0.44f;
+                padBoost = 0.12f;
+                baseWidth = 1.05f;
+                baseDepth = 1.025f;
+                break;
+            case "RB" or "HB" or "CARRIER":
+                rawBuild = 0.28f;
+                padBoost = 0.08f;
+                baseWidth = 1.035f;
+                baseDepth = 1.02f;
+                break;
+            case "WR" or "CB" or "S" or "FS" or "SS" or "DB" or "KR" or "PR":
+                rawBuild = -0.64f;
+                padBoost = 0f;
+                baseWidth = 0.955f;
+                baseDepth = 0.975f;
+                break;
+            case "QB" or "K" or "PK" or "P" or "H":
+                rawBuild = 0f;
+                padBoost = 0f;
+                baseWidth = 1f;
+                baseDepth = 1f;
+                break;
+            default:
+                float fallback = StadiumPresentation.BuildFromRadius(radiusMeters);
+                return new VisualBodyProfile(
+                    fallback,
+                    1f + 0.09f * fallback,
+                    1f + 0.045f * fallback,
+                    MathF.Max(0f, fallback) * 0.16f);
+        }
+
+        float variety = StadiumPresentation.BuildVariety;
+        float build = Mathf.Clamp(rawBuild * variety, -1f, 1f);
+        float width = 1f + (baseWidth - 1f) * variety;
+        float depth = 1f + (baseDepth - 1f) * variety;
+        return new VisualBodyProfile(build, width, depth, padBoost * variety);
     }
 
     public void SetCueState(bool isControlled, bool showControlledGroundRing, bool isBallCarrier,
@@ -531,6 +608,7 @@ internal sealed class ContactActor
         _balance = 1;
         _specialStance = null;
         _pendingReaction = null;
+        ClearCapsuleReaction();
         _lastDebugStatus = (ContactStatus)(-1);
         _lastDebugBalanceRounded = -1;
         _rig?.Reset();
@@ -1000,28 +1078,33 @@ internal sealed class ContactActor
     /// Queues this player's dead-ball reaction to a score (see <see cref="ContactAnimationPlan.ScoreReaction"/>).
     /// Players on the ground or in a tackle finish keep their pose. Returns the queued clip, or null.
     /// </summary>
-    public string? QueueScoreReaction(bool scorer, bool scoringTeam)
-    {
-        if (_rig is null || _downed || _finishingTackle || _pairedFinish || _physicsTackle ||
-            _status == ContactStatus.Downed)
-        {
-            return null;
-        }
+    public string? QueueScoreReaction(bool scorer, bool scoringTeam) =>
+        QueueDeadBallReaction(ContactAnimationPlan.ScoreReaction(scorer, scoringTeam), scorer);
 
-        string clip = ContactAnimationPlan.ScoreReaction(scorer, scoringTeam);
-        if (!_rig.HasClip(clip))
+    /// <summary>
+    /// Queues this player's dead-ball reaction to a takeaway (see <see cref="ContactAnimationPlan.TurnoverReaction"/>).
+    /// Players on the ground or in a tackle finish keep their pose. Returns the queued clip, or null.
+    /// </summary>
+    public string? QueueTurnoverReaction(bool recoverer, bool recoveringTeam) =>
+        QueueDeadBallReaction(ContactAnimationPlan.TurnoverReaction(recoverer, recoveringTeam), recoverer);
+
+    private string? QueueDeadBallReaction(string clip, bool leadPlayer)
+    {
+        if (OnGround || (_rig is not null && !_rig.HasClip(clip)))
         {
             return null;
         }
 
         (float delay, float scale) = ContactAnimationPlan.ReactionVariation(PlayerId.Value);
         _pendingReaction = clip;
-        _pendingReactionDelay = scorer ? 0.05f : 0.1f + delay;
-        _pendingReactionScale = scorer ? 1 : scale;
+        _pendingReactionDelay = leadPlayer ? 0.05f : 0.1f + delay;
+        _pendingReactionScale = leadPlayer ? 1 : scale;
         return clip;
     }
 
     public string? PendingReaction => _pendingReaction;
+    internal string? ActiveCapsuleReaction => _capsuleReactionClip;
+    internal Transform3D CapsuleVisualTransform => _capsule.Transform;
 
     /// <summary>On the turf after the whistle: downed, finishing a tackle, or held by a paired or physics finish.</summary>
     public bool OnGround => _downed || _finishingTackle || _pairedFinish || _physicsTackle ||
@@ -1066,6 +1149,7 @@ internal sealed class ContactActor
         _balance = 1;
         _downedClip = ContactAnimationPlan.Grounded;
         _pendingReaction = null;
+        ClearCapsuleReaction(resetTransform: !physics);
         _impactAge = 1f;
         ClearEngagementPose();
         _contactPivot.Transform = Transform3D.Identity;
@@ -1099,6 +1183,11 @@ internal sealed class ContactActor
 
         _specialStance = null;
         _pendingReaction = null;
+        if (cancelReaction)
+        {
+            ClearCapsuleReaction();
+        }
+
         _wasWrapped = false;
         _stumbleLatch = false;
         _rig?.SetWrappingSustain(false);
@@ -1110,33 +1199,60 @@ internal sealed class ContactActor
         }
     }
 
-    /// <summary>Plays an after-the-whistle reaction on a standing player. Returns the clip, or null.</summary>
+    /// <summary>Plays an after-the-whistle reaction or pile fall cue. Returns the clip, or null.</summary>
     public string? PlayAfterPlayReaction(AfterPlayReaction reaction, float holdSeconds)
     {
+        if (reaction == AfterPlayReaction.PileFall)
+        {
+            if (OnGround)
+            {
+                return null;
+            }
+
+            _specialStance = null;
+            _pendingReaction = null;
+            _wasWrapped = false;
+            _stumbleLatch = false;
+            ClearEngagementPose();
+            ClearCapsuleReaction(resetTransform: false);
+            _rig?.SetWrappingSustain(false);
+            _rig?.SetState(null);
+            PlayTakedownFall();
+            return ContactAnimationPlan.FallForward;
+        }
+
         string? clip = reaction switch
         {
             AfterPlayReaction.CelebrateScore => ContactAnimationPlan.CelebrateScore,
             AfterPlayReaction.CelebrateTeam => ContactAnimationPlan.CelebrateTeam,
+            AfterPlayReaction.CelebrateTurnover => ContactAnimationPlan.CelebrateTurnover,
             AfterPlayReaction.Dejected => ContactAnimationPlan.Dejected,
             _ => null
         };
-        if (clip is null || _rig is null || OnGround || !_rig.HasClip(clip))
+        if (clip is null || OnGround || (_rig is not null && !_rig.HasClip(clip)))
         {
             return null;
         }
 
         (_, float scale) = ContactAnimationPlan.ReactionVariation(PlayerId.Value);
-        if (reaction == AfterPlayReaction.Dejected)
+        if (_rig is not null)
         {
-            _rig.PlayOneShot(clip, 3f * BodyPolishModifier.PhaseOffsetFor(PlayerId.Value), 0.35,
-                holdSeconds: Math.Max(0.2f, holdSeconds));
-        }
-        else
-        {
-            _rig.PlayOneShot(clip, 0, 0.18, reaction == AfterPlayReaction.CelebrateScore ? 1 : scale,
-                restart: true, allowEarlyExit: false);
+            if (reaction == AfterPlayReaction.Dejected)
+            {
+                _rig.PlayOneShot(clip, 3f * BodyPolishModifier.PhaseOffsetFor(PlayerId.Value), 0.35,
+                    holdSeconds: Math.Max(0.2f, holdSeconds));
+            }
+            else
+            {
+                _rig.PlayOneShot(clip, 0, 0.18, reaction == AfterPlayReaction.CelebrateScore ? 1 : scale,
+                    restart: true, allowEarlyExit: false);
+            }
         }
 
+        float duration = reaction == AfterPlayReaction.Dejected
+            ? MathF.Max(0.2f, holdSeconds)
+            : ReactionDurationSeconds(clip);
+        StartCapsuleReaction(clip, duration);
         return clip;
     }
 
@@ -1154,15 +1270,127 @@ internal sealed class ContactActor
         }
 
         _pendingReaction = null;
+        if (OnGround)
+        {
+            return;
+        }
+
         if (reaction == ContactAnimationPlan.Dejected)
         {
-            // A held loop, entered at a per-player breath phase, for as long as the score is on screen.
+            // A held loop, entered at a per-player breath phase, for as long as the dead-ball reaction is on screen.
             _rig?.PlayOneShot(reaction, 3f * BodyPolishModifier.PhaseOffsetFor(PlayerId.Value), 0.4, holdSeconds: 3.2f);
+            StartCapsuleReaction(reaction, 3.2f);
         }
         else
         {
             _rig?.PlayOneShot(reaction, 0, 0.16, _pendingReactionScale, allowEarlyExit: false);
+            StartCapsuleReaction(reaction, ReactionDurationSeconds(reaction));
         }
+    }
+
+    private static float ReactionDurationSeconds(string clip) => clip switch
+    {
+        ContactAnimationPlan.CelebrateScore => 2.3f,
+        ContactAnimationPlan.CelebrateTurnover => 1.9f,
+        ContactAnimationPlan.CelebrateTeam => 1.8f,
+        _ => 1.6f
+    };
+
+    private void StartCapsuleReaction(string clip, float durationSeconds)
+    {
+        _capsuleReactionClip = clip;
+        _capsuleReactionElapsed = 0f;
+        _capsuleReactionDuration = MathF.Max(0.2f, durationSeconds);
+    }
+
+    private void ClearCapsuleReaction(bool resetTransform = true)
+    {
+        _capsuleReactionClip = null;
+        _capsuleReactionElapsed = 0f;
+        _capsuleReactionDuration = 0f;
+        if (resetTransform && !_physicsTackle && _capsuleFall == 0f)
+        {
+            _capsule.Transform = Transform3D.Identity;
+        }
+    }
+
+    private void AdvanceCapsuleReaction(float dt)
+    {
+        if (_capsuleReactionClip is not { } clip)
+        {
+            return;
+        }
+
+        _capsuleReactionElapsed += dt;
+        if (_capsuleReactionElapsed >= _capsuleReactionDuration)
+        {
+            ClearCapsuleReaction();
+            return;
+        }
+
+        float p = Math.Clamp(_capsuleReactionElapsed / _capsuleReactionDuration, 0f, 1f);
+        float envelope = Mathf.Sin(p * Mathf.Pi);
+        float y = 0f;
+        float pitch = 0f;
+        float yaw = 0f;
+        float roll = 0f;
+        switch (clip)
+        {
+            case ContactAnimationPlan.CelebrateScore:
+                if (p < 0.16f)
+                {
+                    float g = Mathf.Sin(p / 0.16f * Mathf.Pi * 0.5f);
+                    y = -0.09f * g;
+                    pitch = 0.22f * g;
+                }
+                else if (p < 0.50f)
+                {
+                    float air = Mathf.Sin((p - 0.16f) / 0.34f * Mathf.Pi);
+                    y = 0.42f * air;
+                    pitch = -0.22f * air;
+                }
+                else
+                {
+                    float flex = (p - 0.50f) / 0.50f;
+                    pitch = -0.14f * Mathf.Sin(flex * Mathf.Pi);
+                    roll = 0.16f * Mathf.Sin(flex * Mathf.Tau * 1.5f);
+                }
+                break;
+
+            case ContactAnimationPlan.CelebrateTurnover:
+                // Chest-thump & proud sweep turn + two emphatic punches: distinct from score leap & team hop.
+                if (p < 0.14f)
+                {
+                    float g = Mathf.Sin(p / 0.14f * Mathf.Pi * 0.5f);
+                    y = -0.07f * g;
+                    pitch = 0.16f * g;
+                }
+                else
+                {
+                    float q = (p - 0.14f) / 0.86f;
+                    y = 0.16f * Mathf.Pow(Mathf.Sin(q * Mathf.Pi * 2f), 2f) * envelope;
+                    pitch = -0.22f * envelope;
+                    yaw = 0.52f * Mathf.Sin(q * Mathf.Tau);
+                    roll = 0.14f * Mathf.Cos(q * Mathf.Tau) * envelope;
+                }
+                break;
+
+            case ContactAnimationPlan.CelebrateTeam:
+                y = 0.20f * Mathf.Abs(Mathf.Sin(p * Mathf.Tau)) * envelope;
+                pitch = -0.10f * envelope;
+                roll = 0.14f * Mathf.Sin(p * Mathf.Tau * 2f) * envelope;
+                break;
+
+            case ContactAnimationPlan.Dejected:
+                float breath = Mathf.Sin(_capsuleReactionElapsed * 2.1f + PlayerId.Value * 0.7f);
+                y = -0.055f + 0.012f * breath;
+                pitch = 0.24f + 0.03f * breath;
+                yaw = 0.16f * Mathf.Sin(_capsuleReactionElapsed * 1.4f);
+                break;
+        }
+
+        _capsule.Transform = new Transform3D(Basis.FromEuler(new Vector3(pitch, yaw, roll), EulerOrder.Yxz),
+            new Vector3(0f, y, 0f));
     }
 
     public void AdvanceAnimation(double delta)
@@ -1223,6 +1451,11 @@ internal sealed class ContactActor
             _contactPivot.Transform = impact;
         }
 
+        if (falling && _capsuleReactionClip is not null)
+        {
+            ClearCapsuleReaction(resetTransform: false);
+        }
+
         float target = falling ? 1f : 0f;
         if (!_physicsTackle && _capsuleFall != target)
         {
@@ -1234,6 +1467,10 @@ internal sealed class ContactActor
             Vector3 center = Vector3.Up * (_height * 0.5f);
             float groundedHeight = CollisionRadius + (_height * 0.5f - CollisionRadius) * Mathf.Cos(angle);
             _capsule.Transform = new Transform3D(basis, Vector3.Up * groundedHeight - basis * center);
+        }
+        else if (!falling && !_physicsTackle && _capsuleFall == 0f && _capsuleReactionClip is not null)
+        {
+            AdvanceCapsuleReaction(dt);
         }
     }
 
@@ -1466,6 +1703,8 @@ internal sealed class ContactRig
 
     private float _build;
 
+    public float Build => _build;
+
     public IReadOnlyCollection<string> UnboundClips => _clips
         .Where(pair => _player.GetAnimation(pair.Value) is not { } animation || !Binds(animation))
         .Select(pair => pair.Key)
@@ -1484,7 +1723,7 @@ internal sealed class ContactRig
             return null;
         }
 
-        AttachBorrowedClips(player, clips);
+        AttachBorrowedClips(model, player, clips);
         if (RequiredGait.Any(clip => !clips.ContainsKey(clip)))
         {
             model.Free();
@@ -1550,10 +1789,23 @@ internal sealed class ContactRig
         return clips.Count != 0;
     }
 
-    private static void AttachBorrowedClips(AnimationPlayer target, Dictionary<string, StringName> clips)
+    private static void AttachBorrowedClips(Node3D model, AnimationPlayer target, Dictionary<string, StringName> clips)
     {
         EnsureBorrowedCache();
-        if (_cachedBorrowedClips is null || _cachedBorrowedLibrary is null || _cachedBorrowedClips.Count == 0)
+        if (_cachedBorrowedClips is null || _cachedBorrowedLibrary is null)
+        {
+            return;
+        }
+
+        if (!_cachedBorrowedClips.ContainsKey(ContactAnimationPlan.CelebrateTurnover) &&
+            BuildTurnoverAnimation(model, target, clips) is { } turnover)
+        {
+            turnover.LoopMode = Animation.LoopModeEnum.None;
+            _cachedBorrowedLibrary.AddAnimation(ContactAnimationPlan.CelebrateTurnover, turnover);
+            _cachedBorrowedClips[ContactAnimationPlan.CelebrateTurnover] = turnover;
+        }
+
+        if (_cachedBorrowedClips.Count == 0)
         {
             return;
         }
@@ -1570,6 +1822,214 @@ internal sealed class ContactRig
                 clips.Add(clip, $"{BorrowedLibraryName}/{clip}");
             }
         }
+    }
+
+    private readonly record struct TurnoverKeyframe(
+        float Time,
+        float PelvisDy,
+        float PelvisPitch,
+        float PelvisYaw,
+        float ChestPitch,
+        float ChestYaw,
+        float HeadPitch,
+        float HeadYaw,
+        Vector3 HandLeftDelta,
+        Vector3 HandRightDelta);
+
+    private static Animation? BuildTurnoverAnimation(Node3D model, AnimationPlayer player,
+        Dictionary<string, StringName> clips)
+    {
+        StringName? templateName = clips.TryGetValue(ContactAnimationPlan.CelebrateTeam, out StringName? celebrateTeam)
+            ? celebrateTeam
+            : clips.GetValueOrDefault("Idle");
+        if (templateName is null || player.GetAnimation(templateName) is not { } template ||
+            model.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>().FirstOrDefault() is not { } skeleton)
+        {
+            return null;
+        }
+
+        int pelvis = skeleton.FindBone("Pelvis");
+        int waist = skeleton.FindBone("Waist");
+        int chest = skeleton.FindBone("Chest");
+        int neck = skeleton.FindBone("Neck");
+        int head = skeleton.FindBone("Head");
+        int upperL = skeleton.FindBone("UpperArm.L");
+        int foreL = skeleton.FindBone("Forearm.L");
+        int handL = skeleton.FindBone("HandSocket.L");
+        int upperR = skeleton.FindBone("UpperArm.R");
+        int foreR = skeleton.FindBone("Forearm.R");
+        int handR = skeleton.FindBone("HandSocket.R");
+        int thighL = skeleton.FindBone("Thigh.L");
+        int shinL = skeleton.FindBone("Shin.L");
+        int footL = skeleton.FindBone("Foot.L");
+        int thighR = skeleton.FindBone("Thigh.R");
+        int shinR = skeleton.FindBone("Shin.R");
+        int footR = skeleton.FindBone("Foot.R");
+        if (pelvis < 0 || chest < 0 || head < 0 ||
+            upperL < 0 || foreL < 0 || handL < 0 ||
+            upperR < 0 || foreR < 0 || handR < 0 ||
+            thighL < 0 || shinL < 0 || footL < 0 ||
+            thighR < 0 || shinR < 0 || footR < 0)
+        {
+            return null;
+        }
+
+        var anim = (Animation)template.Duplicate();
+        anim.Length = 1.90f;
+        anim.LoopMode = Animation.LoopModeEnum.None;
+
+        var tracks = new List<(int TrackIndex, Animation.TrackType Type, int BoneIndex, bool IsRoot)>();
+        for (int i = 0; i < anim.GetTrackCount(); i++)
+        {
+            Animation.TrackType type = anim.TrackGetType(i);
+            if (type is not (Animation.TrackType.Position3D or Animation.TrackType.Rotation3D))
+            {
+                continue;
+            }
+
+            NodePath path = anim.TrackGetPath(i);
+            string boneName = path.GetConcatenatedSubNames().ToString();
+            int boneIndex = skeleton.FindBone(boneName);
+            if (boneIndex < 0)
+            {
+                continue;
+            }
+
+            while (anim.TrackGetKeyCount(i) > 0)
+            {
+                anim.TrackRemoveKey(i, 0);
+            }
+
+            anim.TrackSetInterpolationType(i, Animation.InterpolationType.Linear);
+            tracks.Add((i, type, boneIndex, boneName == "Root"));
+        }
+
+        if (tracks.Count == 0)
+        {
+            anim.Free();
+            return null;
+        }
+
+        skeleton.ResetBonePoses();
+        Transform3D restFootL = skeleton.GetBoneGlobalRest(footL);
+        Transform3D restFootR = skeleton.GetBoneGlobalRest(footR);
+        Vector3 leftDir = skeleton.GetBoneGlobalRest(upperL).Origin - skeleton.GetBoneGlobalRest(upperR).Origin;
+        leftDir.Y = 0;
+        leftDir = leftDir.LengthSquared() > 1e-4f ? leftDir.Normalized() : Vector3.Right;
+        Vector3 upDir = Vector3.Up;
+        Vector3 fwdDir = Vector3.Back;
+
+        int pelvisParent = skeleton.GetBoneParent(pelvis);
+        Vector3 pelvisParentUp = pelvisParent >= 0
+            ? skeleton.GetBoneGlobalRest(pelvisParent).Basis.Inverse() * upDir
+            : upDir;
+        Vector3 pelvisRestPos = skeleton.GetBoneRest(pelvis).Origin;
+        Basis pelvisRestGlobal = skeleton.GetBoneGlobalRest(pelvis).Basis;
+        Basis waistRestGlobal = waist >= 0 ? skeleton.GetBoneGlobalRest(waist).Basis : Basis.Identity;
+        Basis chestRestGlobal = skeleton.GetBoneGlobalRest(chest).Basis;
+        Basis neckRestGlobal = neck >= 0 ? skeleton.GetBoneGlobalRest(neck).Basis : Basis.Identity;
+        Basis headRestGlobal = skeleton.GetBoneGlobalRest(head).Basis;
+        Basis thighLRestGlobal = skeleton.GetBoneGlobalRest(thighL).Basis;
+        Basis thighRRestGlobal = skeleton.GetBoneGlobalRest(thighR).Basis;
+        Basis upperLRestGlobal = skeleton.GetBoneGlobalRest(upperL).Basis;
+        Basis upperRRestGlobal = skeleton.GetBoneGlobalRest(upperR).Basis;
+
+        var leftArm = new TwoBonePose(skeleton, upperL, foreL, handL);
+        var rightArm = new TwoBonePose(skeleton, upperR, foreR, handR);
+        var leftLeg = new TwoBonePose(skeleton, thighL, shinL, footL);
+        var rightLeg = new TwoBonePose(skeleton, thighR, shinR, footR);
+
+        // Hand deltas are expressed in (leftDir, upDir, fwdDir) relative to each shoulder.
+        TurnoverKeyframe[] keyframes =
+        [
+            new(0.00f, -0.02f, 0.04f, 0.00f, 0.06f, 0.00f, -0.04f, 0.00f,
+                new Vector3(0.06f, -0.30f, 0.16f), new Vector3(-0.06f, -0.30f, 0.16f)),
+            new(0.14f, -0.14f, 0.10f, 0.00f, 0.24f, 0.00f, -0.10f, 0.00f,
+                new Vector3(-0.10f, -0.10f, 0.26f), new Vector3(0.10f, -0.10f, 0.26f)),
+            new(0.34f, -0.01f, -0.04f, 0.00f, -0.18f, 0.00f, -0.22f, 0.00f,
+                new Vector3(0.44f, 0.40f, 0.16f), new Vector3(-0.44f, 0.40f, 0.16f)),
+            new(0.56f, -0.03f, -0.05f, -0.06f, -0.20f, -0.10f, -0.20f, 0.08f,
+                new Vector3(0.52f, 0.34f, 0.18f), new Vector3(-0.52f, 0.34f, 0.18f)),
+            new(0.80f, -0.07f, 0.00f, -0.18f, -0.12f, -0.26f, -0.14f, 0.22f,
+                new Vector3(-0.12f, -0.24f, 0.24f), new Vector3(-0.30f, 0.24f, 0.50f)),
+            new(1.12f, -0.10f, 0.04f, -0.10f, 0.08f, -0.10f, -0.08f, 0.10f,
+                new Vector3(0.08f, -0.26f, 0.22f), new Vector3(0.14f, -0.08f, 0.26f)),
+            new(1.40f, -0.04f, -0.03f, -0.14f, -0.14f, -0.22f, -0.18f, 0.18f,
+                new Vector3(0.32f, 0.12f, 0.16f), new Vector3(-0.28f, 0.34f, 0.48f)),
+            new(1.66f, -0.05f, 0.02f, -0.04f, 0.02f, -0.04f, -0.06f, 0.04f,
+                new Vector3(0.12f, -0.18f, 0.18f), new Vector3(-0.14f, -0.06f, 0.24f)),
+            new(1.90f, -0.02f, 0.04f, 0.00f, 0.06f, 0.00f, -0.04f, 0.00f,
+                new Vector3(0.06f, -0.30f, 0.16f), new Vector3(-0.06f, -0.30f, 0.16f))
+        ];
+
+        Basis WorldDelta(float pitch, float yaw) => new(new Quaternion(upDir, yaw) * new Quaternion(leftDir, pitch));
+
+        void ApplyGlobalDelta(int bone, Basis restGlobal, Basis delta)
+        {
+            int parent = skeleton.GetBoneParent(bone);
+            Basis parentGlobal = parent >= 0 ? skeleton.GetBoneGlobalPose(parent).Basis : Basis.Identity;
+            skeleton.SetBonePoseRotation(bone, (parentGlobal.Inverse() * (delta * restGlobal)).GetRotationQuaternion());
+        }
+
+        Vector3 ToSkeletonOffset(Vector3 v) => leftDir * v.X + upDir * v.Y + fwdDir * v.Z;
+
+        var previousRotations = new Dictionary<int, Quaternion>();
+        foreach (TurnoverKeyframe key in keyframes)
+        {
+            skeleton.ResetBonePoses();
+            skeleton.SetBonePosePosition(pelvis, pelvisRestPos + pelvisParentUp * key.PelvisDy);
+            ApplyGlobalDelta(pelvis, pelvisRestGlobal, WorldDelta(key.PelvisPitch, key.PelvisYaw));
+            if (waist >= 0)
+            {
+                ApplyGlobalDelta(waist, waistRestGlobal, WorldDelta(key.ChestPitch * 0.4f, key.ChestYaw * 0.4f));
+            }
+
+            ApplyGlobalDelta(chest, chestRestGlobal, WorldDelta(key.ChestPitch * 0.6f, key.ChestYaw * 0.6f));
+            if (neck >= 0)
+            {
+                ApplyGlobalDelta(neck, neckRestGlobal, WorldDelta(key.HeadPitch * 0.4f, key.HeadYaw * 0.4f));
+            }
+
+            ApplyGlobalDelta(head, headRestGlobal, WorldDelta(key.HeadPitch * 0.6f, key.HeadYaw * 0.6f));
+
+            // Bias knees forward and upper arms outward slightly so two-bone IK bends anatomically even near rest.
+            ApplyGlobalDelta(thighL, thighLRestGlobal, WorldDelta(0.28f, -0.06f));
+            ApplyGlobalDelta(thighR, thighRRestGlobal, WorldDelta(0.28f, 0.06f));
+            leftLeg.Solve(skeleton, restFootL, restFootL.Origin, preserveEndOrientation: true);
+            rightLeg.Solve(skeleton, restFootR, restFootR.Origin, preserveEndOrientation: true);
+
+            ApplyGlobalDelta(upperL, upperLRestGlobal, new Basis(new Quaternion(fwdDir, -0.25f) * new Quaternion(leftDir, 0.25f)));
+            ApplyGlobalDelta(upperR, upperRRestGlobal, new Basis(new Quaternion(fwdDir, 0.25f) * new Quaternion(leftDir, 0.25f)));
+            Vector3 shoulderL = skeleton.GetBoneGlobalPose(upperL).Origin;
+            Vector3 shoulderR = skeleton.GetBoneGlobalPose(upperR).Origin;
+            leftArm.Solve(skeleton, skeleton.GetBoneGlobalRest(handL), shoulderL + ToSkeletonOffset(key.HandLeftDelta),
+                preserveEndOrientation: false);
+            rightArm.Solve(skeleton, skeleton.GetBoneGlobalRest(handR), shoulderR + ToSkeletonOffset(key.HandRightDelta),
+                preserveEndOrientation: false);
+
+            foreach ((int trackIndex, Animation.TrackType type, int boneIndex, bool isRoot) in tracks)
+            {
+                if (type == Animation.TrackType.Position3D)
+                {
+                    Vector3 pos = isRoot ? Vector3.Zero : skeleton.GetBonePosePosition(boneIndex);
+                    anim.PositionTrackInsertKey(trackIndex, key.Time, pos);
+                }
+                else
+                {
+                    Quaternion rot = isRoot ? Quaternion.Identity : skeleton.GetBonePoseRotation(boneIndex).Normalized();
+                    if (previousRotations.TryGetValue(trackIndex, out Quaternion prev) && rot.Dot(prev) < 0f)
+                    {
+                        rot = -rot;
+                    }
+
+                    previousRotations[trackIndex] = rot;
+                    anim.RotationTrackInsertKey(trackIndex, key.Time, rot);
+                }
+            }
+        }
+
+        skeleton.ResetBonePoses();
+        return anim;
     }
 
     private static void EnsureBorrowedCache()
@@ -1639,15 +2099,21 @@ internal sealed class ContactRig
         return false;
     }
 
-    public void SetDimensions(float heightMeters, float radiusMeters)
+    public void SetDimensions(float heightMeters, float radiusMeters, ContactActor.VisualBodyProfile? profile = null)
     {
-        // Body mass comes from authored blend shapes (lean to lineman); only a slight width scale remains so the
-        // helmet and hands keep their proportions.
+        // Body mass comes from authored blend shapes (lean to lineman) paired with subtle position-group bulk scaling
+        // along width/depth so the helmet, hands and feet stay proportional while line vs skill groups read cleanly.
         float height = heightMeters / 1.914f;
-        float build = StadiumPresentation.BuildFromRadius(radiusMeters);
-        _build = build;
-        StadiumPresentation.ApplyBuild(_model, build, StadiumPresentation.ShoulderPads);
-        _model.Scale = new Vector3(height * (1f + 0.035f * build), height, height);
+        ContactActor.VisualBodyProfile resolved = profile ??
+            new ContactActor.VisualBodyProfile(
+                StadiumPresentation.BuildFromRadius(radiusMeters),
+                1f + 0.035f * StadiumPresentation.BuildFromRadius(radiusMeters),
+                1f,
+                0f);
+        _build = resolved.Build;
+        float pads = Mathf.Clamp(StadiumPresentation.ShoulderPads + resolved.PadBoost, 0f, 1.35f);
+        StadiumPresentation.ApplyBuild(_model, resolved.Build, pads);
+        _model.Scale = new Vector3(height * resolved.WidthScale, height, height * resolved.DepthScale);
     }
 
     public void SetPaused(bool paused)
@@ -1655,6 +2121,9 @@ internal sealed class ContactRig
         _paused = paused;
         _player.Active = !paused;
     }
+
+    private string? PolishClipName =>
+        _playing == ContactAnimationPlan.CelebrateTurnover ? ContactAnimationPlan.CelebrateTeam : _playing;
 
     public void Reset()
     {
@@ -1685,7 +2154,7 @@ internal sealed class ContactRig
 
             _player.SpeedScale = 1;
             _playing = "Idle";
-            BodyPolish?.SetClip(_playing);
+            BodyPolish?.SetClip(PolishClipName);
         }
     }
 
@@ -1889,7 +2358,7 @@ internal sealed class ContactRig
 
         if (_oneShot is not null)
         {
-            BodyPolish?.UpdateMotion(motion, _playing);
+            BodyPolish?.UpdateMotion(motion, PolishClipName);
             if (_paused || _oneShotHoldRemainingSeconds > 0)
             {
                 return;
@@ -1937,12 +2406,12 @@ internal sealed class ContactRig
                 ? 0.18
                 : 0.15;
             PlayLoop(state, stateBlend, playbackScale: _stateSpeed);
-            BodyPolish?.UpdateMotion(motion, _playing);
+            BodyPolish?.UpdateMotion(motion, PolishClipName);
             return;
         }
 
         _playing = _locomotion.Play(motion, _playing, snap);
-        BodyPolish?.UpdateMotion(motion, _playing);
+        BodyPolish?.UpdateMotion(motion, PolishClipName);
     }
 
     private void PlayLoop(string clip, double blend, float playbackScale)
@@ -1967,7 +2436,7 @@ internal sealed class ContactRig
 
         _locomotion.ClearMotion();
         _player.SpeedScale = Mathf.Clamp(playbackScale, 0.5f, 1.5f);
-        BodyPolish?.SetClip(_playing);
+        BodyPolish?.SetClip(PolishClipName);
     }
 
     public void PlayOneShot(string clip, float seekSeconds = 0, double blend = 0.1f,
@@ -1997,7 +2466,7 @@ internal sealed class ContactRig
         _player.SpeedScale = playbackScale;
         _playing = clip;
         LastStartedClip = clip;
-        BodyPolish?.SetClip(_playing);
+        BodyPolish?.SetClip(PolishClipName);
         if (isLoop)
         {
             if (holdSeconds is > 0)
