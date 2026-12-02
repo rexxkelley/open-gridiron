@@ -16,6 +16,9 @@ internal static partial class StadiumPresentation
 
     private static Shader? _skyShader;
 
+    internal const string BroadcastEnvironmentGroup = "opengridiron_broadcast_environment";
+    internal const string BroadcastFloodlightGroup = "opengridiron_broadcast_floodlights";
+
     /// <summary>
     /// Night game under the lights: a sky lit from below by the stadium glow, AgX tonemapping, screen-space AO and
     /// indirect light (green bounce from the turf onto the players), restrained bloom and light haze.
@@ -47,20 +50,20 @@ internal static partial class StadiumPresentation
                 // reflections only, so it does not flatten the whole scene.
                 AmbientLightSource = Godot.Environment.AmbientSource.Color,
                 AmbientLightColor = new Color("#7f8a99"),
-                AmbientLightEnergy = 0.55f,
+                AmbientLightEnergy = 0.46f,
                 ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
                 TonemapMode = Godot.Environment.ToneMapper.Agx,
-                TonemapExposure = 0.93f,
+                TonemapExposure = 0.95f,
                 TonemapWhite = 6f,
                 SsaoEnabled = true,
                 SsaoRadius = 0.9f,
-                SsaoIntensity = 1.6f,
+                SsaoIntensity = 1.75f,
                 SsaoPower = 1.4f,
                 SsaoDetail = 0.6f,
                 SsaoLightAffect = 0.15f,
                 SsilEnabled = true,
                 SsilRadius = 3.5f,
-                SsilIntensity = 0.9f,
+                SsilIntensity = 0.95f,
                 GlowEnabled = true,
                 GlowIntensity = 0.5f,
                 GlowStrength = 0.9f,
@@ -75,12 +78,41 @@ internal static partial class StadiumPresentation
                 FogSkyAffect = 0f,
                 FogAerialPerspective = 0.25f,
                 AdjustmentEnabled = true,
-                AdjustmentSaturation = 1.04f,
-                AdjustmentContrast = 1.08f
+                AdjustmentSaturation = 1.08f,
+                AdjustmentContrast = 1.12f
             }
         };
+        environment.AddToGroup(BroadcastEnvironmentGroup);
         environment.AddChild(Vignette());
         return environment;
+    }
+
+    public static bool HasBroadcastEnvironment(Node scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        return HasAncestorChildInGroup(scene, BroadcastEnvironmentGroup);
+    }
+
+    public static bool HasBroadcastFloodlights(Node scene)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        return HasAncestorChildInGroup(scene, BroadcastFloodlightGroup);
+    }
+
+    private static bool HasAncestorChildInGroup(Node scene, string group)
+    {
+        for (Node? ancestor = scene; ancestor is not null; ancestor = ancestor.GetParent())
+        {
+            foreach (Node child in ancestor.GetChildren())
+            {
+                if (child.IsInGroup(group))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     internal const string VignetteName = "BroadcastVignette";
@@ -122,12 +154,12 @@ internal static partial class StadiumPresentation
     /// </summary>
     public static void AddFloodlights(Node parent)
     {
-        parent.AddChild(new DirectionalLight3D
+        var key = new DirectionalLight3D
         {
             Name = "FloodlightKey",
             RotationDegrees = new Vector3(-62, -32, 0),
             LightColor = new Color("#fff3e3"),
-            LightEnergy = 1.55f,
+            LightEnergy = 1.62f,
             LightAngularDistance = 2.2f,
             ShadowEnabled = true,
             ShadowBlur = 1.2f,
@@ -139,12 +171,14 @@ internal static partial class StadiumPresentation
             DirectionalShadowSplit2 = 0.18f,
             DirectionalShadowSplit3 = 0.45f,
             DirectionalShadowBlendSplits = true
-        });
+        };
+        key.AddToGroup(BroadcastFloodlightGroup);
+        parent.AddChild(key);
         (Vector3 Rotation, float Energy, string Color)[] fills =
         [
-            (new Vector3(-50, 150, 0), 0.5f, "#eef3ff"),
-            (new Vector3(-44, 62, 0), 0.3f, "#fff6ea"),
-            (new Vector3(-44, -118, 0), 0.28f, "#f1f5ff")
+            (new Vector3(-50, 150, 0), 0.38f, "#eef3ff"),
+            (new Vector3(-44, 62, 0), 0.24f, "#fff6ea"),
+            (new Vector3(-44, -118, 0), 0.22f, "#f1f5ff")
         ];
         for (int i = 0; i < fills.Length; i++)
         {

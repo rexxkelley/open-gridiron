@@ -25,16 +25,33 @@ internal static partial class StadiumPresentation
 
     private static Shader? _crowdShader;
     private static Shader? _ledShader;
+    private static Shader? _ribbonShader;
     private static Shader? _seatingShader;
     private static Shader? _haloShader;
 
     private readonly record struct RingPoint(Vector3 Position, Vector3 Normal, float U);
 
+    private static (float LowerStart, float LowerBase, float LowerTop, float SuiteDistance, float SuiteBase,
+        float UpperStart, float UpperBase) BowlTierGeometry()
+    {
+        const float lowerStart = 2.2f;
+        const float lowerBase = 1.6f;
+        float lowerTop = lowerBase + LowerRows * RowRise;
+        float suiteDistance = lowerStart + LowerRows * RowDepth + 0.3f;
+        // Clear the heads of fans standing in the top row of the lower bowl so field cameras never clip the ribbon.
+        float suiteBase = lowerTop + 0.65f;
+        float upperStart = suiteDistance + 0.4f;
+        float upperBase = suiteBase + 5.4f;
+        return (lowerStart, lowerBase, lowerTop, suiteDistance, suiteBase, upperStart, upperBase);
+    }
+
     /// <summary>Builds the stadium bowl around a reference field. Team colors drive the crowd, seats and boards.</summary>
     public static Node3D CreateStadium(Color homeColor, Color awayColor)
     {
         var root = new Node3D { Name = "Stadium" };
-        var rng = new Random(20_271);
+        (float lowerStart, float lowerBase, float lowerTop, float suiteDistance, float suiteBase,
+            float upperStart, float upperBase) = BowlTierGeometry();
+        (CrowdTierData lowerCrowd, CrowdTierData upperCrowd) = BuildCrowdTiersForCheck(homeColor, awayColor);
 
         // Synthetic turf from the runoff to the wall.
         root.AddChild(new MeshInstance3D
@@ -56,17 +73,15 @@ internal static partial class StadiumPresentation
         Extrude(root, "WallCap", [(-1.2f, 1.25f), (-0.6f, 1.25f), (-0.6f, 1.05f), (2.2f, 1.05f), (2.2f, 1.6f)],
             Lit(new Color("#d8dbd8"), 0.5f));
 
-        float lowerStart = 2.2f;
-        float lowerBase = 1.6f;
         Extrude(root, "LowerBowl", Steps(lowerStart, lowerBase, LowerRows), Seating(homeColor));
-        AddCrowd(root, "LowerBowlCrowd", lowerStart, lowerBase, LowerRows, homeColor, awayColor, rng);
+        AddCrowd(root, "LowerBowlCrowd", lowerCrowd, homeColor, awayColor);
 
-        // Suite level: LED ribbon fascia, recessed lit glass, soffit.
-        float suiteDistance = lowerStart + LowerRows * RowDepth + 0.3f;
-        float suiteBase = lowerBase + LowerRows * RowRise;
-        Extrude(root, "LedRibbonCurb", [(suiteDistance - 0.3f, suiteBase), (suiteDistance, suiteBase)], concrete);
+        // Suite level: bulkhead parapet, LED ribbon fascia, recessed lit glass, soffit.
+        Extrude(root, "LedRibbonCurb",
+            [(suiteDistance - 0.3f, lowerTop), (suiteDistance - 0.3f, suiteBase), (suiteDistance, suiteBase)],
+            concrete);
         Extrude(root, "LedRibbon", [(suiteDistance, suiteBase), (suiteDistance, suiteBase + 1.1f)],
-            LedBoard(homeColor, awayColor, 1.1f, 2.0f));
+            RibbonBoard(homeColor, awayColor, 1.1f, 2.0f));
         Extrude(root, "SuiteDeck", [(suiteDistance, suiteBase + 1.1f), (suiteDistance + 1.4f, suiteBase + 1.1f)],
             concrete);
         Extrude(root, "SuiteGlass", [(suiteDistance + 1.4f, suiteBase + 1.1f), (suiteDistance + 1.6f, suiteBase + 4.4f)],
@@ -74,10 +89,8 @@ internal static partial class StadiumPresentation
         Extrude(root, "SuiteSoffit", [(suiteDistance + 1.6f, suiteBase + 4.4f), (suiteDistance - 0.2f, suiteBase + 4.6f),
             (suiteDistance - 0.2f, suiteBase + 5.4f)], darkSteel);
 
-        float upperStart = suiteDistance + 0.4f;
-        float upperBase = suiteBase + 5.4f;
         Extrude(root, "UpperBowl", Steps(upperStart, upperBase, UpperRows), Seating(homeColor));
-        AddCrowd(root, "UpperBowlCrowd", upperStart, upperBase, UpperRows, homeColor, awayColor, rng);
+        AddCrowd(root, "UpperBowlCrowd", upperCrowd, homeColor, awayColor);
 
         // Back wall and a cantilevered roof canopy carrying the floodlight banks along its leading edge.
         float rimDistance = upperStart + UpperRows * RowDepth;
@@ -224,16 +237,27 @@ internal static partial class StadiumPresentation
         root.AddChild(new MeshInstance3D { Name = name, Mesh = tool.Commit() });
     }
 
-    private static void AddCrowd(Node3D root, string name, float start, float baseHeight, int rows, Color home,
-        Color away, Random rng)
+    internal sealed record CrowdTierData(List<Transform3D> Transforms, List<Color> Shirts, List<Color> Traits);
+
+    internal static (CrowdTierData Lower, CrowdTierData Upper) BuildCrowdTiersForCheck(Color homeColor, Color awayColor)
+    {
+        var rng = new Random(20_271);
+        (float lowerStart, float lowerBase, _, _, _, float upperStart, float upperBase) = BowlTierGeometry();
+        CrowdTierData lower = BuildCrowdTier(lowerStart, lowerBase, LowerRows, homeColor, awayColor, rng);
+        CrowdTierData upper = BuildCrowdTier(upperStart, upperBase, UpperRows, homeColor, awayColor, rng);
+        return (lower, upper);
+    }
+
+    private static CrowdTierData BuildCrowdTier(float start, float baseHeight, int rows, Color home, Color away,
+        Random rng)
     {
         var transforms = new List<Transform3D>(rows * 900);
         var shirts = new List<Color>(rows * 900);
         var traits = new List<Color>(rows * 900);
         Color[] neutrals =
         [
-            new("#16181c"), new("#1d2026"), new("#262a33"), new("#2f3440"), new("#b8b4ab"), new("#4a3628"),
-            new("#18243a"), new("#555a62"), new("#6e2626"), new("#c9c5ba"), new("#0f1012")
+            new("#16181c"), new("#1d2026"), new("#262a33"), new("#2f3440"), new("#b8b4ab"),
+            new("#555a62"), new("#c9c5ba"), new("#0f1012"), new("#d8dcd6")
         ];
         for (int r = 0; r < rows; r++)
         {
@@ -258,13 +282,15 @@ internal static partial class StadiumPresentation
 
                     Vector3 normal = p0.Normal.Lerp(p1.Normal, t).Normalized();
                     Vector3 position = p0.Position.Lerp(p1.Position, t);
-                    // Away fans cluster behind one end zone; the rest of the bowl leans home.
-                    float awayShare = position.X > BowlHalfLength * 0.55f ? 0.45f : 0.07f;
+                    // Away fans cluster behind one end zone; the rest of the bowl leans strongly home (>=65% home share).
+                    bool awaySection = position.X > BowlHalfLength * 0.55f;
+                    float awayShare = awaySection ? 0.28f : 0.04f;
+                    float homeShare = awaySection ? 0.54f : 0.76f;
                     double pick = rng.NextDouble();
                     Color shirt = pick < awayShare ? away
-                        : pick < awayShare + 0.36 ? home
+                        : pick < awayShare + homeShare ? home
                         : neutrals[rng.Next(neutrals.Length)];
-                    float shade = 0.62f + (float)rng.NextDouble() * 0.38f;
+                    float shade = 0.66f + (float)rng.NextDouble() * 0.34f;
                     bool seated = rng.NextDouble() < 0.18;
                     float height = (seated ? 0.78f : 1f) * (0.92f + (float)rng.NextDouble() * 0.14f);
                     Vector3 facing = -normal;
@@ -290,22 +316,30 @@ internal static partial class StadiumPresentation
             }
         }
 
+        return new CrowdTierData(transforms, shirts, traits);
+    }
+
+    private static void AddCrowd(Node3D root, string name, CrowdTierData tier, Color home, Color away)
+    {
         _crowdShader ??= new Shader { Code = CrowdShaderCode };
         var material = new ShaderMaterial { Shader = _crowdShader };
         material.SetShaderParameter("cap_color", home);
+        material.SetShaderParameter("away_cap_color", away);
+        material.SetShaderParameter("home_trim", Colors.White);
+        material.SetShaderParameter("away_trim", Colors.White);
         var mesh = new MultiMesh
         {
             TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
             UseColors = true,
             UseCustomData = true,
             Mesh = new QuadMesh { Size = new Vector2(0.66f, 1f), Material = material },
-            InstanceCount = transforms.Count
+            InstanceCount = tier.Transforms.Count
         };
-        for (int i = 0; i < transforms.Count; i++)
+        for (int i = 0; i < tier.Transforms.Count; i++)
         {
-            mesh.SetInstanceTransform(i, transforms[i]);
-            mesh.SetInstanceColor(i, shirts[i]);
-            mesh.SetInstanceCustomData(i, traits[i]);
+            mesh.SetInstanceTransform(i, tier.Transforms[i]);
+            mesh.SetInstanceColor(i, tier.Shirts[i]);
+            mesh.SetInstanceCustomData(i, tier.Traits[i]);
         }
 
         root.AddChild(new MultiMeshInstance3D
@@ -317,10 +351,10 @@ internal static partial class StadiumPresentation
     }
 
     /// <summary>
-    /// Sets how hard each team's fans are cheering, 0 (normal) to 1 (a score): arms up, jumping, waving. The
-    /// exhibition's video boards drive this from scoring events. Presentation only.
+    /// Sets how hard each team's fans are cheering, 0 (normal) to 1 (a score): arms up, jumping, waving, and
+    /// an optional brief rally-card flash on scores. The exhibition's video boards drive this. Presentation only.
     /// </summary>
-    public static void CheerCrowd(Node3D stadium, float home, float away)
+    public static void CheerCrowd(Node3D stadium, float home, float away, float homeSign = 0f, float awaySign = 0f)
     {
         foreach (string name in new[] { "LowerBowlCrowd", "UpperBowlCrowd" })
         {
@@ -329,7 +363,53 @@ internal static partial class StadiumPresentation
             {
                 crowd.SetShaderParameter("home_cheer", Mathf.Clamp(home, 0f, 1f));
                 crowd.SetShaderParameter("away_cheer", Mathf.Clamp(away, 0f, 1f));
+                crowd.SetShaderParameter("home_sign", Mathf.Clamp(homeSign, 0f, 1f));
+                crowd.SetShaderParameter("away_sign", Mathf.Clamp(awaySign, 0f, 1f));
             }
+        }
+    }
+
+    public static void SetCrowdTrimColors(Node3D stadium, Color homeTrim, Color awayTrim)
+    {
+        foreach (string name in new[] { "LowerBowlCrowd", "UpperBowlCrowd" })
+        {
+            if (stadium.GetNodeOrNull<MultiMeshInstance3D>(name)?.Multimesh?.Mesh?.SurfaceGetMaterial(0)
+                is ShaderMaterial crowd)
+            {
+                crowd.SetShaderParameter("home_trim", homeTrim);
+                crowd.SetShaderParameter("away_trim", awayTrim);
+            }
+        }
+    }
+
+    /// <summary>Binds the live event-message texture rendered by <see cref="VideoBoards"/> onto the suite LED ribbon.</summary>
+    public static void BindRibbonTexture(Node3D stadium, Texture2D? texture)
+    {
+        if (stadium.GetNodeOrNull<MeshInstance3D>("LedRibbon")?.Mesh?.SurfaceGetMaterial(0) is ShaderMaterial ribbon &&
+            texture is not null)
+        {
+            ribbon.SetShaderParameter("message_tex", texture);
+        }
+    }
+
+    /// <summary>
+    /// Updates the stadium's suite-level LED ribbon board and field-level chevron wall accent from committed
+    /// match events or situational prompts (such as 3rd-down home DEFENSE). Presentation only.
+    /// </summary>
+    public static void SetRibbonBoardState(Node3D stadium, bool active, Color primaryColor, Color accentColor,
+        float scrollSpeed = 2.4f)
+    {
+        if (stadium.GetNodeOrNull<MeshInstance3D>("LedRibbon")?.Mesh?.SurfaceGetMaterial(0) is ShaderMaterial ribbon)
+        {
+            ribbon.SetShaderParameter("message_active", active ? 1f : 0f);
+            ribbon.SetShaderParameter("accent_color", accentColor);
+            ribbon.SetShaderParameter("scroll_speed", scrollSpeed);
+        }
+
+        if (stadium.GetNodeOrNull<MeshInstance3D>("WallPads")?.Mesh?.SurfaceGetMaterial(0) is ShaderMaterial wall)
+        {
+            wall.SetShaderParameter("event_color", primaryColor);
+            wall.SetShaderParameter("event_mix", active ? 0.55f : 0f);
         }
     }
 
@@ -405,6 +485,21 @@ internal static partial class StadiumPresentation
         material.SetShaderParameter("away", away);
         material.SetShaderParameter("board_height", height);
         material.SetShaderParameter("energy", energy);
+        material.SetShaderParameter("event_color", home);
+        material.SetShaderParameter("event_mix", 0f);
+        return material;
+    }
+
+    private static ShaderMaterial RibbonBoard(Color home, Color away, float height, float energy)
+    {
+        _ribbonShader ??= new Shader { Code = RibbonShaderCode };
+        var material = new ShaderMaterial { Shader = _ribbonShader };
+        material.SetShaderParameter("home", home);
+        material.SetShaderParameter("away", away);
+        material.SetShaderParameter("accent_color", home);
+        material.SetShaderParameter("board_height", height);
+        material.SetShaderParameter("energy", energy);
+        material.SetShaderParameter("message_active", 0f);
         return material;
     }
 
@@ -472,24 +567,82 @@ internal static partial class StadiumPresentation
 
         uniform vec3 home : source_color = vec3(0.2, 0.4, 0.8);
         uniform vec3 away : source_color = vec3(0.8, 0.3, 0.2);
+        uniform vec3 event_color : source_color = vec3(0.2, 0.4, 0.8);
+        uniform float event_mix : hint_range(0.0, 1.0) = 0.0;
         uniform float board_height = 1.2;
         uniform float energy = 1.5;
 
         // Animated team-color graphics in panels; no text or third-party marks.
         void fragment() {
-            float u = UV.x - TIME * 2.5;
+            float u = UV.x - TIME * (2.5 + event_mix * 1.4);
             float v = clamp(UV.y / board_height, 0.0, 1.0);
             float panel = floor(u / 24.0);
             float local = fract(u / 24.0);
             bool alt = mod(panel, 3.0) == 1.0;
-            vec3 base = alt ? away : home;
+            vec3 base = mix(alt ? away : home, event_color, event_mix);
             vec3 col = base * mix(0.35, 1.0, v);
             // Chevron sweep and a bright rule along the top.
-            float chevron = fract(local * 12.0 + abs(v - 0.5) * 1.6 - TIME * 0.6);
+            float chevron = fract(local * 12.0 + abs(v - 0.5) * 1.6 - TIME * (0.6 + event_mix * 0.7));
             col = mix(col, mix(base, vec3(1.0), 0.6), smoothstep(0.82, 0.9, chevron) * 0.7);
             col = mix(col, vec3(0.95), smoothstep(0.88, 0.93, v));
             // Panel seams and the LED pixel grid where it can resolve.
             col *= smoothstep(0.0, 0.004, local) * smoothstep(1.0, 0.996, local);
+            vec2 cell = fract(vec2(UV.x, UV.y) * 45.0) - 0.5;
+            float footprint = length(fwidth(UV)) * 45.0;
+            float dots = mix(smoothstep(0.5, 0.25, length(cell)), 0.6, clamp(footprint, 0.0, 1.0));
+            ALBEDO = vec3(0.02);
+            ROUGHNESS = 0.3;
+            EMISSION = col * energy * (1.0 + 0.18 * event_mix) * (0.55 + 0.45 * dots);
+        }
+        """;
+
+    private const string RibbonShaderCode = """
+        shader_type spatial;
+        render_mode cull_disabled;
+
+        uniform vec3 home : source_color = vec3(0.2, 0.4, 0.8);
+        uniform vec3 away : source_color = vec3(0.8, 0.3, 0.2);
+        uniform vec3 accent_color : source_color = vec3(0.95);
+        uniform sampler2D message_tex : source_color, filter_linear, repeat_disable;
+        uniform float message_active = 0.0;
+        uniform float panel_meters = 17.6;
+        uniform float scroll_speed = 2.4;
+        uniform float board_height = 1.1;
+        uniform float energy = 2.0;
+
+        // Suite fascia ribbon: animated chevron panels when idle, and crisp event-driven messages when active.
+        void fragment() {
+            float v = clamp(UV.y / board_height, 0.0, 1.0);
+            vec3 col;
+            if (message_active > 0.5) {
+                float u = UV.x - TIME * scroll_speed;
+                float local_u = fract(u / panel_meters);
+                // Ring() winds counter-clockwise around the bowl so UV.x runs right-to-left from the field,
+                // while UV.y runs bottom-to-top; flip both so the 2D SubViewport texture reads left-to-right upright.
+                // Derive footprint on continuous UV before fract() so panel wrap seams never spike derivatives.
+                vec2 tex_uv = vec2(1.0 - local_u, 1.0 - v);
+                vec2 dx = clamp(dFdx(vec2(-u / panel_meters, -v)), vec2(-0.02), vec2(0.02));
+                vec2 dy = clamp(dFdy(vec2(-u / panel_meters, -v)), vec2(-0.02), vec2(0.02));
+                vec3 msg = texture(message_tex, clamp(tex_uv + dx * 0.375 + dy * 0.125, vec2(0.0), vec2(1.0))).rgb;
+                msg += texture(message_tex, clamp(tex_uv - dx * 0.375 - dy * 0.125, vec2(0.0), vec2(1.0))).rgb;
+                msg += texture(message_tex, clamp(tex_uv + dx * 0.125 - dy * 0.375, vec2(0.0), vec2(1.0))).rgb;
+                msg += texture(message_tex, clamp(tex_uv - dx * 0.125 + dy * 0.375, vec2(0.0), vec2(1.0))).rgb;
+                col = msg * 0.25;
+                float sweep = exp(-pow((fract(u / panel_meters - TIME * 0.15) - 0.5) * 10.0, 2.0));
+                col += accent_color * sweep * 0.12;
+                col *= smoothstep(0.0, 0.005, local_u) * smoothstep(1.0, 0.995, local_u);
+            } else {
+                float u = UV.x - TIME * 2.5;
+                float panel = floor(u / 24.0);
+                float local = fract(u / 24.0);
+                bool alt = mod(panel, 3.0) == 1.0;
+                vec3 base = alt ? away : home;
+                col = base * mix(0.35, 1.0, v);
+                float chevron = fract(local * 12.0 + abs(v - 0.5) * 1.6 - TIME * 0.6);
+                col = mix(col, mix(base, vec3(1.0), 0.6), smoothstep(0.82, 0.9, chevron) * 0.7);
+                col = mix(col, vec3(0.95), smoothstep(0.88, 0.93, v));
+                col *= smoothstep(0.0, 0.004, local) * smoothstep(1.0, 0.996, local);
+            }
             vec2 cell = fract(vec2(UV.x, UV.y) * 45.0) - 0.5;
             float footprint = length(fwidth(UV)) * 45.0;
             float dots = mix(smoothstep(0.5, 0.25, length(cell)), 0.6, clamp(footprint, 0.0, 1.0));
@@ -556,26 +709,43 @@ internal static partial class StadiumPresentation
         render_mode cull_disabled, diffuse_burley, specular_disabled;
 
         uniform vec3 cap_color : source_color = vec3(0.2, 0.3, 0.6);
+        uniform vec3 away_cap_color : source_color = vec3(0.6, 0.2, 0.2);
+        uniform vec3 home_trim : source_color = vec3(0.95);
+        uniform vec3 away_trim : source_color = vec3(0.95);
         uniform float excitement : hint_range(0.0, 1.0) = 0.45;
-        // Per-team cheering after a score, 0..1; fans pick theirs from the allegiance in COLOR.a.
+        // Per-team cheering and brief score rally-card flash, 0..1; fans pick theirs from allegiance in COLOR.a.
         uniform float home_cheer : hint_range(0.0, 1.0) = 0.0;
         uniform float away_cheer : hint_range(0.0, 1.0) = 0.0;
+        uniform float home_sign : hint_range(0.0, 1.0) = 0.0;
+        uniform float away_sign : hint_range(0.0, 1.0) = 0.0;
 
         varying vec4 traits;
         varying vec3 shirt;
+        varying float home_fan;
         varying float raise;
         varying float cheer;
+        varying float sign_active;
+        varying float sign_wave;
 
         void vertex() {
             traits = INSTANCE_CUSTOM;
             shirt = COLOR.rgb;
-            cheer = COLOR.a > 0.5 ? home_cheer : away_cheer;
+            home_fan = COLOR.a;
+            cheer = home_fan > 0.5 ? home_cheer : away_cheer;
+            float sign_level = home_fan > 0.5 ? home_sign : away_sign;
+            vec3 seat_pos = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+            float bowl_angle = atan(seat_pos.z, seat_pos.x);
+            float wave = 0.5 + 0.5 * sin(bowl_angle * 4.0 - TIME * 5.2 + traits.w * 0.8);
+            sign_wave = wave;
+            float card_holder = step(0.50, fract(traits.x * 13.7 + traits.y * 29.3));
+            sign_active = card_holder * step(0.25, sign_level * mix(0.45, 1.0, wave));
             float phase = traits.w * 6.2832;
             float rate = 2.2 + traits.w * 1.6;
             // Some fans bounce; excitement raises arms across more of the crowd, and a cheer makes them jump.
             VERTEX.y += sin(TIME * rate + phase) * 0.025 * (0.3 + excitement);
             VERTEX.y += max(sin(TIME * rate * 2.4 + phase), 0.0) * 0.16 * cheer * step(0.25, traits.z);
-            raise = step(1.0 - excitement * 0.5 - cheer * 0.72, traits.z);
+            VERTEX.y += max(sin(bowl_angle * 4.0 - TIME * 5.2), 0.0) * 0.08 * sign_level;
+            raise = max(step(1.0 - excitement * 0.5 - cheer * 0.72, traits.z), sign_active);
         }
 
         float capsule(vec2 p, vec2 a, vec2 b, float r) {
@@ -608,32 +778,56 @@ internal static partial class StadiumPresentation
             }
             float body = min(torso, min(neck, arms));
             float d = min(head, body);
+            float card_d = 1e5;
+            vec2 card_sp = vec2(0.0);
+            if (sign_active > 0.5) {
+                float tilt = sin(TIME * 7.5 + traits.w * 12.0) * 0.16;
+                vec2 sc = vec2(sin(TIME * 5.5 + traits.w * 9.0) * 0.03, 0.83 + 0.04 * sign_wave);
+                vec2 sp = p - sc;
+                float ct = cos(tilt), st = sin(tilt);
+                card_sp = vec2(ct * sp.x - st * sp.y, st * sp.x + ct * sp.y);
+                card_d = rbox(card_sp, vec2(0.0), vec2(0.24, 0.16), 0.025);
+                d = min(d, card_d);
+            }
             float aa = max(fwidth(d), 1e-4);
             ALPHA = 1.0 - smoothstep(-aa, aa, d);
             ALPHA_SCISSOR_THRESHOLD = 0.5;
 
-            // Skin from deep brown to fair; hair dark to blond, or a team cap.
-            vec3 skin = mix(vec3(0.20, 0.11, 0.07), vec3(0.80, 0.60, 0.48), traits.x);
-            vec3 hair = mix(vec3(0.03, 0.025, 0.02), vec3(0.45, 0.33, 0.18), fract(traits.y * 7.0) * fract(traits.y * 7.0));
-            bool cap = traits.y > 0.72;
-            vec3 col = shirt;
-            if (head < 0.0 || (neck < 0.0 && torso > 0.0)) {
-                col = skin;
-                float top = p.y - head_c.y;
-                if (head < 0.0 && top > (cap ? 0.015 : 0.03)) {
-                    col = cap ? cap_color * 0.8 : hair;
+            if (sign_active > 0.5 && card_d < 0.005) {
+                vec3 team_card = home_fan > 0.5 ? cap_color : away_cap_color;
+                vec3 trim_card = home_fan > 0.5 ? home_trim : away_trim;
+                bool border = card_d > -0.028;
+                bool chevron_bar = abs(card_sp.y + abs(card_sp.x) * 0.28 - 0.015) < 0.036;
+                vec3 card_col = border ? vec3(0.95) : chevron_bar ? mix(trim_card, vec3(0.96), 0.35) : team_card;
+                ALBEDO = card_col;
+                ROUGHNESS = 0.55;
+                EMISSION = card_col * 0.32;
+                BACKLIGHT = vec3(0.0);
+            } else {
+                // Skin from deep brown to fair; hair dark to blond, or a team cap.
+                vec3 skin = mix(vec3(0.20, 0.11, 0.07), vec3(0.80, 0.60, 0.48), traits.x);
+                vec3 hair = mix(vec3(0.03, 0.025, 0.02), vec3(0.45, 0.33, 0.18), fract(traits.y * 7.0) * fract(traits.y * 7.0));
+                bool cap = traits.y > 0.72;
+                vec3 col = shirt;
+                if (head < 0.0 || (neck < 0.0 && torso > 0.0)) {
+                    col = skin;
+                    float top = p.y - head_c.y;
+                    if (head < 0.0 && top > (cap ? 0.015 : 0.03)) {
+                        col = cap ? (home_fan > 0.5 ? cap_color : away_cap_color) * 0.8 : hair;
+                    }
+                } else if (arms < 0.0 && torso > 0.0) {
+                    // Short sleeves: the forearms show skin.
+                    bool forearm = raise > 0.5 ? p.y > 0.76 : p.y < 0.42;
+                    col = forearm ? skin : shirt * 0.9;
                 }
-            } else if (arms < 0.0 && torso > 0.0) {
-                // Short sleeves: the forearms show skin.
-                bool forearm = raise > 0.5 ? p.y > 0.76 : p.y < 0.42;
-                col = forearm ? skin : shirt * 0.9;
+                // Round the figure: darker at the silhouette and lower down where the row ahead occludes light.
+                float edge = clamp(-d / 0.06, 0.0, 1.0);
+                float occlusion = mix(0.45, 1.0, smoothstep(0.05, 0.6, p.y));
+                ALBEDO = col * mix(0.6, 1.0, edge) * occlusion * 0.8;
+                ROUGHNESS = 0.9;
+                EMISSION = vec3(0.0);
+                BACKLIGHT = col * 0.15;
             }
-            // Round the figure: darker at the silhouette and lower down where the row ahead occludes light.
-            float edge = clamp(-d / 0.06, 0.0, 1.0);
-            float occlusion = mix(0.45, 1.0, smoothstep(0.05, 0.6, p.y));
-            ALBEDO = col * mix(0.6, 1.0, edge) * occlusion * 0.8;
-            ROUGHNESS = 0.9;
-            BACKLIGHT = col * 0.15;
         }
         """;
 }
