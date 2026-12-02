@@ -28,9 +28,12 @@ $movie = Join-Path $OutDir "review.avi"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 # Window flags must come before "--"; everything after it is read by MainMenuRouter.
+# Godot logs "ObjectDB leaked" warnings to stderr; Windows PowerShell 5.1 treats that as fatal under "Stop".
+$ErrorActionPreference = "Continue"
 & $GodotExe --path (Join-Path $repoRoot "src/OpenGridiron.Client") `
     --write-movie $movie --fixed-fps 30 --resolution 1280x720 `
     -- --review-movie $OutDir --review-frames $Frames
+$ErrorActionPreference = "Stop"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Get-Content (Join-Path $OutDir "capture-log.txt") | Select-String "^(fixture|final)"
