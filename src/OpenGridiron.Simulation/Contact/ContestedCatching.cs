@@ -213,42 +213,22 @@ internal static class ContestedCatching
             }
 
             CatchAttributes skill = skills[participantIndex];
-            float chance = ExecutionChance(candidate.Opportunity, skill);
-            if (fullFieldContest)
-            {
-                if (!candidate.Defender)
-                {
-                    if (hasDefenderContester)
-                    {
-                        chance *= 0.50f;
-                    }
-                    else
-                    {
-                        // In a full game an uncontested receiver finishes most catches the drill execution roll
-                        // would miss (a receiver who cannot catch still cannot); how close the nearest defender
-                        // is at the catch point decides the rest.
-                        chance = (1f - MathF.Pow(1f - chance, OpenCatchMissExponent)) *
-                            TightWindowFactor(nearestDefenderMeters, throwDistanceMeters);
-                    }
-                }
-                else
-                {
-                    chance = Math.Clamp(chance * 1.25f, 0f, 0.72f);
-                }
-            }
+            float chance = ContestChance(candidate, skill);
 
             double roll = random.NextUnitInterval();
             if (roll < chance)
             {
                 if (simultaneousCatchToOffense)
                 {
+                    // A same-fraction opponent catches simultaneously when this same roll also beats his own
+                    // scaled chance: one draw per contest step, and the same odds as the main path.
                     for (int j = i + 1; j < ordered.Length &&
                         MathF.Abs(ordered[j].Opportunity.Fraction - candidate.Opportunity.Fraction) <= 0.0001f; j++)
                     {
                         CatchCandidate other = ordered[j];
                         int otherIndex = FindParticipantIndex(participants, other.Slot);
                         if (other.Defender != candidate.Defender && !contactImpaired[otherIndex] &&
-                            random.NextUnitInterval() < ExecutionChance(other.Opportunity, skills[otherIndex]))
+                            roll < ContestChance(other, skills[otherIndex]))
                         {
                             PlayerId offensiveWinner = candidate.Defender ? other.Player : candidate.Player;
                             return new ContestResolution(ContestOutcome.ContestedCatch, offensiveWinner, null,
@@ -292,6 +272,28 @@ internal static class ContestedCatching
 
         return new ContestResolution(
             ContestOutcome.DroppedContest, default, null, Vector3.Zero, CatchReason.SkillError);
+
+        float ContestChance(in CatchCandidate contestant, CatchAttributes contestantSkill)
+        {
+            float chance = ExecutionChance(contestant.Opportunity, contestantSkill);
+            if (!fullFieldContest)
+            {
+                return chance;
+            }
+
+            if (contestant.Defender)
+            {
+                return Math.Clamp(chance * 1.25f, 0f, 0.72f);
+            }
+
+            // In a full game an uncontested receiver finishes most catches the drill execution roll would miss
+            // (a receiver who cannot catch still cannot); how close the nearest defender is at the catch point
+            // decides the rest.
+            return hasDefenderContester
+                ? chance * 0.50f
+                : (1f - MathF.Pow(1f - chance, OpenCatchMissExponent)) *
+                    TightWindowFactor(nearestDefenderMeters, throwDistanceMeters);
+        }
     }
 
     private static int CollectCore(
