@@ -102,6 +102,42 @@ public sealed class QuarterbackFlightTimeTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// GF-26: a strong arm with full velocity preference used to fire 5-15 yard bullets near 29 m/s, above the
+    /// receiver catch envelope, so the ball passed through the receiver and landed several metres long.
+    /// </summary>
+    [Theory]
+    [InlineData(5f)]
+    [InlineData(10f)]
+    [InlineData(15f)]
+    public void StrongArmShortBulletStaysCatchable(float yards)
+    {
+        Vector3 target = new(yards * MetersPerYard, 0, 1.35f);
+        ThrowPlan plan = QuarterbackFixture.Plan(
+            target, PassStyle.Bullet, preference: 1, skill: QuarterbackFixture.FullConfidence(maximumSpeed: 34));
+        // Ball speed when it reaches the receiver's distance, which is what the catch envelope judges
+        // (about 24 m/s relative for a reference-tracking receiver).
+        const float step = 1f / 240f;
+        float seconds = 0f;
+        Vector3 previous = QuarterbackFixture.ReleasePoint;
+        Vector3 position = previous;
+        while (position.X < target.X && seconds < 3f)
+        {
+            seconds += step;
+            previous = position;
+            position = FootballPhysics.PredictPosition(
+                QuarterbackFixture.ReleasePoint, plan.Velocity, FootballProperties.Reference,
+                QuarterbackFixture.StepSeconds, seconds);
+        }
+
+        float arrival = Vector3.Distance(position, previous) / step;
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture,
+            $"{yards} yd bullet release {plan.Velocity.Length():F2} m/s, arrival {arrival:F2} m/s"));
+        Assert.True(plan.Reachable);
+        Assert.True(arrival <= 24f, $"{yards} yd strong-arm bullet arrived at {arrival:F2} m/s.");
+        Assert.True(QuarterbackFixture.ClosestApproach(QuarterbackFixture.ReleasePoint, plan, target) < 0.75f);
+    }
+
     private static void AssertBand(PassStyle style, float yards, float minimum, float maximum, QuarterbackAttributes skill)
     {
         float seconds = Measure(style, yards, skill).Seconds;
