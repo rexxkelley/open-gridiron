@@ -36,6 +36,7 @@ internal static class OffenseCoordination
     private const float RunPassOptionThrowThreshold = 1.10f;
     private const float RunPassOptionGiveThreshold = 0.90f;
     private const float RunPassOptionKeepFallbackMeters = 2.4f;
+    private const float ScreenReadKey = -1000f;
 
     /// <summary>Resolves the authored non-QB carrier for a designed handoff.</summary>
     internal static int HandoffSlot(PlayDefinition offense)
@@ -281,10 +282,17 @@ internal static class OffenseCoordination
                 continue;
             }
 
-            // Skip receivers who haven't cleared the LOS yet on deep routes unless urgent pressure
+            // Skip receivers who haven't cleared the LOS yet on deep routes unless urgent pressure. A designed
+            // screen (caught at or behind the line) is in its window once the receiver reaches its own route
+            // depth, within the route arrival radius.
             Vector2 recPos = Planar(receiver);
             float routeDepth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
             float minReleaseX = MathF.Min(routeDepth * 0.38f, 4.5f);
+            float designedCatchX = DesignedCatchX(slotDef, assignment);
+            if (designedCatchX <= 0f)
+            {
+                minReleaseX = designedCatchX - ReceiverRoutes.ArrivalRadiusMeters;
+            }
             if (!urgentPressure && recPos.X < minReleaseX && tick < firstReadTick + 28)
             {
                 continue;
@@ -1155,6 +1163,23 @@ internal static class OffenseCoordination
         return new MoveIntent(-tempo, 0, Sprint: false, KeepFacing: true);
     }
 
+    /// <summary>
+    /// Play-frame X of the deepest point of the authored route. At or behind the line (zero) it is a designed
+    /// screen: thrown behind the line on purpose, so it is read first and readable before it crosses.
+    /// </summary>
+    private static float DesignedCatchX(PlaySlot slot, PlayAssignment assignment)
+    {
+        Span<Vector2> points = stackalloc Vector2[8];
+        int count = ReceiverRoutes.ScaledWaypoints(assignment.Route, assignment.DepthMeters, points);
+        float depth = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            depth = MathF.Max(depth, points[i].X);
+        }
+
+        return slot.AlignmentMeters.X + depth;
+    }
+
     private static int BuildProgressionOrder(PlayDefinition offense, ulong seed, Span<int> slots)
     {
         // Sort primary PassRoute receivers by authored depth (shallow/rhythm first, with seed tie-variation
@@ -1178,8 +1203,10 @@ internal static class OffenseCoordination
             }
 
             float depth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
-            // Quick game reads short-to-deep; verticals/levels alternate high-low by seed
-            float key = deepFirst && depth >= 10f ? -depth : depth;
+            // Quick game reads short-to-deep; verticals/levels alternate high-low by seed. A designed screen is
+            // the primary read either way: its window is early and the deep routes only clear it out.
+            float key = DesignedCatchX(slotDef, assignment) <= 0f ? ScreenReadKey + depth
+                : deepFirst && depth >= 10f ? -depth : depth;
             candidates[count] = assignment.Slot;
             keys[count] = key;
             count++;
