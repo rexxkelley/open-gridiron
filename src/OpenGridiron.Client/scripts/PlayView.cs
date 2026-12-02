@@ -573,6 +573,9 @@ internal sealed class PlayView
 
     public void OnUiSound(PlayUiSound kind) => _audio.OnUiClick(kind);
 
+    public void OnThirdDownCrowdBuild(bool active, float intensity = 0.75f) =>
+        _audio.OnThirdDownCrowdBuild(active, intensity);
+
     /// <summary>Updates manual control focus and smoothly glides the camera without jarring teleports.</summary>
     public void SetManualControl(PlayerId controlledPlayer, bool controllingDefense, bool smoothCamera = true)
     {
@@ -674,6 +677,7 @@ internal sealed class PlayView
         _assignmentLabelsDirty = true;
         _lastHudTick = -1;
         _audio.StopAll();
+        _audio.ResetPlayState();
         if (FilmVisible)
         {
             UpdateAssignmentLabels();
