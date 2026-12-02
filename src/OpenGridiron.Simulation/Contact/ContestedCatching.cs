@@ -14,6 +14,7 @@ namespace OpenGridiron.Simulation.Contact;
 /// </summary>
 internal static class ContestedCatching
 {
+    private const float SimultaneousWindow = 0.0001f;
     private const float OpenCatchMissExponent = 1.6f;
     private const float TightWindowMeters = 2.5f;
     private const float TightestWindowMeters = 0.5f;
@@ -118,8 +119,8 @@ internal static class ContestedCatching
         CollectCore(from, to, ballVelocity, previousParticipants, currentParticipants, skills, defenderFlags, buffer, flagDefenders: true);
 
     /// <summary>
-    /// Resolves a contest in arbitration order. Exactly one seeded draw is consumed for each candidate that
-    /// reaches skill execution; a contact-impaired candidate short-circuits to
+    /// Resolves a contest in arbitration order. One seeded draw resolves each mixed simultaneous group or
+    /// candidate that reaches skill execution; a contact-impaired candidate short-circuits to
     /// <see cref="ContestOutcome.ContactIncompletion"/> without a draw. The first success owns the ball. A
     /// failed defender consumes the same single draw for its catch attempt and deflection decision; a
     /// deflection removes later candidates and returns a bounded velocity derived from the actual ball
@@ -201,6 +202,9 @@ internal static class ContestedCatching
         }
 
         Span<bool> resolved = stackalloc bool[ordered.Length];
+        resolved.Clear();
+        Span<int> simultaneousMembers = stackalloc int[ordered.Length];
+        Span<float> simultaneousChances = stackalloc float[ordered.Length];
         for (int i = 0; i < ordered.Length; i++)
         {
             if (resolved[i])
@@ -221,76 +225,95 @@ internal static class ContestedCatching
             CatchAttributes skill = skills[participantIndex];
             float chance = ContestChance(candidate, skill);
 
-            // D-058(e): when a non-impaired opposing candidate arrives within the simultaneous-catch window,
-            // resolve the pair with one uniform draw partitioned into mutually exclusive independent joint
-            // events so odds are order-invariant and monotonic in receiver advantage (ties go to the offense):
-            //   [0, pR * pD)            -> Simultaneous catch (offense)
-            //   [pR * pD, pR)           -> Clean contested catch (offense)
-            //   [pR, 1 - pD * (1 - pR)) -> Neither catches (deflection checked on normalized residual)
-            //   [1 - pD * (1 - pR), 1)  -> Interception (defense)
-            int opponentOrderIndex = -1;
+            int groupEnd = i + 1;
+            bool hasOpponent = false;
             if (simultaneousCatchToOffense)
             {
-                const float simultaneousWindow = 0.0001f;
-                for (int j = i + 1; j < ordered.Length; j++)
+                for (; groupEnd < ordered.Length; groupEnd++)
                 {
-                    CatchCandidate other = ordered[j];
-                    float gap = MathF.Abs(other.Opportunity.Fraction - candidate.Opportunity.Fraction);
-                    if (gap > simultaneousWindow && PredicateMargins.Observer is null)
+                    CatchCandidate other = ordered[groupEnd];
+                    float gap = other.Opportunity.Fraction - candidate.Opportunity.Fraction;
+                    bool withinWindow = gap <= SimultaneousWindow;
+                    if (!withinWindow && PredicateMargins.Observer is null)
                     {
                         break;
                     }
 
-                    if (resolved[j] || other.Defender == candidate.Defender ||
-                        contactImpaired[FindParticipantIndex(participants, other.Slot)])
+                    int otherIndex = FindParticipantIndex(participants, other.Slot);
+                    if (resolved[groupEnd] || contactImpaired[otherIndex])
                     {
+                        if (!withinWindow)
+                        {
+                            break;
+                        }
+
+                        simultaneousMembers[groupEnd] = -1;
                         continue;
                     }
 
-                    // The list is ordered by fraction. Its first eligible opponent is the only
-                    // candidate that can determine whether this attempt uses the joint draw.
                     PredicateMargins.Observe(MarginSite.SimultaneousCatchWindow,
-                        candidate.Player.Value, gap, simultaneousWindow);
-                    if (gap <= simultaneousWindow)
+                        candidate.Player.Value, gap, SimultaneousWindow);
+                    if (!withinWindow)
                     {
-                        opponentOrderIndex = j;
+                        break;
                     }
-                    break;
+
+                    hasOpponent |= other.Defender != candidate.Defender;
+                    simultaneousMembers[groupEnd] = otherIndex;
                 }
             }
 
-            if (opponentOrderIndex >= 0)
+            if (hasOpponent)
             {
-                resolved[i] = true;
-                resolved[opponentOrderIndex] = true;
-                CatchCandidate opponent = ordered[opponentOrderIndex];
-                int opponentIndex = FindParticipantIndex(participants, opponent.Slot);
-                CatchAttributes opponentSkill = skills[opponentIndex];
-                float opponentChance = ContestChance(opponent, opponentSkill);
+                // D-070: pool all eligible catches within the earliest candidate's window. Each side's
+                // probability is the chance that any of its candidates catches independently. Offense
+                // wins a simultaneous catch, so defense can intercept only if every receiver misses.
+                simultaneousMembers[i] = participantIndex;
+                float offenseChance = 0f;
+                float defenseChance = 0f;
+                for (int j = i; j < groupEnd; j++)
+                {
+                    int memberIndex = simultaneousMembers[j];
+                    if (memberIndex < 0)
+                    {
+                        simultaneousChances[j] = -1f;
+                        continue;
+                    }
 
-                CatchCandidate offense = candidate.Defender ? opponent : candidate;
-                CatchCandidate defense = candidate.Defender ? candidate : opponent;
-                int defenseIndex = candidate.Defender ? participantIndex : opponentIndex;
-                CatchAttributes defenseSkill = candidate.Defender ? skill : opponentSkill;
-                float offenseChance = candidate.Defender ? opponentChance : chance;
-                float defenseChance = candidate.Defender ? chance : opponentChance;
+                    float memberChance = j == i ? chance : ContestChance(ordered[j], skills[memberIndex]);
+                    simultaneousChances[j] = memberChance;
+                    resolved[j] = true;
+                    if (ordered[j].Defender)
+                    {
+                        defenseChance = AnyCatchChance(defenseChance, memberChance);
+                    }
+                    else
+                    {
+                        offenseChance = AnyCatchChance(offenseChance, memberChance);
+                    }
+                }
 
+                ReadOnlySpan<CatchCandidate> group = ordered[i..groupEnd];
+                ReadOnlySpan<float> chances = simultaneousChances[i..groupEnd];
                 double jointRoll = random.NextUnitInterval(DrawSite.ContestedCatchExecution, candidate.Player.Value);
                 float simultaneousCutoff = offenseChance * defenseChance;
                 PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value,
                     jointRoll, simultaneousCutoff, 1.0);
-                if (jointRoll < simultaneousCutoff)
+                bool simultaneous = jointRoll < simultaneousCutoff;
+                if (!simultaneous)
                 {
-                    return new ContestResolution(ContestOutcome.ContestedCatch, offense.Player, null,
-                        Vector3.Zero, CatchReason.None, Simultaneous: true);
+                    PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value,
+                        jointRoll, offenseChance, 1.0);
                 }
 
-                PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value,
-                    jointRoll, offenseChance, 1.0);
                 if (jointRoll < offenseChance)
                 {
-                    return new ContestResolution(ContestOutcome.ContestedCatch, offense.Player, null,
-                        Vector3.Zero, CatchReason.None, Simultaneous: false);
+                    double offenseRoll = simultaneous
+                        ? jointRoll / simultaneousCutoff * offenseChance
+                        : (jointRoll - simultaneousCutoff) / (offenseChance - simultaneousCutoff) * offenseChance;
+                    PlayerId winner = SimultaneousWinner(group, chances, defender: false, offenseRoll);
+                    return new ContestResolution(ContestOutcome.ContestedCatch, winner, null,
+                        Vector3.Zero, CatchReason.None, Simultaneous: simultaneous);
                 }
 
                 float interceptionStart = 1f - defenseChance * (1f - offenseChance);
@@ -298,27 +321,42 @@ internal static class ContestedCatching
                     jointRoll, interceptionStart, 1.0);
                 if (jointRoll >= interceptionStart)
                 {
-                    return new ContestResolution(ContestOutcome.Interception, defense.Player, null,
-                        Vector3.Zero, CatchReason.None, Simultaneous: false);
+                    double defenseRoll = (1.0 - jointRoll) / (1.0 - interceptionStart) * defenseChance;
+                    PlayerId winner = SimultaneousWinner(group, chances, defender: true, defenseRoll);
+                    return new ContestResolution(ContestOutcome.Interception, winner, null,
+                        Vector3.Zero, CatchReason.None);
                 }
 
                 float missWidth = interceptionStart - offenseChance;
                 float jointResidual = missWidth > 1e-6f
                     ? Math.Clamp((float)((jointRoll - offenseChance) / missWidth), 0f, 1f)
                     : 0f;
-                if (!ShouldDeflect(defense, defenseSkill, participants[defenseIndex], jointResidual, fullFieldContest))
+                // On a joint miss, preserve arbitration order for the defenders' deflection attempts.
+                for (int j = i; j < groupEnd; j++)
                 {
-                    continue;
+                    CatchCandidate defense = ordered[j];
+                    if (!defense.Defender || simultaneousChances[j] < 0f)
+                    {
+                        continue;
+                    }
+
+                    int defenseIndex = simultaneousMembers[j];
+                    if (!ShouldDeflect(defense, skills[defenseIndex], participants[defenseIndex], jointResidual, fullFieldContest))
+                    {
+                        continue;
+                    }
+
+                    BallSnapshot jointImpact = sweepStart is { } jointStart
+                        ? ball with { PositionMeters = Vector3.Lerp(jointStart, ball.PositionMeters, defense.Opportunity.Fraction) }
+                        : ball;
+                    Vector3 jointDeflection = DeflectionVelocity(
+                        jointImpact, participants[defenseIndex], defense.Opportunity, jointResidual);
+                    return new ContestResolution(
+                        ContestOutcome.PassDeflected, default, defense.Player, jointDeflection, CatchReason.SkillError)
+                    { DeflectionPositionMeters = jointImpact.PositionMeters };
                 }
 
-                BallSnapshot jointImpact = sweepStart is { } jointStart
-                    ? ball with { PositionMeters = Vector3.Lerp(jointStart, ball.PositionMeters, defense.Opportunity.Fraction) }
-                    : ball;
-                Vector3 jointDeflection = DeflectionVelocity(
-                    jointImpact, participants[defenseIndex], defense.Opportunity, jointResidual);
-                return new ContestResolution(
-                    ContestOutcome.PassDeflected, default, defense.Player, jointDeflection, CatchReason.SkillError)
-                { DeflectionPositionMeters = jointImpact.PositionMeters };
+                continue;
             }
 
             double roll = random.NextUnitInterval(DrawSite.ContestedCatchExecution, candidate.Player.Value);
@@ -382,6 +420,34 @@ internal static class ContestedCatching
                 : (1f - MathF.Pow(1f - chance, OpenCatchMissExponent)) *
                     TightWindowFactor(nearestDefenderMeters, throwDistanceMeters);
         }
+    }
+
+    private static float AnyCatchChance(float earlierChance, float chance) =>
+        earlierChance == 0f ? chance : 1f - (1f - earlierChance) * (1f - chance);
+
+    private static PlayerId SimultaneousWinner(ReadOnlySpan<CatchCandidate> group, ReadOnlySpan<float> chances,
+        bool defender, double roll)
+    {
+        float cumulativeChance = 0f;
+        PlayerId lastPossibleWinner = default;
+        for (int i = 0; i < group.Length; i++)
+        {
+            if (group[i].Defender != defender || chances[i] <= 0f)
+            {
+                continue;
+            }
+
+            // This candidate wins when it catches and every earlier candidate on its side misses.
+            lastPossibleWinner = group[i].Player;
+            cumulativeChance = AnyCatchChance(cumulativeChance, chances[i]);
+            if (roll < cumulativeChance)
+            {
+                return lastPossibleWinner;
+            }
+        }
+
+        // The rescaled roll can land on the group's upper endpoint due to rounding.
+        return lastPossibleWinner;
     }
 
     private static int CollectCore(

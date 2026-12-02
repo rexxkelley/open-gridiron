@@ -193,6 +193,53 @@ public sealed class SimultaneousCatchTests
             $"simultaneous and receiver-earlier INT rates should match up to sampling variance (simultaneous={simultaneousInts}, recEarlier={recEarlierInts})");
     }
 
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 0)]
+    [InlineData(true, 1)]
+    public void MovingAnyReceiverCloserCannotIncreaseSimultaneousInterceptions(bool includeWeakReceiver, int movingSlot)
+    {
+        ContactBody receiver = ContestScenario.Receiver(0, new PlayerId(3), Vector3.Zero, BallVelocity);
+        ContactBody weakReceiver = ContestScenario.Receiver(1, new PlayerId(4), Vector3.Zero, BallVelocity);
+        ContactBody defender = ContestScenario.Defender(2, new PlayerId(14), Vector3.Zero);
+        ContactBody[] participants = [receiver, weakReceiver, defender];
+        CatchAttributes[] skills = [ContestScenario.SureHands, new(Hands: 0.2f, Tracking: 1f), ContestScenario.SureHands];
+        CatchCandidate[] candidates =
+        [
+            new(0, receiver.Player, Opportunity(0.10f), Defender: false),
+            new(1, weakReceiver.Player, Opportunity(0.30f), Defender: false),
+            new(2, defender.Player, Opportunity(0.20f), Defender: true)
+        ];
+        BallSnapshot ball = ContestScenario.Ball(Vector3.Zero, BallVelocity);
+        int far = CountInterceptions(0.30f);
+        int near = CountInterceptions(0.05f);
+        Assert.True(near <= far, $"Receiver {movingSlot} moving closer increased interceptions from {far} to {near}.");
+
+        int CountInterceptions(float distance)
+        {
+            CatchCandidate[] contest = (CatchCandidate[])candidates.Clone();
+            contest[movingSlot] = contest[movingSlot] with { Opportunity = Opportunity(distance) };
+            if (!includeWeakReceiver)
+            {
+                contest = [contest[0], contest[2]];
+            }
+
+            int interceptions = 0;
+            for (ulong seed = 0; seed < 1000; seed++)
+            {
+                var random = new SplitMix64(seed);
+                ContestResolution result = ContestedCatching.Resolve(contest, participants, skills, ball,
+                    [false, false, false], ref random, simultaneousCatchToOffense: true, fullFieldContest: true);
+                if (result.Outcome == ContestOutcome.Interception)
+                {
+                    interceptions++;
+                }
+            }
+
+            return interceptions;
+        }
+    }
+
     private static ContestResolution Resolve(ulong seed, float defenderDistance, float receiverDistance,
         out double roll, out ulong state, float receiverQuality = 1f, float defenderQuality = 1f,
         float receiverFraction = 0.5f, float defenderFraction = 0.5f)
