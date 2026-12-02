@@ -270,6 +270,10 @@ score, every result cue and a SHA-256 over them; two runs on the same build must
 `look` lines record the live renderer, anti-aliasing and the effective `WorldEnvironment` (tonemap, SSAO, SSIL, glow,
 colour adjustment) and the vignette, which shows whether the M7 grade is active in the capture.
 
+For close-up animation review, `-- --animation-review` runs one athlete through every presentation action with a
+fixed camera per beat and prints each beat's movie frame (see
+[M7 animation polish](milestones/M7-animation-polish.md#2026-12-01-quality-pass)).
+
 Equivalent manual command (the window flags precede `--`, the review flags follow it):
 
 ```powershell

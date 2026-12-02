@@ -26,7 +26,7 @@ M2-06 art package, implemented from the frozen [M2 passing contract](M2-passing-
 | `ReceiveSnap` | 0.800 s | 1–25 | No | Shotgun snap reception | Hands reach forward at 0–0.3 s, pull the ball to the chest at 0.4–0.6 s, settle at 0.8 s. |
 | `Dropback` | 1.200 s | 1–37 | No | In-place three-step QB drop | Right, left, right kick-slide steps; ends in a set stance with the feet back and the root fixed. |
 | `Carry` | 0.800 s | 1–25 | Yes | Ball-carrier stride | Left contact at frame 1, right contact at frame 13; right hand at the ribs, left arm pumps; endpoints match. |
-| `Throw` | 1.000 s | 1–31 | No | Right-handed release | Windup through frames 7–13, release pose at frame 19 (0.60 s), follow-through by 23, balanced settle at 31. |
+| `Throw` | 1.000 s | 1–31 | No | Right-handed release | Gather by frame 5, ball cocked behind the ear by 9, release at frame 12 (0.367 s), follow-through across the body by 20, settle at 31 (2026-12-01 revision). |
 | `CatchRun` | 1.200 s | 1–37 | No | Catch and transition to run | Full reach at frame 7, catch at 12 (0.37 s), tuck by 21, running contacts at 26 and 31. |
 | `CatchHigh` | 0.900 s | 1–28 | No | Above-helmet catch | Both hands reach to 1.88 m at frame 7, gather at 11, pull to the chest by 22, ready at 28. |
 | `CatchLow` | 0.900 s | 1–28 | No | Low scoop | Deep crouch at frame 6, hands at 0.62 m at 11, gather at 16, chest by 22, ready at 28. |
@@ -35,7 +35,7 @@ Loop seams for `PreSnap` and `Carry` match all 19 bone matrices within 1e-5. One
 
 The [M7 animation pass](M7-animation-polish.md) updates pose interpolation and elbow tracking across these actions. The table retains the original timing markers.
 
-The [M7 football actions follow-up](M7-football-actions.md) adds `ThrowBullet`, `ThrowLob`, `ThrowRunLeft` and `ThrowRunRight` and revises the original delivery. The action library now contains twelve clips.
+The [M7 football actions follow-up](M7-football-actions.md) adds `ThrowBullet`, `ThrowLob`, `ThrowRunLeft` and `ThrowRunRight` and revises the original delivery. The action library now contains twelve clips. The [2026-12-01 quality pass](M7-animation-polish.md#2026-12-01-quality-pass) re-authors all five throws so the release wrist meets the simulation's release origin; every release row below is that one target.
 
 ### Right-hand placement reference
 
@@ -46,12 +46,12 @@ Approximate `HandSocket.R` positions in Blender armature space at M1 reference h
 | Chest hold (`PreSnap`, `Dropback`) | 1 | (−0.058, −0.162, 1.242) |
 | Snap secured (`ReceiveSnap`) | 18 | (−0.055, −0.171, 1.245) |
 | Carry contact (`Carry`) | 1 | (−0.210, −0.090, 1.140) |
-| Touch windup (`Throw`) | 13 | (−0.348, 0.121, 1.656) |
-| Touch release (`Throw`) | 19 | (−0.240, −0.352, 1.670) |
-| Bullet release (`ThrowBullet`) | 13 | (−0.244, −0.363, 1.585) |
-| Lob release (`ThrowLob`) | 19 | (−0.235, −0.318, 1.806) |
-| Left rollout release (`ThrowRunLeft`) | 11 | (−0.217, −0.364, 1.630) |
-| Right rollout release (`ThrowRunRight`) | 11 | (−0.277, −0.364, 1.630) |
+| Touch ball cocked (`Throw`) | 9 | (−0.310, 0.190, 1.600) |
+| Touch release (`Throw`) | 12 | (−0.165, −0.170, 1.483) |
+| Bullet release (`ThrowBullet`) | 10 | (−0.165, −0.170, 1.483) |
+| Lob release (`ThrowLob`) | 14 | (−0.165, −0.170, 1.483) |
+| Left rollout release (`ThrowRunLeft`) | 11 | (−0.165, −0.170, 1.483) |
+| Right rollout release (`ThrowRunRight`) | 11 | (−0.165, −0.170, 1.483) |
 | Catch extension (`CatchRun`) | 12 | (−0.053, −0.400, 1.488) |
 | Catch tuck (`CatchRun`) | 21 | (−0.211, −0.083, 1.160) |
 | High reach (`CatchHigh`) | 7 | (−0.089, −0.189, 1.882) |

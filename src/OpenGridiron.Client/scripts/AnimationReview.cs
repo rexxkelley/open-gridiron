@@ -3,8 +3,8 @@
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
-using NVector3 = System.Numerics.Vector3;
 using NQuaternion = System.Numerics.Quaternion;
+using NVector3 = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
 
