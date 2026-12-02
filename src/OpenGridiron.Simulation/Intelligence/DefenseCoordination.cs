@@ -39,6 +39,8 @@ internal static class DefenseCoordination
     private const float RunActionBackfieldMeters = -2.5f;
     private const float RunActionMeshWidthMeters = 2.25f;
     private const float RunActionLinebackerFloorMeters = 1.6f;
+    // A down lineman reading run holds no deeper into the backfield than this, just past the line.
+    private const float RunActionLineHoldMeters = 0.3f;
     private const float RunActionSafetyFloorMeters = 5f;
 
     internal static DefenseIntent PlanForPlay(
@@ -120,6 +122,12 @@ internal static class DefenseCoordination
         // 4. Pass / Base Play Execution by Assignment
         if (assignment.Kind == AssignmentKind.Rush)
         {
+            if (TryPlanLineRunActionRead(slot, initialOffenseAlignments, previous, self, ball, tick, profile, fullField,
+                    out DefenseIntent lineRead, out diagnostic))
+            {
+                return lineRead;
+            }
+
             return PlanPassRush(
                 assignment, slot, rosterSlots, rosterAssignments, previous, self, carrier, tick, seed, profile, fullField,
                 out diagnostic);
@@ -251,23 +259,8 @@ internal static class DefenseCoordination
         bool underneath = assignment.ZoneCenter.X < 10f && assignment.DepthMeters < 11f;
         bool keysBackfield = slot.Role == PositionRole.Linebacker ||
             (slot.Role == PositionRole.Safety && underneath);
-        if (!keysBackfield || !underneath || tick < RunActionFirstTick || tick >= RunActionReadEndTick(profile) ||
-            ball.Phase != BallPhase.Possessed || ball.Owner is not { Value: QuarterbackSlot + 1 } ||
-            initialOffenseAlignments.Length <= QuarterbackSlot)
-        {
-            return false;
-        }
-
-        PlayerSnapshot? passer = FindPlayer(previous, QuarterbackSlot + 1);
-        if (passer is null ||
-            Vector2.Distance(Planar(passer.PositionMeters), initialOffenseAlignments[QuarterbackSlot]) >
-            RunActionQuarterbackDriftMeters)
-        {
-            return false;
-        }
-
-        PlayerSnapshot? runner = FindRunActionBack(previous, initialOffenseAlignments, passer);
-        if (runner is null)
+        if (!keysBackfield || !underneath ||
+            RunActionBack(initialOffenseAlignments, previous, ball, tick, profile) is not { } runner)
         {
             return false;
         }
@@ -284,6 +277,69 @@ internal static class DefenseCoordination
             Vector2.Distance(selfPos, backPos), 0f);
         intent = new DefenseIntent(Seek(selfPos, aim, safety ? 0.55f : 0.8f, allowSprint: false), default);
         return true;
+    }
+
+    /// <summary>
+    /// A down lineman reads the same run action: while the back shows run and the quarterback is still at the
+    /// exchange, he plays his gap at the line instead of rushing upfield, and starts his rush once he reads pass.
+    /// This is the pass rush a play-action fake buys; a real handoff looks identical until the exchange.
+    /// </summary>
+    private static bool TryPlanLineRunActionRead(
+        PlaySlot slot,
+        Vector2[] initialOffenseAlignments,
+        MatchSnapshot previous,
+        PlayerSnapshot self,
+        BallSnapshot ball,
+        int tick,
+        PlayerIntelligenceProfile profile,
+        bool fullField,
+        out DefenseIntent intent,
+        out PlayerDecisionDiagnostic diagnostic)
+    {
+        intent = default;
+        diagnostic = default;
+        if (slot.Role is not (PositionRole.End or PositionRole.DefensiveTackle) ||
+            RunActionBack(initialOffenseAlignments, previous, ball, tick, profile) is not { } runner)
+        {
+            return false;
+        }
+
+        Vector2 selfPos = Planar(self.PositionMeters);
+        Vector2 backPos = Planar(runner.PositionMeters);
+        Vector2 aim = ClampField(new Vector2(
+            MathF.Min(selfPos.X, RunActionLineHoldMeters),
+            selfPos.Y + (backPos.Y - selfPos.Y) * 0.2f), fullField);
+        diagnostic = new PlayerDecisionDiagnostic(
+            self.PlayerId, DecisionReason.RunGapFit, runner.PlayerId, aim, 0.5f,
+            Vector2.Distance(selfPos, backPos), 0f);
+        intent = new DefenseIntent(Seek(selfPos, aim, 0.8f, allowSprint: false), default);
+        return true;
+    }
+
+    /// <summary>
+    /// The back showing run while the quarterback is still at the exchange and the defender's read window is open;
+    /// null once the ball leaves the quarterback, he drifts off the exchange, or the defender has read pass.
+    /// </summary>
+    private static PlayerSnapshot? RunActionBack(
+        Vector2[] initialOffenseAlignments, MatchSnapshot previous, BallSnapshot ball, int tick,
+        PlayerIntelligenceProfile profile)
+    {
+        if (tick < RunActionFirstTick || tick >= RunActionReadEndTick(profile) ||
+            ball.Phase != BallPhase.Possessed || ball.Owner is not { Value: QuarterbackSlot + 1 } ||
+            initialOffenseAlignments.Length <= QuarterbackSlot)
+        {
+            return null;
+        }
+
+        PlayerSnapshot? passer = FindPlayer(previous, QuarterbackSlot + 1);
+        if (passer is null ||
+            Vector2.Distance(Planar(passer.PositionMeters), initialOffenseAlignments[QuarterbackSlot]) >
+            RunActionQuarterbackDriftMeters)
+        {
+            return null;
+        }
+
+        return FindRunActionBack(previous, initialOffenseAlignments, passer);
     }
 
     /// <summary>

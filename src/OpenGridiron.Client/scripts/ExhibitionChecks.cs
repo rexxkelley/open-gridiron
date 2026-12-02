@@ -229,7 +229,7 @@ internal static class ExhibitionChecks
             HomeControl: ControlMode.Ai,
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
-            Seed: 77,
+            Seed: 78,
             QuarterLengthSeconds: 120,
             OvertimeEnabled: false);
 
