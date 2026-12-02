@@ -120,13 +120,16 @@ pub struct Vec3 {
 
 // Association order checked against .NET 10.0.103 x64 over 50k random vectors (bit-exact):
 // Dot = (x*x' + y*y') + z*z', Length = sqrt(LengthSquared), Normalize = v / Length.
-// Still to be confirmed on the Tier-1 table: GOLDEN-PENDING: numerics.json
+// Confirmed bit-exact on all 87 rows of numerics.json (`playlab-cli numerics-vectors`), which
+// also showed that .NET Dot never returns -0: x64 `dpps` adds the zeroed padding lanes, so the
+// sum gets `+ 0.0` (-0 -> +0, every other value unchanged). See `dot` below.
 impl Vec2 {
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
+    /// `+ 0.0` reproduces .NET's padded-lane add: a -0 sum becomes +0 (numerics.json).
     pub fn dot(self, o: Self) -> f32 {
-        self.x * o.x + self.y * o.y
+        (self.x * o.x + self.y * o.y) + 0.0
     }
     pub fn length_squared(self) -> f32 {
         self.dot(self)
@@ -151,8 +154,9 @@ impl Vec3 {
     pub const fn new(x: f32, y: f32, z: f32) -> Self {
         Self { x, y, z }
     }
+    /// `+ 0.0` reproduces .NET's padded-lane add: a -0 sum becomes +0 (numerics.json).
     pub fn dot(self, o: Self) -> f32 {
-        (self.x * o.x + self.y * o.y) + self.z * o.z
+        ((self.x * o.x + self.y * o.y) + self.z * o.z) + 0.0
     }
     pub fn length_squared(self) -> f32 {
         self.dot(self)
@@ -177,10 +181,10 @@ impl Vec3 {
     }
 }
 
-// GOLDEN-PENDING: numerics.json
 // On .NET 10.0.103 x64, `Vector3.Lerp` matched fma(a, 1 - t, b * t) bit-exactly on 20k random
 // cases (plain a*(1-t)+b*t matched only ~54-76%). `libm::fmaf` is a correctly rounded software
-// FMA, so this is identical on every target. Whether .NET fuses on ARM64 / non-FMA x64 is for P1-A.
+// FMA, so this is identical on every target. numerics.json confirms it for Vector2 and Vector3
+// (87/87 each). Whether .NET fuses on ARM64 / non-FMA x64 is open (D-033).
 #[inline]
 fn lerp1(a: f32, b: f32, t: f32) -> f32 {
     libm::fmaf(a, 1.0 - t, b * t)
@@ -287,5 +291,14 @@ mod tests {
         assert_eq!(b.length(), 10.0);
         assert_eq!(b.distance(Vec2::new(6.0, 0.0)), 8.0);
         assert_eq!(b.lerp(Vec2::default(), 0.5), Vec2::new(3.0, 4.0));
+    }
+
+    // numerics.json case 1 (signed-zero): .NET returns +0 where the plain scalar sum is -0.
+    #[test]
+    fn dot_never_returns_negative_zero() {
+        let (a, b) = (Vec3::new(-0.0, 0.0, -0.0), Vec3::new(0.0, -0.0, 0.0));
+        assert_eq!(a.dot(b).to_bits(), 0);
+        assert_eq!(Vec2::new(a.x, a.y).dot(Vec2::new(b.x, b.y)).to_bits(), 0);
+        assert_eq!(Vec2::new(-1.5, 2.0).dot(Vec2::new(2.0, -0.5)), -4.0);
     }
 }

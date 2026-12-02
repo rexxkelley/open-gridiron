@@ -20,6 +20,17 @@ disallowed-methods = [
     { path = "f64::sqrt", reason = "use playlab_core::num::sqrt (single audit point, D-006)" },
     { path = "f32::mul_add", reason = "fusing changes rounding; no FMA unless C# fuses (D-006)" },
     { path = "f64::mul_add", reason = "fusing changes rounding; no FMA unless C# fuses (D-006)" },
+    # C#-divergent semantics (D-047): signed zero / NaN, midpoint rounding, repeated multiply.
+    { path = "f32::min", reason = "use playlab_core::num::min_csf (C# signed-zero/NaN semantics, D-047)" },
+    { path = "f64::min", reason = "use playlab_core::num::min_cs (C# signed-zero/NaN semantics, D-047)" },
+    { path = "f32::max", reason = "use playlab_core::num::max_csf (C# signed-zero/NaN semantics, D-047)" },
+    { path = "f64::max", reason = "use playlab_core::num::max_cs (C# signed-zero/NaN semantics, D-047)" },
+    { path = "f32::clamp", reason = "use playlab_core::num::clamp_cs (C# Math.Clamp, D-047)" },
+    { path = "f64::clamp", reason = "use playlab_core::num::clamp_cs (C# Math.Clamp, D-047)" },
+    { path = "f32::round", reason = "use playlab_core::num::round_ties_evenf (C# rounds ties to even, D-047)" },
+    { path = "f64::round", reason = "use playlab_core::num::round_ties_even (C# rounds ties to even, D-047)" },
+    { path = "f32::powi", reason = "use playlab_core::num::powf (C# has no powi, D-047)" },
+    { path = "f64::powi", reason = "use playlab_core::num::pow (C# has no powi, D-047)" },
 ]
 disallowed-types = [
     { path = "std::collections::HashMap", reason = "nondeterministic iteration order (D-008); use BTreeMap or Vec" },

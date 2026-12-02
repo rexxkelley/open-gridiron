@@ -1,40 +1,60 @@
 // SPDX-License-Identifier: Apache-2.0
-//! PlayLab developer CLI.
+//! PlayLab developer CLI: checks playlab-core against the C# Tier-1 vectors (`goldens/vectors/`).
 //!
-//! `playlab-cli rng-vectors <splitmix64.json>` checks playlab-core against the C# Tier-1 vectors.
-//! Expected schema (P1-A writes the file; see README):
-//! `{ "cases": [ { "seed": U64, "draws": [U64...], "unitIntervals": [F64...]?, "unitIntervalsBits": [HEX...]? } ] }`
-//! where U64 is a JSON integer, a decimal string or a `0x` hex string, and every list is the
-//! sequence produced by a fresh `SplitMix64(seed)` (`Next()` / `NextUnitInterval()`).
+//! - `rng-vectors <splitmix64.json>`: bit-exact SplitMix64 draws, unit intervals and final state.
+//! - `numerics-vectors <numerics.json>`: bit-exact `Vec2`/`Vec3` ops that core implements; the
+//!   rest are listed as skipped (D-047).
+//! - `libm-vectors <libm.json>`: informational ULP statistics of `num` (libm) vs .NET (D-047).
+//!
+//! Exit codes: 0 OK, 1 mismatch or malformed file, 2 usage error.
 #![forbid(unsafe_code)]
 
+use playlab_core::num::{self, Vec2, Vec3};
 use playlab_core::rng::{DrawSite, SplitMix64};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::process::ExitCode;
+
+const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors> <vectors.json>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.as_slice() {
-        [cmd, path] if cmd == "rng-vectors" => match std::fs::read_to_string(path)
-            .map_err(|e| format!("read {path}: {e}"))
-            .and_then(|text| verify_rng_vectors(&text))
-        {
-            Ok(summary) => {
-                println!("rng-vectors OK: {summary}");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("rng-vectors FAILED: {e}");
-                ExitCode::FAILURE
-            }
-        },
+    let [cmd, path] = args.as_slice() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let run: fn(&str) -> Result<String, String> = match cmd.as_str() {
+        "rng-vectors" => verify_rng_vectors,
+        "numerics-vectors" => verify_numerics_vectors,
+        "libm-vectors" => libm_report,
         _ => {
-            eprintln!("usage: playlab-cli rng-vectors <path-to-splitmix64.json>");
-            ExitCode::from(2)
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match std::fs::read_to_string(path)
+        .map_err(|e| format!("read {path}: {e}"))
+        .and_then(|text| run(&text))
+    {
+        Ok(report) => {
+            println!("{cmd} OK: {report}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{cmd} FAILED: {e}");
+            ExitCode::FAILURE
         }
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// rng-vectors
+
+/// Schema: `{ "cases": [ { "seed": U64, "draws": [U64...], "finalState": U64,
+/// "unitIntervals": [F64...]?, "unitIntervalsBits": [HEX...]? } ] }`. U64 is a JSON integer, a
+/// decimal string or a `0x` hex string. Every list is the sequence from a fresh `SplitMix64(seed)`;
+/// `draws` is non-empty, the optional lists have the same length, and `finalState` is the state
+/// after the draws.
 fn verify_rng_vectors(text: &str) -> Result<String, String> {
     let doc: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
     let cases = doc["cases"]
@@ -48,7 +68,8 @@ fn verify_rng_vectors(text: &str) -> Result<String, String> {
 
         let expected = case["draws"]
             .as_array()
-            .ok_or(format!("case {i}: missing \"draws\""))?;
+            .filter(|d| !d.is_empty())
+            .ok_or(format!("case {i}: missing or empty \"draws\""))?;
         let mut rng = SplitMix64::new(seed);
         for (j, want) in expected.iter().enumerate() {
             let want = parse_u64(want).map_err(|e| format!("{}: {e}", ctx("draws", j)))?;
@@ -62,11 +83,29 @@ fn verify_rng_vectors(text: &str) -> Result<String, String> {
         }
         draws += expected.len();
 
+        let final_state = parse_u64(&case["finalState"])
+            .map_err(|e| format!("case {i} (seed {seed:#018x}) finalState: {e}"))?;
+        let derived = SplitMix64::state_after(seed, expected.len() as u64);
+        if rng.state() != final_state || derived != final_state {
+            return Err(format!(
+                "case {i} (seed {seed:#018x}) finalState: expected {final_state:#018x}, \
+                 got {:#018x} (state_after {derived:#018x})",
+                rng.state()
+            ));
+        }
+
         for key in ["unitIntervals", "unitIntervalsBits"] {
             let Some(list) = case.get(key) else { continue };
             let list = list
                 .as_array()
                 .ok_or(format!("case {i}: \"{key}\" is not an array"))?;
+            if list.len() != expected.len() {
+                return Err(format!(
+                    "case {i}: \"{key}\" has {} entries, \"draws\" has {}",
+                    list.len(),
+                    expected.len()
+                ));
+            }
             let mut rng = SplitMix64::new(seed);
             for (j, want) in list.iter().enumerate() {
                 let want = if key == "unitIntervals" {
@@ -93,7 +132,7 @@ fn verify_rng_vectors(text: &str) -> Result<String, String> {
         }
     }
     Ok(format!(
-        "{} cases, {draws} draws, {units} unit intervals",
+        "{} cases, {draws} draws, {units} unit intervals, final states match",
         cases.len()
     ))
 }
@@ -112,9 +151,284 @@ fn parse_hex(s: &str) -> Result<u64, String> {
     u64::from_str_radix(digits, 16).map_err(|e| format!("{s:?}: {e}"))
 }
 
+/// Raw bits from the `<key>` hex field, which must have exactly `width` hex digits.
+fn bits(v: &Value, key: &str, width: usize) -> Result<u64, String> {
+    match v[key].as_str() {
+        Some(s) if s.len() == width => parse_hex(s),
+        _ => Err(format!(
+            "\"{key}\": expected {width} hex digits, got {}",
+            v[key]
+        )),
+    }
+}
+
+fn f32_at(v: &Value, key: &str) -> Result<f32, String> {
+    bits(v, key, 8).map(|b| f32::from_bits(b as u32))
+}
+
+// ---------------------------------------------------------------------------------------------
+// numerics-vectors
+
+/// Per-case result fields that core implements; any other field is reported as skipped.
+const VEC_OPS: [&str; 6] = [
+    "length",
+    "lengthSquared",
+    "dot",
+    "distance",
+    "normalize",
+    "lerp",
+];
+
+/// Table keys that carry inputs or metadata rather than op results.
+const NUMERICS_META: [&str; 4] = ["branches", "clampMinimum", "clampMaximum", "cases"];
+
+/// Bit-exact check of `table.cases[*].vector2|vector3` against `num::Vec2`/`Vec3`, with `a` and
+/// `b` as the operands and `t` the lerp weight (Vector2 uses the x/y components).
+fn verify_numerics_vectors(text: &str) -> Result<String, String> {
+    let doc: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
+    let table = doc["table"].as_object().ok_or("missing \"table\" object")?;
+    let cases = table
+        .get("cases")
+        .and_then(Value::as_array)
+        .filter(|c| !c.is_empty())
+        .ok_or("missing or empty \"table.cases\"")?;
+
+    let mut tally: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
+    let mut failures = Vec::new();
+    for (i, case) in cases.iter().enumerate() {
+        let branch = case["branch"].as_str().unwrap_or("?");
+        let err = |e: String| format!("case {i} ({branch}): {e}");
+        let a = &case["a"];
+        let b = &case["b"];
+        let (ax, ay, az) = (f32_at(a, "xb"), f32_at(a, "yb"), f32_at(a, "zb"));
+        let (bx, by, bz) = (f32_at(b, "xb"), f32_at(b, "yb"), f32_at(b, "zb"));
+        let t = f32_at(case, "tb").map_err(err)?;
+        let a3 = Vec3::new(ax.map_err(err)?, ay.map_err(err)?, az.map_err(err)?);
+        let b3 = Vec3::new(bx.map_err(err)?, by.map_err(err)?, bz.map_err(err)?);
+        let (a2, b2) = (Vec2::new(a3.x, a3.y), Vec2::new(b3.x, b3.y));
+
+        for (dim, comps) in [
+            ("vector2", &["x", "y"][..]),
+            ("vector3", &["x", "y", "z"][..]),
+        ] {
+            let res = case[dim]
+                .as_object()
+                .ok_or_else(|| err(format!("missing \"{dim}\"")))?;
+            let vec = |v: Vec3| [v.x, v.y, v.z];
+            let (n, l) = if dim == "vector2" {
+                let (n, l) = (a2.normalize(), a2.lerp(b2, t));
+                ([n.x, n.y, 0.0], [l.x, l.y, 0.0])
+            } else {
+                (vec(a3.normalize()), vec(a3.lerp(b3, t)))
+            };
+            let scalar = |op: &str| match (dim, op) {
+                ("vector2", "length") => a2.length(),
+                ("vector2", "lengthSquared") => a2.length_squared(),
+                ("vector2", "dot") => a2.dot(b2),
+                ("vector2", "distance") => a2.distance(b2),
+                (_, "length") => a3.length(),
+                (_, "lengthSquared") => a3.length_squared(),
+                (_, "dot") => a3.dot(b3),
+                _ => a3.distance(b3),
+            };
+            for key in res.keys().filter(|k| !k.ends_with('b')) {
+                let op = format!("{}.{key}", if dim == "vector2" { "Vec2" } else { "Vec3" });
+                if !VEC_OPS.contains(&key.as_str()) {
+                    *skipped.entry(op).or_default() += 1;
+                    continue;
+                }
+                let mut checks = Vec::new();
+                match key.as_str() {
+                    "normalize" | "lerp" => {
+                        let got = if key == "normalize" { n } else { l };
+                        for (c, comp) in comps.iter().enumerate() {
+                            let want = f32_at(&case[dim][key], &format!("{comp}b")).map_err(err)?;
+                            checks.push((format!("{op}.{comp}"), want, got[c]));
+                        }
+                    }
+                    _ => {
+                        let want = f32_at(&case[dim], &format!("{key}b")).map_err(err)?;
+                        checks.push((op.clone(), want, scalar(key)));
+                    }
+                }
+                let entry = tally.entry(op).or_default();
+                entry.1 += 1;
+                let mut ok = true;
+                for (name, want, got) in checks {
+                    if want.to_bits() != got.to_bits() {
+                        ok = false;
+                        failures.push(format!(
+                            "case {i} ({branch}) {name}: expected {:08x}, got {:08x}",
+                            want.to_bits(),
+                            got.to_bits()
+                        ));
+                    }
+                }
+                entry.0 += usize::from(ok);
+            }
+        }
+    }
+    for (key, v) in table {
+        if !NUMERICS_META.contains(&key.as_str()) {
+            let n = v.as_array().map_or(1, Vec::len);
+            *skipped.entry(key.clone()).or_default() += n;
+        }
+    }
+
+    let mut report = format!("{} cases\n", cases.len());
+    for (op, (pass, total)) in &tally {
+        report += &format!("  {op:<20} {pass}/{total} bit-exact\n");
+    }
+    report += "  skipped (no core op):";
+    for (op, n) in &skipped {
+        report += &format!(" {op} ({n})");
+    }
+    if failures.is_empty() {
+        Ok(report)
+    } else {
+        Err(format!(
+            "{} mismatches\n{report}\n  {}",
+            failures.len(),
+            failures.join("\n  ")
+        ))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// libm-vectors
+
+type F32Fn = fn(&[f32]) -> f32;
+type F64Fn = fn(&[f64]) -> f64;
+
+/// `num` wrapper and arity for each .NET function name in `libm.json`.
+fn libm_fn(name: &str) -> Option<(usize, F32Fn, F64Fn)> {
+    Some(match name {
+        "sin" => (1, |a| num::sinf(a[0]), |a| num::sin(a[0])),
+        "cos" => (1, |a| num::cosf(a[0]), |a| num::cos(a[0])),
+        "tan" => (1, |a| num::tanf(a[0]), |a| num::tan(a[0])),
+        "acos" => (1, |a| num::acosf(a[0]), |a| num::acos(a[0])),
+        "exp" => (1, |a| num::expf(a[0]), |a| num::exp(a[0])),
+        "log" => (1, |a| num::logf(a[0]), |a| num::log(a[0])),
+        "sqrt" => (1, |a| num::sqrtf(a[0]), |a| num::sqrt(a[0])),
+        // .NET call order: Atan2(y = a, x = b), Pow(x = a, y = b).
+        "atan2" => (2, |a| num::atan2f(a[0], a[1]), |a| num::atan2(a[0], a[1])),
+        "pow" => (2, |a| num::powf(a[0], a[1]), |a| num::pow(a[0], a[1])),
+        _ => return None,
+    })
+}
+
+/// Distance in representable values between two non-NaN floats of the same width, given as raw
+/// bits (`sign` is the sign-bit mask). -0 and +0 are 0 ULP apart.
+fn ulp_distance(x: u64, y: u64, sign: u64) -> u64 {
+    let ordered = |b: u64| {
+        if b & sign != 0 {
+            -((b & !sign) as i128)
+        } else {
+            b as i128
+        }
+    };
+    (ordered(x) - ordered(y)).unsigned_abs() as u64
+}
+
+#[derive(Default)]
+struct UlpStats {
+    count: usize,
+    exact: usize,
+    nan_mismatch: usize,
+    max: u64,
+    sum: u128,
+}
+
+impl UlpStats {
+    fn add(&mut self, want: u64, got: u64, is_nan: impl Fn(u64) -> bool, sign: u64) {
+        self.count += 1;
+        if want == got {
+            self.exact += 1;
+            return;
+        }
+        match (is_nan(want), is_nan(got)) {
+            (true, true) => {}
+            (false, false) => {
+                let d = ulp_distance(want, got, sign);
+                self.max = self.max.max(d);
+                self.sum += u128::from(d);
+            }
+            _ => self.nan_mismatch += 1,
+        }
+    }
+
+    fn line(&self, name: &str, width: &str) -> String {
+        let mean = self.sum as f64 / self.count as f64;
+        let mut s = format!(
+            "  {name:<6} {width} count={:<4} exact={:<4} maxUlp={:<3} meanUlp={mean:.4}",
+            self.count, self.exact, self.max
+        );
+        if self.nan_mismatch > 0 {
+            s += &format!(" nanMismatch={}", self.nan_mismatch);
+        }
+        s
+    }
+}
+
+/// Informational: per function and width, row count, bit-exact matches and the max/mean ULP
+/// difference between `num` (libm) and the .NET result. Only a malformed file is an error.
+fn libm_report(text: &str) -> Result<String, String> {
+    let doc: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
+    let functions = doc["table"]["functions"]
+        .as_array()
+        .filter(|f| !f.is_empty())
+        .ok_or("missing or empty \"table.functions\"")?;
+    let mut lines = Vec::new();
+    let mut skipped = Vec::new();
+    for f in functions {
+        let name = f["name"].as_str().ok_or("function without \"name\"")?;
+        let Some((arity, f32fn, f64fn)) = libm_fn(name) else {
+            skipped.push(name.to_string());
+            continue;
+        };
+        for (width, digits) in [("f32", 8), ("f64", 16)] {
+            let rows = f[width]
+                .as_array()
+                .filter(|r| !r.is_empty())
+                .ok_or(format!("{name}: missing or empty \"{width}\""))?;
+            let mut stats = UlpStats::default();
+            for (j, row) in rows.iter().enumerate() {
+                let field = |key: &str| {
+                    bits(row, key, digits).map_err(|e| format!("{name} {width}[{j}]: {e}"))
+                };
+                let args = [field("ab")?, if arity == 2 { field("bb")? } else { 0 }];
+                let want = field("resultb")?;
+                if digits == 8 {
+                    let args = args.map(|b| f32::from_bits(b as u32));
+                    let got = u64::from(f32fn(&args[..arity]).to_bits());
+                    stats.add(want, got, |b| f32::from_bits(b as u32).is_nan(), 1 << 31);
+                } else {
+                    let got = f64fn(&args.map(f64::from_bits)[..arity]).to_bits();
+                    stats.add(want, got, |b| f64::from_bits(b).is_nan(), 1 << 63);
+                }
+            }
+            lines.push(stats.line(name, width));
+        }
+    }
+    let mut report = format!(
+        "{} functions (informational, D-047)\n{}",
+        functions.len(),
+        lines.join("\n")
+    );
+    if !skipped.is_empty() {
+        report += &format!("\n  skipped (no num wrapper): {}", skipped.join(", "));
+    }
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::verify_rng_vectors;
+    use super::*;
+
+    const SPLITMIX: &str = include_str!("../../../goldens/vectors/splitmix64.json");
+    const NUMERICS: &str = include_str!("../../../goldens/vectors/numerics.json");
+    const LIBM: &str = include_str!("../../../goldens/vectors/libm.json");
 
     // Values computed independently (Node BigInt reimplementation of SplitMix64).
     const FIXTURE: &str = r#"{
@@ -122,11 +436,13 @@ mod tests {
       "cases": [
         { "seed": 0,
           "draws": ["0xE220A8397B1DCDAF", "0x6E789E6AA1B965F4", "0x06C45D188009454F"],
-          "unitIntervals": [0.8833108082136426],
-          "unitIntervalsBits": ["3fec4415072f63b9"] },
+          "finalState": "15755400384260043839",
+          "unitIntervals": [0.8833108082136426, 0.43152799704850997, 0.026433771592597743],
+          "unitIntervalsBits": ["3fec4415072f63b9", "3fdb9e279aa86e58", "3f9b117462002500"] },
         { "seed": "18446744073709551615",
-          "draws": [16490336266968443936, "0xE99FF867DBF682C9"],
-          "unitIntervals": [0.8939429202831845] }
+          "draws": [16490336266968443936, "0xE99FF867DBF682C9", "0x382FF84CB27281E9"],
+          "finalState": 15755400384260043838,
+          "unitIntervals": [0.8939429202831845, 0.9125972035944532, 0.21948196289526756] }
       ]
     }"#;
 
@@ -134,7 +450,7 @@ mod tests {
     fn accepts_matching_fixture() {
         assert_eq!(
             verify_rng_vectors(FIXTURE).unwrap(),
-            "2 cases, 5 draws, 3 unit intervals"
+            "2 cases, 6 draws, 9 unit intervals, final states match"
         );
     }
 
@@ -160,5 +476,82 @@ mod tests {
         );
         assert!(verify_rng_vectors("{}").is_err());
         assert!(verify_rng_vectors(r#"{"cases":[{"seed":-1,"draws":[]}]}"#).is_err());
+    }
+
+    #[test]
+    fn rejects_empty_draws_bad_final_state_and_length_mismatch() {
+        let empty = r#"{"cases":[{"seed":0,"draws":[],"finalState":0}]}"#;
+        assert!(
+            verify_rng_vectors(empty)
+                .unwrap_err()
+                .contains("empty \"draws\"")
+        );
+        let bad = FIXTURE.replace("15755400384260043839", "15755400384260043840");
+        assert!(verify_rng_vectors(&bad).unwrap_err().contains("finalState"));
+        let missing = FIXTURE.replace("\"finalState\": 15755400384260043838,", "");
+        assert!(
+            verify_rng_vectors(&missing)
+                .unwrap_err()
+                .contains("finalState")
+        );
+        let short = FIXTURE.replace(", 0.21948196289526756", "");
+        assert!(
+            verify_rng_vectors(&short)
+                .unwrap_err()
+                .contains("\"unitIntervals\" has 2 entries")
+        );
+    }
+
+    #[test]
+    fn committed_splitmix_vectors_pass() {
+        verify_rng_vectors(SPLITMIX).unwrap();
+    }
+
+    #[test]
+    fn committed_numerics_vectors_are_bit_exact() {
+        let report = verify_numerics_vectors(NUMERICS).unwrap();
+        assert!(report.contains("Vec3.lerp            87/87"), "{report}");
+        assert!(report.contains("Vec2.clamp (87)"), "{report}");
+    }
+
+    #[test]
+    fn numerics_mismatch_names_case_and_component() {
+        // First case (zero-norm) Vector3 distance is 406f7751; flip its last bit.
+        let bad = NUMERICS.replacen(
+            "\"distanceb\": \"406f7751\"",
+            "\"distanceb\": \"406f7750\"",
+            1,
+        );
+        assert_ne!(bad, NUMERICS);
+        let err = verify_numerics_vectors(&bad).unwrap_err();
+        assert!(err.contains("case 0 (zero-norm) Vec3.distance"), "{err}");
+        assert!(verify_numerics_vectors(r#"{"table":{"cases":[]}}"#).is_err());
+    }
+
+    #[test]
+    fn libm_report_covers_every_function_and_rejects_malformed() {
+        let report = libm_report(LIBM).unwrap();
+        for name in [
+            "sin", "cos", "atan2", "tan", "acos", "exp", "pow", "log", "sqrt",
+        ] {
+            assert!(
+                report.contains(&format!("  {name:<6} f32 count=200")),
+                "{report}"
+            );
+            assert!(
+                report.contains(&format!("  {name:<6} f64 count=200")),
+                "{report}"
+            );
+        }
+        let bad = LIBM.replacen("\"resultb\": \"80000000\"", "\"resultb\": \"800\"", 1);
+        assert!(libm_report(&bad).unwrap_err().contains("resultb"));
+    }
+
+    #[test]
+    fn ulp_distance_crosses_zero_and_counts_neighbours() {
+        let s = 1 << 31;
+        assert_eq!(ulp_distance(0x8000_0000, 0, s), 0);
+        assert_eq!(ulp_distance(0x8000_0001, 0x0000_0001, s), 2);
+        assert_eq!(ulp_distance(0x3f80_0000, 0x3f80_0002, s), 2);
     }
 }

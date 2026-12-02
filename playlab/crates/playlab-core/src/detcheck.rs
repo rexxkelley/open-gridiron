@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Fixed determinism workload (D-029): native and wasm32 must produce identical canonical bytes.
+//! Fixed determinism workload (D-029, D-040): native and wasm32 must produce identical canonical
+//! bytes. Each result is one operation; [`Workload::ops`] maps byte offsets back to operations so
+//! a native/wasm diff can name the first divergent one.
 
 use crate::num::*;
 use crate::rng::{DrawSite, SplitMix64};
@@ -10,6 +12,33 @@ pub const DRAWS: usize = 10_000;
 
 /// Seeds the native test and the Node wasm runner both evaluate.
 pub const SEEDS: [u64; 5] = [0, 1, 42, 0xDEAD_BEEF, u64::MAX];
+
+/// One recorded result: where its bytes start, which workload row produced it, and what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Op {
+    pub offset: u32,
+    pub row: u32,
+    pub label: &'static str,
+}
+
+/// Canonical bytes plus the parallel op-index table (`ops[i]` covers
+/// `ops[i].offset..ops[i + 1].offset`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Workload {
+    pub bytes: Vec<u8>,
+    pub ops: Vec<Op>,
+    /// Length of the seeded section (rows `0..DRAWS / 4`); the fixed edge rows follow it.
+    pub seeded_len: usize,
+}
+
+impl Workload {
+    /// Index of the op whose bytes contain `offset` (an offset past the end maps to the last op).
+    pub fn op_at(&self, offset: usize) -> usize {
+        self.ops
+            .partition_point(|op| op.offset as usize <= offset)
+            .saturating_sub(1)
+    }
+}
 
 /// FNV-1a 64 of [`canonical_bytes`].
 pub fn detcheck(seed: u64) -> u64 {
@@ -22,100 +51,263 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
     })
 }
 
-/// 10k draws plus mixed `num` and Vec math, as little-endian raw bits (NaN canonicalized,
-/// since wasm does not guarantee NaN payloads).
 pub fn canonical_bytes(seed: u64) -> Vec<u8> {
-    let mut out = Vec::with_capacity(DRAWS / 4 * 400);
+    workload(seed).bytes
+}
+
+/// 10k draws plus mixed `num` and Vec math, then fixed edge rows (subnormals, ±0, zero-length
+/// normalize, huge/tiny magnitudes, lerp edge values), as little-endian raw bits. NaN is
+/// canonicalized, since wasm does not guarantee NaN payloads.
+pub fn workload(seed: u64) -> Workload {
+    let mut w = Writer {
+        bytes: Vec::with_capacity(DRAWS / 4 * 240 + 16 * 1024),
+        ops: Vec::with_capacity(DRAWS / 4 * 44 + 1024),
+        row: 0,
+    };
+    seeded_rows(&mut w, seed);
+    let seeded_len = w.bytes.len();
+    edge_rows(&mut w);
+    Workload {
+        bytes: w.bytes,
+        ops: w.ops,
+        seeded_len,
+    }
+}
+
+struct Writer {
+    bytes: Vec<u8>,
+    ops: Vec<Op>,
+    row: u32,
+}
+
+impl Writer {
+    fn op(&mut self, label: &'static str, bits: &[u8]) {
+        self.ops.push(Op {
+            offset: self.bytes.len() as u32,
+            row: self.row,
+            label,
+        });
+        self.bytes.extend_from_slice(bits);
+    }
+    fn u64(&mut self, label: &'static str, x: u64) {
+        self.op(label, &x.to_le_bytes());
+    }
+    fn f64(&mut self, label: &'static str, x: f64) {
+        let bits = if x.is_nan() {
+            0x7ff8_0000_0000_0000
+        } else {
+            x.to_bits()
+        };
+        self.u64(label, bits);
+    }
+    fn f32(&mut self, label: &'static str, x: f32) {
+        let bits = if x.is_nan() { 0x7fc0_0000 } else { x.to_bits() };
+        self.op(label, &bits.to_le_bytes());
+    }
+}
+
+// Unchanged since P1-B: its bytes are still covered by the original pinned digests.
+fn seeded_rows(w: &mut Writer, seed: u64) {
     let mut rng = SplitMix64::new(seed);
     for _ in 0..DRAWS / 4 {
         let raw = rng.next_u64(DrawSite::Detcheck, None);
         let u = rng.next_unit_interval(DrawSite::Detcheck, None);
         let v = rng.next_unit_interval(DrawSite::Detcheck, None);
-        let w = rng.next_unit_interval(DrawSite::Detcheck, None);
+        let wv = rng.next_unit_interval(DrawSite::Detcheck, None);
         let x = u * 20.0 - 10.0;
-        out.extend_from_slice(&raw.to_le_bytes());
+        w.u64("draw", raw);
 
-        for r in [
-            u,
-            sin(x),
-            cos(x),
-            tan(x * 0.1),
-            atan2(x, v - 0.5),
-            acos(v * 2.0 - 1.0),
-            exp(x * 0.5),
-            pow(v, 1.0 + w),
-            log(w + 1e-9),
-            sqrt(u),
-            round_ties_even(x * 4.0),
-            canon_zero(x * 0.0),
-            min_cs(x, -x),
-            max_cs(x * 0.0, -(x * 0.0)),
-            clamp_cs(x, -5.0, 5.0),
+        for (label, r) in [
+            ("u", u),
+            ("sin", sin(x)),
+            ("cos", cos(x)),
+            ("tan", tan(x * 0.1)),
+            ("atan2", atan2(x, v - 0.5)),
+            ("acos", acos(v * 2.0 - 1.0)),
+            ("exp", exp(x * 0.5)),
+            ("pow", pow(v, 1.0 + wv)),
+            ("log", log(wv + 1e-9)),
+            ("sqrt", sqrt(u)),
+            ("round_ties_even", round_ties_even(x * 4.0)),
+            ("canon_zero", canon_zero(x * 0.0)),
+            ("min_cs", min_cs(x, -x)),
+            ("max_cs", max_cs(x * 0.0, -(x * 0.0))),
+            ("clamp_cs", clamp_cs(x, -5.0, 5.0)),
         ] {
-            put64(&mut out, r);
+            w.f64(label, r);
         }
 
-        let (xf, vf, wf) = (x as f32, v as f32, w as f32);
-        for r in [
-            sinf(xf),
-            cosf(xf),
-            tanf(xf * 0.1),
-            atan2f(xf, vf - 0.5),
-            acosf(vf * 2.0 - 1.0),
-            expf(xf * 0.5),
-            powf(vf, 1.0 + wf),
-            logf(wf + 1e-6),
-            sqrtf(vf),
-            round_ties_evenf(xf * 4.0),
-            canon_zerof(xf * 0.0),
-            min_csf(xf, -xf),
-            max_csf(xf * 0.0, -(xf * 0.0)),
+        let (xf, vf, wf) = (x as f32, v as f32, wv as f32);
+        for (label, r) in [
+            ("sinf", sinf(xf)),
+            ("cosf", cosf(xf)),
+            ("tanf", tanf(xf * 0.1)),
+            ("atan2f", atan2f(xf, vf - 0.5)),
+            ("acosf", acosf(vf * 2.0 - 1.0)),
+            ("expf", expf(xf * 0.5)),
+            ("powf", powf(vf, 1.0 + wf)),
+            ("logf", logf(wf + 1e-6)),
+            ("sqrtf", sqrtf(vf)),
+            ("round_ties_evenf", round_ties_evenf(xf * 4.0)),
+            ("canon_zerof", canon_zerof(xf * 0.0)),
+            ("min_csf", min_csf(xf, -xf)),
+            ("max_csf", max_csf(xf * 0.0, -(xf * 0.0))),
         ] {
-            put32(&mut out, r);
+            w.f32(label, r);
         }
 
         let a = Vec3::new(xf, vf * 3.0, wf - 0.5);
         let b = Vec3::new(-wf, xf * 0.25, vf);
-        let n = a.normalize();
-        let l = a.lerp(b, wf);
         let p = Vec2::new(xf, wf);
         let q = Vec2::new(vf, -xf).normalize();
+        vec3_ops(w, a, b);
+        let l = a.lerp(b, wf);
+        w.f32("Vec3.lerp.x", l.x);
+        w.f32("Vec3.lerp.y", l.y);
+        w.f32("Vec3.lerp.z", l.z);
+        w.f32("Vec2.dot", p.dot(q));
+        w.f32("Vec2.length", p.length());
+        w.f32("Vec2.distance", p.distance(q));
         let pl = p.lerp(q, vf);
-        for r in [
-            a.dot(b),
-            a.length(),
-            a.length_squared(),
-            a.distance(b),
-            n.x,
-            n.y,
-            n.z,
-            l.x,
-            l.y,
-            l.z,
-            p.dot(q),
-            p.length(),
-            p.distance(q),
-            pl.x,
-            pl.y,
-        ] {
-            put32(&mut out, r);
-        }
+        w.f32("Vec2.lerp.x", pl.x);
+        w.f32("Vec2.lerp.y", pl.y);
+        w.row += 1;
     }
-    out
 }
 
-fn put64(out: &mut Vec<u8>, x: f64) {
-    let bits = if x.is_nan() {
-        0x7ff8_0000_0000_0000
-    } else {
-        x.to_bits()
-    };
-    out.extend_from_slice(&bits.to_le_bytes());
+fn vec3_ops(w: &mut Writer, a: Vec3, b: Vec3) {
+    let n = a.normalize();
+    w.f32("Vec3.dot", a.dot(b));
+    w.f32("Vec3.length", a.length());
+    w.f32("Vec3.length_squared", a.length_squared());
+    w.f32("Vec3.distance", a.distance(b));
+    w.f32("Vec3.normalize.x", n.x);
+    w.f32("Vec3.normalize.y", n.y);
+    w.f32("Vec3.normalize.z", n.z);
 }
 
-fn put32(out: &mut Vec<u8>, x: f32) {
-    let bits = if x.is_nan() { 0x7fc0_0000 } else { x.to_bits() };
-    out.extend_from_slice(&bits.to_le_bytes());
+const SUB64: f64 = f64::from_bits(1);
+const SUB32: f32 = f32::from_bits(1);
+
+/// Scalar edge inputs: ±0, subnormals, the normal boundary, huge/tiny magnitudes, midpoints.
+const EDGE64: [f64; 15] = [
+    0.0,
+    -0.0,
+    SUB64,
+    -SUB64,
+    f64::MIN_POSITIVE / 2.0,
+    f64::MIN_POSITIVE,
+    1e-300,
+    -1e300,
+    f64::MAX,
+    f64::MIN,
+    0.5,
+    -0.5,
+    1.0,
+    -1.0,
+    2.5,
+];
+const EDGE32: [f32; 15] = [
+    0.0,
+    -0.0,
+    SUB32,
+    -SUB32,
+    f32::MIN_POSITIVE / 2.0,
+    f32::MIN_POSITIVE,
+    1e-30,
+    -1e30,
+    f32::MAX,
+    f32::MIN,
+    0.5,
+    -0.5,
+    1.0,
+    -1.0,
+    2.5,
+];
+
+/// Vector edges: zero / negative zero (zero-length normalize), subnormal, tiny (length² underflows
+/// to 0), huge (length² overflows), mixed magnitudes, and an ordinary vector.
+const EDGE_VECS: [Vec3; 8] = [
+    Vec3::new(0.0, 0.0, 0.0),
+    Vec3::new(-0.0, -0.0, -0.0),
+    Vec3::new(SUB32, -SUB32, 0.0),
+    Vec3::new(1e-30, -1e-30, 1e-30),
+    Vec3::new(1e38, -1e38, 1e38),
+    Vec3::new(f32::MAX, f32::MIN, 0.0),
+    Vec3::new(3e38, 1e-40, -0.0),
+    Vec3::new(3.0, 4.0, 12.0),
+];
+
+/// Lerp `t`: endpoints, ±0, midpoint, extrapolation, a subnormal and the largest value below 1.
+const LERP_T: [f32; 8] = [0.0, -0.0, 1.0, 0.5, -1.0, 2.0, SUB32, 0.999_999_94];
+
+fn edge_rows(w: &mut Writer) {
+    for (i, &x) in EDGE64.iter().enumerate() {
+        let y = EDGE64[(i + 1) % EDGE64.len()];
+        for (label, r) in [
+            ("edge sin", sin(x)),
+            ("edge cos", cos(x)),
+            ("edge tan", tan(x)),
+            ("edge atan2", atan2(x, y)),
+            ("edge acos", acos(x)),
+            ("edge exp", exp(x)),
+            ("edge pow", pow(x, y)),
+            ("edge log", log(x)),
+            ("edge sqrt", sqrt(x)),
+            ("edge round_ties_even", round_ties_even(x)),
+            ("edge canon_zero", canon_zero(x)),
+            ("edge min_cs", min_cs(x, y)),
+            ("edge max_cs", max_cs(x, y)),
+            ("edge clamp_cs", clamp_cs(x, -1.0, 1.0)),
+        ] {
+            w.f64(label, r);
+        }
+        w.row += 1;
+    }
+    for (i, &x) in EDGE32.iter().enumerate() {
+        let y = EDGE32[(i + 1) % EDGE32.len()];
+        for (label, r) in [
+            ("edge sinf", sinf(x)),
+            ("edge cosf", cosf(x)),
+            ("edge tanf", tanf(x)),
+            ("edge atan2f", atan2f(x, y)),
+            ("edge acosf", acosf(x)),
+            ("edge expf", expf(x)),
+            ("edge powf", powf(x, y)),
+            ("edge logf", logf(x)),
+            ("edge sqrtf", sqrtf(x)),
+            ("edge round_ties_evenf", round_ties_evenf(x)),
+            ("edge canon_zerof", canon_zerof(x)),
+            ("edge min_csf", min_csf(x, y)),
+            ("edge max_csf", max_csf(x, y)),
+            ("edge clamp_csf", clamp_cs(x, -1.0, 1.0)),
+        ] {
+            w.f32(label, r);
+        }
+        w.row += 1;
+    }
+    for (i, &a) in EDGE_VECS.iter().enumerate() {
+        let b = EDGE_VECS[(i + 1) % EDGE_VECS.len()];
+        vec3_ops(w, a, b);
+        let (p, q) = (Vec2::new(a.x, a.y), Vec2::new(b.x, b.y));
+        let n = p.normalize();
+        w.f32("Vec2.dot", p.dot(q));
+        w.f32("Vec2.length", p.length());
+        w.f32("Vec2.length_squared", p.length_squared());
+        w.f32("Vec2.distance", p.distance(q));
+        w.f32("Vec2.normalize.x", n.x);
+        w.f32("Vec2.normalize.y", n.y);
+        for t in LERP_T {
+            let l = a.lerp(b, t);
+            w.f32("Vec3.lerp.x", l.x);
+            w.f32("Vec3.lerp.y", l.y);
+            w.f32("Vec3.lerp.z", l.z);
+            let l = p.lerp(q, t);
+            w.f32("Vec2.lerp.x", l.x);
+            w.f32("Vec2.lerp.y", l.y);
+        }
+        w.row += 1;
+    }
 }
 
 #[cfg(test)]
@@ -132,8 +324,47 @@ mod tests {
 
     #[test]
     fn workload_is_stable_and_seed_sensitive() {
-        assert_eq!(canonical_bytes(7), canonical_bytes(7));
+        assert_eq!(workload(7), workload(7));
         assert_ne!(detcheck(0), detcheck(1));
-        assert_eq!(canonical_bytes(0).len(), DRAWS / 4 * (8 + 15 * 8 + 28 * 4));
+        let wl = workload(0);
+        assert_eq!(wl.seeded_len, DRAWS / 4 * (8 + 15 * 8 + 28 * 4));
+        let edge = EDGE64.len() * 14 * 8
+            + EDGE32.len() * 14 * 4
+            + EDGE_VECS.len() * (13 + LERP_T.len() * 5) * 4;
+        assert_eq!(wl.bytes.len(), wl.seeded_len + edge);
+        assert_eq!(
+            wl.ops.len(),
+            DRAWS / 4 * 44 + 30 * 14 + EDGE_VECS.len() * 53
+        );
+    }
+
+    #[test]
+    fn op_table_is_parallel_and_structure_is_seed_independent() {
+        let wl = workload(1);
+        let widths_ok = wl.ops.windows(2).all(|p| {
+            let width = p[1].offset - p[0].offset;
+            (width == 4 || width == 8) && p[1].row >= p[0].row
+        });
+        assert!(widths_ok);
+        assert_eq!(wl.ops[0].offset, 0);
+        let last = wl.ops.last().unwrap();
+        assert_eq!(wl.bytes.len() - last.offset as usize, 4);
+        assert_eq!(wl.op_at(0), 0);
+        assert_eq!(wl.op_at(7), 0);
+        assert_eq!(wl.op_at(8), 1);
+        assert_eq!(wl.op_at(wl.bytes.len() + 100), wl.ops.len() - 1);
+        assert_eq!(wl.ops, workload(u64::MAX).ops);
+    }
+
+    #[test]
+    fn edge_rows_hit_the_intended_cases() {
+        // Zero-length normalize is NaN; huge vectors normalize to 0 (length overflows to inf).
+        assert!(Vec3::new(-0.0, -0.0, -0.0).normalize().x.is_nan());
+        assert_eq!(EDGE_VECS[4].length(), f32::INFINITY);
+        assert_eq!(EDGE_VECS[4].normalize().x, 0.0);
+        // Tiny components: length² underflows to 0, so normalize divides by zero.
+        assert_eq!(EDGE_VECS[3].length_squared(), 0.0);
+        assert!(EDGE32[4].is_subnormal() && EDGE64[4].is_subnormal());
+        assert!(LERP_T[6].is_subnormal() && LERP_T[7] < 1.0);
     }
 }
