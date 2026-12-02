@@ -48,6 +48,7 @@ internal sealed class PlayDefensePreview
     private DefensiveStrengthState? _strength;
     private MatchSnapshot? _snapshot;
     private DefenseArtDiagram _diagram = DefenseArtDiagram.Empty;
+    private bool _inspecting;
 
     public PlayDefensePreview(Node3D scene)
     {
@@ -87,7 +88,9 @@ internal sealed class PlayDefensePreview
     public int ZoneCount => _diagram.Zones.Count;
     public int ManCount => _diagram.Man.Count;
     public int PressureCount => _diagram.Pressure.Count;
-    public string BannerText => _diagram.Banner;
+    /// <summary>GF-10: the coverage name by default; the full structure, pressure and key in inspect mode.</summary>
+    public string BannerText => _inspecting ? _diagram.Banner : _diagram.Family;
+    public int VisibleLabelCount => _root.Visible ? _labels.Count(static label => label.Visible) : 0;
     public string CoverageFamily => _diagram.Family;
     public string CoverageKey => _diagram.Key;
     public IReadOnlyList<DefenseZoneArt> Zones => _diagram.Zones;
@@ -97,17 +100,20 @@ internal sealed class PlayDefensePreview
     public void SetVisible(bool visible)
     {
         _root.Visible = visible;
-        _banner.Visible = visible && _diagram.Banner.Length > 0;
+        _banner.Visible = visible && BannerText.Length > 0;
     }
 
-    public void Rebuild(PlayOptions options, DefensiveStrengthState? strength, MatchSnapshot? snapshot)
+    public void Rebuild(PlayOptions options, DefensiveStrengthState? strength, MatchSnapshot? snapshot,
+        bool inspecting = false)
     {
         ArgumentNullException.ThrowIfNull(options);
-        if (ReferenceEquals(_options, options) && Equals(_strength, strength) && ReferenceEquals(_snapshot, snapshot))
+        if (ReferenceEquals(_options, options) && Equals(_strength, strength) && ReferenceEquals(_snapshot, snapshot) &&
+            _inspecting == inspecting)
         {
             return;
         }
 
+        _inspecting = inspecting;
         _options = options;
         _strength = strength;
         _snapshot = snapshot;
@@ -119,8 +125,8 @@ internal sealed class PlayDefensePreview
         PlayRouteGeometry.Frame frame = PlayRouteGeometry.For(options);
         DrawZones(frame);
         DrawManAndPressure();
-        _banner.Text = _diagram.Banner;
-        _banner.Visible = _root.Visible && _diagram.Banner.Length > 0;
+        _banner.Text = BannerText;
+        _banner.Visible = _root.Visible && BannerText.Length > 0;
         DrawLabels(frame);
     }
 
@@ -180,6 +186,17 @@ internal sealed class PlayDefensePreview
     private void DrawLabels(PlayRouteGeometry.Frame frame)
     {
         int index = 0;
+        if (!_inspecting)
+        {
+            // GF-10: zones, man lines and pressure arrows carry the call on their own; text is inspect-only.
+            foreach (Label3D hidden in _labels)
+            {
+                hidden.Visible = false;
+            }
+
+            return;
+        }
+
         foreach (DefenseZoneArt zone in _diagram.Zones)
         {
             System.Numerics.Vector2 center = zone.CenterMeters;

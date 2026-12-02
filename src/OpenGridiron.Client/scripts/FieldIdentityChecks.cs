@@ -464,9 +464,8 @@ internal static class FieldIdentityChecks
                     ContactActor catcherActor = offController.ActivePlayActorsForCheck[catcher];
                     ActorRosterIdentity catcherId = offController.ActiveRosterIdentitiesForCheck[catcher];
                     Require(catcherActor.CarrierRingVisible &&
-                            catcherActor.IdentityText.Contains($"#{catcherId.RosterPlayer.JerseyNumber}", StringComparison.Ordinal) &&
-                            catcherActor.IdentityText.Contains('★'),
-                        "Receiver catch must activate ball-carrier ring and ★ roster identity.");
+                            catcherActor.IdentityText == catcherId.LastName,
+                        "Receiver catch must activate the ball-carrier ring and a last-name-only label.");
                     Require(offController.Hud.IsIdentityCueVisible &&
                             offController.Hud.ControlledIdentityText.Contains($"#{catcherId.RosterPlayer.JerseyNumber}", StringComparison.Ordinal),
                         "HUD identity pill must display catching receiver's roster jersey and name.");
@@ -482,9 +481,10 @@ internal static class FieldIdentityChecks
                 // Verify receiver catch & defensive turnover cues explicitly against live PlayView actors.
                 ContactActor receiverActor = offController.ActivePlayActorsForCheck[new PlayerId(3)];
                 receiverActor.SetCueState(isControlled: true, showControlledGroundRing: false, isBallCarrier: true, stamina: 0.88f);
-                Require(receiverActor.CarrierRingVisible && receiverActor.IdentityText.Contains('★') &&
-                        receiverActor.IdentityText.Contains("[88%]", StringComparison.Ordinal),
-                    "Receiver catch state must show ball-carrier ring, ★ marker, and stamina.");
+                Require(receiverActor.CarrierRingVisible &&
+                        receiverActor.IdentityText == offController.ActiveRosterIdentitiesForCheck[new PlayerId(3)].LastName &&
+                        !receiverActor.IdentityText.Contains('%', StringComparison.Ordinal),
+                    "Receiver catch state must show the ball-carrier ring and a name-only label without stamina text.");
             }
 
             // Verify turnover state (QB stays controlled while defender becomes ball carrier!).
@@ -496,8 +496,8 @@ internal static class FieldIdentityChecks
             defCarrierActor.SetCueState(isControlled: false, showControlledGroundRing: false, isBallCarrier: true, stamina: 0.82f);
             Require(qbActor.ControlledRingVisible && !qbActor.CarrierRingVisible &&
                     defCarrierActor.CarrierRingVisible && !defCarrierActor.ControlledRingVisible &&
-                    defCarrierActor.IdentityVisible && defCarrierActor.IdentityText.Contains($"#{defId.RosterPlayer.JerseyNumber}", StringComparison.Ordinal),
-                "Turnover must keep controlled chevron ring distinct from defensive ball-carrier diamond ring and show carrier identity.");
+                    defCarrierActor.IdentityVisible && defCarrierActor.IdentityText == defId.LastName,
+                "Turnover must keep controlled chevron ring distinct from defensive ball-carrier diamond ring and show the carrier's last name.");
             offController.Hud.UpdatePlayerIdentity(qbId, defId, controllingDefense: false, visible: true);
             Require(offController.Hud.IsIdentityCueVisible &&
                     offController.Hud.ControlledIdentityText.Contains($"#{qbId.RosterPlayer.JerseyNumber}", StringComparison.Ordinal) &&

@@ -382,17 +382,9 @@ internal sealed class ContactActor
     private void RefreshIdentityDisplay()
     {
         _label.Visible = _identityRequestedVisible || _isBallCarrier || _selected;
-        if (_rosterIdentity is not null)
-        {
-            bool showStamina = _selected || _isBallCarrier || _stamina <= 0.70f || _rosterIdentity.Substitution is not null;
-            _label.Text = _rosterIdentity.FormatOverheadText(_selected, _isBallCarrier, includeStamina: showStamina);
-        }
-        else
-        {
-            string prefix = string.Concat(_selected ? "▶ " : string.Empty, _isBallCarrier ? "★ " : string.Empty);
-            _label.Text = prefix + _identity;
-        }
-
+        // GF-09: name only. Number, star and stamina percentage live in the player card; the carrier ring and the
+        // label colour still mark the carrier and the controlled player.
+        _label.Text = _rosterIdentity?.LastName ?? _identity;
         _label.Modulate = _isBallCarrier ? CarrierGold
             : _selected ? new Color("#fff396")
             : _stamina <= 0.28f ? new Color("#ff8f8f")

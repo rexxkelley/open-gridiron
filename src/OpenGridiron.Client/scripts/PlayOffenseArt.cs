@@ -109,31 +109,22 @@ internal static class PlayOffenseArt
         row.Eligible && row.MotionMeters > MotionThresholdMeters;
 
     /// <summary>
-    /// Compact pre-snap receiver label: the active device binding, the roster identity and the assignment symbol.
-    /// The live throw badge keeps only the binding, so it stays readable while the quarterback scans.
+    /// Compact pre-snap receiver label (GF-09): the active device binding and the roster last name only. The route
+    /// itself reads from the coloured line and end marker; the full tag text stays in <see cref="OffenseArtRow"/>
+    /// and the inspect overlay. The live throw badge keeps only the binding.
     /// </summary>
     internal static string BadgeText(
-        PlayOptions options, PlayerId player, string binding, ActorRosterIdentity? identity,
-        PlayerId? selectedTarget)
+        PlayOptions options, PlayerId player, string binding, ActorRosterIdentity? identity)
     {
         ArgumentNullException.ThrowIfNull(options);
         PlaySlot? slot = options.Offense.Slots.FirstOrDefault(candidate => candidate.Slot == player.Value - 1);
-        PlayAssignment? assignment = slot is null ? null : FindAssignment(options.Offense, slot.Slot);
-        if (slot is null || assignment is null)
+        if (slot is null || FindAssignment(options.Offense, slot.Slot) is null)
         {
             return binding;
         }
 
-        (_, string tag, string detail) = Describe(options.Offense.Concept, assignment, selectedTarget == player);
-        if (IsOptionRead(options.Offense, slot.Slot))
-        {
-            tag = "RPO READ";
-        }
-
-        string identityText = identity is null
-            ? FormattableString.Invariant($"P{player.Value} · {PlayVisuals.RoleLabel(slot.Role)}")
-            : identity.FormatOverheadText(isControlled: false, isBallCarrier: false);
-        return FormattableString.Invariant($"{binding} · {identityText}\n{tag} {detail}");
+        string name = identity?.LastName ?? FormattableString.Invariant($"P{player.Value}");
+        return FormattableString.Invariant($"{binding} {name}");
     }
 
     /// <summary>Active receiver binding index for the current device, or -1 when the player is not eligible.</summary>

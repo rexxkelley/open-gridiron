@@ -59,6 +59,9 @@ internal sealed record ActorRosterIdentity(
 {
     public string ShortName => FormatShortName(RosterPlayer.Name);
 
+    /// <summary>Live and pre-snap on-field label: last name only. Numbers, stars and stamina live in the player card.</summary>
+    public string LastName => FormatLastName(RosterPlayer.Name);
+
     public string FormatOverheadText(bool isControlled, bool isBallCarrier, bool includeStamina = false)
     {
         string prefix = string.Concat(
@@ -117,6 +120,12 @@ internal sealed record ActorRosterIdentity(
         }
 
         return string.Create(CultureInfo.InvariantCulture, $"{bandText} · {wearPct}% wear");
+    }
+
+    public static string FormatLastName(string fullName)
+    {
+        string[] parts = (fullName ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? "Player" : parts[^1];
     }
 
     public static string FormatShortName(string fullName)

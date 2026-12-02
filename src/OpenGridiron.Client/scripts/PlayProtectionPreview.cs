@@ -26,6 +26,7 @@ internal sealed class PlayProtectionPreview
     private PlayOptions? _options;
     private MatchSnapshot? _snapshot;
     private ProtectionRead _read = ProtectionRead.Empty;
+    private bool _inspecting;
 
     public PlayProtectionPreview(Node3D scene)
     {
@@ -79,6 +80,9 @@ internal sealed class PlayProtectionPreview
     }
 
     public bool Visible => _root.Visible;
+    public bool BannerVisible => _banner.Visible;
+    public bool MikeLabelVisible => _mikeLabel.Visible;
+    public bool MikeRingVisible => _ring.Visible;
     public string BannerText => _banner.Text;
     public string MikeLabelText => _mikeLabel.Text;
     public PlayerId? Mike => _read.Mike;
@@ -101,12 +105,14 @@ internal sealed class PlayProtectionPreview
     }
 
     public void Rebuild(PlayOptions options, MatchSnapshot? snapshot,
-        Func<PlayerId, ActorRosterIdentity?> identity)
+        Func<PlayerId, ActorRosterIdentity?> identity, bool inspecting = false)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(identity);
-        if (!ReferenceEquals(_options, options) || !ReferenceEquals(_snapshot, snapshot))
+        if (!ReferenceEquals(_options, options) || !ReferenceEquals(_snapshot, snapshot) ||
+            _inspecting != inspecting)
         {
+            _inspecting = inspecting;
             _options = options;
             _snapshot = snapshot;
             _read = PlayProtectionArt.Read(options, snapshot);
@@ -114,7 +120,7 @@ internal sealed class PlayProtectionPreview
             NumericsVector3 banner = frame.ToWorld(new NumericsVector3(12f, 0f, 0f));
             _banner.Position = PracticeField.Point(banner) + Vector3.Up * BannerHeight;
             _banner.Text = _read.Banner;
-            _banner.Visible = true;
+            _banner.Visible = inspecting; // GF-10: BOX/MIKE text is inspect-only; the Mike ring stays as the icon.
 
             if (_read.Mike is { } mike)
             {
@@ -122,7 +128,7 @@ internal sealed class PlayProtectionPreview
                 _ring.Position = position + Vector3.Up * RingHeight;
                 _ring.Visible = true;
                 _mikeLabel.Position = position + Vector3.Up * MikeLabelHeight;
-                _mikeLabel.Visible = true;
+                _mikeLabel.Visible = inspecting;
             }
             else
             {
@@ -132,7 +138,7 @@ internal sealed class PlayProtectionPreview
             }
         }
 
-        if (_read.Mike is { } reference)
+        if (_inspecting && _read.Mike is { } reference)
         {
             ActorRosterIdentity? roster = identity(reference);
             string identityText = roster is null

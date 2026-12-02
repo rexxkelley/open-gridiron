@@ -435,9 +435,14 @@ internal sealed class PlayView
     internal bool OffenseAssignmentArtVisible => _routePreview.Visible;
     internal IReadOnlyList<OffenseArtRow> OffenseArtRows => _routePreview.Rows;
     internal int OffenseArtLabelCount => _routePreview.VisibleLabelCount;
+    internal int OffenseArtIconCount => _routePreview.IconCount;
     internal int OffenseArtBranchCount => _routePreview.BranchCount;
     internal int OffenseArtMotionTraceCount => _routePreview.MotionCount;
+    internal int DefenseArtLabelCount => _defensePreview.VisibleLabelCount;
     internal bool ProtectionArtVisible => _protectionPreview.Visible;
+    internal bool ProtectionBannerVisible => _protectionPreview.BannerVisible;
+    internal bool ProtectionMikeLabelVisible => _protectionPreview.MikeLabelVisible;
+    internal bool ProtectionMikeRingVisible => _protectionPreview.MikeRingVisible;
     internal string ProtectionBannerText => _protectionPreview.BannerText;
     internal string ProtectionMikeLabelText => _protectionPreview.MikeLabelText;
     internal PlayerId? ProtectionMike => _protectionPreview.Mike;
@@ -530,8 +535,8 @@ internal sealed class PlayView
 
         if (showRoutes)
         {
-            _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
-            _protectionPreview.Rebuild(_options, _current, ActorIdentity);
+            _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current, _inspectingPlayArt);
+            _protectionPreview.Rebuild(_options, _current, ActorIdentity, _inspectingPlayArt);
         }
 
         _routePreview.SetVisible(showRoutes);
@@ -539,7 +544,7 @@ internal sealed class PlayView
 
         if (showDefense)
         {
-            _defensePreview.Rebuild(_options, _defensiveStrength, _current);
+            _defensePreview.Rebuild(_options, _defensiveStrength, _current, _inspectingPlayArt);
         }
 
         _defensePreview.SetVisible(showDefense);
@@ -658,7 +663,7 @@ internal sealed class PlayView
             UpdateAssignmentLabels();
         }
 
-        _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current);
+        _routePreview.Rebuild(_options, _frame?.SelectedTarget, _current, _inspectingPlayArt);
         UpdatePlayArtVisibility();
         UpdateFilmState();
     }
@@ -1118,8 +1123,7 @@ internal sealed class PlayView
 
             string binding = PlayControls.ReceiverBadgeLabel(index, gamepadConnected);
             string labelText = phase == PlayPhase.PreSnap
-                ? PlayOffenseArt.BadgeText(_options, player, binding, ActorIdentity(player),
-                    _frame?.SelectedTarget)
+                ? PlayOffenseArt.BadgeText(_options, player, binding, ActorIdentity(player))
                 : binding;
             if (badge.Text != labelText)
             {
@@ -1131,7 +1135,7 @@ internal sealed class PlayView
                 bool isSelected = selected == player;
                 badge.Modulate = isSelected ? (chargingThrow ? styleColor : TargetGold) : new Color("#e8f4ff");
                 badge.FontSize = phase == PlayPhase.PreSnap
-                    ? isSelected ? 30 : 27
+                    ? isSelected ? 38 : 34
                     : isSelected ? 44 : 38;
                 ContactActor actor = _world.Actors[player];
                 bool nearMiddle = MathF.Abs(actor.Root.Position.Z) < 6f;
