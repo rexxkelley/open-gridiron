@@ -256,6 +256,23 @@ internal static class SituationDisplayFormatter
         return $"{ordinal} & {dist} · {spot}";
     }
 
+    /// <summary>GF-11: the on-field plate shows the scorebug's down and distance without the spot (e.g. "3RD &amp; 7").</summary>
+    public static string FormatPlateDownDistance(DownDistanceState d)
+    {
+        string full = FormatDownDistance(d);
+        int split = full.IndexOf(" · ", StringComparison.Ordinal);
+        return split < 0 ? full : full[..split];
+    }
+
+    public static string FormatPlateClock(PlayClockState clock, ExhibitionPhase phase, out PlayClockVisualState state)
+    {
+        PlayClockCue cue = FormatPlayClock(clock, phase);
+        state = cue.State;
+        return cue.State == PlayClockVisualState.Inactive
+            ? string.Empty
+            : string.Create(CultureInfo.InvariantCulture, $":{cue.Seconds:00}");
+    }
+
     public static string FormatShortDownBox(DownDistanceState d)
     {
         if (d.IsKickoff)
@@ -320,6 +337,8 @@ internal sealed class FieldScrimmageMarkers
     private readonly Node3D _downBoxRoot;
     private readonly Label3D _downBoxLabel;
     private readonly Node3D _ltgRoot;
+    private readonly DownDistancePlate _plate;
+    private readonly ChainCrew _crew;
     private readonly double _fieldWidth;
     private readonly double _sidelineY;
     private readonly double _goalLineX;
@@ -472,6 +491,12 @@ internal sealed class FieldScrimmageMarkers
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             });
         }
+
+        // GF-11 plate and GF-12 crew: advisory figures driven from the same committed snapshots as the stripes.
+        _plate = new DownDistancePlate((float)_sidelineY);
+        _root.AddChild(_plate);
+        _crew = new ChainCrew((float)_sidelineY);
+        _root.AddChild(_crew);
     }
 
     public ScrimmageMarkerLayout CurrentLayout => _layout;
@@ -481,6 +506,11 @@ internal sealed class FieldScrimmageMarkers
     public float LtgWorldX => _ltgRoot.Position.X;
     public static int LtgDashCount => LtgDashCountValue;
     public string DownBoxText => _downBoxLabel.Text;
+    internal DownDistancePlate Plate => _plate;
+    internal ChainCrew Crew => _crew;
+
+    /// <summary>Tints the down plate with the offense's colour. Home and away colours come from the match teams.</summary>
+    public void SetTeamColors(Color home, Color away) => _plate.SetTeamColors(home, away);
 
     public static ScrimmageMarkerLayout ComputeLayout(
         DownDistanceState down,
@@ -505,10 +535,14 @@ internal sealed class FieldScrimmageMarkers
     public void Update(ExhibitionSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        Update(snapshot.DownDistance, snapshot.Phase);
+        Update(snapshot.DownDistance, snapshot.Phase, snapshot.PlayClock, snapshot.Possession);
     }
 
-    public void Update(DownDistanceState down, ExhibitionPhase phase)
+    public void Update(
+        DownDistanceState down,
+        ExhibitionPhase phase,
+        PlayClockState? playClock = null,
+        TeamSide? possession = null)
     {
         _layout = ComputeLayout(down, phase, _goalLineX);
         _losRoot.Visible = _layout.ShowLos;
@@ -525,6 +559,19 @@ internal sealed class FieldScrimmageMarkers
         {
             _ltgRoot.Position = new Vector3(_layout.LtgWorldX, 0f, 0f);
         }
+
+        _crew.SetTargets(_layout.ShowLos, _layout.LosWorldX, _layout.ShowLtg, _layout.LtgWorldX, _layout.AttackSign);
+
+        bool plateVisible = _layout.ShowLos && DownDistancePlate.ShowsInPhase(phase);
+        _plate.Show(plateVisible,
+            plateVisible ? SituationDisplayFormatter.FormatPlateDownDistance(down) : string.Empty,
+            plateVisible && playClock is { } clock
+                ? SituationDisplayFormatter.FormatPlateClock(clock, phase, out PlayClockVisualState clockState)
+                : string.Empty,
+            playClock is { } c2 ? SituationDisplayFormatter.FormatPlayClock(c2, phase).State : PlayClockVisualState.Inactive,
+            _layout.LosWorldX,
+            _layout.AttackSign,
+            possession);
     }
 
     private static ArrayMesh BuildForwardArrowMesh()
@@ -536,6 +583,247 @@ internal sealed class FieldScrimmageMarkers
             new(0.0f, 0.0f, -0.26f),
             new(0.36f, 0.0f, 0.0f),
             new(0.0f, 0.0f, 0.26f)
+        };
+        var arrays = new Godot.Collections.Array();
+        arrays.Resize((int)Mesh.ArrayType.Max);
+        arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+        mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+        return mesh;
+    }
+}
+
+/// <summary>
+/// GF-06: decides when the bottom-left player card is on screen. It shows on a control switch and when the
+/// controlled player becomes winded (or worse), then holds for <see cref="HoldSeconds"/> and fades. A request
+/// (<see cref="Request"/>) re-shows it on demand. Pure presentation state, no simulation access.
+/// </summary>
+internal sealed class PlayerCardGate
+{
+    public const double HoldSeconds = 2.5;
+    public const double FadeSeconds = 0.4;
+
+    private PlayerId? _controlled;
+    private PlayerConditionBand _band = PlayerConditionBand.Fresh;
+    private double _remaining;
+
+    public bool Visible => _remaining > 0d;
+
+    /// <summary>1 while held, easing to 0 over the final <see cref="FadeSeconds"/>.</summary>
+    public float Alpha => (float)Math.Clamp(_remaining / FadeSeconds, 0d, 1d);
+
+    public void Request() => _remaining = HoldSeconds;
+
+    public void Reset()
+    {
+        _controlled = null;
+        _band = PlayerConditionBand.Fresh;
+        _remaining = 0d;
+    }
+
+    /// <summary>Feeds the controlled player each frame and returns whether the card should show.</summary>
+    public bool Observe(ActorRosterIdentity? controlled, double deltaSeconds)
+    {
+        if (controlled is null)
+        {
+            Reset();
+            return false;
+        }
+
+        PlayerId id = controlled.SlotPlayerId;
+        bool switched = _controlled != id;
+        bool becameWinded = !switched && controlled.ConditionBand >= PlayerConditionBand.Winded &&
+            _band < PlayerConditionBand.Winded;
+        _controlled = id;
+        _band = controlled.ConditionBand;
+        if (switched || becameWinded)
+        {
+            Request();
+        }
+        else
+        {
+            _remaining = Math.Max(0d, _remaining - Math.Max(0d, deltaSeconds));
+        }
+
+        return Visible;
+    }
+}
+
+/// <summary>
+/// GF-11: a plate lying on the turf just behind the line of scrimmage, off to one side of the formation, with
+/// down and distance and the play clock in the offense's colour and a chevron motif. It turns so its text reads
+/// upright for the active camera and slides to the camera's side of the field, so the default framing (which
+/// only sees the middle of the field at the line) always shows it. Shown only before the snap, never over live
+/// play or kicks.
+/// </summary>
+internal sealed partial class DownDistancePlate : Node3D
+{
+    private const float PlateWidth = 4.7f;
+    private const float PlateHeight = 0.98f;
+    private const float PlateScale = 1.25f;
+    private const float BehindLineMeters = 2.6f;
+    private const float SideOffsetMeters = 9.5f;
+    private static readonly Color Backing = new("#0f1e2c");
+    private static readonly Color FallbackColor = new("#3da5ff");
+
+    private readonly float _maxLateral;
+    private readonly Node3D _face = new() { Name = "PlateFace" };
+    private readonly Label3D _downLabel;
+    private readonly Label3D _clockLabel;
+    private readonly StandardMaterial3D _teamMaterial;
+    private Color _home = FallbackColor;
+    private Color _away = FallbackColor;
+    private float _losX;
+    private int _attackSign = 1;
+
+    public DownDistancePlate(float sidelineMeters)
+    {
+        Name = "DownDistancePlate";
+        Visible = false;
+        _maxLateral = sidelineMeters - PlateWidth * PlateScale * 0.5f - 0.6f;
+        AddChild(_face);
+        _face.Scale = new Vector3(PlateScale, PlateScale, PlateScale);
+
+        _teamMaterial = PracticeField.Material(FallbackColor);
+        _teamMaterial.CullMode = BaseMaterial3D.CullModeEnum.Disabled;
+        StandardMaterial3D backing = PracticeField.Material(Backing);
+
+        _face.AddChild(Slab(new BoxMesh { Size = new Vector3(PlateWidth, PlateHeight, 0.04f), Material = backing }, Vector3.Zero));
+        _face.AddChild(Slab(new BoxMesh { Size = new Vector3(PlateWidth, 0.13f, 0.05f), Material = _teamMaterial },
+            new Vector3(0f, PlateHeight * 0.5f - 0.065f, 0f)));
+        _face.AddChild(Slab(new BoxMesh { Size = new Vector3(PlateWidth, 0.06f, 0.05f), Material = _teamMaterial },
+            new Vector3(0f, -PlateHeight * 0.5f + 0.03f, 0f)));
+        foreach (float x in new[] { -2.05f, -1.83f })
+        {
+            _face.AddChild(new MeshInstance3D
+            {
+                Name = "PlateChevron",
+                Mesh = BuildChevron(),
+                MaterialOverride = _teamMaterial,
+                Position = new Vector3(x, -0.03f, 0.03f),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            });
+        }
+
+        _downLabel = MakeLabel("PlateDown", 48, 0.0115f, new Vector3(-0.2f, -0.03f, 0.03f));
+        _clockLabel = MakeLabel("PlateClock", 48, 0.0115f, new Vector3(1.78f, -0.03f, 0.03f));
+        ApplyPlacement(null);
+    }
+
+    public string DownText => _downLabel.Text;
+    public string ClockText => _clockLabel.Text;
+    public Color TeamColor => _teamMaterial.AlbedoColor;
+    public float WorldX => Position.X;
+
+    /// <summary>The plate is shown while the next play is being set up, never during live play, dead ball or kicks.</summary>
+    public static bool ShowsInPhase(ExhibitionPhase phase) =>
+        phase is ExhibitionPhase.PreSnap or ExhibitionPhase.BetweenPlays or ExhibitionPhase.PlaySelection;
+
+    public void SetTeamColors(Color home, Color away)
+    {
+        _home = home;
+        _away = away;
+    }
+
+    public void Show(bool visible, string down, string clock, PlayClockVisualState clockState,
+        float losX, int attackSign, TeamSide? possession)
+    {
+        Visible = visible;
+        if (!visible)
+        {
+            return;
+        }
+
+        _losX = losX;
+        _attackSign = attackSign < 0 ? -1 : 1;
+        _downLabel.Text = down;
+        _clockLabel.Text = clock;
+        _clockLabel.Modulate = clockState switch
+        {
+            PlayClockVisualState.ActiveUrgent => new Color("#ff6b5f"),
+            PlayClockVisualState.ActiveWarning => new Color("#ff9f43"),
+            PlayClockVisualState.ActiveNormal => new Color("#ffd34d"),
+            _ => new Color("#e8f4ff")
+        };
+        _teamMaterial.AlbedoColor = possession switch
+        {
+            TeamSide.Home => _home,
+            TeamSide.Away => _away,
+            _ => FallbackColor
+        };
+        ApplyPlacement(IsInsideTree() ? GetViewport()?.GetCamera3D() : null);
+    }
+
+    public override void _Process(double delta)
+    {
+        if (Visible && GetViewport()?.GetCamera3D() is { } camera)
+        {
+            ApplyPlacement(camera);
+        }
+    }
+
+    /// <summary>
+    /// Lays the plate on the turf behind the line. Text "up" points away from the camera along the ground, and the
+    /// plate sits on the camera's right, so it reads like a painted marking in the default framing.
+    /// </summary>
+    private void ApplyPlacement(Camera3D? camera)
+    {
+        float x = _losX - _attackSign * BehindLineMeters;
+        float z = SideOffsetMeters;
+        var forward = new Vector3(_attackSign, 0f, 0f);
+        if (camera is not null)
+        {
+            Vector3 cameraPosition = camera.GlobalPosition;
+            Vector3 ahead = new Vector3(x, 0f, cameraPosition.Z) - new Vector3(cameraPosition.X, 0f, cameraPosition.Z);
+            if (ahead.LengthSquared() > 0.01f)
+            {
+                forward = ahead.Normalized();
+            }
+
+            Vector3 right = new(-forward.Z, 0f, forward.X);
+            z = cameraPosition.Z + MathF.Sign(right.Z == 0f ? 1f : right.Z) * SideOffsetMeters;
+        }
+
+        z = Math.Clamp(z, -_maxLateral, _maxLateral);
+        Position = new Vector3(x, 0.035f, z);
+        Basis = new Basis(new Vector3(-forward.Z, 0f, forward.X), forward, Vector3.Up);
+    }
+
+    private static MeshInstance3D Slab(Mesh mesh, Vector3 position) => new()
+    {
+        Mesh = mesh,
+        Position = position,
+        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+    };
+
+    private Label3D MakeLabel(string name, int fontSize, float pixelSize, Vector3 position)
+    {
+        var label = new Label3D
+        {
+            Name = name,
+            Font = UiTheme.Heading,
+            Position = position,
+            PixelSize = pixelSize,
+            FontSize = fontSize,
+            OutlineSize = 0,
+            Modulate = new Color("#e8f4ff"),
+            Billboard = BaseMaterial3D.BillboardModeEnum.Disabled,
+            DoubleSided = false,
+            AlphaCut = Label3D.AlphaCutMode.OpaquePrepass
+        };
+        _face.AddChild(label);
+        return label;
+    }
+
+    /// <summary>A flat ">" chevron in the plate's XY plane.</summary>
+    private static ArrayMesh BuildChevron()
+    {
+        var mesh = new ArrayMesh();
+        var vertices = new Vector3[]
+        {
+            new(-0.12f, 0.28f, 0f), new(0.09f, 0f, 0f), new(0.20f, 0f, 0f),
+            new(-0.12f, 0.28f, 0f), new(0.20f, 0f, 0f), new(-0.01f, 0.28f, 0f),
+            new(0.09f, 0f, 0f), new(-0.12f, -0.28f, 0f), new(-0.01f, -0.28f, 0f),
+            new(0.09f, 0f, 0f), new(-0.01f, -0.28f, 0f), new(0.20f, 0f, 0f)
         };
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);

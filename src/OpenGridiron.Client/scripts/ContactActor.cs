@@ -49,6 +49,7 @@ internal sealed class ContactActor
     private bool _externalPaused;
     private bool _selected;
     private bool _identityRequestedVisible = true;
+    private bool _identitySuppressed;
     private bool _isBallCarrier;
     private bool _showControlledGroundRing;
     private bool _debugVisible;
@@ -379,9 +380,16 @@ internal sealed class ContactActor
         RefreshIdentityDisplay();
     }
 
+    /// <summary>Presentation-only master switch for the floating name label (cutaway cameras hide it).</summary>
+    public void SetIdentitySuppressed(bool suppressed)
+    {
+        _identitySuppressed = suppressed;
+        RefreshIdentityDisplay();
+    }
+
     private void RefreshIdentityDisplay()
     {
-        _label.Visible = _identityRequestedVisible || _isBallCarrier || _selected;
+        _label.Visible = !_identitySuppressed && (_identityRequestedVisible || _isBallCarrier || _selected);
         // GF-09: name only. Number, star and stamina percentage live in the player card; the carrier ring and the
         // label colour still mark the carrier and the controlled player.
         _label.Text = _rosterIdentity?.LastName ?? _identity;
