@@ -239,7 +239,7 @@ internal static class Quarterback
 
     private static float OrientationPenalty(double headingRadians, Vector3 origin, Vector3 aim)
     {
-        Vector2 facing = new((float)Math.Cos(headingRadians), (float)Math.Sin(headingRadians));
+        Vector2 facing = new((float)SimMath.Cos(headingRadians), (float)SimMath.Sin(headingRadians));
         Vector2 direction = PlanarDirection(origin, aim);
         if (direction.LengthSquared() <= 0.000001f)
         {
@@ -252,7 +252,7 @@ internal static class Quarterback
 
     private static Vector3 FallbackDirection(double headingRadians, Vector3 origin, Vector3 aim)
     {
-        Vector2 facing = new((float)Math.Cos(headingRadians), (float)Math.Sin(headingRadians));
+        Vector2 facing = new((float)SimMath.Cos(headingRadians), (float)SimMath.Sin(headingRadians));
         Vector2 direction = PlanarDirection(origin, aim);
         if (direction.LengthSquared() > 0.000001f)
         {
@@ -475,7 +475,7 @@ internal static class Quarterback
     private static float FlightSecondsForElevation(
         float horizontalDistance, float verticalDistance, float elevationRadians, float gravity, float fallbackSeconds)
     {
-        float rise = horizontalDistance * MathF.Tan(elevationRadians) - verticalDistance;
+        float rise = horizontalDistance * SimMath.Tan(elevationRadians) - verticalDistance;
         return rise > 0.01f ? MathF.Sqrt(2 * rise / gravity) : fallbackSeconds;
     }
 
@@ -597,8 +597,8 @@ internal static class Quarterback
 
     private static Vector3 LaunchAtAngle(Vector2 direction, float speed, float elevationRadians)
     {
-        float horizontal = speed * MathF.Cos(elevationRadians);
-        return new Vector3(direction.X * horizontal, direction.Y * horizontal, speed * MathF.Sin(elevationRadians));
+        float horizontal = speed * SimMath.Cos(elevationRadians);
+        return new Vector3(direction.X * horizontal, direction.Y * horizontal, speed * SimMath.Sin(elevationRadians));
     }
 
     private static Vector3 Disperse(
@@ -642,8 +642,8 @@ internal static class Quarterback
         float movingSpeedSigma = MathF.Min(movement, 1.5f) * (1 - skill.MovingAccuracy) * 0.012f;
         float speedError = BoundedNormal(ref random, DrawSite.QbDispersionSpeed, actor) * (0.005f + 0.018f * (1 - skill.Mechanics) + movingSpeedSigma);
 
-        float yawCosine = MathF.Cos(yaw);
-        float yawSine = MathF.Sin(yaw);
+        float yawCosine = SimMath.Cos(yaw);
+        float yawSine = SimMath.Sin(yaw);
         var rotated = new Vector3(
             velocity.X * yawCosine - velocity.Y * yawSine,
             velocity.X * yawSine + velocity.Y * yawCosine,
@@ -651,7 +651,7 @@ internal static class Quarterback
         float horizontal = MathF.Sqrt(rotated.X * rotated.X + rotated.Y * rotated.Y);
         if (horizontal > 0.0001f)
         {
-            rotated.Z += MathF.Tan(pitch) * horizontal;
+            rotated.Z += SimMath.Tan(pitch) * horizontal;
         }
 
         float length = rotated.Length();

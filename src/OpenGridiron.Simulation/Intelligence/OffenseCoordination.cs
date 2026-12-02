@@ -515,7 +515,7 @@ internal static class OffenseCoordination
         Vector2 baseDir = beforeLine && designedDist > 0.5f
             ? Vector2.Normalize(new Vector2(MathF.Max(0.25f, toDesigned.X), toDesigned.Y))
             : Vector2.UnitX;
-        float baseAngle = MathF.Atan2(baseDir.Y, baseDir.X);
+        float baseAngle = SimMath.Atan2(baseDir.Y, baseDir.X);
 
         // Evaluate 7 candidate headings from -60 deg to +60 deg relative to base direction
         ReadOnlySpan<float> offsets = [-1.05f, -0.70f, -0.35f, 0f, 0.35f, 0.70f, 1.05f];
@@ -527,7 +527,7 @@ internal static class OffenseCoordination
         for (int i = 0; i < offsets.Length; i++)
         {
             float angle = baseAngle + offsets[i];
-            Vector2 dir = new(MathF.Cos(angle), MathF.Sin(angle));
+            Vector2 dir = new(SimMath.Cos(angle), SimMath.Sin(angle));
             // Keep ball carriers attacking forward (never retreating backward behind the LOS on sweeps)
             if ((!beforeLine && dir.X < 0.25f) || (beforeLine && dir.X < 0.12f))
             {

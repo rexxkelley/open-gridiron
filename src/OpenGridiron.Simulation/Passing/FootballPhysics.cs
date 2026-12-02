@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Simulation.Passing;
 
@@ -119,6 +120,7 @@ internal static class FootballPhysics
     internal static BallStep Step(
         BallSnapshot ball, FootballProperties properties, Vector2 halfExtents, float dt)
     {
+        using var mathStage = new SimMath.StageScope(MathStage.Ball);
         ValidateProperties(properties);
         ValidateHalfExtents(halfExtents);
         ValidateStepSeconds(dt);
@@ -634,7 +636,7 @@ internal static class FootballPhysics
         }
 
         Vector3 axis = angularVelocity / angularSpeed;
-        Quaternion step = Quaternion.CreateFromAxisAngle(axis, angularSpeed * seconds);
+        Quaternion step = SimMath.CreateFromAxisAngle(axis, angularSpeed * seconds);
         return Quaternion.Normalize(Quaternion.Multiply(step, orientation));
     }
 

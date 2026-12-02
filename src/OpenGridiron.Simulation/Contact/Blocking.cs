@@ -662,7 +662,7 @@ internal static class Blocking
 
     private static Vector2 Forward(double headingRadians)
     {
-        var forward = new Vector2((float)Math.Cos(headingRadians), (float)Math.Sin(headingRadians));
+        var forward = new Vector2((float)SimMath.Cos(headingRadians), (float)SimMath.Sin(headingRadians));
         float length = forward.Length();
         return length > 0.0001f ? forward / length : Vector2.UnitX;
     }

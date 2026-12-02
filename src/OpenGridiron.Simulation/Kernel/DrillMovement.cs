@@ -25,7 +25,7 @@ internal static class DrillMovement
         var velocity = new Vector3(direction, 0);
         double heading = direction == Vector2.Zero
             ? previous.HeadingRadians
-            : FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(direction.Y, direction.X));
+            : FieldCoordinates.NormalizeHeadingRadians(SimMath.Atan2((double)direction.Y, direction.X));
 
         Vector3 position = previous.PositionMeters;
         if (direction != Vector2.Zero)

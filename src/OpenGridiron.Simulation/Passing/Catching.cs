@@ -102,7 +102,7 @@ internal static class Catching
             current.HeadingRadians - previous.HeadingRadians);
         double heading = FieldCoordinates.NormalizeHeadingRadians(
             previous.HeadingRadians + headingDelta * fraction);
-        Vector2 facing = new((float)Math.Cos(heading), (float)Math.Sin(heading));
+        Vector2 facing = new((float)SimMath.Cos(heading), (float)SimMath.Sin(heading));
         float alignment = horizontalDistance <= BodyRadiusMeters
             ? 1f
             : horizontalDistance <= PositionEpsilonMeters
@@ -213,7 +213,7 @@ internal static class Catching
     internal static float ExecutionChance(float hands, float tracking, float quality)
     {
         float handsFactor = Math.Clamp(hands * 1.15f, 0f, 0.98f);
-        float placement = 0.62f + 0.38f * MathF.Pow(Math.Clamp(quality, 0f, 1f), 0.35f);
+        float placement = 0.62f + 0.38f * SimMath.Pow(Math.Clamp(quality, 0f, 1f), 0.35f);
         float trackingFactor = 0.88f + 0.12f * Math.Clamp(tracking, 0f, 1f);
         return Math.Clamp(handsFactor * placement * trackingFactor, 0f, 0.98f);
     }

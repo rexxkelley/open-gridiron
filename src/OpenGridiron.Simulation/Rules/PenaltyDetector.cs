@@ -4,6 +4,7 @@ using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Passing;
+using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Simulation.Rules;
 
@@ -128,7 +129,7 @@ public static class PenaltyDetector
             return false;
         }
 
-        Vector3 facing = new((float)Math.Cos(blocker.HeadingRadians), (float)Math.Sin(blocker.HeadingRadians), 0);
+        Vector3 facing = new((float)SimMath.Cos(blocker.HeadingRadians), (float)SimMath.Sin(blocker.HeadingRadians), 0);
         float forward = Vector3.Dot(facing, relative / separation);
         float separatingSpeed = Vector3.Dot(defender.VelocityMetersPerSecond - blocker.VelocityMetersPerSecond,
             relative / separation);

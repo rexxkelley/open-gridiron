@@ -91,7 +91,7 @@ internal static class PlayerLocomotion
                 plant == 1 ? LocomotionBranch.FullPlant : LocomotionBranch.PartialPlant);
             if (!intent.KeepFacing)
             {
-                double offset = FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(desired.Y, desired.X) - heading);
+                double offset = FieldCoordinates.NormalizeHeadingRadians(SimMath.Atan2((double)desired.Y, desired.X) - heading);
                 float carve = 1 - (1 - HeadingSteeringAtFullSpeed) * speedFraction;
                 float steer = MathF.Max(carve, carve + (PlantHeadingSteering - carve) * plant);
                 float turn = physical.TurnRateRadiansPerSecond * steer * stepSeconds;
@@ -107,7 +107,7 @@ internal static class PlayerLocomotion
                 observe?.Invoke(LocomotionBranch.KeepFacing);
             }
 
-            var facing = new Vector2((float)Math.Cos(heading), (float)Math.Sin(heading));
+            var facing = new Vector2((float)SimMath.Cos(heading), (float)SimMath.Sin(heading));
             float alignment = Math.Clamp(Vector2.Dot(facing, desired), -1, 1);
             if (intent.Sprint)
             {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json;
 using OpenGridiron.Cli;
 using OpenGridiron.Contracts;
 using OpenGridiron.Tests.Cli;
@@ -11,16 +12,19 @@ namespace OpenGridiron.Tests.Golden;
 public sealed class GoldenCorpusTests(ITestOutputHelper output)
 {
     [Fact]
-    public void V3CorpusCoversAllMatrixCellsAndRequiredOutcomes()
+    public void V4CorpusPreservesPublishedSeedsAndCoversAllMatrixCellsAndRequiredOutcomes()
     {
-        string corpusPath = Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v3.json");
+        string corpusPath = Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v4.json");
         GoldenCorpus corpus = GoldenCorpus.Read(File.ReadAllBytes(corpusPath));
-        Assert.Equal(3, corpus.SchemaVersion);
+        Assert.Equal(4, corpus.SchemaVersion);
+        using JsonDocument v3 = JsonDocument.Parse(File.ReadAllBytes(
+            Path.Combine(GoldenTraceTests.GoldensDirectory, "manifest.v3.json")));
+        Assert.Equal(v3.RootElement.GetProperty("cases").EnumerateArray().Select(static entry =>
+                (entry.GetProperty("id").GetString()!, entry.GetProperty("seed").GetUInt64())),
+            corpus.Cases.Select(static entry => (entry.Id, entry.Seed)));
         string root = Path.Combine(CliTestSupport.RepoRoot(), "content", "base", "plays");
         GoldenPlay[] plays = corpus.Resolve(root);
-        var rejections = new GoldenRejections();
-        GoldenSelection[] selected = GoldenCorpus.Select(plays, rejections);
-        output.WriteLine(rejections.ToString());
+        var selected = plays.Select(static play => (Play: play, Outcome: GoldenTrace.Inspect(play))).ToArray();
         var matrix = selected.Where(static entry => entry.Play.Case.Notes.StartsWith("Matrix:", StringComparison.Ordinal))
             .ToArray();
         Assert.Equal(128, matrix.Length);
@@ -34,18 +38,21 @@ public sealed class GoldenCorpusTests(ITestOutputHelper output)
             Assert.Equal(new[] { -1, 1 }, cell.Select(static entry => entry.Play.Case.AttackSign).Order());
         });
         Assert.Contains(matrix, static entry => entry.Play.Case.AttackSign * entry.Play.Case.LosXMeters >= 27.432);
-        foreach (GoldenSelection entry in selected)
+        foreach (var entry in selected)
         {
-            Assert.True(entry.Outcome.MinimumMargin?.Relative >= GoldenMargins.RequiredMinimum, entry.Play.Case.Id);
             if (entry.Play.Case.TargetOutcome is { } target)
             {
-                Assert.Contains(target, entry.Outcome.Outcomes);
-                Assert.True(entry.Play.Case.Seed >= entry.RequestedSeed, entry.Play.Case.Id);
+                Assert.True(entry.Outcome.Outcomes.Contains(target),
+                    $"{entry.Play.Case.Id} at seed {entry.Play.Case.Seed} no longer covers {target}.");
             }
         }
 
         var covered = selected.SelectMany(static entry => entry.Outcome.Outcomes).ToHashSet();
         GoldenOutcomeKind[] required = Enum.GetValues<GoldenOutcomeKind>();
+        foreach (GoldenOutcomeKind kind in required)
+        {
+            output.WriteLine($"{kind}: {selected.Count(entry => entry.Outcome.Outcomes.Contains(kind))}");
+        }
         Assert.All(required, kind => Assert.Contains(kind, covered));
         Assert.Equal(required, selected.Select(static entry => entry.Play.Case.TargetOutcome)
             .OfType<GoldenOutcomeKind>().Distinct().Order());

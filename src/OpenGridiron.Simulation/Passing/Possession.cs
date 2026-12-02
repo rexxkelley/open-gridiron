@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Simulation.Passing;
 
@@ -59,7 +60,7 @@ internal static class Possession
         ValidateHeight(heightMeters);
 
         float heading = (float)player.HeadingRadians;
-        var forward = new Vector3(MathF.Cos(heading), MathF.Sin(heading), 0);
+        var forward = new Vector3(SimMath.Cos(heading), SimMath.Sin(heading), 0);
         var right = new Vector3(forward.Y, -forward.X, 0);
         return player.PositionMeters
             + forward * HandForwardMeters
@@ -78,7 +79,7 @@ internal static class Possession
 
         Vector3 hand = Hand(owner, heightMeters);
         float heading = (float)FieldCoordinates.NormalizeHeadingRadians(owner.HeadingRadians);
-        Quaternion orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, heading);
+        Quaternion orientation = SimMath.CreateFromAxisAngle(Vector3.UnitZ, heading);
         return new BallSnapshot(
             ball.Id,
             phase,
@@ -239,7 +240,7 @@ internal static class Possession
         {
             return Vector3.Dot(Vector3.UnitX, normalized) > 0
                 ? Quaternion.Identity
-                : Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI);
+                : SimMath.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI);
         }
 
         return Quaternion.Normalize(

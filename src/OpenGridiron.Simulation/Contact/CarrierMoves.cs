@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
 
 namespace OpenGridiron.Simulation.Contact;
 
@@ -127,7 +128,7 @@ internal static class CarrierMoves
         float speed = velocity.Length();
         return speed > 0.5f
             ? velocity / speed
-            : new Vector2((float)Math.Cos(carrier.HeadingRadians), (float)Math.Sin(carrier.HeadingRadians));
+            : new Vector2((float)SimMath.Cos(carrier.HeadingRadians), (float)SimMath.Sin(carrier.HeadingRadians));
     }
 
     /// <summary>
@@ -178,7 +179,7 @@ internal static class CarrierMoves
             case ContactActionKind.Dive:
                 float lunge = MathF.Min(MathF.Max(DiveMinimumSpeed, speed + DiveSpeedBonus), maximumSpeed);
                 next = direction * (wrapped ? lunge * 0.5f : lunge);
-                heading = Math.Atan2(direction.Y, direction.X);
+                heading = SimMath.Atan2((double)direction.Y, direction.X);
                 break;
             case ContactActionKind.Slide:
                 // The slide's own motion is presentation only: the carrier is down where it begins.
@@ -204,7 +205,7 @@ internal static class CarrierMoves
     {
         var velocity = new Vector2(previous.VelocityMetersPerSecond.X, previous.VelocityMetersPerSecond.Y);
         float speed = MathF.Max(0, Vector2.Dot(velocity, direction) - DiveDecelerationPerSecond * stepSeconds);
-        return Pose(previous, direction * speed, Math.Atan2(direction.Y, direction.X), stepSeconds);
+        return Pose(previous, direction * speed, SimMath.Atan2((double)direction.Y, direction.X), stepSeconds);
     }
 
     /// <summary>Forward lean of a tackled carrier, in meters along <paramref name="attackSign"/>.</summary>

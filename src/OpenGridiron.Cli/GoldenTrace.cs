@@ -12,7 +12,7 @@ internal static class GoldenTrace
 {
     internal const int MaximumTicks = 900;
 
-    internal static GoldenOutcome Write(GoldenPlay play, Stream destination, int schemaVersion = 3)
+    internal static GoldenOutcome Write(GoldenPlay play, Stream destination)
     {
         PlayOptions options = play.Options with { IncludeDecisionDiagnostics = true };
         using MatchRunner runner = PlayDrill.Create(options);
@@ -22,7 +22,7 @@ internal static class GoldenTrace
         using var writer = new Utf8JsonWriter(destination);
         writer.WriteStartObject();
         writer.WriteString("format", "opengridiron.golden");
-        writer.WriteNumber("schemaVersion", schemaVersion);
+        writer.WriteNumber("schemaVersion", GoldenCorpus.CurrentVersion);
         WriteProperty(writer, "case", play.Case);
         WriteProperty(writer, "metadata", runner.Metadata);
         PlayOptions frozen = PlayDrill.Freeze(options);
@@ -57,12 +57,14 @@ internal static class GoldenTrace
             {
                 state = Projection(tick.State),
                 plannedIntents = tick.Intents,
+                proposedPlayers = ProjectPlayers(tick.ProposedPlayers),
                 plannedBallAction = tick.BallAction,
                 progressionRead = reads.Count > 0 && reads[^1].Tick == tick.State.Snapshot.Tick.Value
                     ? reads[^1] : (DiagnosticRead?)null,
                 tick.Events,
                 tick.AppliedCommands,
-                tick.Draws
+                tick.Draws,
+                tick.Math
             }, GoldenJson.Compact);
         }
         while (!Ended(tick.Events) && tick.State.Snapshot.Tick.Value < MaximumTicks);
@@ -151,15 +153,7 @@ internal static class GoldenTrace
         return new
         {
             tick = capture.Snapshot.Tick.Value,
-            players = capture.Snapshot.Players.Select(static player => new
-            {
-                id = player.PlayerId.Value,
-                entity = player.EntityId.Value,
-                team = player.TeamId.Value,
-                position = player.PositionMeters,
-                velocity = player.VelocityMetersPerSecond,
-                heading = player.HeadingRadians
-            }),
+            players = ProjectPlayers(capture.Snapshot.Players),
             ball = new
             {
                 id = ball.Id.Value,
@@ -174,6 +168,16 @@ internal static class GoldenTrace
             latent = new { capture.Passing, capture.Contact, capture.Play }
         };
     }
+
+    private static object ProjectPlayers(IEnumerable<PlayerSnapshot> players) => players.Select(static player => new
+    {
+        id = player.PlayerId.Value,
+        entity = player.EntityId.Value,
+        team = player.TeamId.Value,
+        position = player.PositionMeters,
+        velocity = player.VelocityMetersPerSecond,
+        heading = player.HeadingRadians
+    });
 
     private static void WriteProperty<T>(Utf8JsonWriter writer, string name, T value)
     {
@@ -191,13 +195,12 @@ internal sealed record GoldenMinimumMargin(long Tick, MarginSite Site, int Actor
 
 internal sealed class GoldenMargins
 {
-    internal const double RequiredMinimum = 1e-4;
-
     private readonly GoldenMinimumMargin?[] _bySite = new GoldenMinimumMargin[Enum.GetValues<MarginSite>().Length];
 
     internal GoldenMinimumMargin? Minimum { get; private set; }
 
-    internal static bool IsRejectionSite(MarginSite site) => site is not
+    // Keep the global diagnostic comparable to the archives. Every site retains its own minimum.
+    private static bool ContributesToMinimum(MarginSite site) => site is not
         (MarginSite.ContactFractionTieOverlap or MarginSite.CatchCandidateFractionTieClamped or
             MarginSite.PlantStartCosine or MarginSite.PlantFullCosine);
 
@@ -223,7 +226,7 @@ internal sealed class GoldenMargins
         var margin = new GoldenMinimumMargin(observation.Tick, observation.Site, observation.Actor,
             observation.Value, observation.Threshold, relative, scale);
         _bySite[index] = margin;
-        if (IsRejectionSite(observation.Site) &&
+        if (ContributesToMinimum(observation.Site) &&
             (Minimum is null || relative < Minimum.Relative))
         {
             Minimum = margin;

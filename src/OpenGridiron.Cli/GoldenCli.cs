@@ -64,51 +64,42 @@ internal static class GoldenCli
 
         byte[] bytes = BoundedFile.Read(args.Require("--corpus"), 512 * 1024, "golden corpus");
         GoldenCorpus corpus = GoldenCorpus.Read(bytes);
-        if (!benchmark && corpus.SchemaVersion is not (2 or 3))
+        if (!benchmark && corpus.SchemaVersion != GoldenCorpus.CurrentVersion)
         {
-            throw new CliUsageException("golden export requires a v2 or v3 corpus. Use the original v1 exporter for v1 traces.");
+            throw new CliUsageException("golden export requires a v4 corpus.");
         }
 
         GoldenPlay[] plays = corpus.Resolve(playsRoot);
-        if (benchmark && corpus.SchemaVersion == 1)
-        {
-            return Benchmark(plays, stdout, stderr);
-        }
-
-        var rejections = new GoldenRejections();
         try
         {
-            GoldenSelection[] selected = GoldenCorpus.Select(plays, rejections);
             return benchmark
-                ? Benchmark(Array.ConvertAll(selected, static entry => entry.Play), stdout, stderr)
-                : Export(selected, corpus.SchemaVersion, destination!, source!, Sha256(bytes),
-                    args.Has("--tree-clean"), rejections, stdout, stderr);
+                ? Benchmark(plays, stdout, stderr)
+                : Export(plays, destination!, source!, Sha256(bytes), args.Has("--tree-clean"), stdout, stderr);
         }
-        catch (Exception error) when (error is GoldenTickLimitException or GoldenSeedLimitException)
+        catch (GoldenTickLimitException error)
         {
             stderr.WriteLine(error.Message);
             return CliExitCodes.VerificationFailed;
         }
     }
 
-    private static int Export(GoldenSelection[] selected, int schemaVersion, string destination, string source, string corpusHash,
-        bool treeClean, GoldenRejections rejections, TextWriter stdout, TextWriter stderr)
+    private static int Export(GoldenPlay[] plays, string destination, string source, string corpusHash,
+        bool treeClean, TextWriter stdout, TextWriter stderr)
     {
         string output = Directory.CreateDirectory(destination).FullName;
         string generation = $"generation-{Guid.NewGuid():N}";
         DirectoryInfo staging = Directory.CreateDirectory(Path.Combine(output, "." + generation));
         try
         {
-            var cases = new List<GoldenManifestCase>(selected.Length);
-            foreach (GoldenSelection entry in selected)
+            var cases = new List<GoldenManifestCase>(plays.Length);
+            foreach (GoldenPlay play in plays)
             {
-                GoldenPlay play = entry.Play;
-                GoldenOutcome result = entry.Outcome;
                 using var trace = new MemoryStream();
-                GoldenOutcome outcome = GoldenTrace.Write(play, trace, schemaVersion);
-                if (outcome.MinimumMargin != result.MinimumMargin || !outcome.Outcomes.SequenceEqual(result.Outcomes))
+                GoldenOutcome outcome = GoldenTrace.Write(play, trace);
+                if (play.Case.TargetOutcome is { } target && !outcome.Outcomes.Contains(target))
                 {
-                    stderr.WriteLine($"GOLDEN trace and seed inspection disagree for case={play.Case.Id}.");
+                    stderr.WriteLine($"GOLDEN case={play.Case.Id} seed={play.Case.Seed} no longer covers {target}. " +
+                        "Use golden --search to find a replacement seed.");
                     return CliExitCodes.VerificationFailed;
                 }
                 ReadOnlySpan<byte> bytes = trace.GetBuffer().AsSpan(0, checked((int)trace.Length));
@@ -117,13 +108,13 @@ internal static class GoldenCli
                 using var gzip = new GZipStream(storage, CompressionLevel.Optimal);
                 gzip.Write(bytes);
                 cases.Add(new GoldenManifestCase(play.Case.Id, file, Sha256(bytes),
-                    entry.RequestedSeed, play.Case.Seed, outcome));
+                    play.Case.Seed, outcome));
             }
 
             var manifest = new
             {
                 format = "opengridiron.golden-manifest",
-                schemaVersion,
+                schemaVersion = GoldenCorpus.CurrentVersion,
                 sourceCommit = source,
                 treeClean,
                 corpusSha256 = corpusHash,
@@ -142,15 +133,12 @@ internal static class GoldenCli
                     vectorHardwareAccelerated = System.Numerics.Vector.IsHardwareAccelerated,
                     fma = System.Runtime.Intrinsics.X86.Fma.IsSupported
                 },
-                rejectedCases = rejections.Count,
-                timedOutCases = rejections.TimedOut,
-                rejectedCasesBySite = rejections.Sites,
                 cases
             };
             Directory.Move(staging.FullName, Path.Combine(output, generation));
-            string path = Path.Combine(output, $"manifest.v{schemaVersion}.json");
+            string path = Path.Combine(output, $"manifest.v{GoldenCorpus.CurrentVersion}.json");
             BoundedFile.WriteAtomic(path, JsonSerializer.SerializeToUtf8Bytes(manifest, GoldenJson.Indented));
-            stdout.WriteLine(FormattableString.Invariant($"GOLDEN OK cases={cases.Count} {rejections} manifest={path}"));
+            stdout.WriteLine(FormattableString.Invariant($"GOLDEN OK cases={cases.Count} manifest={path}"));
             return CliExitCodes.Success;
 
         }
@@ -218,5 +206,5 @@ internal static class GoldenCli
     private static string Sha256(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     private sealed record GoldenManifestCase(string Id, string File, string Sha256,
-        ulong RequestedSeed, ulong Seed, GoldenOutcome Outcome);
+        ulong Seed, GoldenOutcome Outcome);
 }

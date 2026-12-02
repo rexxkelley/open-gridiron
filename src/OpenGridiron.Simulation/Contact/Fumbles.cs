@@ -494,7 +494,7 @@ internal static class Fumbles
     private static Vector2 Facing(in ContactBody body)
     {
         double heading = FieldCoordinates.NormalizeHeadingRadians(body.HeadingRadians);
-        return new Vector2((float)Math.Cos(heading), (float)Math.Sin(heading));
+        return new Vector2((float)SimMath.Cos(heading), (float)SimMath.Sin(heading));
     }
 
     private static void ValidateIntensity(float intensity, string parameterName)

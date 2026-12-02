@@ -1163,7 +1163,7 @@ internal sealed class ContactRuntime(
         }
 
         Vector3 axis = relative / gap;
-        Vector3 facing = new((float)Math.Cos(blocker.HeadingRadians), (float)Math.Sin(blocker.HeadingRadians), 0);
+        Vector3 facing = new((float)SimMath.Cos(blocker.HeadingRadians), (float)SimMath.Sin(blocker.HeadingRadians), 0);
         float escaping = Vector3.Dot(defender.VelocityMetersPerSecond - blocker.VelocityMetersPerSecond, axis);
         float braked = Vector3.Dot(defender.VelocityMetersPerSecond - after.VelocityMetersPerSecond, axis);
         return Vector3.Dot(facing, axis) < 0.35f && escaping > 0.15f && braked > 0.1f;

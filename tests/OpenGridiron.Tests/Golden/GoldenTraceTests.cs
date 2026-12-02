@@ -38,7 +38,7 @@ public sealed class GoldenTraceTests
 
             using JsonDocument document = JsonDocument.Parse(first.GetBuffer().AsMemory(0, checked((int)first.Length)));
             JsonElement root = document.RootElement;
-            Assert.Equal(3, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(4, root.GetProperty("schemaVersion").GetInt32());
             Assert.NotEqual(archived[play.Case.Id], Convert.ToHexStringLower(SHA256.HashData(
                 first.GetBuffer().AsSpan(0, checked((int)first.Length)))));
             Assert.False(root.GetProperty("initial").GetProperty("latent").GetProperty("play")
@@ -49,11 +49,34 @@ public sealed class GoldenTraceTests
             Assert.Contains(ticks[ticks.GetArrayLength() - 1].GetProperty("events").EnumerateArray(),
                 static evt => evt.GetProperty("kind").GetString() == "PracticeRepEnded");
             Assert.All(ticks.EnumerateArray(), static tick =>
-                Assert.Equal(22, tick.GetProperty("plannedIntents").GetArrayLength()));
+            {
+                Assert.Equal(22, tick.GetProperty("plannedIntents").GetArrayLength());
+                JsonElement proposed = tick.GetProperty("proposedPlayers");
+                Assert.Equal(22, proposed.GetArrayLength());
+                Assert.Equal(Enumerable.Range(1, 22), proposed.EnumerateArray().Select(static player =>
+                    player.GetProperty("id").GetInt32()));
+                Assert.Equal(GoldenJson.Bits(proposed[0].GetProperty("heading").GetDouble()),
+                    proposed[0].GetProperty("headingb").GetString());
+                Assert.Equal(JsonValueKind.Array, tick.GetProperty("math").ValueKind);
+            });
+            JsonElement call = ticks.EnumerateArray().SelectMany(static tick => tick.GetProperty("math").EnumerateArray())
+                .First(static call => call[0].GetInt32() == 1 && call[1].GetInt32() == 3);
+            Assert.Equal(6, call.GetArrayLength());
+            Assert.Equal(1, call[2].GetInt32());
+            Assert.Equal(16, call[3].GetString()!.Length);
+            Assert.Equal(16, call[4].GetString()!.Length);
+            Assert.Equal(16, call[5].GetString()!.Length);
             JsonElement[] draws = ticks.EnumerateArray()
                 .SelectMany(static tick => tick.GetProperty("draws").EnumerateArray()).ToArray();
             bool released = ticks.EnumerateArray().Any(static tick =>
                 tick.GetProperty("events").EnumerateArray().Any(static evt => evt.GetProperty("kind").GetString() == "PassReleased"));
+            if (released)
+            {
+                Assert.Contains(ticks.EnumerateArray().SelectMany(static tick => tick.GetProperty("math").EnumerateArray()),
+                    static entry => entry[0].GetInt32() == 3 && entry[1].GetInt32() == 0 && entry[2].GetInt32() == 0 &&
+                        entry[3].GetString()!.Length == 8 && entry[4].ValueKind == JsonValueKind.Null &&
+                        entry[5].GetString()!.Length == 8);
+            }
             foreach (DrawSite site in new[] { DrawSite.QbDispersionYaw, DrawSite.QbDispersionPitch, DrawSite.QbDispersionSpeed })
             {
                 JsonElement[] group = draws.Where(draw => draw.GetProperty("site").GetString() == site.ToString()).ToArray();
@@ -72,18 +95,27 @@ public sealed class GoldenTraceTests
         using MatchRunner captured = PlayDrill.Create(options with { IncludeDecisionDiagnostics = true });
         using MatchRunner baseline = PlayDrill.Create(options);
         Assert.Null(SplitMix64.Recorder);
+        Assert.Null(SimMath.Recorder);
+        Assert.Null(SimMath.CurrentStage);
         Assert.Equal(baseline.ComputeStateHash(), captured.ComputeStateHash());
         ulong lastOutcomesState = captured.CaptureDiagnosticState().Random.Outcomes;
         DiagnosticTick first = captured.AdvanceDiagnosticTick();
         DiagnosticIntent[] firstIntents = first.Intents.ToArray();
+        PlayerSnapshot[] firstProposed = first.ProposedPlayers.ToArray();
+        MathCall[] firstMath = first.Math.ToArray();
         DiagnosticTick latest = first;
         int draws = 0;
+        bool contactMovedPlayer = false;
         do
         {
             StepResult expected = baseline.AdvanceOneTick();
             Assert.Equal(expected.Events, latest.Events);
             Assert.Equal(baseline.ComputeStateHash(), captured.ComputeStateHash());
             Assert.Null(SplitMix64.Recorder);
+            Assert.Null(SimMath.Recorder);
+            Assert.Null(SimMath.CurrentStage);
+            contactMovedPlayer |= latest.ProposedPlayers.Where((pose, i) =>
+                pose.PositionMeters != latest.State.Snapshot.Players[i].PositionMeters).Any();
             Assert.Equal(SplitMix64.StateAfter(lastOutcomesState, (ulong)latest.Draws.Length), latest.State.Random.Outcomes);
             lastOutcomesState = latest.State.Random.Outcomes;
             draws += latest.Draws.Length;
@@ -98,7 +130,11 @@ public sealed class GoldenTraceTests
 
         Assert.Contains(latest.Events, static evt => evt.Kind == SimulationEventKind.PracticeRepEnded);
         Assert.True(draws > 0);
+        Assert.True(contactMovedPlayer);
         Assert.Equal(firstIntents, first.Intents.ToArray());
+        Assert.Equal(firstProposed, first.ProposedPlayers.ToArray());
+        Assert.NotEmpty(firstMath);
+        Assert.Equal(firstMath, first.Math.ToArray());
         Assert.Equal(Enumerable.Range(1, 22), first.Intents.Select(static intent => intent.PlayerId.Value));
     }
 
@@ -141,7 +177,7 @@ public sealed class GoldenTraceTests
     }
 
     [Fact]
-    public void ExemptMarginsStayVisibleAndSweptTiesReject()
+    public void HistoricalExemptMarginsStayVisibleAndSweptTiesRemainDiagnostic()
     {
         var margins = new GoldenMargins();
         margins.Observe(new PredicateMargin(1, MarginSite.ContactFractionTieOverlap, -1, 0, 0, Scale: 1));
@@ -159,6 +195,18 @@ public sealed class GoldenTraceTests
         Assert.Throws<CliUsageException>(() => GoldenCli.Run(
             ["--corpus", "unused.json", "--out", "unused", "--source-commit", new string('0', 40)],
             TextWriter.Null, TextWriter.Null));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void ExportRequiresV4Corpus(int schemaVersion)
+    {
+        CliUsageException error = Assert.Throws<CliUsageException>(() => GoldenCli.Run(
+            ["--corpus", Path.Combine(GoldensDirectory, $"corpus.v{schemaVersion}.json"), "--out", "unused",
+                "--source-commit", new string('0', 40), "--tree-clean"], TextWriter.Null, TextWriter.Null));
+        Assert.Contains("requires a v4 corpus", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

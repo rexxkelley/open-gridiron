@@ -417,7 +417,7 @@ internal static class ContestedCatching
             // decides the rest.
             return hasDefenderContester
                 ? chance * 0.50f
-                : (1f - MathF.Pow(1f - chance, OpenCatchMissExponent)) *
+                : (1f - SimMath.Pow(1f - chance, OpenCatchMissExponent)) *
                     TightWindowFactor(nearestDefenderMeters, throwDistanceMeters);
         }
     }
@@ -668,7 +668,7 @@ internal static class ContestedCatching
     }
 
     private static Vector3 HeadingDirection(double heading) =>
-        new((float)Math.Cos(heading), (float)Math.Sin(heading), 0f);
+        new((float)SimMath.Cos(heading), (float)SimMath.Sin(heading), 0f);
 
     private static void ValidateSegment(Vector3 from, Vector3 to, Vector3 ballVelocity)
     {

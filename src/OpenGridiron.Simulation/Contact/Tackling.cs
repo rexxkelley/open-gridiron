@@ -119,7 +119,7 @@ internal static class Tackling
             ? Vector2.Dot(carrierVelocity - tacklerVelocity, fromCarrier)
             : 0f;
         float frontality = Vector2.Dot(carrierForward, fromCarrier);
-        float approachAngle = MathF.Acos(Math.Clamp(frontality, -1f, 1f));
+        float approachAngle = SimMath.Acos(Math.Clamp(frontality, -1f, 1f));
 
         if (intent.Kind != ContactActionKind.Tackle)
         {
@@ -824,7 +824,7 @@ internal static class Tackling
     private static Vector2 Facing(double headingRadians)
     {
         double heading = FieldCoordinates.NormalizeHeadingRadians(headingRadians);
-        return new Vector2((float)Math.Cos(heading), (float)Math.Sin(heading));
+        return new Vector2((float)SimMath.Cos(heading), (float)SimMath.Sin(heading));
     }
 
     private static void ValidateBody(in ContactBody body, string parameterName)

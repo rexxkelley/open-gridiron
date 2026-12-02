@@ -9,6 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using OpenGridiron.Simulation.Intelligence;
+using OpenGridiron.Simulation.Kernel;
 
 [assembly: InternalsVisibleTo("OpenGridiron.Tests")]
 
@@ -34,7 +35,8 @@ internal static class GoldenJson
             Converters =
             {
                 new JsonStringEnumConverter(allowIntegerValues: false),
-                new FloatArrayConverter()
+                new FloatArrayConverter(),
+                new MathCallConverter()
             }
         };
         options.MakeReadOnly();
@@ -78,6 +80,39 @@ internal static class GoldenJson
             bits.ShouldSerialize = (instance, value) =>
                 property.ShouldSerialize?.Invoke(instance, getter(instance)) ?? true;
             info.Properties.Add(bits);
+        }
+    }
+
+    private sealed class MathCallConverter : JsonConverter<MathCall>
+    {
+        public override MathCall Read(ref Utf8JsonReader reader, Type typeToConvert,
+            JsonSerializerOptions options) => throw new NotSupportedException();
+
+        public override void Write(Utf8JsonWriter writer, MathCall value, JsonSerializerOptions options)
+        {
+            string format = value.Width == MathWidth.F32 ? "x8" : "x16";
+            writer.WriteStartArray();
+            writer.WriteNumberValue((byte)value.Stage);
+            writer.WriteNumberValue((byte)value.Function);
+            writer.WriteNumberValue((byte)value.Width);
+            WriteBits(writer, value.Arg0Bits, format);
+            if (value.Arg1Bits is { } arg1)
+            {
+                WriteBits(writer, arg1, format);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
+            WriteBits(writer, value.ResultBits, format);
+            writer.WriteEndArray();
+        }
+
+        private static void WriteBits(Utf8JsonWriter writer, ulong bits, string format)
+        {
+            Span<char> buffer = stackalloc char[16];
+            _ = bits.TryFormat(buffer, out int length, format, CultureInfo.InvariantCulture);
+            writer.WriteStringValue(buffer[..length]);
         }
     }
 

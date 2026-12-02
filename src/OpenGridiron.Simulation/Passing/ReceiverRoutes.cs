@@ -748,7 +748,7 @@ internal static class ReceiverRoutes
         }
 
         float cosine = Math.Clamp(Vector2.Dot(incoming, outgoing) / (incomingLength * outgoingLength), -1f, 1f);
-        float turn = MathF.Acos(cosine);
+        float turn = SimMath.Acos(cosine);
         return turn switch
         {
             <= 0.35f => 20f,

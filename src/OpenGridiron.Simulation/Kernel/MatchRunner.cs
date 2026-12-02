@@ -287,19 +287,26 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     {
         EnterExclusive();
         List<RandomDraw>? previous = SplitMix64.Recorder;
+        List<MathCall>? previousMath = SimMath.Recorder;
+        MathStage? previousStage = SimMath.CurrentStage;
         try
         {
             RequireLiveMode();
             var plan = new DiagnosticPlan();
             var draws = new List<RandomDraw>();
+            var math = new List<MathCall>();
             SplitMix64.Recorder = draws;
+            SimMath.Recorder = math;
+            SimMath.CurrentStage = MathStage.Other;
             StepResult step = AdvanceObservedTick(NextTick(), observeMargin, observeRead, plan);
-            return new DiagnosticTick(BuildDiagnosticState(), plan.Intents, plan.BallAction,
-                step.Events, step.AppliedCommands, [.. draws]);
+            return new DiagnosticTick(BuildDiagnosticState(), plan.Intents, plan.ProposedPlayers, plan.BallAction,
+                step.Events, step.AppliedCommands, [.. draws], [.. math]);
         }
         finally
         {
             SplitMix64.Recorder = previous;
+            SimMath.Recorder = previousMath;
+            SimMath.CurrentStage = previousStage;
             ExitExclusive();
         }
     }
@@ -582,6 +589,11 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
 
         try
         {
+            if (diagnosticPlan is not null)
+            {
+                SimMath.CurrentStage = MathStage.Plan;
+            }
+
             PassingState? staged = _passing?.PlanMovement(_passingState!, _snapshot, action, _intents);
             ContactState? stagedContact =
                 _contact?.PlanMovement(_contactState!, _snapshot, _intents, _contactIntents, _commanded);
@@ -607,6 +619,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
 
                 diagnosticPlan.Intents = intents.MoveToImmutable();
                 diagnosticPlan.BallAction = playAction;
+                SimMath.CurrentStage = MathStage.Locomotion;
             }
 
             // Validate staged poses through the shared projection constructors before publishing anything.
@@ -628,6 +641,12 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
                         _roster[slot].PhysicalProperties, stepSeconds, _practiceHalfExtents,
                         carrierBurst: slot == carrierSlot && _commanded[slot] && carrierRested)
                     : DrillMovement.Advance(_snapshot.Players[slot], _intents[slot], stepSeconds);
+            }
+
+            if (diagnosticPlan is not null)
+            {
+                diagnosticPlan.ProposedPlayers = [.. _nextPlayers];
+                SimMath.CurrentStage = MathStage.Contact;
             }
 
             if (_play is not null)
@@ -699,6 +718,13 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             _faulted = true;
             _diagnostics = _diagnostics with { StateValidationFailures = _diagnostics.StateValidationFailures + 1 };
             throw new InvalidOperationException("Staged simulation state failed validation. Retire this runner.", exception);
+        }
+        finally
+        {
+            if (diagnosticPlan is not null)
+            {
+                SimMath.CurrentStage = MathStage.Other;
+            }
         }
     }
 
@@ -791,6 +817,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     private sealed class DiagnosticPlan
     {
         internal ImmutableArray<DiagnosticIntent> Intents { get; set; }
+        internal ImmutableArray<PlayerSnapshot> ProposedPlayers { get; set; }
         internal BallIntent BallAction { get; set; }
     }
 

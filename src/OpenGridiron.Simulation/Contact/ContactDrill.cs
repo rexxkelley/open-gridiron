@@ -148,14 +148,14 @@ public static class ContactDrill
         {
             // Extra defenders fan by a few degrees so they still converge on the same meeting point.
             float bearing = angle + (i - 1) * 8f * MathF.PI / 180f;
-            var offset = new Vector3(distance * MathF.Cos(bearing), distance * MathF.Sin(bearing), 0);
+            var offset = new Vector3(distance * SimMath.Cos(bearing), distance * SimMath.Sin(bearing), 0);
             Vector3 position = meeting + offset;
             Vector2 towardMeeting = new(-offset.X, -offset.Y);
             float length = towardMeeting.Length();
             Vector3 velocity = length > 1e-3f
                 ? new Vector3(towardMeeting.X / length, towardMeeting.Y / length, 0) * approach
                 : Vector3.Zero;
-            double facing = Math.Atan2(-offset.Y, -offset.X);
+            double facing = SimMath.Atan2((double)-offset.Y, -offset.X);
             roster[i] = new PlayerInitialization(
                 Pose(new PlayerId(i + 1), new TeamId(2), position, velocity, facing),
                 defenderPhysical, i == 1 ? SecondController : null);
@@ -204,7 +204,7 @@ public static class ContactDrill
         for (int i = 0; i < options.Defenders; i++)
         {
             float spread = DefenderSpread(i, options.Defenders);
-            Vector3 position = new(-1.5f + 2.5f * MathF.Cos(angle), spread - 2.5f * MathF.Sin(angle), 0);
+            Vector3 position = new(-1.5f + 2.5f * SimMath.Cos(angle), spread - 2.5f * SimMath.Sin(angle), 0);
             roster[2 + i] = new PlayerInitialization(
                 Pose(new PlayerId(i + 3), new TeamId(2), position, Vector3.Zero, Math.PI),
                 LocomotionProfiles.Linebacker, null);
@@ -233,7 +233,7 @@ public static class ContactDrill
         {
             // Defenders spread laterally across the carrier's path; the angle shifts their depth line.
             float spread = DefenderSpread(i, options.Defenders);
-            Vector3 position = new(-9 + 7 * MathF.Cos(angle), spread, 0);
+            Vector3 position = new(-9 + 7 * SimMath.Cos(angle), spread, 0);
             int id = 1 + options.Blockers + i + 1;
             roster[1 + options.Blockers + i] = new PlayerInitialization(
                 Pose(new PlayerId(id), new TeamId(2), position, Vector3.Zero, -Math.PI),
