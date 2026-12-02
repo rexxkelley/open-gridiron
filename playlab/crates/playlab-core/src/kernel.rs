@@ -4,6 +4,7 @@
 //! Nothing allocates after construction (the arrays are inline); see `tests/kernel_alloc.rs`.
 
 use crate::locomotion::{self, SPEED_LIMIT_TOLERANCE};
+use crate::math::Math;
 use crate::num::{Vec2, canon_zero, canon_zerof, clamp_cs};
 use core::f64::consts::PI;
 
@@ -219,8 +220,12 @@ impl Kernel {
     }
 
     /// Advances one tick: re-admits every intent (indexed by slot), then runs locomotion per slot
-    /// in ascending entity ID. On error nothing changes.
-    pub fn step(&mut self, intents: &[MoveIntent]) -> Result<(), KernelError> {
+    /// in ascending entity ID. On error nothing changes. Production passes `&mut LibmMath`.
+    pub fn step<M: Math>(
+        &mut self,
+        math: &mut M,
+        intents: &[MoveIntent],
+    ) -> Result<(), KernelError> {
         if intents.len() != self.len {
             return Err(KernelError::IntentCount);
         }
@@ -232,6 +237,7 @@ impl Kernel {
         for slot in self.entity_order.into_iter().take(self.len) {
             let slot = usize::from(slot);
             let next = locomotion::advance(
+                math,
                 self.pose(slot),
                 admitted[slot],
                 &self.physical[slot],
@@ -332,6 +338,7 @@ fn validate_player(p: &PlayerInit, half_extents: Vec2) -> Result<(), KernelError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::LibmMath;
 
     fn player(entity: i32, id: i32, x: f32) -> PlayerInit {
         PlayerInit {
@@ -438,15 +445,18 @@ mod tests {
             longitudinal: f32::NAN,
             ..MoveIntent::default()
         }];
-        assert_eq!(k.step(&nan), Err(KernelError::NonfiniteIntent));
-        assert_eq!(k.step(&[]), Err(KernelError::IntentCount));
+        assert_eq!(
+            k.step(&mut LibmMath, &nan),
+            Err(KernelError::NonfiniteIntent)
+        );
+        assert_eq!(k.step(&mut LibmMath, &[]), Err(KernelError::IntentCount));
         assert_eq!(k.tick(), 0);
-        k.step(&go).unwrap();
+        k.step(&mut LibmMath, &go).unwrap();
         assert_eq!(k.tick(), 1);
         assert!(k.pose(0).velocity.x > 0.0);
         k.tick = i64::MAX;
         let before = k.pose(0);
-        assert_eq!(k.step(&go), Err(KernelError::TickOverflow));
+        assert_eq!(k.step(&mut LibmMath, &go), Err(KernelError::TickOverflow));
         assert_eq!((k.tick(), k.pose(0)), (i64::MAX, before));
     }
 
@@ -467,9 +477,10 @@ mod tests {
         ];
         let mut expected = [k.pose(0), k.pose(1)];
         for _ in 0..120 {
-            k.step(&intents).unwrap();
+            k.step(&mut LibmMath, &intents).unwrap();
             for (slot, pose) in expected.iter_mut().enumerate() {
                 *pose = locomotion::advance(
+                    &mut LibmMath,
                     *pose,
                     intents[slot],
                     &PhysicalProperties::WIDE_RECEIVER,

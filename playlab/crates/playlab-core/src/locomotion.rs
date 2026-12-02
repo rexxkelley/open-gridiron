@@ -5,6 +5,7 @@
 //! `PredicateMargins` (D-038 instrumentation) is not ported here.
 
 use crate::kernel::{MoveIntent, PhysicalProperties, Pose};
+use crate::math::Math;
 use crate::num::{self, Vec2, canon_zero, clamp_cs, max_csf, min_csf};
 use core::f64::consts::{PI, TAU};
 
@@ -82,8 +83,11 @@ pub fn normalize_heading_radians(radians: f64) -> f64 {
 }
 
 /// `PlayerLocomotion.Advance`. The returned heading is canonical (+0), as the C#
-/// `PlayerSnapshot` constructor makes it.
-pub fn advance(
+/// `PlayerSnapshot` constructor makes it. Transcendentals come from `math` (D-069) in C# call
+/// order: `atan2` (unless `keep_facing`), then `cos`, then `sin`.
+#[allow(clippy::too_many_arguments)] // mirrors the C# signature plus the math source
+pub fn advance<M: Math>(
+    math: &mut M,
     previous: Pose,
     intent: MoveIntent,
     physical: &PhysicalProperties,
@@ -133,7 +137,7 @@ pub fn advance(
         );
         if !intent.keep_facing {
             let offset = normalize_heading_radians(
-                num::atan2(f64::from(desired.y), f64::from(desired.x)) - heading,
+                math.atan2(f64::from(desired.y), f64::from(desired.x)) - heading,
             );
             let carve = 1.0 - (1.0 - HEADING_STEERING_AT_FULL_SPEED) * speed_fraction;
             let steer = max_csf(carve, carve + (PLANT_HEADING_STEERING - carve) * plant);
@@ -152,7 +156,7 @@ pub fn advance(
             emit(&mut observe, B::KeepFacing);
         }
 
-        let facing = Vec2::new(num::cos(heading) as f32, num::sin(heading) as f32);
+        let facing = Vec2::new(math.cos(heading) as f32, math.sin(heading) as f32);
         let alignment = clamp_cs(facing.dot(desired), -1.0, 1.0);
         if intent.sprint && alignment >= SPRINT_FORWARD_ALIGNMENT {
             forward_cap = physical.max_sprint_speed_meters_per_second;
@@ -369,6 +373,7 @@ fn clamp_length(value: Vec2, limit: f32, observe: &mut Observer) -> Vec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::LibmMath;
     use alloc::vec::Vec;
 
     #[test]
@@ -397,6 +402,7 @@ mod tests {
         let mut seen = Vec::new();
         let mut obs = |b| seen.push(b);
         let next = advance(
+            &mut LibmMath,
             prev,
             MoveIntent::default(),
             &p,

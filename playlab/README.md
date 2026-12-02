@@ -4,7 +4,7 @@ A deterministic Rust port of the OpenGridiron simulation. It is Apache-2.0; see 
 
 | Crate | What it is |
 |---|---|
-| `crates/playlab-core` | A `no_std` + `alloc` sim core. Default dependencies: `libm`, `serde`, `serde_json` (`alloc`, `float_roundtrip`). Optional non-default `ts` (`ts-rs`) and `json-schema` (`schemars`) features generate bindings without pulling `std` into default/wasm32 builds. Modules: `rng` (SplitMix64, C#-aligned `DrawSite`), `num` (math, `Vec2`/`Vec3`, `Quaternion`), `detcheck` (determinism workload), `ruleset` (`Ruleset`, `Situation`, `FieldZone`), `schema` (v1 playbook loader, canonical serializer, migrator diagnostics), `kernel` (player state), `locomotion` (`PlayerLocomotion` port), `ball` (`FootballPhysics` port). |
+| `crates/playlab-core` | A `no_std` + `alloc` sim core. Default dependencies: `libm`, `serde`, `serde_json` (`alloc`, `float_roundtrip`). Optional non-default `ts` (`ts-rs`) and `json-schema` (`schemars`) features generate bindings without pulling `std` into default/wasm32 builds. Modules: `rng` (SplitMix64, C#-aligned `DrawSite`), `num` (math, `Vec2`/`Vec3`, `Quaternion`), `math` (injectable transcendental source: `LibmMath`, `TapeMath`), `detcheck` (determinism workload), `ruleset` (`Ruleset`, `Situation`, `FieldZone`), `schema` (v1 playbook loader, canonical serializer, migrator diagnostics), `kernel` (player state), `locomotion` (`PlayerLocomotion` port), `ball` (`FootballPhysics` port). |
 | `crates/playlab-cli` | Developer CLI. `rng-vectors`, `numerics-vectors`, `libm-vectors`, `locomotion-vectors` and `ball-vectors` check core against the C# Tier-1 vectors; `draw-sites <trace.json.gz>` maps every C# trace draw site onto `rng::DrawSite`; `validate-plays <dir>` validates schema-v1 plays and prints the playable subset and migrator counts; `generate-schemas <out-dir>` emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`). |
 | `crates/playlab-detcheck` | A wasm32 `cdylib` that exports `detcheck_bytes(seed: u64) -> usize`, `detcheck_ptr() -> *const u8` and the digest `detcheck(seed: u64) -> u64`. It does not use wasm-bindgen. CI uses it. |
 
@@ -122,11 +122,30 @@ ball-vectors OK: 11 steps, 4 predictions; phase + contact kind equal 11/11
   prediction      exact  12/12  max |err| 0.000e0  max ulp 0
 ```
 
+## Math source injection (P2-5, D-069)
+
+Every transcendental in the play path comes from a generic `M: math::Math` argument: `locomotion::advance`, `Kernel::step`, `ball::step` (and its private `roll`/`rotate`) and `Quaternion::from_axis_angle`. `ball::predict_position`, `predict_landing` and `align` use only `sqrt`, which is correctly rounded and not taped.
+
+- **`LibmMath`** is the production source. It is zero-sized (a compile-time assert), and each method is an `#[inline(always)]` call to the `num` wrapper, so the generic monomorphizes to the same direct `libm` calls as before, with no `dyn` and no allocation. Production and detcheck pass `&mut LibmMath`. `kernel_alloc` still passes, and the detcheck digests did not change. A release timing of 20,000 ticks of 22 players plus a ball (best of 15, native x64) gave 47.1 ms before and 47.2 ms after, with identical results.
+- **`TapeMath<'a>`** replays a borrowed `&[TapeEntry]` with a cursor. Each call is checked bit for bit against the next entry's fn id, width and args, and the recorded result is returned. On a mismatch it records the **first** `Divergence { index, expected, actual }` and still returns the recorded result, so the harness can report instead of panicking. Past the end of the tape it records a divergence with `expected: None` and falls back to libm. A clean replay ends with `divergence() == None` and `cursor() == tape.len()`.
+
+Tape wire format (the C# `SimMath` tape, P1-H, must use the same ids):
+
+| `MathFn` (`u8`) | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| fn | `Sin` | `Cos` | `Tan` | `Atan2` | `Acos` | `Asin` | `Exp` | `Pow` | `Log` |
+
+- **Width** (`u8`): `f32` (`MathF`) = 0, `f64` (`Math`) = 1.
+- **Args** are raw IEEE bits, with an `f32` zero-extended to 64 bits. A unary function's second arg is 0. `Atan2` is `(y, x)` and `Pow` is `(x, y)`.
+- **Result** uses the same bit encoding as the args.
+
+Entries are in call order. Locomotion calls `atan2` (unless `keep_facing`), then `cos`, then `sin`, all f64. `from_axis_angle` calls `sinf` and then `cosf` for `float.SinCos`.
+
 ## Rules for core
 
 These are enforced by `#![no_std]`, `#![forbid(unsafe_code)]` and `clippy.toml`:
 
-- **No std float math.** `sin`, `cos`, `tan`, `atan2`, `acos`, `exp`, `powf`, `ln` and `sqrt` are banned on `f32`/`f64`. Use `playlab_core::num`, which wraps the pinned `libm`.
+- **No std float math.** `sin`, `cos`, `tan`, `atan2`, `acos`, `exp`, `powf`, `ln` and `sqrt` are banned on `f32`/`f64`. Use `playlab_core::num`, which wraps the pinned `libm`. Sim code takes transcendentals from its `M: math::Math` argument (D-069), not from `num` directly. (`asin`/`asinf` are not yet in `clippy.toml`'s ban list, which is outside P2-5's paths.)
 - **No C#-divergent float methods (D-047).** `min`, `max`, `clamp`, `round` and `powi` are banned on `f32`/`f64`. Use `num::{min_cs, max_cs, clamp_cs, round_ties_even, pow}` and their `f` variants.
 - **No `mul_add`.** Fusing changes the rounding. The one deliberate FMA is `num::Vec*::lerp`, which uses `libm::fmaf` because .NET 10 x64 `Vector2.Lerp` and `Vector3.Lerp` fuse (confirmed by `numerics-vectors`).
 - **No `HashMap`/`HashSet`.** Their iteration order is nondeterministic. Use `BTreeMap` or `Vec`.

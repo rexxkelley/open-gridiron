@@ -22,6 +22,7 @@ mod ball_cmd;
 mod locomotion_cmd;
 mod schema_cmd;
 
+use playlab_core::math::LibmMath;
 use playlab_core::num::{self, Quaternion, Vec2, Vec3};
 use playlab_core::rng::{DrawSite, SplitMix64};
 use serde_json::Value;
@@ -456,7 +457,7 @@ fn verify_quaternion_rows(
         let other = quat_at(&q["other"]).map_err(err)?;
         let product = quat_at(&q["product"]).map_err(err)?;
         let row = format!("quaternions[{i}]");
-        let got = Quaternion::from_axis_angle(axis, angle);
+        let got = Quaternion::from_axis_angle(&mut LibmMath, axis, angle);
         check(
             "Quaternion.createFromAxisAngle",
             row.clone(),

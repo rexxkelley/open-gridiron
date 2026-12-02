@@ -12,6 +12,7 @@ pub mod ball;
 pub mod detcheck;
 pub mod kernel;
 pub mod locomotion;
+pub mod math;
 pub mod num;
 pub mod rng;
 pub mod ruleset;

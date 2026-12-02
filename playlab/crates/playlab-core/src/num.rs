@@ -18,6 +18,7 @@ libm_wrappers! {
     tan(x): f64; tanf(x): f32;
     atan2(y, x): f64; atan2f(y, x): f32;
     acos(x): f64; acosf(x): f32;
+    asin(x): f64; asinf(x): f32;
     exp(x): f64; expf(x): f32;
     pow(x, y): f64; powf(x, y): f32;
     log(x): f64; logf(x): f32;
@@ -104,6 +105,8 @@ pub fn clamp_cs<T: PartialOrd + Copy + core::fmt::Debug>(value: T, min: T, max: 
         value
     }
 }
+
+use crate::math::Math;
 
 /// `System.Numerics.Vector2` subset (scalar f32).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -350,10 +353,11 @@ impl Quaternion {
 
     /// `CreateFromAxisAngle`: `(s, c) = float.SinCos(angle * 0.5f)`, then
     /// `Vector4(axis, 1) * Vector4(s, s, s, c)`. `float.SinCos` is `MathF.Sin`/`MathF.Cos`, which
-    /// D-050 measured bit-exact against `libm::sinf`/`cosf`.
-    pub fn from_axis_angle(axis: Vec3, angle: f32) -> Self {
+    /// D-050 measured bit-exact against `libm::sinf`/`cosf`. Tape order: `sinf`, then `cosf`.
+    pub fn from_axis_angle<M: Math>(math: &mut M, axis: Vec3, angle: f32) -> Self {
         let half = angle * 0.5;
-        let (s, c) = (sinf(half), cosf(half));
+        let s = math.sinf(half);
+        let c = math.cosf(half);
         // W lane is `1 * c`, which is exactly `c`.
         Self::new(axis.x * s, axis.y * s, axis.z * s, c)
     }

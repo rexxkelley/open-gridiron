@@ -8,6 +8,7 @@
 //! C# throws `ArgumentOutOfRangeException` on invalid input; here every entry point returns
 //! [`BallError`] instead and computes nothing.
 
+use crate::math::Math;
 use crate::num::{Quaternion, Vec2, Vec3, clamp_cs, max_csf, min_csf, sqrtf};
 
 /// Largest accepted release or prediction speed.
@@ -174,8 +175,10 @@ pub fn align(direction: Vec3) -> Result<Quaternion, BallError> {
 }
 
 /// `Step`: advances an in-flight or loose ball by at most one fixed tick, stopping at the first
-/// ground or practice-boundary hit. Held and grounded phases do not move.
-pub fn step(
+/// ground or practice-boundary hit. Held and grounded phases do not move. `math` supplies the
+/// spin rotation's `sinf`/`cosf` (D-069).
+pub fn step<M: Math>(
+    math: &mut M,
     ball: BallSnapshot,
     properties: &FootballProperties,
     half_extents: Vec2,
@@ -243,6 +246,7 @@ pub fn step(
         }
 
         return Ok(roll(
+            math,
             ball,
             sweep_start,
             position,
@@ -256,7 +260,7 @@ pub fn step(
     }
 
     let flight = advance_flight(&mut position, &mut velocity, dt, properties, half_extents);
-    orientation = rotate(orientation, angular_velocity, flight.elapsed);
+    orientation = rotate(math, orientation, angular_velocity, flight.elapsed);
 
     if flight.hit {
         if flight.ground_contact {
@@ -363,7 +367,8 @@ pub fn predict_landing(
 }
 
 #[allow(clippy::too_many_arguments)] // mirrors the C# signature
-fn roll(
+fn roll<M: Math>(
+    math: &mut M,
     ball: BallSnapshot,
     sweep_start: Vec3,
     mut position: Vec3,
@@ -444,7 +449,7 @@ fn roll(
     };
     let used_seconds = travel_seconds_for(speed, deceleration, used_distance);
     position += Vec3::new(direction.x, direction.y, 0.0) * used_distance;
-    orientation = rotate(orientation, angular_velocity, used_seconds);
+    orientation = rotate(math, orientation, angular_velocity, used_seconds);
     angular_velocity *= max_csf(0.0, 1.0 - ROLLING_ANGULAR_DAMPING_PER_SECOND * used_seconds);
 
     if out_of_bounds {
@@ -793,13 +798,18 @@ fn bounce(velocity: &mut Vec3, angular_velocity: &mut Vec3, properties: &Footbal
 }
 
 /// `Rotate`: `Normalize(Multiply(CreateFromAxisAngle(axis, |w| t), orientation))`.
-fn rotate(orientation: Quaternion, angular_velocity: Vec3, seconds: f32) -> Quaternion {
+fn rotate<M: Math>(
+    math: &mut M,
+    orientation: Quaternion,
+    angular_velocity: Vec3,
+    seconds: f32,
+) -> Quaternion {
     let angular_speed = angular_velocity.length();
     if angular_speed <= MINIMUM_AXIS_LENGTH || seconds <= 0.0 {
         return orientation;
     }
     let axis = angular_velocity / angular_speed;
-    let step = Quaternion::from_axis_angle(axis, angular_speed * seconds);
+    let step = Quaternion::from_axis_angle(math, axis, angular_speed * seconds);
     (step * orientation).normalize()
 }
 
@@ -888,6 +898,7 @@ fn clamp_to_bounds(position: &mut Vec3, half_extents: Vec2) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::LibmMath;
 
     const HALF: Vec2 = Vec2::new(5.0, 6.0);
 
@@ -917,7 +928,7 @@ mod tests {
         ];
         for (rate, elapsed_bits) in cases {
             let dt = (1.0f64 / rate) as f32;
-            let s = step(ball, &props, HALF, dt).unwrap();
+            let s = step(&mut LibmMath, ball, &props, HALF, dt).unwrap();
             assert!(!s.ground_contact && !s.out_of_bounds);
             assert_eq!(s.sweep_seconds.to_bits(), elapsed_bits, "rate {rate}");
         }
@@ -957,7 +968,7 @@ mod tests {
         let dt = (1.0f64 / 60.0) as f32;
         let mut first = None;
         for _ in 0..600 {
-            let s = step(ball, &props, half, dt).unwrap();
+            let s = step(&mut LibmMath, ball, &props, half, dt).unwrap();
             ball = s.ball;
             if s.ground_contact {
                 first = Some(s.sweep_end);
@@ -976,7 +987,7 @@ mod tests {
         let mut ball = flying(Vec3::new(0.0, 0.0, 0.5), Vec3::new(4.0, 0.0, -3.0));
         let (mut bounced, mut rolled) = (false, false);
         for _ in 0..600 {
-            let s = step(ball, &props, Vec2::new(50.0, 30.0), dt).unwrap();
+            let s = step(&mut LibmMath, ball, &props, Vec2::new(50.0, 30.0), dt).unwrap();
             bounced |= s.ground_contact;
             rolled |= !s.ground_contact && s.ball.position.z == props.radius_meters;
             ball = s.ball;
@@ -995,11 +1006,14 @@ mod tests {
             owner: Some(1),
             ..flying(Vec3::new(0.0, 0.0, 1.2), Vec3::ZERO)
         };
-        let s = step(held, &props, HALF, 0.016).unwrap();
+        let s = step(&mut LibmMath, held, &props, HALF, 0.016).unwrap();
         assert_eq!(s.ball, held);
-        assert_eq!(step(held, &props, HALF, 0.3), Err(BallError::StepSeconds));
         assert_eq!(
-            step(held, &props, Vec2::new(0.0, 1.0), 0.016),
+            step(&mut LibmMath, held, &props, HALF, 0.3),
+            Err(BallError::StepSeconds)
+        );
+        assert_eq!(
+            step(&mut LibmMath, held, &props, Vec2::new(0.0, 1.0), 0.016),
             Err(BallError::HalfExtents)
         );
         let zero_q = BallSnapshot {
@@ -1007,17 +1021,20 @@ mod tests {
             ..held
         };
         assert_eq!(
-            step(zero_q, &props, HALF, 0.016),
+            step(&mut LibmMath, zero_q, &props, HALF, 0.016),
             Err(BallError::Orientation)
         );
         let fast = flying(Vec3::ZERO, Vec3::new(101.0, 0.0, 0.0));
-        assert_eq!(step(fast, &props, HALF, 0.016), Err(BallError::Velocity));
+        assert_eq!(
+            step(&mut LibmMath, fast, &props, HALF, 0.016),
+            Err(BallError::Velocity)
+        );
         let bad_props = FootballProperties {
             mass_kilograms: f32::NAN,
             ..props
         };
         assert_eq!(
-            step(held, &bad_props, HALF, 0.016),
+            step(&mut LibmMath, held, &bad_props, HALF, 0.016),
             Err(BallError::Properties)
         );
         assert_eq!(

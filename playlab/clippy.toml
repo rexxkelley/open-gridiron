@@ -10,6 +10,8 @@ disallowed-methods = [
     { path = "f64::atan2", reason = "use playlab_core::num::atan2 (D-006)" },
     { path = "f32::acos", reason = "use playlab_core::num::acosf (D-006)" },
     { path = "f64::acos", reason = "use playlab_core::num::acos (D-006)" },
+    { path = "f32::asin", reason = "use playlab_core::num::asinf (D-006)" },
+    { path = "f64::asin", reason = "use playlab_core::num::asin (D-006)" },
     { path = "f32::exp", reason = "use playlab_core::num::expf (D-006)" },
     { path = "f64::exp", reason = "use playlab_core::num::exp (D-006)" },
     { path = "f32::powf", reason = "use playlab_core::num::powf (D-006)" },

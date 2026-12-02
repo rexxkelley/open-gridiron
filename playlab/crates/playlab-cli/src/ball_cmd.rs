@@ -9,6 +9,7 @@
 
 use super::{f32_at, ulp_distance};
 use playlab_core::ball::{self, BallPhase, BallSnapshot, FootballProperties};
+use playlab_core::math::LibmMath;
 use playlab_core::num::{Quaternion, Vec2, Vec3};
 use serde_json::Value;
 use std::fmt::Write;
@@ -177,6 +178,7 @@ pub fn verify(text: &str) -> Result<String, String> {
         let input = &case["input"];
         let output = &case["output"];
         let got = ball::step(
+            &mut LibmMath,
             snapshot(&input["ball"]).map_err(ctx)?,
             &properties(&input["properties"]).map_err(ctx)?,
             Vec2::new(

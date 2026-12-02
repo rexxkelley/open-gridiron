@@ -4,6 +4,7 @@
 //! 22 moving players. This file holds a single test so no other test thread allocates meanwhile.
 
 use playlab_core::kernel::{Kernel, MAX_PLAYERS, MoveIntent, PhysicalProperties, PlayerInit, Pose};
+use playlab_core::math::LibmMath;
 use playlab_core::num::{self, Vec2};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -61,7 +62,7 @@ fn stepping_22_players_for_600_ticks_allocates_nothing() {
                 keep_facing: i % 7 == 0,
             };
         }
-        kernel.step(&intents).unwrap();
+        kernel.step(&mut LibmMath, &intents).unwrap();
     }
     let allocations = ALLOCATIONS.load(Ordering::SeqCst) - before;
 

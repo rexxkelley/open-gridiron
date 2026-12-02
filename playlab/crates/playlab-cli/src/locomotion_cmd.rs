@@ -7,6 +7,7 @@
 use super::{bits, f32_at, ulp_distance};
 use playlab_core::kernel::{MoveIntent, PhysicalProperties, Pose};
 use playlab_core::locomotion::{self, LocomotionBranch};
+use playlab_core::math::LibmMath;
 use playlab_core::num::Vec2;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -108,6 +109,7 @@ pub fn verify(text: &str) -> Result<String, String> {
         let mut seen: Vec<LocomotionBranch> = Vec::new();
         let mut observe = |b| seen.push(b);
         let got = locomotion::advance(
+            &mut LibmMath,
             previous,
             intent,
             &physical,

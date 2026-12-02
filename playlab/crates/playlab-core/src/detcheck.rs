@@ -4,6 +4,7 @@
 //! a native/wasm diff can name the first divergent one.
 
 use crate::ball::{self, BallPhase, BallSnapshot, FootballProperties};
+use crate::math::LibmMath;
 use crate::num::*;
 use crate::rng::SplitMix64;
 use alloc::vec::Vec;
@@ -446,7 +447,7 @@ fn ball_rows(w: &mut Writer) {
         let dt = (1.0 / scenario.rate_hz) as f32;
         let mut ball = scenario.ball;
         for _ in 0..scenario.ticks {
-            let Ok(s) = ball::step(ball, &props, scenario.half_extents, dt) else {
+            let Ok(s) = ball::step(&mut LibmMath, ball, &props, scenario.half_extents, dt) else {
                 // Never taken (the coverage test steps every scenario without error).
                 w.u64("ball error", u64::MAX);
                 w.row += 1;
@@ -566,7 +567,7 @@ mod tests {
             let dt = (1.0 / scenario.rate_hz) as f32;
             let mut ball = scenario.ball;
             for tick in 0..scenario.ticks {
-                let s = ball::step(ball, &props, scenario.half_extents, dt)
+                let s = ball::step(&mut LibmMath, ball, &props, scenario.half_extents, dt)
                     .unwrap_or_else(|e| panic!("scenario {i} tick {tick}: {e:?}"));
                 let p = s.ball.position;
                 let at_wall = p.x.abs() == FIELD.x || p.y.abs() == FIELD.y;
