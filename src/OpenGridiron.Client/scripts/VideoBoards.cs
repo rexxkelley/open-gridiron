@@ -16,10 +16,15 @@ internal sealed partial class VideoBoards : Node3D
 {
     private const int ScreenWidth = 1280;
     private const int ScreenHeight = 448;
+    private const int RibbonWidth = 1024;
+    private const int RibbonHeight = 64;
     private const float BoardWidth = 34f;
     private const float BoardHeight = BoardWidth * ScreenHeight / ScreenWidth;
     private const double CelebrationSeconds = 6.5;
     private const double CheerSeconds = 9.0;
+    private const double SignFlashSeconds = 4.0;
+    private const double DefaultRibbonEventSeconds = 5.5;
+    private const double ScoreRibbonSeconds = 6.5;
 
     private readonly ExhibitionMatch _match;
     private readonly TeamDefinition _home;
@@ -27,6 +32,7 @@ internal sealed partial class VideoBoards : Node3D
     private readonly Node3D _stadium;
 
     private SubViewport _screen = null!;
+    private SubViewport _ribbonScreen = null!;
     private Label _awayScore = null!;
     private Label _homeScore = null!;
     private Label _period = null!;
@@ -41,6 +47,14 @@ internal sealed partial class VideoBoards : Node3D
     private TextureRect _celebrationLogo = null!;
     private Label _celebrationTitle = null!;
     private Label _celebrationTeam = null!;
+    private ColorRect _ribbonBg = null!;
+    private ColorRect _ribbonTopRule = null!;
+    private ColorRect _ribbonBottomRule = null!;
+    private ColorRect _ribbonLeftFlank = null!;
+    private ColorRect _ribbonRightFlank = null!;
+    private ColorRect _ribbonLeftTrim = null!;
+    private ColorRect _ribbonRightTrim = null!;
+    private Label _ribbonLabel = null!;
 
     private BoardState? _shown;
     private int _eventsSeen;
@@ -48,6 +62,25 @@ internal sealed partial class VideoBoards : Node3D
     private double _cheering;
     private float _cheerPeak;
     private TeamSide _cheerSide;
+    private double _signing;
+    private TeamSide _signSide;
+    private double _ribbonSeconds;
+    private int _ribbonPriority;
+    private string _activeEventRibbon = string.Empty;
+    private TeamSide? _activeEventRibbonTeam;
+    private float _activeEventScrollSpeed = 2.4f;
+    private string _shownRibbonMessage = string.Empty;
+    private TeamSide? _shownRibbonTeam;
+    private bool _shownRibbonActive;
+    private bool _ribbonInitialized;
+
+    internal string RibbonMessageForCheck => _shownRibbonMessage;
+    internal TeamSide? RibbonTeamForCheck => _shownRibbonTeam;
+    internal bool RibbonActiveForCheck => _shownRibbonActive;
+    internal float HomeCheerForCheck { get; private set; }
+    internal float AwayCheerForCheck { get; private set; }
+    internal float HomeSignForCheck { get; private set; }
+    internal float AwaySignForCheck { get; private set; }
 
     public VideoBoards(ExhibitionMatch match, TeamDefinition home, TeamDefinition away, Node3D stadium)
     {
@@ -74,6 +107,22 @@ internal sealed partial class VideoBoards : Node3D
         _celebration = BuildCelebration();
         _screen.AddChild(_celebration);
 
+        _ribbonScreen = new SubViewport
+        {
+            Name = "RibbonBoardScreen",
+            Size = new Vector2I(RibbonWidth, RibbonHeight),
+            Disable3D = true,
+            TransparentBg = false,
+            CanvasItemDefaultTextureFilter = Viewport.DefaultCanvasItemTextureFilter.LinearWithMipmaps,
+            RenderTargetUpdateMode = SubViewport.UpdateMode.Once
+        };
+        AddChild(_ribbonScreen);
+        _ribbonScreen.AddChild(BuildRibbonBanner());
+
+        StadiumPresentation.SetCrowdTrimColors(_stadium, new Color(_home.SecondaryColorHex),
+            new Color(_away.SecondaryColorHex));
+        StadiumPresentation.BindRibbonTexture(_stadium, _ribbonScreen.GetTexture());
+
         Material screen = ScreenMaterial(_screen.GetTexture());
         foreach (Node mount in _stadium.GetChildren())
         {
@@ -85,27 +134,41 @@ internal sealed partial class VideoBoards : Node3D
 
         _eventsSeen = _match.Events.Count;
         Refresh();
+        RefreshRibbon();
     }
 
-    public override void _Process(double delta)
+    public override void _Process(double delta) => SyncForCheck(delta);
+
+    /// <summary>
+    /// Reads newly committed match events and current snapshot state to update the scoreboard, ribbon fascia and
+    /// crowd cheer/sign uniforms without mutating simulation state.
+    /// </summary>
+    internal void SyncForCheck(double delta = 0)
     {
-        // React to scoring events committed since the last frame. A shorter event list means a new match.
+        // React to events committed since the last frame. A shorter event list means a new match.
         var events = _match.Events;
         if (events.Count < _eventsSeen)
         {
             _eventsSeen = 0;
+            _celebrating = 0;
+            _cheering = 0;
+            _signing = 0;
+            _ribbonSeconds = 0;
+            _ribbonPriority = 0;
+            _activeEventRibbon = string.Empty;
+            _activeEventRibbonTeam = null;
+            _celebration.Visible = false;
+            _screen.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
+            UpdateCrowdAtmosphere();
         }
 
         for (int i = _eventsSeen; i < events.Count; i++)
         {
-            if (events[i].Team is { } team)
-            {
-                React(events[i].Kind, team);
-            }
+            React(events[i]);
         }
 
         _eventsSeen = events.Count;
-        if (_celebrating > 0)
+        if (_celebrating > 0 && delta > 0)
         {
             _celebrating -= delta;
             AnimateCelebration();
@@ -116,16 +179,46 @@ internal sealed partial class VideoBoards : Node3D
             }
         }
 
-        if (_cheering > 0)
+        bool crowdWasActive = _cheering > 0 || _signing > 0;
+        if (delta > 0 && crowdWasActive)
         {
             _cheering = Math.Max(0, _cheering - delta);
-            // Full voice for a few seconds, then settling back down.
-            float level = _cheerPeak * (float)Math.Clamp(_cheering / (CheerSeconds * 0.55), 0, 1);
-            StadiumPresentation.CheerCrowd(_stadium, _cheerSide == TeamSide.Home ? level : 0f,
-                _cheerSide == TeamSide.Away ? level : 0f);
+            _signing = Math.Max(0, _signing - delta);
+            UpdateCrowdAtmosphere();
+        }
+
+        if (_ribbonSeconds > 0 && delta > 0)
+        {
+            _ribbonSeconds = Math.Max(0, _ribbonSeconds - delta);
+            if (_ribbonSeconds <= 0)
+            {
+                _ribbonPriority = 0;
+                _activeEventRibbon = string.Empty;
+                _activeEventRibbonTeam = null;
+            }
         }
 
         Refresh();
+        RefreshRibbon();
+    }
+
+    /// <summary>
+    /// Optional hook for <see cref="ExhibitionController"/> to forward projected broadcast result cues
+    /// (such as <see cref="ResultCueCategory.Sack"/>) to the LED ribbon fascia.
+    /// </summary>
+    internal void OnResultCue(ExhibitionResultCue cue)
+    {
+        ArgumentNullException.ThrowIfNull(cue);
+        if (cue.Category != ResultCueCategory.Sack)
+        {
+            return;
+        }
+
+        // Defending team made the sack; only celebrate if a higher-priority turnover did not already commit.
+        TeamSide defender = _match.Snapshot.Possession == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+        Cheer(defender, 0.65f);
+        ShowRibbonEvent("SACK", defender, 4.0, priority: 65, scrollSpeed: 2.8f);
+        RefreshRibbon();
     }
 
     /// <summary>Shows a score celebration for <paramref name="team"/> now (review captures use this too).</summary>
@@ -144,28 +237,68 @@ internal sealed partial class VideoBoards : Node3D
         _celebrating = CelebrationSeconds;
         _screen.RenderTargetUpdateMode = SubViewport.UpdateMode.Always;
         Cheer(team, 1f);
+        FlashSigns(team);
+        ShowRibbonEvent(title, team, ScoreRibbonSeconds, priority: 100, scrollSpeed: 2.9f);
+        RefreshRibbon();
     }
 
-    private void React(ExhibitionEventKind kind, TeamSide team)
+    private void React(ExhibitionEvent ev)
     {
-        switch (kind)
+        switch (ev.Kind)
         {
-            case ExhibitionEventKind.Touchdown:
+            case ExhibitionEventKind.Touchdown when ev.Team is { } team:
                 Celebrate(team, "TOUCHDOWN");
                 break;
-            case ExhibitionEventKind.FieldGoalGood:
+            case ExhibitionEventKind.FieldGoalGood when ev.Team is { } team:
                 Celebrate(team, "FIELD GOAL");
                 break;
-            case ExhibitionEventKind.Safety:
+            case ExhibitionEventKind.Safety when ev.Team is { } team:
                 Celebrate(team, "SAFETY");
                 break;
-            case ExhibitionEventKind.ExtraPointGood:
-            case ExhibitionEventKind.TwoPointGood:
+            case ExhibitionEventKind.ExtraPointGood when ev.Team is { } team:
                 Cheer(team, 0.6f);
+                FlashSigns(team);
+                ShowRibbonEvent("EXTRA POINT", team, 4.0, priority: 70, scrollSpeed: 2.4f);
                 break;
-            case ExhibitionEventKind.Turnover:
-            case ExhibitionEventKind.FirstDown:
-                Cheer(team, kind == ExhibitionEventKind.Turnover ? 0.8f : 0.35f);
+            case ExhibitionEventKind.TwoPointGood when ev.Team is { } team:
+                Cheer(team, 0.75f);
+                FlashSigns(team);
+                ShowRibbonEvent("2-PT CONVERSION", team, 4.5, priority: 70, scrollSpeed: 2.6f);
+                break;
+            case ExhibitionEventKind.Turnover when ev.Team is { } team:
+                Cheer(team, 0.8f);
+                string turnoverTitle = ev.Ruling?.OutcomeKind switch
+                {
+                    PlayOutcomeKind.Interception => "INTERCEPTION",
+                    PlayOutcomeKind.Fumble => "FUMBLE RECOVERY",
+                    _ => "TURNOVER"
+                };
+                ShowRibbonEvent(turnoverTitle, team, DefaultRibbonEventSeconds, priority: 80, scrollSpeed: 2.8f);
+                break;
+            case ExhibitionEventKind.TurnoverOnDowns:
+                TeamSide taker = ev.Team ?? _match.Snapshot.Possession;
+                Cheer(taker, 0.65f);
+                ShowRibbonEvent("TURNOVER ON DOWNS", taker, DefaultRibbonEventSeconds, priority: 80, scrollSpeed: 2.6f);
+                break;
+            case ExhibitionEventKind.FirstDown when ev.Team is { } team:
+                Cheer(team, 0.35f);
+                ShowRibbonEvent("FIRST DOWN", team, 4.2, priority: 50, scrollSpeed: 2.3f);
+                break;
+            case ExhibitionEventKind.FieldGoalMissed:
+            case ExhibitionEventKind.ExtraPointMissed:
+                ShowRibbonEvent("NO GOOD", team: null, 4.0, priority: 50, scrollSpeed: 2.0f);
+                break;
+            case ExhibitionEventKind.TwoPointFailed:
+                ShowRibbonEvent("2-PT FAILED", team: null, 4.0, priority: 50, scrollSpeed: 2.0f);
+                break;
+            case ExhibitionEventKind.TwoMinuteWarning:
+                ShowRibbonEvent("TWO-MINUTE WARNING", team: null, 4.5, priority: 50, scrollSpeed: 2.2f);
+                break;
+            case ExhibitionEventKind.Halftime:
+                ShowRibbonEvent("HALFTIME", team: null, 6.0, priority: 60, scrollSpeed: 1.8f);
+                break;
+            case ExhibitionEventKind.GameFinal:
+                ShowRibbonEvent("FINAL", _match.Snapshot.Winner, 8.0, priority: 60, scrollSpeed: 1.8f);
                 break;
         }
     }
@@ -182,6 +315,165 @@ internal sealed partial class VideoBoards : Node3D
         _cheerSide = team;
         _cheerPeak = peak;
         _cheering = CheerSeconds;
+        UpdateCrowdAtmosphere();
+    }
+
+    private void FlashSigns(TeamSide team)
+    {
+        _signSide = team;
+        _signing = SignFlashSeconds;
+        UpdateCrowdAtmosphere();
+    }
+
+    private void UpdateCrowdAtmosphere()
+    {
+        float cheerLevel = _cheering > 0
+            ? _cheerPeak * (float)Math.Clamp(_cheering / (CheerSeconds * 0.55), 0, 1)
+            : 0f;
+        float signLevel = _signing > 0
+            ? (float)Math.Clamp(_signing / (SignFlashSeconds * 0.45), 0, 1)
+            : 0f;
+        HomeCheerForCheck = cheerLevel > 0f && _cheerSide == TeamSide.Home ? cheerLevel : 0f;
+        AwayCheerForCheck = cheerLevel > 0f && _cheerSide == TeamSide.Away ? cheerLevel : 0f;
+        HomeSignForCheck = signLevel > 0f && _signSide == TeamSide.Home ? signLevel : 0f;
+        AwaySignForCheck = signLevel > 0f && _signSide == TeamSide.Away ? signLevel : 0f;
+        StadiumPresentation.CheerCrowd(_stadium, HomeCheerForCheck, AwayCheerForCheck,
+            HomeSignForCheck, AwaySignForCheck);
+    }
+
+    private void ShowRibbonEvent(string message, TeamSide? team, double durationSeconds, int priority, float scrollSpeed)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return;
+        }
+
+        if (_ribbonSeconds > 0 && priority < _ribbonPriority)
+        {
+            return;
+        }
+
+        _ribbonPriority = priority;
+        _ribbonSeconds = durationSeconds;
+        _activeEventRibbon = message.Trim().ToUpperInvariant();
+        _activeEventRibbonTeam = team;
+        _activeEventScrollSpeed = scrollSpeed;
+    }
+
+    private void RefreshRibbon()
+    {
+        string message = string.Empty;
+        TeamSide? team = null;
+        bool active = false;
+        float scrollSpeed = 2.4f;
+
+        if (_ribbonSeconds > 0 && !string.IsNullOrEmpty(_activeEventRibbon))
+        {
+            active = true;
+            message = _activeEventRibbon;
+            team = _activeEventRibbonTeam;
+            scrollSpeed = _activeEventScrollSpeed;
+        }
+        else
+        {
+            ExhibitionSnapshot snapshot = _match.Snapshot;
+            if (snapshot.Phase == ExhibitionPhase.Halftime)
+            {
+                active = true;
+                message = "HALFTIME";
+                scrollSpeed = 1.8f;
+            }
+            else if (snapshot.Phase == ExhibitionPhase.Final)
+            {
+                active = true;
+                message = "FINAL";
+                team = snapshot.Winner;
+                scrollSpeed = 1.8f;
+            }
+            else
+            {
+                bool thirdDownHomeDefense = snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap
+                    or ExhibitionPhase.LivePlay &&
+                    !snapshot.Config.NeutralSite &&
+                    snapshot.Possession == TeamSide.Away &&
+                    !snapshot.DownDistance.IsKickoff &&
+                    !snapshot.DownDistance.IsTryAttempt &&
+                    snapshot.DownDistance.Down == 3;
+                if (thirdDownHomeDefense)
+                {
+                    active = true;
+                    message = "DEFENSE";
+                    team = TeamSide.Home;
+                    scrollSpeed = 1.5f;
+                }
+            }
+        }
+
+        if (_ribbonInitialized && _shownRibbonActive == active && _shownRibbonMessage == message &&
+            _shownRibbonTeam == team)
+        {
+            return;
+        }
+
+        _ribbonInitialized = true;
+        _shownRibbonActive = active;
+        _shownRibbonMessage = message;
+        _shownRibbonTeam = team;
+
+        Color primary;
+        Color trim;
+        Color accent;
+        if (team is { } side)
+        {
+            TeamDefinition def = side == TeamSide.Home ? _home : _away;
+            primary = new Color(def.PrimaryColorHex);
+            trim = new Color(def.SecondaryColorHex);
+            accent = new Color(def.AccentColorHex);
+        }
+        else
+        {
+            primary = new Color("#101826");
+            trim = UiTheme.Gold;
+            accent = UiTheme.Gold;
+        }
+
+        Color bg = primary.Darkened(0.32f);
+        _ribbonBg.Color = bg;
+        _ribbonTopRule.Color = trim;
+        _ribbonBottomRule.Color = trim;
+        _ribbonLeftFlank.Color = primary.Lightened(0.12f);
+        _ribbonRightFlank.Color = primary.Lightened(0.12f);
+        _ribbonLeftTrim.Color = accent;
+        _ribbonRightTrim.Color = accent;
+        _ribbonLabel.Text = message;
+        _ribbonLabel.AddThemeColorOverride("font_color", UiTheme.ContrastOn(bg));
+        _ribbonScreen.RenderTargetUpdateMode = SubViewport.UpdateMode.Once;
+
+        StadiumPresentation.SetRibbonBoardState(_stadium, active, primary, accent, scrollSpeed);
+    }
+
+    private Control BuildRibbonBanner()
+    {
+        var root = new Control { Size = new Vector2(RibbonWidth, RibbonHeight) };
+        _ribbonBg = new ColorRect { Size = root.Size, Color = new Color("#101826") };
+        root.AddChild(_ribbonBg);
+        _ribbonTopRule = new ColorRect { Position = Vector2.Zero, Size = new Vector2(RibbonWidth, 5) };
+        root.AddChild(_ribbonTopRule);
+        _ribbonBottomRule = new ColorRect { Position = new Vector2(0, RibbonHeight - 5), Size = new Vector2(RibbonWidth, 5) };
+        root.AddChild(_ribbonBottomRule);
+        _ribbonLeftFlank = new ColorRect { Position = new Vector2(0, 5), Size = new Vector2(56, RibbonHeight - 10) };
+        root.AddChild(_ribbonLeftFlank);
+        _ribbonRightFlank = new ColorRect { Position = new Vector2(RibbonWidth - 56, 5), Size = new Vector2(56, RibbonHeight - 10) };
+        root.AddChild(_ribbonRightFlank);
+        _ribbonLeftTrim = new ColorRect { Position = new Vector2(56, 5), Size = new Vector2(14, RibbonHeight - 10) };
+        root.AddChild(_ribbonLeftTrim);
+        _ribbonRightTrim = new ColorRect { Position = new Vector2(RibbonWidth - 70, 5), Size = new Vector2(14, RibbonHeight - 10) };
+        root.AddChild(_ribbonRightTrim);
+        _ribbonLabel = AddLabel(root, UiTheme.Heading, 42, UiTheme.TextPrimary,
+            new Rect2(76, 4, RibbonWidth - 152, RibbonHeight - 8));
+        _ribbonLabel.AddThemeConstantOverride("outline_size", 6);
+        _ribbonLabel.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.55f));
+        return root;
     }
 
     // Everything the board shows; it re-renders only when this changes (about once a second while the clock runs).

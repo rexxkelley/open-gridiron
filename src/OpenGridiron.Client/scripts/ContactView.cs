@@ -134,22 +134,29 @@ internal sealed class ContactView
 
         _camera = new Camera3D { Name = "ContactCamera", Current = true, Far = 2000 };
         scene.AddChild(_camera);
-        scene.AddChild(new WorldEnvironment
+        if (!StadiumPresentation.HasBroadcastEnvironment(scene))
         {
-            Environment = new Godot.Environment
+            scene.AddChild(new WorldEnvironment
             {
-                AmbientLightSource = Godot.Environment.AmbientSource.Color,
-                AmbientLightColor = new Color("#cedff0"),
-                AmbientLightEnergy = 0.6f
-            }
-        });
-        scene.AddChild(new DirectionalLight3D
+                Environment = new Godot.Environment
+                {
+                    AmbientLightSource = Godot.Environment.AmbientSource.Color,
+                    AmbientLightColor = new Color("#cedff0"),
+                    AmbientLightEnergy = 0.6f
+                }
+            });
+        }
+
+        if (!StadiumPresentation.HasBroadcastFloodlights(scene))
         {
-            RotationDegrees = new Vector3(-52, -32, 0),
-            LightEnergy = 1.2f,
-            ShadowEnabled = _playMode,
-            DirectionalShadowMaxDistance = 90
-        });
+            scene.AddChild(new DirectionalLight3D
+            {
+                RotationDegrees = new Vector3(-52, -32, 0),
+                LightEnergy = 1.2f,
+                ShadowEnabled = _playMode,
+                DirectionalShadowMaxDistance = 90
+            });
+        }
 
         foreach (PlayerSnapshot pose in initial.Players)
         {

@@ -352,6 +352,7 @@ internal static class ExhibitionChecks
 
         AfterPlayChecks.Run(host);
         HomeFieldPressureChecks.Run(host);
+        StadiumChecks.Run(host);
 
         GD.Print("OPENGRIDIRON_EXHIBITION_OK");
     }
