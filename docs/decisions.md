@@ -1,6 +1,36 @@
 # PlayLab decision log
 
-Format: `ID · phase · source · decision · reason`. Reviewer findings are logged as accept / reject / defer.
+Format: `ID · phase · source · verdict · decision/reason`. Sources:
+- `CX-n` = `review/phase-0-codex.md` row n (in file order).
+- `GM` = `review/phase-0-gemini.md` section.
 
-| ID | Phase | Source | Decision | Reason |
-|---|---|---|---|---|
+"Owner" items are proposals awaiting sign-off at Gate 0.
+
+## Gate 0 triage
+
+| ID | Source | Verdict | Decision / reason |
+|---|---|---|---|
+| D-001 | CX-1 (blocker), GM port-fidelity | **Accept** | Lockstep re-sync is **diagnostic only**. Acceptance needs zero re-syncs: every committed tick through the terminal tick must match on events, decisions, possession, latent state and the ordered RNG draw log. Gemini's "≤ 1–2 boundary-justified re-syncs" is rejected, because any allowance lets a real bug through on the same tick. Near-boundary branch flips are handled instead by D-004. |
+| D-002 | CX-2 | Accept | The golden exporter emits a versioned, detached projection built *inside* the runner: raw bits, resolved inputs, accepted commands, all sub-state (throw deadlines, cooldowns, engagements) and the RNG states. An IVT alone cannot reach private runner fields. This adds a C#-side internal accessor on the export branch; no public contract change. |
+| D-003 | CX-3 | Accept | Tier-1 vectors use per-field absolute + relative bounds and wrapped angle error. Each vector set declares the branches it must exercise (e.g. `BestApproximation` fallback, dispersion with all 3 uniforms), and the harness fails on an uncovered declared branch. |
+| D-004 | GM port-fidelity | Accept (modified) | When a C# branch predicate lies within 1e-4 of its threshold, the golden case is flagged `near-boundary` and **rejected from the corpus** (replaced by a nudged seed), not tolerated. This keeps the zero-re-sync rule achievable without weakening it. |
+| D-005 | CX-4, GM | Accept | Tier 3 uses paired seeds (same seed in C# and Rust), predeclared practical-equivalence margins (TOST), stratification by matchup, hash and field side, and N sized per metric from pilot variance (≥ 2,000 for INT/sack). Insufficient precision = **inconclusive**, not pass. |
+| D-006 | CX-5, GM | Accept | Keep f32/f64. Pin the toolchain and the `libm` crate version. Ban `std` transcendentals and `mul_add` in core via clippy `disallowed-methods`. No FTZ/DAZ. Canonical +0.0; define `min`/`max` with C#'s signed-zero/NaN semantics. Inputs reject non-finite. Native↔wasm compare canonical bytes, not just hashes. |
+| D-007 | CX-6, GM | Accept | Parse JSON numbers as f64 then narrow to f32 (C# `PlaybookLoader` order). Validate finiteness, range and integrality before any `as` cast. `round_ties_even` wherever C# rounds without a mode. |
+| D-008 | CX-7 | Accept | The draw log records `(tick, site_id, actor_id, value)` per draw, not just counts. Batch seeds derive from stable job IDs. No `HashMap` in core; enforced by clippy `disallowed-types`. |
+| D-009 | CX-8 | Accept | Golden cases pin full-field mode, LOS, attack sign, hash/ball spot, ratings and intents. The play-level rulings needed for metrics (spot, score, turnover, flags) are in port scope (see D-013). |
+| D-010 | CX-9 | Accept | The schema gate loads all 85 definitions (including 7 kick-only), and the playable subset is published. Spike and Kneel are out of scope for v1 (host-adjudicated). |
+| D-011 | CX-10, GM blocker | **Accept** | **Do not golden-lock `DefenseCoordination`.** It has 1.3k LOC of slot-indexed heuristics with known coaching errors. Instead:<br>(a) C# goldens record per-tick **defender intents** and replay them into Rust as scripted input. Movement, ball, catch, contact and offense are then verified independently of defense AI.<br>(b) Defense is built directly as data-driven Coverage v2 (receiver numbering, landmarks, leverage, match/pass-off). It is verified by coverage-rule fixtures plus Tier-3 sanity bands against C#, *not* parity.<br>Owner sign-off required. |
+| D-012 | CX-11, GM blocker | Accept | Man assignments in v2 use observable receiver numbering (#1/#2/#3 per side, backfield), not fixed slot indices. v1 sparse or wrong-side slot targets are rejected by the migrator with a diagnostic. |
+| D-013 | GM blocker | Accept | Port scope adds `PlayOfficiating` (forward progress, boundary spot, TD/safety/touchback), `PlayFlip`, contact profiles, and field dims, hashes and roster count as data in module 2.1. Rules *behavior* per format stays in Phase 4. |
+| D-014 | CX-12, CX-14, CX-15, CX-16; GM | Accept → `reference-fixed` queue | The 5th read, scramble/throw admission, down-tick strip, touchback possessor, simultaneous-catch odds and boundary sweep interval are **behavior bugs**. Each gets a failing C# fixture first, then a fix on `reference-fixed`, then a regenerated golden. They are logged individually when fixed. |
+| D-015 | CX-13 | Accept | `AtSnap` zero-velocity motion is a documented fidelity limit. It is ported as-is; continuous motion is a later versioned change. |
+| D-016 | GM blocker | Accept (major) | Man cut lag is stateless and applies to every lateral stem (`DefenseCoordination.cs:703`, verified). It is not ported, superseded by D-011. In v2, break reaction is a timed event triggered by route-break detection. |
+| D-017 | GM | Accept (flag) | YAC 0.73× / long-run 0.85× speed throttles and the 2.28× QB dispersion are C# calibration knobs. They are ported faithfully as named ruleset/profile parameters and listed in `football-assumptions.md` for owner review. |
+| D-018 | CX-17 | Accept | Tick-loop gate: roster shape and IDs are validated before stepping. Preallocated per-instance storage sized for the worst case (231 pairs for 22 bodies). Explicit capacity errors, no truncation. A warmed tick-allocation test counts allocations with a global allocator and requires zero. |
+| D-019 | CX-18 | Defer → Phase 3 | Browser ABI: BigInt/fixed-width seeds, transferred owned buffers, view revalidation after memory grow, cancellation epochs, a bounded pool with a one-worker fallback. Recorded as Phase 3 acceptance criteria. |
+| D-020 | CX-19 | Accept | The 90 µs figure is from a 1-carrier/21-defender drill, so the full-play estimate is withdrawn. Phase 1 benchmarks the C# full-field play in Release over the golden seeds (per-play latency, alloc). Projections wait for measured numbers. Early-terminate never cuts YAC or post-catch turnovers; the play runs to dead ball. |
+| D-021 | GM | Accept | Reject a separate reduced-fidelity "fast contact" mode (split-brain). Live mode reduces *coverage × seed count* instead. |
+| D-022 | GM | Accept (correct inventory) | Hash data, to be verified in Phase 4 and listed in football-assumptions:<br>NFL 70'9" from sideline / 18'6" apart.<br>NCAA 60' / 40'.<br>NFHS 53'4" / 53'4".<br>8-man varies by state association (flag).<br>Ineligible-downfield limits differ by code (NFL 1 yd, NCAA 3 yd, NFHS value to verify). Not silently resolved. |
+| D-023 | GM coach UX | Defer → Phase 4/5 | Decision metrics are deferred: success/explosive/negative rate, per-read target share and separation, time-to-throw vs. pressure, free-rusher attribution, a coverage vulnerability matrix, representative replay links. The hash, field zone and down & distance controls are not deferred: they go into the schema now (D-013). |
+| D-024 | GM architecture | **Owner** | Repo placement: Gemini recommends a separate PlayLab repo; my analysis agrees for the web app and server. Open question for the owner. |

@@ -91,6 +91,9 @@ Clean areas: no wall clock, async, `Random`, `GetHashCode` or Dictionary/HashSet
 | Med | Defense | Fixed man help, generic robber/Palms, ball reaction can empty the shell, run fits are geometry presets | defense notes §3 |
 | Med | Rules | `CheckFalseStart` is never wired; no detectors for defensive holding or intentional grounding | contact notes §4 |
 | Low | Defense | Leash/clamp boundaries inconsistent (±23 vs ±24.384 m) | defense notes §3 |
+| High* | Defense | *Added at Gate 0 review (Gemini).* Fixed `targetSlot` man assignments are re-aligned only for mirrored calls, so on left-strength formations nickel/dime DBs can start far from their man | `DefensiveStrength.cs:188` |
+| Major* | Defense | *Added at Gate 0 review (Gemini).* Man cut lag is stateless and fires on any lateral stem (> 3.2 m/s at > 2.5 m depth), not just at the break | `DefenseCoordination.cs:703-712` |
+| Major* | Ball/catch | *Added at Gate 0 review (Codex).* The catch test compares a ball sweep truncated at a boundary against a full-tick player sweep | `FootballPhysics.cs:425`, `Catching.cs:68` |
 
 These are static findings and were not reproduced at runtime. Phase 1 must reproduce each with a failing fixture before fixing it on `reference-fixed`.
 
