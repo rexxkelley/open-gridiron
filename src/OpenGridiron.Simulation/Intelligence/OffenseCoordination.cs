@@ -38,6 +38,9 @@ internal static class OffenseCoordination
     private const float RunPassOptionGiveThreshold = 0.90f;
     private const float RunPassOptionKeepFallbackMeters = 2.4f;
     private const float ScreenReadKey = -1000f;
+    private const float ScrambleThrowMinWindowScore = 2.45f;
+    private const float ScrambleThrowMinSeparationMeters = 2.60f;
+    private const float ScrambleThrowMinPressureDistanceMeters = 2.40f;
 
     /// <summary>Resolves the authored non-QB carrier for a designed handoff.</summary>
     internal static int HandoffSlot(PlayDefinition offense)
@@ -112,7 +115,8 @@ internal static class OffenseCoordination
         out PlayerDecisionDiagnostic diagnostic,
         out bool nextScrambleCommitted,
         bool fullField = false,
-        CatchAttributes[]? catches = null)
+        CatchAttributes[]? catches = null,
+        bool crossedLineOfScrimmage = false)
     {
         nextScrambleCommitted = scrambleCommitted;
         PlayerSnapshot qb = RequirePlayer(previous, 1);
@@ -124,23 +128,25 @@ internal static class OffenseCoordination
         if (offense.Kind == PlayKind.Run && offense.Concept == PlayConcept.RunPassOption)
         {
             PlayIntent runPassOption = PlanRunPassOption(
-                offense, previous, qb, tick, seed, qbProfile, physicals, routeCursors, scrambleCommitted,
+                offense, previous, qb, tick, seed, qbProfile, physicals, routeCursors,
+                scrambleCommitted || crossedLineOfScrimmage,
                 out decision, out diagnostic);
-            nextScrambleCommitted = scrambleCommitted || decision == DecisionTrace.Carry;
+            nextScrambleCommitted = scrambleCommitted || crossedLineOfScrimmage || decision == DecisionTrace.Carry;
             return runPassOption;
         }
 
         if (offense.Kind == PlayKind.Pass && offense.Concept == PlayConcept.Bootleg)
         {
             PlayIntent bootleg = PlanBootleg(
-                offense, previous, qb, tick, qbProfile, physicals, routeCursors, scrambleCommitted,
+                offense, previous, qb, tick, qbProfile, physicals, routeCursors,
+                scrambleCommitted || crossedLineOfScrimmage,
                 out decision, out diagnostic);
-            nextScrambleCommitted = scrambleCommitted || decision == DecisionTrace.Carry;
+            nextScrambleCommitted = scrambleCommitted || crossedLineOfScrimmage || decision == DecisionTrace.Carry;
             return bootleg;
         }
 
         if (offense.Kind == PlayKind.Pass && offense.Concept == PlayConcept.PlayAction &&
-            tick < PlayActionSellTicks(offense))
+            !crossedLineOfScrimmage && tick < PlayActionSellTicks(offense))
         {
             decision = DecisionTrace.Read;
             diagnostic = new PlayerDecisionDiagnostic(
@@ -174,20 +180,33 @@ internal static class OffenseCoordination
             out float effectivePressure, out float leftEdgeThreat, out float rightEdgeThreat,
             out float interiorThreat, out bool trapped);
 
-        // 3. Committed Scramble continuation (or once QB has crossed past -2.5m running forward). The escape
-        //    commitment is not a line crossing: while still behind the line he keeps reading on the run.
-        bool scrambling = scrambleCommitted || (qbPos.X >= -2.5f && qbVel.X > 1.5f);
+        // 3. Committed Scramble continuation (or once QB has crossed past -2.5m running forward, or already crossed
+        //    the line of scrimmage). The escape commitment is not a line crossing: while still behind the line he
+        //    only pulls up to throw on the run if a clearly open window qualifies and he has room before the rush
+        //    and the line; otherwise he keeps running (D-058c).
+        bool scrambling = crossedLineOfScrimmage || scrambleCommitted || (qbPos.X >= -2.5f && qbVel.X > 1.5f);
         MoveIntent scrambleMove = default;
         PlayerDecisionDiagnostic scrambleDiagnostic = default;
         if (scrambling)
         {
             nextScrambleCommitted = true;
+            Vector2 scrambleTarget = qbPos.X < 0f &&
+                TryFindEscapeLane(previous, qbPos, out Vector2 laneTarget, out _)
+                ? laneTarget
+                : new Vector2(qbPos.X + 8f, qbPos.Y);
             scrambleMove = PlanBallCarrier(
-                offense, previous, qb, new Vector2(qbPos.X + 8f, qbPos.Y), qbProfile,
+                offense, previous, qb, scrambleTarget, qbProfile,
                 out DecisionReason carryReason, out Vector2 carryAim);
             scrambleDiagnostic = new PlayerDecisionDiagnostic(
                 qb.PlayerId, carryReason, null, carryAim, 1f, pressureDist, 0f);
-            if (qbPos.X > ForwardPassEligibility.LineOfScrimmageCrossingEpsilonMeters)
+            bool projectedPastLine = qbPos.X + MathF.Max(0f, qbVel.X) * 0.25f >
+                ForwardPassEligibility.LineOfScrimmageCrossingEpsilonMeters;
+            bool committedToCrossLine = qbPos.X >= -2.5f && qbVel.X >= 3.5f;
+            if (crossedLineOfScrimmage ||
+                qbPos.X > ForwardPassEligibility.LineOfScrimmageCrossingEpsilonMeters ||
+                projectedPastLine ||
+                committedToCrossLine ||
+                pressureDist < ScrambleThrowMinPressureDistanceMeters)
             {
                 decision = DecisionTrace.Scramble;
                 diagnostic = scrambleDiagnostic;
@@ -240,7 +259,9 @@ internal static class OffenseCoordination
         int readCap = Math.Max(1, primaryCount);
         int progressionDwell = Math.Clamp((int)MathF.Round(24f - 10f * qbProfile.ReactionSpeed), 12, 24);
         int elapsedReadTicks = Math.Max(0, tick - firstReadTick);
-        int unlockedReads = urgentPressure || scrambling ? readCap : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, readCap);
+        int unlockedReads = urgentPressure || scrambling
+            ? readCap
+            : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, readCap);
 
         // Post-snap safety read: with no deep safety the ball must come out now, so every
         // read is live at once; otherwise the shell shows where the coverage is thin.
@@ -255,9 +276,12 @@ internal static class OffenseCoordination
 
         float riskAdjust = (qbProfile.RiskTolerance - 0.5f) * 0.55f;
         float lateRelax = Math.Clamp((elapsedReadTicks - 24) / 48f, 0f, 0.55f);
-        float minWindowScore = urgentPressure
-            ? 0.68f - riskAdjust
-            : MathF.Max(0.78f, 1.48f - riskAdjust - lateRelax);
+        bool throwUrgentPressure = !scrambling && urgentPressure;
+        float minWindowScore = scrambling
+            ? ScrambleThrowMinWindowScore - riskAdjust
+            : throwUrgentPressure
+                ? 0.68f - riskAdjust
+                : MathF.Max(0.78f, 1.48f - riskAdjust - lateRelax);
 
         PlayerSnapshot? bestTarget = null;
         PlayAssignment? bestAssignment = null;
@@ -295,7 +319,7 @@ internal static class OffenseCoordination
             {
                 minReleaseX = designedCatchX - ReceiverRoutes.ArrivalRadiusMeters;
             }
-            if (!urgentPressure && recPos.X < minReleaseX && tick < firstReadTick + 28)
+            if (!throwUrgentPressure && recPos.X < minReleaseX && tick < firstReadTick + 28)
             {
                 continue;
             }
@@ -303,13 +327,14 @@ internal static class OffenseCoordination
             // Evaluate throwing window (projected separation + closing speed + lane clearance + anticipation)
             float score = EvaluateThrowingWindow(
                 previous, qb, receiver, slotDef, assignment, physicals[slotIndex], routeCursors[slotIndex],
-                qbProfile, readIdx, urgentPressure, out float separation, out PassStyle style, out bool anticipation);
+                qbProfile, readIdx, throwUrgentPressure, out float separation, out PassStyle style, out bool anticipation);
 
             // The window decides whether a throw is safe; the coverage read and the trust in a receiver only decide
             // which open receiver to choose, so neither ever puts a ball into a window the quarterback would refuse.
             float rank = score + qbProfile.Awareness * ShellReadBonus(safeties, assignment, slotDef) +
                 ReceiverTrust(catches, slotIndex, meanQuality);
-            if (rank > bestRank && score >= minWindowScore)
+            if (rank > bestRank && score >= minWindowScore &&
+                (!scrambling || separation >= ScrambleThrowMinSeparationMeters))
             {
                 bestReadNumber = readIdx + 1;
                 bestRank = rank;
@@ -318,7 +343,7 @@ internal static class OffenseCoordination
                 bestAssignment = assignment;
                 bestSeparation = separation;
                 bestStyle = style;
-                bestReason = urgentPressure
+                bestReason = throwUrgentPressure
                     ? DecisionReason.PressureHotRead
                     : anticipation
                         ? DecisionReason.AnticipationWindow

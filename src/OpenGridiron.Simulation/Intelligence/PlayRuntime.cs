@@ -353,7 +353,8 @@ internal sealed class PlayRuntime
                     _options.Offense, previous, (int)tick.Value, _options.Seed,
                     _intelligence[slot], _physicals, _routeCursorsScratch, scrambleCommitted,
                     out decision, out PlayerDecisionDiagnostic qbDiag, out scrambleCommitted,
-                    fullField: _frame.HasValue, catches: _catches);
+                    fullField: _frame.HasValue, catches: _catches,
+                    crossedLineOfScrimmage: state.QuarterbackCrossedLineOfScrimmage);
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (plan.Ball.Kind is BallActionKind.Pass or BallActionKind.Handoff)

@@ -20,9 +20,101 @@ public sealed class ScrambleThrowTests
     [Fact]
     public void CpuQuarterbackLatchedIntoAScrambleStillThrowsWhileBehindTheLine()
     {
-        Assert.Equal(DecisionTrace.Throw, PlanLatchedScramble(quarterbackX: -4f, out PlayerId? target));
+        Assert.Equal(DecisionTrace.Throw, PlanLatchedScramble(quarterbackX: -4f, crossedLineOfScrimmage: false, out PlayerId? target));
         Assert.Equal(new PlayerId(3), target);
-        Assert.Equal(DecisionTrace.Scramble, PlanLatchedScramble(quarterbackX: 1f, out _));
+        Assert.Equal(DecisionTrace.Scramble, PlanLatchedScramble(quarterbackX: 1f, crossedLineOfScrimmage: false, out _));
+    }
+
+    [Fact]
+    public void PlanQuarterbackPlayDoesNotThrowAfterCrossingEvenWhenRetreatedBehindTheLine()
+    {
+        // D-058(c): PlanQuarterbackPlay receives the authoritative crossing flag, so once the passer has crossed
+        // the line he stays a runner even if pushed back behind it.
+        Assert.Equal(DecisionTrace.Scramble,
+            PlanLatchedScramble(quarterbackX: -4f, crossedLineOfScrimmage: true, out PlayerId? target));
+        Assert.Null(target);
+    }
+
+    [Fact]
+    public void CpuQuarterbackScramblesAcrossTheLineOfScrimmage()
+    {
+        // D-058(c): prove CPU scramble runs exist again — a committed scrambler who does not get an open window
+        // keeps running and crosses the line of scrimmage.
+        var options = new PlayOptions(
+            PlayScenario.LoadOffense("two-minute-out"), PlayScenario.LoadDefense("cover1-blitz"),
+            Seed: 9, LineOfScrimmageXMeters: 0f, AttackSign: 1, FullField: true);
+        using MatchRunner runner = PlayDrill.Create(options);
+        bool sawScramble = false;
+        bool crossedOnScramble = false;
+        bool releasedPass = false;
+        for (int tick = 0; tick < 500; tick++)
+        {
+            StepResult step = runner.AdvanceOneTick();
+            MatchSnapshot snapshot = step.Snapshot;
+            releasedPass |= step.Events.Any(static fact => fact.Kind == SimulationEventKind.PassReleased);
+            if (snapshot.Intelligence?.BallDecision == DecisionTrace.Scramble)
+            {
+                sawScramble = true;
+            }
+
+            if (sawScramble && !releasedPass && snapshot.Passing?.Ball.Owner == new PlayerId(1) &&
+                ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(options, snapshot.Players[0]))
+            {
+                crossedOnScramble = true;
+            }
+
+            if (snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended)
+            {
+                break;
+            }
+        }
+
+        Assert.True(sawScramble, "expected the CPU quarterback to enter DecisionTrace.Scramble");
+        Assert.False(releasedPass, "expected a scramble run rather than a forward pass");
+        Assert.True(crossedOnScramble, "expected the scrambling quarterback to cross the line of scrimmage");
+    }
+
+    [Fact]
+    public void CpuScramblerBehindTheLineThrowsToAnOpenReceiver()
+    {
+        // D-058(c): a committed scrambler still behind the line may pull up and throw when a receiver opens up.
+        var options = new PlayOptions(
+            PlayScenario.LoadOffense("two-minute-out"), PlayScenario.LoadDefense("cover1-blitz"),
+            Seed: 7, LineOfScrimmageXMeters: 0f, AttackSign: 1, FullField: true);
+        using MatchRunner runner = PlayDrill.Create(options);
+        bool sawScramble = false;
+        bool preparedAfterScramble = false;
+        bool releasedBehindLine = false;
+        for (int tick = 0; tick < 500; tick++)
+        {
+            StepResult step = runner.AdvanceOneTick();
+            MatchSnapshot snapshot = step.Snapshot;
+            if (snapshot.Intelligence?.BallDecision == DecisionTrace.Scramble && !preparedAfterScramble)
+            {
+                sawScramble = true;
+            }
+
+            if (sawScramble && step.Events.Any(static fact => fact.Kind == SimulationEventKind.PassPreparing))
+            {
+                preparedAfterScramble = true;
+            }
+
+            if (preparedAfterScramble && step.Events.Any(static fact => fact.Kind == SimulationEventKind.PassReleased))
+            {
+                Assert.False(ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(options, snapshot.Players[0]));
+                releasedBehindLine = true;
+                break;
+            }
+
+            if (snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended)
+            {
+                break;
+            }
+        }
+
+        Assert.True(sawScramble, "expected the CPU quarterback to commit to a scramble first");
+        Assert.True(preparedAfterScramble, "expected the scrambler to pull up into a pass");
+        Assert.True(releasedBehindLine, "expected the behind-the-line scramble throw to release");
     }
 
     [Fact]
@@ -78,7 +170,8 @@ public sealed class ScrambleThrowTests
         Assert.Fail("No behind-the-line CPU scramble was found to probe.");
     }
 
-    private static DecisionTrace PlanLatchedScramble(float quarterbackX, out PlayerId? target)
+    private static DecisionTrace PlanLatchedScramble(float quarterbackX, bool crossedLineOfScrimmage,
+        out PlayerId? target)
     {
         PlayDefinition offense = OffensePolicyScenario.OffenseDefinition();
         RoleAbilityProfiles.ResolvedRoster resolved = RoleAbilityProfiles.Resolve(OffensePolicyScenario.Options(offense));
@@ -107,7 +200,7 @@ public sealed class ScrambleThrowTests
         OffenseCoordination.PlanQuarterbackPlay(
             offense, previous, 150, seed: 2, PlayerIntelligenceProfile.Reference, resolved.Physicals, cursors,
             scrambleCommitted: true, out DecisionTrace decision, out PlayerDecisionDiagnostic diagnostic, out bool latched,
-            catches: resolved.Catches);
+            catches: resolved.Catches, crossedLineOfScrimmage: crossedLineOfScrimmage);
         Assert.True(latched);
         target = diagnostic.TargetPlayer;
         return decision;
