@@ -70,14 +70,14 @@ pub(super) fn phase(v: &Value) -> Result<BallPhase, String> {
     })
 }
 
-fn id(v: &Value) -> Result<i32, String> {
+pub(super) fn id(v: &Value) -> Result<i32, String> {
     v["value"]
         .as_i64()
         .and_then(|n| i32::try_from(n).ok())
         .ok_or(format!("expected {{\"value\": int32}}, got {v}"))
 }
 
-fn snapshot(v: &Value) -> Result<BallSnapshot, String> {
+pub(super) fn snapshot(v: &Value) -> Result<BallSnapshot, String> {
     Ok(BallSnapshot {
         id: id(&v["id"])?,
         phase: phase(&v["phase"])?,

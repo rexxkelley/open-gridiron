@@ -10,6 +10,9 @@
 //!   (branch sets, exact bits, max abs/ULP error per field; tolerances 1e-5 pose, 1e-9 heading).
 //! - `ball-vectors <ball.json>`: `ball::step`/`predict_position` vs C# `FootballPhysics` (phase and
 //!   contact kind, exact bits, max abs/ULP error per field; tolerances 1e-5 m, 1e-4 m/s).
+//! - `quarterback-vectors`, `catching-vectors`, `possession-vectors` (P2-7): `quarterback::plan`,
+//!   `catching::check`/`resolve` and `possession` vs C# with each case's math tape, bit-exact on
+//!   every output, draw and branch.
 //! - `draw-sites <trace.json.gz>`: maps every draw site name in a C# golden trace onto
 //!   `rng::DrawSite`; fails on an unknown name (D-060).
 //! - `replay-stages <manifest.v4.json | trace.json.gz> [--stage locomotion|ball|all]`: replays the
@@ -22,6 +25,7 @@
 
 mod ball_cmd;
 mod locomotion_cmd;
+mod passing_cmd;
 mod replay_cmd;
 mod schema_cmd;
 
@@ -34,7 +38,7 @@ use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|ball-vectors|draw-sites|validate-plays|generate-schemas> <path>
+const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|ball-vectors|quarterback-vectors|catching-vectors|possession-vectors|draw-sites|validate-plays|generate-schemas> <path>
        playlab-cli replay-stages <manifest.v4.json|trace.json.gz> [--stage locomotion|ball|all]";
 
 fn main() -> ExitCode {
@@ -54,14 +58,23 @@ fn main() -> ExitCode {
         }
     };
     let result = match cmd.as_str() {
-        "rng-vectors" | "numerics-vectors" | "libm-vectors" | "locomotion-vectors"
-        | "ball-vectors" => {
+        "rng-vectors"
+        | "numerics-vectors"
+        | "libm-vectors"
+        | "locomotion-vectors"
+        | "ball-vectors"
+        | "quarterback-vectors"
+        | "catching-vectors"
+        | "possession-vectors" => {
             let run: fn(&str) -> Result<String, String> = match cmd.as_str() {
                 "rng-vectors" => verify_rng_vectors,
                 "numerics-vectors" => verify_numerics_vectors,
                 "libm-vectors" => libm_report,
                 "locomotion-vectors" => locomotion_cmd::verify,
                 "ball-vectors" => ball_cmd::verify,
+                "quarterback-vectors" => passing_cmd::verify_quarterback,
+                "catching-vectors" => passing_cmd::verify_catching,
+                "possession-vectors" => passing_cmd::verify_possession,
                 _ => unreachable!(),
             };
             std::fs::read_to_string(path)

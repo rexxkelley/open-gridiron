@@ -1,0 +1,3962 @@
+{
+  "format": "opengridiron.golden-vector",
+  "schemaVersion": 1,
+  "environment": "dotnet-10.0.3-win-x64",
+  "architecture": "X64",
+  "table": {
+    "branches": [
+      "hand",
+      "ready",
+      "attach-possessed",
+      "attach-preparing",
+      "attach-normalized-heading",
+      "attach-invalid-phase",
+      "invalid-height",
+      "begin-snap",
+      "begin-snap-zero-distance",
+      "begin-snap-too-fast",
+      "begin-snap-not-ready",
+      "step-snap-transfer",
+      "step-snap-reception",
+      "step-snap-miss",
+      "release",
+      "release-forward-axis",
+      "release-backward-axis",
+      "release-invalid-speed",
+      "release-not-owner",
+      "snap-ticks"
+    ],
+    "cases": [
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -3,
+              "xb": "c0400000",
+              "y": 2,
+              "yb": "40000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0,
+            "headingRadiansb": "0000000000000000"
+          },
+          "heightMeters": 1.85,
+          "heightMetersb": "3feccccd"
+        },
+        "output": {
+          "x": -2.8,
+          "xb": "c0333333",
+          "y": 1.84,
+          "yb": "3feb851f",
+          "z": 1.073,
+          "zb": "3f895810"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "00000000",
+            null,
+            "3f800000"
+          ],
+          [
+            4,
+            0,
+            0,
+            "00000000",
+            null,
+            "00000000"
+          ]
+        ]
+      },
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -1.3,
+              "xb": "bfa66666",
+              "y": 1.1,
+              "yb": "3f8ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": -3.141592653589793,
+            "headingRadiansb": "c00921fb54442d18"
+          },
+          "heightMeters": 1,
+          "heightMetersb": "3f800000"
+        },
+        "output": {
+          "x": -1.5,
+          "xb": "bfc00000",
+          "y": 1.26,
+          "yb": "3fa147ae",
+          "z": 0.58,
+          "zb": "3f147ae1"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "c0490fdb",
+            null,
+            "bf800000"
+          ],
+          [
+            4,
+            0,
+            0,
+            "c0490fdb",
+            null,
+            "33bbbd2e"
+          ]
+        ]
+      },
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 0.4000001,
+              "xb": "3eccccd0",
+              "y": 0.20000005,
+              "yb": "3e4cccd0",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 1.5707963267948966,
+            "headingRadiansb": "3ff921fb54442d18"
+          },
+          "heightMeters": 2.5,
+          "heightMetersb": "40200000"
+        },
+        "output": {
+          "x": 0.56000006,
+          "xb": "3f0f5c2a",
+          "y": 0.40000004,
+          "yb": "3eccccce",
+          "z": 1.4499999,
+          "zb": "3fb99999"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3fc90fdb",
+            null,
+            "b33bbd2e"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3fc90fdb",
+            null,
+            "3f800000"
+          ]
+        ]
+      },
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 2.1000004,
+              "xb": "40066668",
+              "y": -0.6999998,
+              "yb": "bf333330",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": -1.5707963267948966,
+            "headingRadiansb": "bff921fb54442d18"
+          },
+          "heightMeters": 1.93,
+          "heightMetersb": "3ff70a3d"
+        },
+        "output": {
+          "x": 1.9400004,
+          "xb": "3ff851ef",
+          "y": -0.8999998,
+          "yb": "bf666663",
+          "z": 1.1193999,
+          "zb": "3f8f487f"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "bfc90fdb",
+            null,
+            "b33bbd2e"
+          ],
+          [
+            4,
+            0,
+            0,
+            "bfc90fdb",
+            null,
+            "bf800000"
+          ]
+        ]
+      },
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 3.8000002,
+              "xb": "40733334",
+              "y": -1.5999999,
+              "yb": "bfcccccc",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 2.5,
+            "headingRadiansb": "4004000000000000"
+          },
+          "heightMeters": 1.85,
+          "heightMetersb": "3feccccd"
+        },
+        "output": {
+          "x": 3.735527,
+          "xb": "406f12e0",
+          "y": -1.3521224,
+          "yb": "bfad1259",
+          "z": 1.073,
+          "zb": "3f895810"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "40200000",
+            null,
+            "bf4d17bf"
+          ],
+          [
+            4,
+            0,
+            0,
+            "40200000",
+            null,
+            "3f193578"
+          ]
+        ]
+      },
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 5.5,
+              "xb": "40b00000",
+              "y": -2.5,
+              "yb": "c0200000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": -2.9,
+            "headingRadiansb": "c007333333333333"
+          },
+          "heightMeters": 1,
+          "heightMetersb": "3f800000"
+        },
+        "output": {
+          "x": 5.2675285,
+          "xb": "40a88f98",
+          "y": -2.3924966,
+          "yb": "c0191eaa",
+          "z": 0.58,
+          "zb": "3f147ae1"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "c039999a",
+            null,
+            "bf7890b7"
+          ],
+          [
+            4,
+            0,
+            0,
+            "c039999a",
+            null,
+            "be74fdc0"
+          ]
+        ]
+      },
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 7.200001,
+              "xb": "40e66668",
+              "y": -3.3999996,
+              "yb": "c0599998",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.123456789,
+            "headingRadiansb": "3fbf9add3739635f"
+          },
+          "heightMeters": 2.5,
+          "heightMetersb": "40200000"
+        },
+        "output": {
+          "x": 7.4181814,
+          "xb": "40ed61be",
+          "y": -3.5341532,
+          "yb": "c0622f91",
+          "z": 1.4499999,
+          "zb": "3fb99999"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3dfcd6ea",
+            null,
+            "3f7e0d33"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3dfcd6ea",
+            null,
+            "3dfc329e"
+          ]
+        ]
+      },
+      {
+        "branch": "hand",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 8.900001,
+              "xb": "410e6667",
+              "y": -4.2999997,
+              "yb": "c0899999",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 3.141592652589793,
+            "headingRadiansb": "400921fb5421d100"
+          },
+          "heightMeters": 1.93,
+          "heightMetersb": "3ff70a3d"
+        },
+        "output": {
+          "x": 8.700001,
+          "xb": "410b3334",
+          "y": -4.14,
+          "yb": "c0847ae1",
+          "z": 1.1193999,
+          "zb": "3f8f487f"
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "40490fdb",
+            null,
+            "bf800000"
+          ],
+          [
+            4,
+            0,
+            0,
+            "40490fdb",
+            null,
+            "b3bbbd2e"
+          ]
+        ]
+      },
+      {
+        "branch": "ready",
+        "operation": "ready",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 5
+            },
+            "playerId": {
+              "value": 5
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0,
+            "headingRadiansb": "0000000000000000"
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          }
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Ready",
+          "owner": null,
+          "positionMeters": {
+            "x": -0.2,
+            "xb": "be4ccccd",
+            "y": 3.1,
+            "yb": "40466666",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000",
+            "w": 1,
+            "wb": "3f800000"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "ready",
+        "operation": "ready",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 5
+            },
+            "playerId": {
+              "value": 5
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 12.5,
+              "xb": "41480000",
+              "y": -7.25,
+              "yb": "c0e80000",
+              "z": 0.4,
+              "zb": "3ecccccd"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 1,
+            "headingRadiansb": "3ff0000000000000"
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          }
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Ready",
+          "owner": null,
+          "positionMeters": {
+            "x": 12.5,
+            "xb": "41480000",
+            "y": -7.25,
+            "yb": "c0e80000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000",
+            "w": 1,
+            "wb": "3f800000"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "attach-possessed",
+        "operation": "attach",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "phase": "Possessed"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Possessed",
+          "owner": {
+            "value": 1
+          },
+          "positionMeters": {
+            "x": -4.3922534,
+            "xb": "c08c8d57",
+            "y": 2.9501958,
+            "yb": "403cd002",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0.5,
+            "xb": "3f000000",
+            "y": -0.2,
+            "yb": "be4ccccd",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.024997396,
+            "zb": "3cccc757",
+            "w": 0.9996875,
+            "wb": "3f7feb85"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3ccccccd",
+            null,
+            "3cccc757"
+          ],
+          [
+            4,
+            1,
+            0,
+            "3ccccccd",
+            null,
+            "3f7feb85"
+          ]
+        ]
+      },
+      {
+        "branch": "attach-preparing",
+        "operation": "attach",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 2,
+              "xb": "40000000",
+              "y": -1,
+              "yb": "bf800000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 3,
+              "xb": "40400000",
+              "y": 1,
+              "yb": "3f800000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 2.2,
+            "headingRadiansb": "400199999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "phase": "Preparing"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Preparing",
+          "owner": {
+            "value": 1
+          },
+          "positionMeters": {
+            "x": 2.0116591,
+            "xb": "4000bf06",
+            "y": -0.7441405,
+            "yb": "bf3e7ffe",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 3,
+            "xb": "40400000",
+            "y": 1,
+            "yb": "3f800000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.8912074,
+            "zb": "3f64262b",
+            "w": 0.4535961,
+            "wb": "3ee83dbf"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "400ccccd",
+            null,
+            "bf16a803"
+          ],
+          [
+            4,
+            0,
+            0,
+            "400ccccd",
+            null,
+            "3f4ef99e"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3f8ccccd",
+            null,
+            "3f64262b"
+          ],
+          [
+            4,
+            1,
+            0,
+            "3f8ccccd",
+            null,
+            "3ee83dbf"
+          ]
+        ]
+      },
+      {
+        "branch": "attach-normalized-heading",
+        "operation": "attach",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": -3.141592653589793,
+            "headingRadiansb": "c00921fb54442d18"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "phase": "Possessed"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Possessed",
+          "owner": {
+            "value": 1
+          },
+          "positionMeters": {
+            "x": -0.19999999,
+            "xb": "be4ccccc",
+            "y": 0.16000001,
+            "yb": "3e23d70b",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": -0,
+            "xb": "80000000",
+            "y": -0,
+            "yb": "80000000",
+            "z": -1,
+            "zb": "bf800000",
+            "w": -4.371139E-08,
+            "wb": "b33bbd2e"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "c0490fdb",
+            null,
+            "bf800000"
+          ],
+          [
+            4,
+            0,
+            0,
+            "c0490fdb",
+            null,
+            "33bbbd2e"
+          ],
+          [
+            4,
+            0,
+            0,
+            "bfc90fdb",
+            null,
+            "bf800000"
+          ],
+          [
+            4,
+            1,
+            0,
+            "bfc90fdb",
+            null,
+            "b33bbd2e"
+          ]
+        ]
+      },
+      {
+        "branch": "attach-normalized-heading",
+        "operation": "attach",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": -2.8,
+            "headingRadiansb": "c006666666666666"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "phase": "Preparing"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Preparing",
+          "owner": {
+            "value": 1
+          },
+          "positionMeters": {
+            "x": -0.24204257,
+            "xb": "be77da02",
+            "y": 0.08375793,
+            "yb": "3dab8947",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": -0,
+            "xb": "80000000",
+            "y": -0,
+            "yb": "80000000",
+            "z": -0.98544973,
+            "zb": "bf7c466f",
+            "w": 0.16996716,
+            "wb": "3e2e0bdf"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "c0333333",
+            null,
+            "bf71357b"
+          ],
+          [
+            4,
+            0,
+            0,
+            "c0333333",
+            null,
+            "beab8393"
+          ],
+          [
+            4,
+            0,
+            0,
+            "bfb33333",
+            null,
+            "bf7c466f"
+          ],
+          [
+            4,
+            1,
+            0,
+            "bfb33333",
+            null,
+            "3e2e0bdf"
+          ]
+        ]
+      },
+      {
+        "branch": "attach-invalid-phase",
+        "operation": "attach",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "phase": "InFlight"
+        },
+        "output": null,
+        "error": "ArgumentOutOfRangeException",
+        "math": []
+      },
+      {
+        "branch": "invalid-height",
+        "operation": "hand",
+        "input": {
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 2.6,
+          "heightMetersb": "40266666"
+        },
+        "output": null,
+        "error": "ArgumentOutOfRangeException",
+        "math": []
+      },
+      {
+        "branch": "begin-snap",
+        "operation": "beginSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "durationSeconds": 0.65,
+          "durationSecondsb": "3f266666"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Snapping",
+          "owner": null,
+          "positionMeters": {
+            "x": -0.2,
+            "xb": "be4ccccd",
+            "y": 3.1,
+            "yb": "40466666",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "velocityMetersPerSecond": {
+            "x": -6.449621,
+            "xb": "c0ce634c",
+            "y": -0.23046787,
+            "yb": "be6bffc5",
+            "z": 1.563077,
+            "zb": "3fc812e8"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.98217535,
+            "yb": "bf7b6fd8",
+            "z": -0.14481683,
+            "zb": "be144add",
+            "w": 0.11983179,
+            "wb": "3df56a5f"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ]
+        ]
+      },
+      {
+        "branch": "begin-snap",
+        "operation": "beginSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -1.1,
+              "xb": "bf8ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0,
+            "headingRadiansb": "0000000000000000"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "durationSeconds": 0.3,
+          "durationSecondsb": "3e99999a"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Snapping",
+          "owner": null,
+          "positionMeters": {
+            "x": -0.2,
+            "xb": "be4ccccd",
+            "y": 3.1,
+            "yb": "40466666",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "velocityMetersPerSecond": {
+            "x": -2.3333335,
+            "xb": "c0155556",
+            "y": -0.5333336,
+            "yb": "bf08888d",
+            "z": 3.3866665,
+            "zb": "4058bf25"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.873163,
+            "yb": "bf5f879c",
+            "z": -0.13750605,
+            "zb": "be0cce63",
+            "w": 0.46763077,
+            "wb": "3eef6d4d"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "00000000",
+            null,
+            "3f800000"
+          ],
+          [
+            4,
+            0,
+            0,
+            "00000000",
+            null,
+            "00000000"
+          ]
+        ]
+      },
+      {
+        "branch": "begin-snap",
+        "operation": "beginSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -6,
+              "xb": "c0c00000",
+              "y": 2.5,
+              "yb": "40200000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": -0.3,
+            "headingRadiansb": "bfd3333333333333"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "durationSeconds": 0.9,
+          "durationSecondsb": "3f666666"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Snapping",
+          "owner": null,
+          "positionMeters": {
+            "x": -0.2,
+            "xb": "be4ccccd",
+            "y": 3.1,
+            "yb": "40466666",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "velocityMetersPerSecond": {
+            "x": -6.2846847,
+            "xb": "c0c91c23",
+            "y": -0.9021751,
+            "yb": "bf66f4f3",
+            "z": 1.128889,
+            "zb": "3f907f6f"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.776202,
+            "yb": "bf46b52d",
+            "z": -0.620318,
+            "zb": "bf1ecd29",
+            "w": 0.11276523,
+            "wb": "3de6f175"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "be99999a",
+            null,
+            "3f7490ef"
+          ],
+          [
+            4,
+            0,
+            0,
+            "be99999a",
+            null,
+            "be974e6d"
+          ]
+        ]
+      },
+      {
+        "branch": "begin-snap-zero-distance",
+        "operation": "beginSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.90000004,
+              "xb": "bf666667",
+              "y": 2.9399998,
+              "yb": "403c28f5",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -1.1,
+              "xb": "bf8ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0,
+            "headingRadiansb": "0000000000000000"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "durationSeconds": 0.3,
+          "durationSecondsb": "3e99999a"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Snapping",
+          "owner": null,
+          "positionMeters": {
+            "x": -0.90000004,
+            "xb": "bf666667",
+            "y": 2.9399998,
+            "yb": "403c28f5",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000",
+            "w": 1,
+            "wb": "3f800000"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "00000000",
+            null,
+            "3f800000"
+          ],
+          [
+            4,
+            0,
+            0,
+            "00000000",
+            null,
+            "00000000"
+          ]
+        ]
+      },
+      {
+        "branch": "begin-snap-too-fast",
+        "operation": "beginSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Ready",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.2,
+              "xb": "be4ccccd",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "durationSeconds": 0.05,
+          "durationSecondsb": "3d4ccccd"
+        },
+        "output": null,
+        "error": "ArgumentOutOfRangeException",
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ]
+        ]
+      },
+      {
+        "branch": "begin-snap-not-ready",
+        "operation": "beginSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "durationSeconds": 0.65,
+          "durationSecondsb": "3f266666"
+        },
+        "output": null,
+        "error": "ArgumentException",
+        "math": []
+      },
+      {
+        "branch": "step-snap-transfer",
+        "operation": "stepSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Snapping",
+            "owner": null,
+            "positionMeters": {
+              "x": -0.5224811,
+              "xb": "bf05c152",
+              "y": 3.0884764,
+              "yb": "4045a999",
+              "z": 0.16415386,
+              "zb": "3e2817f3"
+            },
+            "velocityMetersPerSecond": {
+              "x": -6.449621,
+              "xb": "c0ce634c",
+              "y": -0.23046787,
+              "yb": "be6bffc5",
+              "z": 1.563077,
+              "zb": "3fc812e8"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": -0.98217535,
+              "yb": "bf7b6fd8",
+              "z": -0.14481683,
+              "zb": "be144add",
+              "w": 0.11983179,
+              "wb": "3df56a5f"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "receptionTick": false,
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Snapping",
+          "owner": null,
+          "positionMeters": {
+            "x": -0.6299748,
+            "xb": "bf214607",
+            "y": 3.0846353,
+            "yb": "40456aaa",
+            "z": 0.19020514,
+            "zb": "3e42c523"
+          },
+          "velocityMetersPerSecond": {
+            "x": -6.449621,
+            "xb": "c0ce634c",
+            "y": -0.23046787,
+            "yb": "be6bffc5",
+            "z": 1.563077,
+            "zb": "3fc812e8"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.98217535,
+            "yb": "bf7b6fd8",
+            "z": -0.14481683,
+            "zb": "be144add",
+            "w": 0.11983179,
+            "wb": "3df56a5f"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "step-snap-reception",
+        "operation": "stepSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Snapping",
+            "owner": null,
+            "positionMeters": {
+              "x": -4.2847595,
+              "xb": "c0891cc0",
+              "y": 2.9540358,
+              "yb": "403d0eec",
+              "z": 1.0759488,
+              "zb": "3f89b8b1"
+            },
+            "velocityMetersPerSecond": {
+              "x": -6.449621,
+              "xb": "c0ce634c",
+              "y": -0.23046787,
+              "yb": "be6bffc5",
+              "z": 1.563077,
+              "zb": "3fc812e8"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": -0.98217535,
+              "yb": "bf7b6fd8",
+              "z": -0.14481683,
+              "zb": "be144add",
+              "w": 0.11983179,
+              "wb": "3df56a5f"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "receptionTick": true,
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Possessed",
+          "owner": {
+            "value": 1
+          },
+          "positionMeters": {
+            "x": -4.3922534,
+            "xb": "c08c8d57",
+            "y": 2.9501958,
+            "yb": "403cd002",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0.5,
+            "xb": "3f000000",
+            "y": -0.2,
+            "yb": "be4ccccd",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.024997396,
+            "zb": "3cccc757",
+            "w": 0.9996875,
+            "wb": "3f7feb85"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ],
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3ccccccd",
+            null,
+            "3cccc757"
+          ],
+          [
+            4,
+            1,
+            0,
+            "3ccccccd",
+            null,
+            "3f7feb85"
+          ]
+        ]
+      },
+      {
+        "branch": "step-snap-miss",
+        "operation": "stepSnap",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Snapping",
+            "owner": null,
+            "positionMeters": {
+              "x": -4.2847595,
+              "xb": "c0891cc0",
+              "y": 2.9540358,
+              "yb": "403d0eec",
+              "z": 1.0759488,
+              "zb": "3f89b8b1"
+            },
+            "velocityMetersPerSecond": {
+              "x": -6.449621,
+              "xb": "c0ce634c",
+              "y": -0.23046787,
+              "yb": "be6bffc5",
+              "z": 1.563077,
+              "zb": "3fc812e8"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": -0.98217535,
+              "yb": "bf7b6fd8",
+              "z": -0.14481683,
+              "zb": "be144add",
+              "w": 0.11983179,
+              "wb": "3df56a5f"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4,
+              "xb": "c0800000",
+              "y": 3.9,
+              "yb": "4079999a",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.6,
+            "headingRadiansb": "3fe3333333333333"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "receptionTick": true,
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "Loose",
+          "owner": null,
+          "positionMeters": {
+            "x": -4.3922534,
+            "xb": "c08c8d57",
+            "y": 2.9501946,
+            "yb": "403ccffd",
+            "z": 1.1020001,
+            "zb": "3f8d0e57"
+          },
+          "velocityMetersPerSecond": {
+            "x": -6.449621,
+            "xb": "c0ce634c",
+            "y": -0.23046787,
+            "yb": "be6bffc5",
+            "z": 1.563077,
+            "zb": "3fc812e8"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.98217535,
+            "yb": "bf7b6fd8",
+            "z": -0.14481683,
+            "zb": "be144add",
+            "w": 0.11983179,
+            "wb": "3df56a5f"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3f19999a",
+            null,
+            "3f534932"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3f19999a",
+            null,
+            "3f108c69"
+          ]
+        ]
+      },
+      {
+        "branch": "release",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": 18,
+            "xb": "41900000",
+            "y": 4,
+            "yb": "40800000",
+            "z": 6,
+            "zb": "40c00000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "InFlight",
+          "owner": null,
+          "positionMeters": {
+            "x": -4.3922534,
+            "xb": "c08c8d57",
+            "y": 2.9501958,
+            "yb": "403cd002",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 18,
+            "xb": "41900000",
+            "y": 4,
+            "yb": "40800000",
+            "z": 6,
+            "zb": "40c00000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.15756413,
+            "yb": "be21587e",
+            "z": 0.10504275,
+            "zb": "3dd720a7",
+            "w": 0.98190606,
+            "wb": "3f7b5e32"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ]
+        ]
+      },
+      {
+        "branch": "release",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 3,
+              "xb": "40400000",
+              "y": -2,
+              "yb": "c0000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 2,
+              "xb": "40000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": -1.1,
+            "headingRadiansb": "bff199999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": -9,
+            "xb": "c1100000",
+            "y": -14,
+            "yb": "c1600000",
+            "z": 11,
+            "zb": "41300000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "InFlight",
+          "owner": null,
+          "positionMeters": {
+            "x": 2.948126,
+            "xb": "403cae19",
+            "y": -2.2508168,
+            "yb": "c0100d62",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": -9,
+            "xb": "c1100000",
+            "y": -14,
+            "yb": "c1600000",
+            "z": 11,
+            "zb": "41300000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.52626085,
+            "yb": "bf06b908",
+            "z": -0.6697866,
+            "zb": "bf2b7722",
+            "w": 0.5238658,
+            "wb": "3f061c12"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "bf8ccccd",
+            null,
+            "3ee83dbf"
+          ],
+          [
+            4,
+            0,
+            0,
+            "bf8ccccd",
+            null,
+            "bf64262b"
+          ]
+        ]
+      },
+      {
+        "branch": "release",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 9,
+            "zb": "41100000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "InFlight",
+          "owner": null,
+          "positionMeters": {
+            "x": -4.3922534,
+            "xb": "c08c8d57",
+            "y": 2.9501958,
+            "yb": "403cd002",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 9,
+            "zb": "41100000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -0.70710677,
+            "yb": "bf3504f3",
+            "z": 0,
+            "zb": "00000000",
+            "w": 0.70710677,
+            "wb": "3f3504f3"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ]
+        ]
+      },
+      {
+        "branch": "release-forward-axis",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": 20,
+            "xb": "41a00000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "InFlight",
+          "owner": null,
+          "positionMeters": {
+            "x": -4.3922534,
+            "xb": "c08c8d57",
+            "y": 2.9501958,
+            "yb": "403cd002",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": 20,
+            "xb": "41a00000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000",
+            "w": 1,
+            "wb": "3f800000"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ]
+        ]
+      },
+      {
+        "branch": "release-backward-axis",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": -20,
+            "xb": "c1a00000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": {
+          "id": {
+            "value": 1
+          },
+          "phase": "InFlight",
+          "owner": null,
+          "positionMeters": {
+            "x": -4.3922534,
+            "xb": "c08c8d57",
+            "y": 2.9501958,
+            "yb": "403cd002",
+            "z": 1.102,
+            "zb": "3f8d0e56"
+          },
+          "velocityMetersPerSecond": {
+            "x": -20,
+            "xb": "c1a00000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "orientation": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 1,
+            "zb": "3f800000",
+            "w": -4.371139E-08,
+            "wb": "b33bbd2e"
+          },
+          "angularVelocityRadiansPerSecond": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "error": null,
+        "math": [
+          [
+            4,
+            1,
+            0,
+            "3d4ccccd",
+            null,
+            "3f7fae19"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3d4ccccd",
+            null,
+            "3d4cb6f5"
+          ],
+          [
+            4,
+            0,
+            0,
+            "3fc90fdb",
+            null,
+            "3f800000"
+          ],
+          [
+            4,
+            1,
+            0,
+            "3fc90fdb",
+            null,
+            "b33bbd2e"
+          ]
+        ]
+      },
+      {
+        "branch": "release-invalid-speed",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": 46,
+            "xb": "42380000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": null,
+        "error": "ArgumentOutOfRangeException",
+        "math": []
+      },
+      {
+        "branch": "release-invalid-speed",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 1
+            },
+            "playerId": {
+              "value": 1
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.6,
+              "xb": "c0933333",
+              "y": 3.1,
+              "yb": "40466666",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0.05,
+            "headingRadiansb": "3fa999999999999a"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0,
+            "zb": "00000000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": null,
+        "error": "ArgumentOutOfRangeException",
+        "math": []
+      },
+      {
+        "branch": "release-not-owner",
+        "operation": "release",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": -4.3922534,
+              "xb": "c08c8d57",
+              "y": 2.9501958,
+              "yb": "403cd002",
+              "z": 1.102,
+              "zb": "3f8d0e56"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.5,
+              "xb": "3f000000",
+              "y": -0.2,
+              "yb": "be4ccccd",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.024997396,
+              "zb": "3cccc757",
+              "w": 0.9996875,
+              "wb": "3f7feb85"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "player": {
+            "entityId": {
+              "value": 2
+            },
+            "playerId": {
+              "value": 2
+            },
+            "teamId": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "headingRadians": 0,
+            "headingRadiansb": "0000000000000000"
+          },
+          "heightMeters": 1.9,
+          "heightMetersb": "3ff33333",
+          "velocity": {
+            "x": 10,
+            "xb": "41200000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 3,
+            "zb": "40400000"
+          },
+          "angularVelocity": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 49,
+            "zb": "42440000"
+          }
+        },
+        "output": null,
+        "error": "ArgumentException",
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 1
+        },
+        "output": 1,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 7
+        },
+        "output": 5,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 30
+        },
+        "output": 20,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 50
+        },
+        "output": 33,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 60
+        },
+        "output": 39,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 120
+        },
+        "output": 78,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 240
+        },
+        "output": 156,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 1000
+        },
+        "output": 650,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "Shotgun",
+          "tickRateHz": 0
+        },
+        "output": null,
+        "error": "ArgumentOutOfRangeException",
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 1
+        },
+        "output": 1,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 7
+        },
+        "output": 2,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 30
+        },
+        "output": 9,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 50
+        },
+        "output": 15,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 60
+        },
+        "output": 18,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 120
+        },
+        "output": 36,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 240
+        },
+        "output": 72,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 1000
+        },
+        "output": 300,
+        "error": null,
+        "math": []
+      },
+      {
+        "branch": "snap-ticks",
+        "operation": "snapTicks",
+        "input": {
+          "style": "UnderCenter",
+          "tickRateHz": 0
+        },
+        "output": null,
+        "error": "ArgumentOutOfRangeException",
+        "math": []
+      }
+    ]
+  }
+}

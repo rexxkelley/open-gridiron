@@ -293,7 +293,7 @@ fn hex(v: &Value, digits: usize) -> Result<u64, String> {
 }
 
 /// One `math[]` element `[stage, fn, width, arg0Bits, arg1Bits|null, resultBits]`.
-fn tape_entry(v: &Value) -> Result<(u8, TapeEntry), String> {
+pub(super) fn tape_entry(v: &Value) -> Result<(u8, TapeEntry), String> {
     let a = v
         .as_array()
         .filter(|a| a.len() == 6)

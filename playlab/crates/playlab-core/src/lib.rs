@@ -9,11 +9,14 @@
 extern crate alloc;
 
 pub mod ball;
+pub mod catching;
 pub mod detcheck;
 pub mod kernel;
 pub mod locomotion;
 pub mod math;
 pub mod num;
+pub mod possession;
+pub mod quarterback;
 pub mod rng;
 pub mod ruleset;
 pub mod schema;

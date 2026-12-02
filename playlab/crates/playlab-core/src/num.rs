@@ -38,6 +38,12 @@ pub fn round_ties_evenf(x: f32) -> f32 {
     libm::roundevenf(x)
 }
 
+/// `MathF.Round(x, MidpointRounding.AwayFromZero)`.
+#[inline]
+pub fn round_away_from_zerof(x: f32) -> f32 {
+    libm::roundf(x)
+}
+
 /// Maps -0.0 to +0.0; everything else (including NaN) unchanged.
 #[inline]
 pub fn canon_zero(x: f64) -> f64 {
