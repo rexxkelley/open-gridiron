@@ -52,6 +52,7 @@ public sealed partial class ExhibitionController : Node3D
     private readonly ExhibitionKickMeter _kickMeter;
     private readonly ExhibitionCallCard _callCard;
     private readonly ExhibitionCutawayCamera _cutaway = new();
+    private readonly Officials _officials = new();
     private readonly SpecialTeamsResolver? _kickPreviewResolver;
     private readonly bool _presentationEnabled = DisplayServer.GetName() != "headless";
     private ExhibitionHuddleTransition? _huddle;
@@ -199,6 +200,7 @@ public sealed partial class ExhibitionController : Node3D
         AddChild(new VideoBoards(_bundle.Match, _bundle.HomeTeam, _bundle.AwayTeam, stadium));
         AddChild(new SidelineTeams(new Color(_bundle.HomeTeam.PrimaryColorHex),
             new Color(_bundle.AwayTeam.PrimaryColorHex), (float)FieldDimensions.Reference.SidelineYMeters));
+        AddChild(_officials);
 
         _hud = new ExhibitionHud();
         _hud.ApplyFeelConfig(_feel);
@@ -275,6 +277,7 @@ public sealed partial class ExhibitionController : Node3D
     internal double PhaseHoldSecondsForCheck => _phaseHoldSeconds;
     internal ExhibitionCallCard CallCardForCheck => _callCard;
     internal ExhibitionCutawayCamera CutawayForCheck => _cutaway;
+    internal Officials OfficialsForCheck => _officials;
 
     /// <summary>Feeds one input event through the controller's skip/advance input handler for headless checks.</summary>
     internal void HandleInputForCheck(InputEvent @event) => _Input(@event);
@@ -1021,8 +1024,12 @@ public sealed partial class ExhibitionController : Node3D
             _pendingGather = true;
             if (!BeginAfterPlay(commit))
             {
-                PresentScoreReactions(commit);
+                PresentCommitReactions(commit);
             }
+        }
+        else if (_afterPlay is null && commit.Play is { Kick: null })
+        {
+            PresentCommitReactions(commit);
         }
 
         if (presentTransitions && _pendingGather && after.Phase == ExhibitionPhase.PlaySelection && !after.DownDistance.IsKickoff)
@@ -1111,6 +1118,7 @@ public sealed partial class ExhibitionController : Node3D
         bool viewingDefense = ControlOf(snap.Possession) == ControlMode.Ai &&
             ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
         _strengthCue?.Sync(snap, viewingDefense);
+        _stadiumAudio.UpdatePreSnapCrowdBuild(snap);
         RefreshPreSnapReposition(snap);
         if (snap.Phase is not (ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall) &&
             !IsPresentingKick)
@@ -1753,6 +1761,16 @@ public sealed partial class ExhibitionController : Node3D
                         actor.QueueScoreReaction(id == scorerId, scoringTeam);
                     }
                 }
+                else if (IsLiveKickTakeaway(live, outcome, out PlayerId? recovererId, out bool kickingTeamRecovered))
+                {
+                    foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+                    {
+                        bool recoveringTeam = kickingTeamRecovered
+                            ? _liveKickKickingPlayers.Contains(id)
+                            : _liveKickReceivingPlayers.Contains(id);
+                        actor.QueueTurnoverReaction(id == recovererId, recoveringTeam);
+                    }
+                }
             }
 
             if (live.Players.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Completed)
@@ -2313,7 +2331,9 @@ public sealed partial class ExhibitionController : Node3D
         int sign = _activePlayOptions.AttackSign < 0 ? -1 : 1;
         float line = ExhibitionHuddleTransition.LineX(down);
         PlayerId? carrier = whistle.Passing?.Ball.Owner;
-        FieldPosition ball = carrier is { } owner && whistle.Players.FirstOrDefault(p => p.PlayerId == owner) is { } holder
+        PlayerId? takeawayHero = recoveredBy ?? Last(SimulationEventKind.Interception);
+        PlayerId? hero = scorer ?? carrier ?? takeawayHero;
+        FieldPosition ball = hero is { } owner && whistle.Players.FirstOrDefault(p => p.PlayerId == owner) is { } holder
             ? holder.PositionMeters
             : whistle.Passing?.Ball.PositionMeters ?? new FieldPosition(line, 0, 0);
         FieldPosition spot = incomplete ? new FieldPosition(line, ball.Y, 0) : ball with { Z = 0 };
@@ -2333,14 +2353,14 @@ public sealed partial class ExhibitionController : Node3D
             firstDown,
             yardsGained,
             offenseScored,
-            scorer ?? carrier,
+            hero,
             whistle.Passing?.Diagnostics.Target,
             Last(SimulationEventKind.PassDefended),
             interception,
             grounded,
             Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)commit.After.PlayNumber));
         _afterPlay = new AfterPlayChoreography(setup);
-        if (_cutaway.TryBegin(outcome, possessionChanged, yardsGained, scorer ?? carrier, possessionChanged ? -sign : sign) &&
+        if (_cutaway.TryBegin(outcome, possessionChanged, yardsGained, hero, possessionChanged ? -sign : sign) &&
             OS.HasFeature("movie"))
         {
             GD.Print($"OPENGRIDIRON_CUTAWAY play={commit.After.PlayNumber} outcome={outcome} turnover={possessionChanged} " +
@@ -2709,6 +2729,7 @@ public sealed partial class ExhibitionController : Node3D
     internal void PresentActivePlay(double delta)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        _officials.Sync(snap, _currentPlaySnapshot, _paused ? 0 : delta);
         if (_presentationEnabled)
         {
             if (IsPresentingKick)
@@ -3443,6 +3464,43 @@ public sealed partial class ExhibitionController : Node3D
         _activePlayOptions is not null &&
         ForwardPassEligibility.CanThrowForwardPass(_activePlayOptions, playSnap);
 
+    private bool IsLiveKickTakeaway(KickLiveSnapshot live, KickOutcomeSnapshot outcome,
+        out PlayerId? recovererId, out bool kickingTeamRecovered)
+    {
+        recovererId = LivePlayerIdForEntity(live, live.Ball.Carrier);
+        if (outcome.ResultKind == KickResultKind.OnsideRecoveredKicking)
+        {
+            kickingTeamRecovered = true;
+            return true;
+        }
+
+        if (outcome.ResultKind == KickResultKind.Blocked)
+        {
+            kickingTeamRecovered = false;
+            return true;
+        }
+
+        if (recovererId is { } carrier && _liveKickKickingPlayers.Contains(carrier))
+        {
+            kickingTeamRecovered = true;
+            return true;
+        }
+
+        kickingTeamRecovered = false;
+        return false;
+    }
+
+    private int PresentCommitReactions(ExhibitionCommit commit)
+    {
+        int scoreReacting = PresentScoreReactions(commit);
+        if (scoreReacting > 0)
+        {
+            return scoreReacting;
+        }
+
+        return PresentTurnoverReactions(commit);
+    }
+
     /// <summary>
     /// Dead-ball reactions to a touchdown or safety, from the committed ruling: the scorer (the ball's owner at the
     /// whistle) leaps, the scorer's teammates celebrate and the other side hangs its heads. Presentation only.
@@ -3459,14 +3517,47 @@ public sealed partial class ExhibitionController : Node3D
 
         TeamSide scoring = play.Ruling.ScoringTeam ?? play.Offense;
         PlayerId? scorer = play.Ruling.ScoringKind == ScoringKind.Touchdown
-            ? _currentPlaySnapshot?.Passing?.Ball.Owner
+            ? play.SimulationEvents.LastOrDefault(static ev => ev.Kind == SimulationEventKind.Touchdown)?.PlayerId
+                ?? _currentPlaySnapshot?.Passing?.Ball.Owner
             : null;
         return QueueScoreReactions(scorer, scoring == play.Offense);
+    }
+
+    /// <summary>
+    /// Dead-ball reactions to an interception or fumble recovery takeaway from the committed ruling: the recoverer
+    /// strikes the turnover pose, teammates celebrate and the losing side hangs its heads. Presentation only.
+    /// Returns the number of players reacting.
+    /// </summary>
+    private int PresentTurnoverReactions(ExhibitionCommit commit)
+    {
+        if (commit.Play is not { } play ||
+            play.Ruling.ScoringKind != ScoringKind.None ||
+            !play.Ruling.PossessionChanged ||
+            play.Ruling.OutcomeKind is not (PlayOutcomeKind.Interception or PlayOutcomeKind.Fumble) ||
+            _activePlayOptions is null)
+        {
+            return 0;
+        }
+
+        PlayerId? recoverer =
+            play.SimulationEvents.LastOrDefault(static ev => ev.Kind == SimulationEventKind.BallRecovered)?.PlayerId
+            ?? play.SimulationEvents.LastOrDefault(static ev => ev.Kind == SimulationEventKind.Interception)?.PlayerId
+            ?? _currentPlaySnapshot?.Passing?.Ball.Owner;
+        bool offenseRecovered = play.Ruling.NextPossessionTeam == play.Offense;
+        return QueueTurnoverReactions(recoverer, offenseRecovered);
     }
 
     /// <summary>Graphics review: the current play's actors react as if <paramref name="scorer"/> had just scored.</summary>
     internal int PresentScoreReactionsForCheck(PlayerId? scorer, bool offenseScored) =>
         QueueScoreReactions(scorer, offenseScored);
+
+    /// <summary>Headless check: the current play's actors react as if <paramref name="recoverer"/> had forced a takeaway.</summary>
+    internal int PresentTurnoverReactionsForCheck(PlayerId? recoverer, bool offenseRecovered) =>
+        QueueTurnoverReactions(recoverer, offenseRecovered);
+
+    /// <summary>Headless check: triggers commit-level score or turnover reactions when after-play choreography is inactive.</summary>
+    internal int PresentCommitReactionsForCheck(ExhibitionCommit commit) =>
+        _afterPlay is null ? PresentCommitReactions(commit) : 0;
 
     /// <summary>Graphics review: the kicking unit's static pre-snap preview for <paramref name="kind"/>.</summary>
     internal ExhibitionKickPresentation PreviewKickForCheck(KickKind kind)
@@ -3490,6 +3581,27 @@ public sealed partial class ExhibitionController : Node3D
         {
             bool scoringTeam = (id.Value <= offenseSlots) == offenseScored;
             if (actor.QueueScoreReaction(id == scorer, scoringTeam) is not null)
+            {
+                reacting++;
+            }
+        }
+
+        return reacting;
+    }
+
+    private int QueueTurnoverReactions(PlayerId? recoverer, bool offenseRecovered)
+    {
+        if (_activePlayOptions is null)
+        {
+            return 0;
+        }
+
+        int offenseSlots = _activePlayOptions.Offense.Slots.Count;
+        int reacting = 0;
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            bool recoveringTeam = (id.Value <= offenseSlots) == offenseRecovered;
+            if (actor.QueueTurnoverReaction(id == recoverer, recoveringTeam) is not null)
             {
                 reacting++;
             }
