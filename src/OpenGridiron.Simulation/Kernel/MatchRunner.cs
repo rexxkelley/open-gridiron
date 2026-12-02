@@ -289,24 +289,28 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         List<RandomDraw>? previous = SplitMix64.Recorder;
         List<MathCall>? previousMath = SimMath.Recorder;
         MathStage? previousStage = SimMath.CurrentStage;
+        DiagnosticBall? previousBall = DiagnosticBall.Current;
         try
         {
             RequireLiveMode();
             var plan = new DiagnosticPlan();
             var draws = new List<RandomDraw>();
             var math = new List<MathCall>();
+            var ball = new DiagnosticBall();
             SplitMix64.Recorder = draws;
             SimMath.Recorder = math;
             SimMath.CurrentStage = MathStage.Other;
+            DiagnosticBall.Current = ball;
             StepResult step = AdvanceObservedTick(NextTick(), observeMargin, observeRead, plan);
             return new DiagnosticTick(BuildDiagnosticState(), plan.Intents, plan.ProposedPlayers, plan.BallAction,
-                step.Events, step.AppliedCommands, [.. draws], [.. math]);
+                step.Events, step.AppliedCommands, [.. draws], [.. math], ball.Stepped, ball.ReleaseMath);
         }
         finally
         {
             SplitMix64.Recorder = previous;
             SimMath.Recorder = previousMath;
             SimMath.CurrentStage = previousStage;
+            DiagnosticBall.Current = previousBall;
             ExitExclusive();
         }
     }

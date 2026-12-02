@@ -13,7 +13,7 @@ internal sealed record GoldenCase(string Id, string Offense, string Defense, ulo
 
 internal sealed record GoldenCorpus(int SchemaVersion, GoldenCase[] Cases)
 {
-    internal const int CurrentVersion = 4;
+    internal const int CurrentVersion = 5;
 
     private static readonly JsonSerializerOptions Input = new(CliJson.InputOptions)
     {
@@ -39,7 +39,7 @@ internal sealed record GoldenCorpus(int SchemaVersion, GoldenCase[] Cases)
 
         if (corpus is not { SchemaVersion: >= 1 and <= CurrentVersion, Cases.Length: > 0 and <= 256 })
         {
-            throw new CliMalformedInputException("Golden corpus v1 through v4 must have 1 to 256 cases.");
+            throw new CliMalformedInputException("Golden corpus v1 through v5 must have 1 to 256 cases.");
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);

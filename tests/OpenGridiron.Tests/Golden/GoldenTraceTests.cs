@@ -38,7 +38,7 @@ public sealed class GoldenTraceTests
 
             using JsonDocument document = JsonDocument.Parse(first.GetBuffer().AsMemory(0, checked((int)first.Length)));
             JsonElement root = document.RootElement;
-            Assert.Equal(4, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(5, root.GetProperty("schemaVersion").GetInt32());
             Assert.NotEqual(archived[play.Case.Id], Convert.ToHexStringLower(SHA256.HashData(
                 first.GetBuffer().AsSpan(0, checked((int)first.Length)))));
             Assert.False(root.GetProperty("initial").GetProperty("latent").GetProperty("play")
@@ -58,6 +58,11 @@ public sealed class GoldenTraceTests
                 Assert.Equal(GoldenJson.Bits(proposed[0].GetProperty("heading").GetDouble()),
                     proposed[0].GetProperty("headingb").GetString());
                 Assert.Equal(JsonValueKind.Array, tick.GetProperty("math").ValueKind);
+                // D-075a: every ball-stage tape belongs to a captured Step output.
+                if (tick.GetProperty("math").EnumerateArray().Any(static entry => entry[0].GetInt32() == 3))
+                {
+                    Assert.Equal(JsonValueKind.Object, tick.GetProperty("steppedBall").ValueKind);
+                }
             });
             JsonElement call = ticks.EnumerateArray().SelectMany(static tick => tick.GetProperty("math").EnumerateArray())
                 .First(static call => call[0].GetInt32() == 1 && call[1].GetInt32() == 3);
@@ -70,6 +75,21 @@ public sealed class GoldenTraceTests
                 .SelectMany(static tick => tick.GetProperty("draws").EnumerateArray()).ToArray();
             bool released = ticks.EnumerateArray().Any(static tick =>
                 tick.GetProperty("events").EnumerateArray().Any(static evt => evt.GetProperty("kind").GetString() == "PassReleased"));
+            JsonElement[] releases = ticks.EnumerateArray()
+                .Where(static tick => tick.GetProperty("releaseMath").ValueKind != JsonValueKind.Null).ToArray();
+            Assert.Equal(released ? 1 : 0, releases.Length);
+            foreach (JsonElement tick in releases)
+            {
+                Assert.Contains(tick.GetProperty("events").EnumerateArray(),
+                    static evt => evt.GetProperty("kind").GetString() == "PassReleased");
+                int start = tick.GetProperty("releaseMath").GetProperty("start").GetInt32();
+                int end = tick.GetProperty("releaseMath").GetProperty("end").GetInt32();
+                Assert.InRange(start, 0, end - 1);
+                Assert.InRange(end, start + 1, tick.GetProperty("math").GetArrayLength());
+                Assert.All(tick.GetProperty("math").EnumerateArray().Skip(start).Take(end - start),
+                    static entry => Assert.Equal(2, entry[0].GetInt32()));
+            }
+
             if (released)
             {
                 Assert.Contains(ticks.EnumerateArray().SelectMany(static tick => tick.GetProperty("math").EnumerateArray()),
@@ -114,6 +134,7 @@ public sealed class GoldenTraceTests
             Assert.Null(SplitMix64.Recorder);
             Assert.Null(SimMath.Recorder);
             Assert.Null(SimMath.CurrentStage);
+            Assert.Null(DiagnosticBall.Current);
             contactMovedPlayer |= latest.ProposedPlayers.Where((pose, i) =>
                 pose.PositionMeters != latest.State.Snapshot.Players[i].PositionMeters).Any();
             Assert.Equal(SplitMix64.StateAfter(lastOutcomesState, (ulong)latest.Draws.Length), latest.State.Random.Outcomes);
@@ -201,12 +222,13 @@ public sealed class GoldenTraceTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
-    public void ExportRequiresV4Corpus(int schemaVersion)
+    [InlineData(4)]
+    public void ExportRequiresV5Corpus(int schemaVersion)
     {
         CliUsageException error = Assert.Throws<CliUsageException>(() => GoldenCli.Run(
             ["--corpus", Path.Combine(GoldensDirectory, $"corpus.v{schemaVersion}.json"), "--out", "unused",
                 "--source-commit", new string('0', 40), "--tree-clean"], TextWriter.Null, TextWriter.Null));
-        Assert.Contains("requires a v4 corpus", error.Message, StringComparison.Ordinal);
+        Assert.Contains("requires a v5 corpus", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -12,7 +12,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not check golden source paths.' }
     if ($dirty) { throw ('Golden source paths must be committed before generation.' + [Environment]::NewLine + ($dirty -join [Environment]::NewLine)) }
 
-    dotnet run --configuration Release --project src/OpenGridiron.Cli -- golden --corpus playlab/goldens/corpus.v4.json --out $Out --source-commit $head --tree-clean
+    dotnet run --configuration Release --project src/OpenGridiron.Cli -- golden --corpus playlab/goldens/corpus.v5.json --out $Out --source-commit $head --tree-clean
     if ($LASTEXITCODE -ne 0) { throw "Golden generation failed with exit code $LASTEXITCODE." }
 }
 finally {

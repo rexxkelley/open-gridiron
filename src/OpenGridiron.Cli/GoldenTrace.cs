@@ -58,6 +58,8 @@ internal static class GoldenTrace
                 state = Projection(tick.State),
                 plannedIntents = tick.Intents,
                 proposedPlayers = ProjectPlayers(tick.ProposedPlayers),
+                steppedBall = tick.SteppedBall is { } stepped ? ProjectBall(stepped) : null,
+                tick.ReleaseMath,
                 plannedBallAction = tick.BallAction,
                 progressionRead = reads.Count > 0 && reads[^1].Tick == tick.State.Snapshot.Tick.Value
                     ? reads[^1] : (DiagnosticRead?)null,
@@ -149,25 +151,26 @@ internal static class GoldenTrace
 
     private static object Projection(DiagnosticState capture)
     {
-        BallSnapshot ball = capture.Snapshot.Passing!.Ball;
         return new
         {
             tick = capture.Snapshot.Tick.Value,
             players = ProjectPlayers(capture.Snapshot.Players),
-            ball = new
-            {
-                id = ball.Id.Value,
-                ball.Phase,
-                owner = ball.Owner?.Value,
-                position = ball.PositionMeters,
-                velocity = ball.VelocityMetersPerSecond,
-                ball.Orientation,
-                angularVelocity = ball.AngularVelocityRadiansPerSecond
-            },
+            ball = ProjectBall(capture.Snapshot.Passing!.Ball),
             rng = capture.Random,
             latent = new { capture.Passing, capture.Contact, capture.Play }
         };
     }
+
+    private static object ProjectBall(BallSnapshot ball) => new
+    {
+        id = ball.Id.Value,
+        ball.Phase,
+        owner = ball.Owner?.Value,
+        position = ball.PositionMeters,
+        velocity = ball.VelocityMetersPerSecond,
+        ball.Orientation,
+        angularVelocity = ball.AngularVelocityRadiansPerSecond
+    };
 
     private static object ProjectPlayers(IEnumerable<PlayerSnapshot> players) => players.Select(static player => new
     {

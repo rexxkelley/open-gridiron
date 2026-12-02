@@ -1808,6 +1808,7 @@ internal sealed class ContactRuntime(
             }
         }
 
+        DiagnosticBall.BeginRelease();
         Vector3 origin = Possession.Hand(quarterback, height) + Vector3.UnitZ * (0.24f * height);
         int targetSlot = state.Pending.Receiver is { } targetId ? targetId.Value - 1 : -1;
         PlayerSnapshot? receiver = targetSlot >= 0 ? players[targetSlot] : null;
@@ -1861,6 +1862,7 @@ internal sealed class ContactRuntime(
         };
         Add(events, tick, SimulationEventKind.PossessionReleased, quarterback.PlayerId);
         Add(events, tick, SimulationEventKind.PassReleased, quarterback.PlayerId);
+        DiagnosticBall.EndRelease();
         return ball with
         {
             Phase = BallPhase.InFlight,
@@ -1879,6 +1881,7 @@ internal sealed class ContactRuntime(
     {
         BallSnapshot original = state.Ball;
         BallStep step = FootballPhysics.Step(original, _ball, fieldBounds ?? bounds, _dt);
+        DiagnosticBall.ObserveStep(step.Ball);
         if (repEnded)
         {
             // The whistle suppresses further outcome mutations; the ball may still fall and roll visually.
@@ -2369,6 +2372,7 @@ internal sealed class ContactRuntime(
     {
         BallSnapshot original = state.Ball;
         BallStep step = FootballPhysics.Step(original, _ball, fieldBounds ?? bounds, _dt);
+        DiagnosticBall.ObserveStep(step.Ball);
         if (repEnded)
         {
             return new BallAdvance(step.Ball, state.Pending, state.Deadline, passDiag, false, tipSlot, tipUntil, false);

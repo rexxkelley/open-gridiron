@@ -12,11 +12,13 @@ namespace OpenGridiron.Tests.Golden;
 public sealed class GoldenCorpusTests(ITestOutputHelper output)
 {
     [Fact]
-    public void V4CorpusPreservesPublishedSeedsAndCoversAllMatrixCellsAndRequiredOutcomes()
+    public void V5CorpusPreservesPublishedSeedsAndCoversAllMatrixCellsAndRequiredOutcomes()
     {
-        string corpusPath = Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v4.json");
+        string corpusPath = Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v5.json");
         GoldenCorpus corpus = GoldenCorpus.Read(File.ReadAllBytes(corpusPath));
-        Assert.Equal(4, corpus.SchemaVersion);
+        Assert.Equal(5, corpus.SchemaVersion);
+        GoldenCorpus v4 = GoldenCorpus.Read(File.ReadAllBytes(Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v4.json")));
+        Assert.Equal(v4.Cases, corpus.Cases);
         using JsonDocument v3 = JsonDocument.Parse(File.ReadAllBytes(
             Path.Combine(GoldenTraceTests.GoldensDirectory, "manifest.v3.json")));
         Assert.Equal(v3.RootElement.GetProperty("cases").EnumerateArray().Select(static entry =>
