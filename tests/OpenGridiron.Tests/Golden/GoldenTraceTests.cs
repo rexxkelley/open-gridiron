@@ -38,7 +38,7 @@ public sealed class GoldenTraceTests
 
             using JsonDocument document = JsonDocument.Parse(first.GetBuffer().AsMemory(0, checked((int)first.Length)));
             JsonElement root = document.RootElement;
-            Assert.Equal(5, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(6, root.GetProperty("schemaVersion").GetInt32());
             Assert.NotEqual(archived[play.Case.Id], Convert.ToHexStringLower(SHA256.HashData(
                 first.GetBuffer().AsSpan(0, checked((int)first.Length)))));
             Assert.False(root.GetProperty("initial").GetProperty("latent").GetProperty("play")
@@ -58,6 +58,8 @@ public sealed class GoldenTraceTests
                 Assert.Equal(GoldenJson.Bits(proposed[0].GetProperty("heading").GetDouble()),
                     proposed[0].GetProperty("headingb").GetString());
                 Assert.Equal(JsonValueKind.Array, tick.GetProperty("math").ValueKind);
+                Assert.All(tick.GetProperty("math").EnumerateArray(),
+                    static entry => Assert.InRange(entry[0].GetInt32(), 0, 5));
                 // D-075a: every ball-stage tape belongs to a captured Step output.
                 if (tick.GetProperty("math").EnumerateArray().Any(static entry => entry[0].GetInt32() == 3))
                 {
@@ -223,12 +225,13 @@ public sealed class GoldenTraceTests
     [InlineData(2)]
     [InlineData(3)]
     [InlineData(4)]
-    public void ExportRequiresV5Corpus(int schemaVersion)
+    [InlineData(5)]
+    public void ExportRequiresV6Corpus(int schemaVersion)
     {
         CliUsageException error = Assert.Throws<CliUsageException>(() => GoldenCli.Run(
             ["--corpus", Path.Combine(GoldensDirectory, $"corpus.v{schemaVersion}.json"), "--out", "unused",
                 "--source-commit", new string('0', 40), "--tree-clean"], TextWriter.Null, TextWriter.Null));
-        Assert.Contains("requires a v5 corpus", error.Message, StringComparison.Ordinal);
+        Assert.Contains("requires a v6 corpus", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

@@ -31,7 +31,10 @@ internal enum MathStage : byte
     Locomotion = 1,
     Contact = 2,
     Ball = 3,
-    Other = 4
+    Other = 4,
+
+    // D-080: defense planning inside the Plan stage, so offense planning (stage 0) replays in isolation.
+    PlanDefense = 5
 }
 
 internal readonly record struct MathCall(MathStage Stage, MathFn Function, MathWidth Width,

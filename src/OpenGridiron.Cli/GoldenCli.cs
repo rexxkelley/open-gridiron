@@ -66,7 +66,7 @@ internal static class GoldenCli
         GoldenCorpus corpus = GoldenCorpus.Read(bytes);
         if (!benchmark && corpus.SchemaVersion != GoldenCorpus.CurrentVersion)
         {
-            throw new CliUsageException("golden export requires a v5 corpus.");
+            throw new CliUsageException("golden export requires a v6 corpus.");
         }
 
         GoldenPlay[] plays = corpus.Resolve(playsRoot);

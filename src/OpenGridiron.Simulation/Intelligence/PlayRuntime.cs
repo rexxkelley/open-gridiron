@@ -440,6 +440,8 @@ internal sealed class PlayRuntime
             }
             else
             {
+                // Diagnostic only: retags this defender's tape entries; inactive without a math recorder.
+                using var defenseStage = new SimMath.StageScope(MathStage.PlanDefense);
                 DefenseIntent plan = DefenseCoordination.PlanForPlay(
                     _rosterAssignments[slot], _rosterSlots[slot], _rosterSlots, _rosterAssignments,
                     _initialOffenseAlignments, previous, slot, _effectiveShell,
