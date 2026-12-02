@@ -237,6 +237,211 @@ impl Vec3 {
     }
 }
 
+impl Vec3 {
+    pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
+    pub const UNIT_X: Self = Self::new(1.0, 0.0, 0.0);
+    pub const UNIT_Y: Self = Self::new(0.0, 1.0, 0.0);
+    pub const UNIT_Z: Self = Self::new(0.0, 0.0, 1.0);
+
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite()
+    }
+
+    /// .NET 10 `Vector3.Cross` (dotnet/runtime release/10.0, `System/Numerics/Vector3.cs`):
+    /// `Shuffle(v1, 1,2,0) * Shuffle(v2, 2,0,1) - Shuffle(v1, 2,0,1) * Shuffle(v2, 1,2,0)`,
+    /// two rounded products and a subtraction per lane (no fused op).
+    pub fn cross(self, o: Self) -> Self {
+        Self::new(
+            self.y * o.z - self.z * o.y,
+            self.z * o.x - self.x * o.z,
+            self.x * o.y - self.y * o.x,
+        )
+    }
+}
+
+// Component-wise `System.Numerics.Vector3` operators, as for `Vec2` (no fusing; `/` is a true
+// division). .NET 10 implements them as plain `Vector128` lane ops.
+impl core::ops::Add for Vec3 {
+    type Output = Self;
+    fn add(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y, self.z + o.z)
+    }
+}
+
+impl core::ops::AddAssign for Vec3 {
+    fn add_assign(&mut self, o: Self) {
+        *self = *self + o;
+    }
+}
+
+impl core::ops::Sub for Vec3 {
+    type Output = Self;
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y, self.z - o.z)
+    }
+}
+
+impl core::ops::Neg for Vec3 {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y, -self.z)
+    }
+}
+
+impl core::ops::Mul<f32> for Vec3 {
+    type Output = Self;
+    fn mul(self, s: f32) -> Self {
+        Self::new(self.x * s, self.y * s, self.z * s)
+    }
+}
+
+impl core::ops::MulAssign<f32> for Vec3 {
+    fn mul_assign(&mut self, s: f32) {
+        *self = *self * s;
+    }
+}
+
+impl core::ops::Div<f32> for Vec3 {
+    type Output = Self;
+    fn div(self, s: f32) -> Self {
+        Self::new(self.x / s, self.y / s, self.z / s)
+    }
+}
+
+/// `System.Numerics.Quaternion` subset (scalar f32), following the .NET 10 source
+/// (dotnet/runtime release/10.0, `System/Numerics/Quaternion.cs`). Bit-exact on every
+/// quaternion and rotation row of numerics.json (`playlab-cli numerics-vectors`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quaternion {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub w: f32,
+}
+
+impl Quaternion {
+    pub const IDENTITY: Self = Self::new(0.0, 0.0, 0.0, 1.0);
+
+    pub const fn new(x: f32, y: f32, z: f32, w: f32) -> Self {
+        Self { x, y, z, w }
+    }
+
+    pub fn is_finite(self) -> bool {
+        self.x.is_finite() && self.y.is_finite() && self.z.is_finite() && self.w.is_finite()
+    }
+
+    /// `LengthSquared` = `Vector128.Dot(q, q)` = `Sum(q * q)`, and `Vector128.Sum` is
+    /// `Sum(lower) + Sum(upper)` ("equivalent to the dpps instruction", `Vector128.cs`):
+    /// `(x*x + y*y) + (z*z + w*w)`. All four lanes are live, so no padding-lane `+ 0.0`.
+    pub fn length_squared(self) -> f32 {
+        (self.x * self.x + self.y * self.y) + (self.z * self.z + self.w * self.w)
+    }
+
+    pub fn length(self) -> f32 {
+        sqrtf(self.length_squared())
+    }
+
+    /// `Normalize`: `q.AsVector128() / q.Length()`, a true per-lane division.
+    pub fn normalize(self) -> Self {
+        let l = self.length();
+        Self::new(self.x / l, self.y / l, self.z / l, self.w / l)
+    }
+
+    /// `CreateFromAxisAngle`: `(s, c) = float.SinCos(angle * 0.5f)`, then
+    /// `Vector4(axis, 1) * Vector4(s, s, s, c)`. `float.SinCos` is `MathF.Sin`/`MathF.Cos`, which
+    /// D-050 measured bit-exact against `libm::sinf`/`cosf`.
+    pub fn from_axis_angle(axis: Vec3, angle: f32) -> Self {
+        let half = angle * 0.5;
+        let (s, c) = (sinf(half), cosf(half));
+        // W lane is `1 * c`, which is exactly `c`.
+        Self::new(axis.x * s, axis.y * s, axis.z * s, c)
+    }
+
+    /// `CreateFromRotationMatrix` (scalar code in .NET 10). `m[r][c]` is `M{r+1}{c+1}`; the
+    /// fourth row and column are unused.
+    pub fn from_rotation_matrix(m: [[f32; 3]; 3]) -> Self {
+        let [[m11, m12, m13], [m21, m22, m23], [m31, m32, m33]] = m;
+        let trace = m11 + m22 + m33;
+        if trace > 0.0 {
+            let s = sqrtf(trace + 1.0);
+            let w = s * 0.5;
+            let s = 0.5 / s;
+            return Self::new((m23 - m32) * s, (m31 - m13) * s, (m12 - m21) * s, w);
+        }
+        if m11 >= m22 && m11 >= m33 {
+            let s = sqrtf(1.0 + m11 - m22 - m33);
+            let inv_s = 0.5 / s;
+            Self::new(
+                0.5 * s,
+                (m12 + m21) * inv_s,
+                (m13 + m31) * inv_s,
+                (m23 - m32) * inv_s,
+            )
+        } else if m22 > m33 {
+            let s = sqrtf(1.0 + m22 - m11 - m33);
+            let inv_s = 0.5 / s;
+            Self::new(
+                (m21 + m12) * inv_s,
+                0.5 * s,
+                (m32 + m23) * inv_s,
+                (m31 - m13) * inv_s,
+            )
+        } else {
+            let s = sqrtf(1.0 + m33 - m11 - m22);
+            let inv_s = 0.5 / s;
+            Self::new(
+                (m31 + m13) * inv_s,
+                (m32 + m23) * inv_s,
+                0.5 * s,
+                (m12 - m21) * inv_s,
+            )
+        }
+    }
+
+    /// `Conjugate`: `q * Vector128(-1, -1, -1, 1)` (exact sign flips).
+    pub fn conjugate(self) -> Self {
+        Self::new(-self.x, -self.y, -self.z, self.w)
+    }
+
+    /// `Vector3.Transform(v, q)` = `Vector4.Transform(Vector4(v, 1), q).AsVector3()`, which is
+    /// `Concatenate(Concatenate(Conjugate(q), v), q)` = `q * (v * Conjugate(q))`
+    /// (`Concatenate(a, b)` is `b * a`).
+    pub fn transform(self, v: Vec3) -> Vec3 {
+        let r = self * (Self::new(v.x, v.y, v.z, 1.0) * self.conjugate());
+        Vec3::new(r.x, r.y, r.z)
+    }
+}
+
+/// `Quaternion.Multiply(left, right)` = `operator *` (Hamilton product `left * right`). .NET 10
+/// starts from `right * left.W` and adds three `Vector128.MultiplyAddEstimate(shuffled(right) *
+/// left.K, sign, acc)` terms, where `sign` is a constant +-1 vector. MultiplyAddEstimate may fuse
+/// (it does on FMA x64), but `p * +-1` is exact, so `fma(p, +-1, acc)` == `acc +- p` bit for bit
+/// (signed zeros included). The product `shuffled(right) * left.K` is rounded first in both
+/// paths. So no `fmaf` here, unlike `lerp` (D-033). Lane order below follows the source.
+impl core::ops::Mul for Quaternion {
+    type Output = Self;
+    fn mul(self, r: Self) -> Self {
+        let l = self;
+        let (mut x, mut y, mut z, mut w) = (r.x * l.w, r.y * l.w, r.z * l.w, r.w * l.w);
+        // Shuffle(right, 3, 2, 1, 0) * left.X * (+1, -1, +1, -1)
+        x += r.w * l.x;
+        y -= r.z * l.x;
+        z += r.y * l.x;
+        w -= r.x * l.x;
+        // Shuffle(right, 2, 3, 0, 1) * left.Y * (+1, +1, -1, -1)
+        x += r.z * l.y;
+        y += r.w * l.y;
+        z -= r.x * l.y;
+        w -= r.y * l.y;
+        // Shuffle(right, 1, 0, 3, 2) * left.Z * (-1, +1, +1, -1)
+        x -= r.y * l.z;
+        y += r.x * l.z;
+        z += r.w * l.z;
+        w -= r.z * l.z;
+        Self::new(x, y, z, w)
+    }
+}
+
 // On .NET 10.0.103 x64, `Vector3.Lerp` matched fma(a, 1 - t, b * t) bit-exactly on 20k random
 // cases (plain a*(1-t)+b*t matched only ~54-76%). `libm::fmaf` is a correctly rounded software
 // FMA, so this is identical on every target. numerics.json confirms it for Vector2 and Vector3

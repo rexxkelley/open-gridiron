@@ -2,6 +2,28 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-3 — Ball flight physics (module 2.4a)
+
+**Paths:** `playlab/crates/playlab-core/src/ball.rs` (or `ball/`), `playlab-core/src/num.rs` (additions only: `Vec3` ops and `Quaternion` as needed), `playlab-core/src/lib.rs`, and new subcommands in `playlab/crates/playlab-cli/**`. **Do not commit.** Do not touch `src/`, `tests/` or `playlab/goldens/`.
+
+**C# references:**
+- `src/OpenGridiron.Simulation/Passing/FootballPhysics.cs` (all of it)
+- the ball constants in `src/OpenGridiron.Contracts/PassingContracts.cs`
+- `docs/review/phase-0-notes/kernel-movement.md` §3
+
+1. **Port the full `FootballPhysics`:**
+   - `Step`, `AdvanceFlight` (the canonical 1/120 s substep, float `remaining -= substep` accumulation, including the third-substep behavior at non-60 Hz rates);
+   - the implicit midpoint with 2 refinements and quadratic drag;
+   - `TryFindContact`, `PlaneContactSeconds`, `PositionAt`, `Bounce`, `Roll` and its boundary clip, `Rotate` and `Align`;
+   - `PredictPosition` / `PredictLanding`.
+
+   Keep exact expression shapes and widths. Quaternion ops (`CreateFromAxisAngle`, `Multiply`, `Normalize`, `CreateFromRotationMatrix`) must match `System.Numerics`: check the .NET 10 source, cite it, and cross-check against `numerics.json` quaternion/rotation rows, which must be bit-exact or explained. If .NET uses fused/SIMD paths (as Lerp did, D-033), replicate them with `libm::fmaf` and document it.
+2. **Allocation and statics.** No allocation; the ball state is a plain struct.
+3. **Tier-1 check: `playlab-cli ball-vectors <ball.json>`.** Report per-field exact counts and max abs/ULP errors, and agreement on branch/contact kind if the file records it. Exit non-zero if position error exceeds `1e-5` m or velocity error exceeds `1e-4` m/s, or if a contact kind disagrees. Report honestly; don't loosen thresholds.
+4. Add the numerics quaternion rows to `numerics-vectors`, which currently skips them.
+
+**Gates:** fmt, clippy -D warnings, test, the wasm32 build, detcheck, `ball-vectors` and `numerics-vectors`. Paste the output.
+
 ## P2-2 — Kernel state + locomotion (modules 2.2 and 2.3)
 
 **Paths:** `playlab/crates/playlab-core/src/{kernel,locomotion}.rs` (or `kernel/`), `playlab-core/src/lib.rs`, `playlab-core/src/num.rs` (additions only), and new subcommands in `playlab/crates/playlab-cli/**`. **Do not commit.** Do not touch `src/`, `tests/` or `playlab/goldens/` (another agent is committing there).

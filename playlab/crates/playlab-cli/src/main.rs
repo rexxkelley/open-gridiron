@@ -3,27 +3,30 @@
 //!
 //! - `rng-vectors <splitmix64.json>`: bit-exact SplitMix64 draws, unit intervals and final state.
 //! - `numerics-vectors <numerics.json>`: bit-exact `Vec2`/`Vec3` ops that core implements; the
-//!   rest are listed as skipped (D-047).
+//!   rest are listed as skipped (D-047). Includes the quaternion and rotation-matrix rows.
 //! - `libm-vectors <libm.json>`: informational ULP statistics of `num` (libm) vs .NET (D-047).
 //! - `locomotion-vectors <locomotion.json>`: `locomotion::advance` vs C# `PlayerLocomotion.Advance`
 //!   (branch sets, exact bits, max abs/ULP error per field; tolerances 1e-5 pose, 1e-9 heading).
+//! - `ball-vectors <ball.json>`: `ball::step`/`predict_position` vs C# `FootballPhysics` (phase and
+//!   contact kind, exact bits, max abs/ULP error per field; tolerances 1e-5 m, 1e-4 m/s).
 //! - `validate-plays <dir>`: validates all schema-v1 plays and prints playable subset & diagnostics.
 //! - `generate-schemas <out-dir>`: emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`).
 //!
 //! Exit codes: 0 OK, 1 mismatch or malformed file, 2 usage error.
 #![forbid(unsafe_code)]
 
+mod ball_cmd;
 mod locomotion_cmd;
 mod schema_cmd;
 
-use playlab_core::num::{self, Vec2, Vec3};
+use playlab_core::num::{self, Quaternion, Vec2, Vec3};
 use playlab_core::rng::{DrawSite, SplitMix64};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|validate-plays|generate-schemas> <path>";
+const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|ball-vectors|validate-plays|generate-schemas> <path>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,12 +35,14 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let result = match cmd.as_str() {
-        "rng-vectors" | "numerics-vectors" | "libm-vectors" | "locomotion-vectors" => {
+        "rng-vectors" | "numerics-vectors" | "libm-vectors" | "locomotion-vectors"
+        | "ball-vectors" => {
             let run: fn(&str) -> Result<String, String> = match cmd.as_str() {
                 "rng-vectors" => verify_rng_vectors,
                 "numerics-vectors" => verify_numerics_vectors,
                 "libm-vectors" => libm_report,
                 "locomotion-vectors" => locomotion_cmd::verify,
+                "ball-vectors" => ball_cmd::verify,
                 _ => unreachable!(),
             };
             std::fs::read_to_string(path)
@@ -195,8 +200,16 @@ const VEC_OPS: [&str; 6] = [
     "lerp",
 ];
 
-/// Table keys that carry inputs or metadata rather than op results.
-const NUMERICS_META: [&str; 4] = ["branches", "clampMinimum", "clampMaximum", "cases"];
+/// Table keys that carry inputs or metadata rather than op results, or are checked separately
+/// (`quaternions`, `rotations`: see [`verify_quaternion_rows`]).
+const NUMERICS_META: [&str; 6] = [
+    "branches",
+    "clampMinimum",
+    "clampMaximum",
+    "cases",
+    "quaternions",
+    "rotations",
+];
 
 /// Bit-exact check of `table.cases[*].vector2|vector3` against `num::Vec2`/`Vec3`, with `a` and
 /// `b` as the operands and `t` the lerp weight (Vector2 uses the x/y components).
@@ -285,6 +298,7 @@ fn verify_numerics_vectors(text: &str) -> Result<String, String> {
             }
         }
     }
+    verify_quaternion_rows(table, &mut tally, &mut failures)?;
     for (key, v) in table {
         if !NUMERICS_META.contains(&key.as_str()) {
             let n = v.as_array().map_or(1, Vec::len);
@@ -309,6 +323,100 @@ fn verify_numerics_vectors(text: &str) -> Result<String, String> {
             failures.join("\n  ")
         ))
     }
+}
+
+fn quat_at(v: &Value) -> Result<Quaternion, String> {
+    Ok(Quaternion::new(
+        f32_at(v, "xb")?,
+        f32_at(v, "yb")?,
+        f32_at(v, "zb")?,
+        f32_at(v, "wb")?,
+    ))
+}
+
+/// Bit-exact check of the `quaternions` rows (`CreateFromAxisAngle(axis, angle)`,
+/// `Multiply(axisAngle, other)`, `Normalize(product)`) and the `rotations` rows
+/// (`CreateFromRotationMatrix`). Each op takes the C# inputs from the file, so a mismatch is
+/// attributed to that op alone.
+fn verify_quaternion_rows(
+    table: &serde_json::Map<String, Value>,
+    tally: &mut BTreeMap<String, (usize, usize)>,
+    failures: &mut Vec<String>,
+) -> Result<(), String> {
+    let rows = |key: &str| {
+        table
+            .get(key)
+            .and_then(Value::as_array)
+            .filter(|r| !r.is_empty())
+            .ok_or(format!("missing or empty \"table.{key}\""))
+    };
+    let mut check = |op: &str, row: String, want: Quaternion, got: Quaternion| {
+        let entry = tally.entry(op.to_string()).or_default();
+        entry.1 += 1;
+        let (w, g) = (
+            [want.x, want.y, want.z, want.w],
+            [got.x, got.y, got.z, got.w],
+        );
+        let mut ok = true;
+        for ((c, w), g) in ["x", "y", "z", "w"].iter().zip(w).zip(g) {
+            if w.to_bits() != g.to_bits() {
+                ok = false;
+                failures.push(format!(
+                    "{row} {op}.{c}: expected {:08x}, got {:08x}",
+                    w.to_bits(),
+                    g.to_bits()
+                ));
+            }
+        }
+        entry.0 += usize::from(ok);
+    };
+    for (i, q) in rows("quaternions")?.iter().enumerate() {
+        let err = |e: String| format!("quaternions[{i}]: {e}");
+        let axis = Vec3::new(
+            f32_at(&q["axis"], "xb").map_err(err)?,
+            f32_at(&q["axis"], "yb").map_err(err)?,
+            f32_at(&q["axis"], "zb").map_err(err)?,
+        );
+        let angle = f32_at(q, "angleb").map_err(err)?;
+        let axis_angle = quat_at(&q["axisAngle"]).map_err(err)?;
+        let other = quat_at(&q["other"]).map_err(err)?;
+        let product = quat_at(&q["product"]).map_err(err)?;
+        let row = format!("quaternions[{i}]");
+        let got = Quaternion::from_axis_angle(axis, angle);
+        check(
+            "Quaternion.createFromAxisAngle",
+            row.clone(),
+            axis_angle,
+            got,
+        );
+        check(
+            "Quaternion.multiply",
+            row.clone(),
+            product,
+            axis_angle * other,
+        );
+        let normalized = quat_at(&q["normalized"]).map_err(err)?;
+        check("Quaternion.normalize", row, normalized, product.normalize());
+    }
+    for (i, r) in rows("rotations")?.iter().enumerate() {
+        let branch = r["branch"].as_str().unwrap_or("?");
+        let err = |e: String| format!("rotations[{i}] ({branch}): {e}");
+        let m = &r["matrix"];
+        let mut matrix = [[0.0f32; 3]; 3];
+        for (row, cells) in matrix.iter_mut().enumerate() {
+            for (col, cell) in cells.iter_mut().enumerate() {
+                *cell = f32_at(m, &format!("m{}{}b", row + 1, col + 1)).map_err(err)?;
+            }
+        }
+        let want = quat_at(&r["output"]).map_err(err)?;
+        check(
+            "Quaternion.fromRotationMatrix",
+            format!("rotations[{i}] ({branch})"),
+            want,
+            Quaternion::from_rotation_matrix(matrix),
+        );
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -528,6 +636,28 @@ mod tests {
         let report = verify_numerics_vectors(NUMERICS).unwrap();
         assert!(report.contains("Vec3.lerp            87/87"), "{report}");
         assert!(report.contains("Vec2.clamp (87)"), "{report}");
+        for (op, n) in [
+            ("Quaternion.createFromAxisAngle", 6),
+            ("Quaternion.multiply", 6),
+            ("Quaternion.normalize", 6),
+            ("Quaternion.fromRotationMatrix", 5),
+        ] {
+            let line = format!("{op:<20} {n}/{n} bit-exact");
+            assert!(report.contains(&line), "{report}");
+        }
+        assert!(!report.contains("quaternions ("), "{report}");
+    }
+
+    #[test]
+    fn quaternion_mismatch_names_row_and_component() {
+        // quaternions[2] (UnitY, pi) axisAngle.w is b33bbd2e; flip its last bit.
+        let bad = NUMERICS.replacen("\"wb\": \"b33bbd2e\"", "\"wb\": \"b33bbd2f\"", 1);
+        assert_ne!(bad, NUMERICS);
+        let err = verify_numerics_vectors(&bad).unwrap_err();
+        assert!(
+            err.contains("quaternions[2] Quaternion.createFromAxisAngle.w"),
+            "{err}"
+        );
     }
 
     #[test]

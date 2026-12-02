@@ -8,6 +8,7 @@
 
 extern crate alloc;
 
+pub mod ball;
 pub mod detcheck;
 pub mod kernel;
 pub mod locomotion;
