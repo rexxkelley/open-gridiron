@@ -48,6 +48,8 @@ V4 pins the v3 manifest's published seed for each of the 148 cases (D-071). The 
 
 The manifest records each case ID, seed, outcome and SHA-256 of the uncompressed UTF-8 trace. It also records the corpus SHA-256, source commit, build and environment. Compare the OS, architecture, runtime and hardware indicators before comparing trace hashes.
 
+Two clean Release generations at `416d7f5` reproduced all 148 trace hashes on .NET 10.0.3 Windows x64 with FMA. Both generations totaled 1,046,488,687 uncompressed trace bytes and 169,074,781 gzip bytes. The manifests differed only in their generation directory names.
+
 ## Outcome coverage and seed search
 
 ```powershell
@@ -65,7 +67,7 @@ Outcome labels need evidence in the trace (D-059):
 - A defensive breakup needs a pass-defense event followed by an incomplete ruling.
 - A recovered forced fumble needs a recovery event after the forced fumble.
 
-| Search outcome | Targeted fixture | Seed | Inspected | Corpus cases |
+| Search outcome | Targeted fixture | Seed | Seeds inspected in v3 | V4 cases |
 | --- | --- | ---: | ---: | ---: |
 | `interception` | Shotgun Slants vs. Cover 2 | 3 | 4 | 5 |
 | `pass-breakup` | Empty Choice vs. Cover 1 | 377 | 378 | 1 |
@@ -83,7 +85,7 @@ Outcome labels need evidence in the trace (D-059):
 | `safety` | Singleback Play Action vs. Cover 3 Blitz, LOS −45 m | 9 | 10 | 1 |
 | `touchback` | Shotgun Verticals vs. Dime Two-Man, LOS 40 m | 378 | 379 | 2 |
 
-V3 searched beyond the default 2,000-seed window to find its scramble run and fifth-read completion. The v4 corpus carries those seed pins forward.
+V3 searched beyond the default 2,000-seed window to find its scramble run and fifth-read completion. V4 retained all 15 targeted outcomes and every case's outcome labels at the published seeds.
 
 ## Trace v4
 
@@ -129,6 +131,13 @@ Each `math` element is the fixed array `[stage, fn, width, arg0Bits, arg1Bits, r
 | `width` | f32 = 0, f64 = 1 |
 
 Locomotion covers the proposed movement updates. Contact includes tackle and catch arbitration, throw release and possession. Ball isolates the free-ball `FootballPhysics.Step` within contact and includes the orientation update. Stage filtering preserves the relative order of the retained entries. The axis-angle quaternion emits Sin then Cos, both f32 with the half-angle as the argument. The captured results come from the paired `MathF.SinCos` used by the [.NET quaternion implementation](https://github.com/dotnet/runtime/blob/v10.0.3/src/libraries/System.Private.CoreLib/src/System/Numerics/Quaternion.cs#L188-L195).
+
+Tape size counts the uncompressed JSON `math` array values, including brackets and commas. The 148 plays contain 2,368,452 calls and 122,898,936 tape bytes.
+
+| Per play | Minimum | Median | Mean | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Entries | 6,254 | 15,848 | 16,003 | 37,727 |
+| JSON bytes | 322,586 | 824,658 | 830,398 | 2,001,916 |
 
 ### Semantic draw sites
 
@@ -282,3 +291,12 @@ These were measured on the same Ryzen 7 5800H with .NET 10.0.3 Windows x64, at c
 | Min–max | 13.117–13.174 | 53.031–53.403 |
 
 The run-to-run spreads were 0.057 ms at p50 and 0.372 ms at p95. Each run averaged 192.22 ticks per play (p50 184, p95 323) and about 6.94 MB allocated per play (p50 6,680,728 bytes, p95 11,429,392 bytes). The v2 medians were 13.218 ms at p50 and 52.806 ms at p95, over a different case set.
+
+### V4 runs
+
+Three Release runs on .NET 10.0.3 Windows x64 warmed the 148 pinned cases, then timed 444 plays each with capture disabled. The average was 192.22 ticks and 6,938,076 allocated bytes per play.
+
+| Metric | Median of runs | Min–max |
+| --- | ---: | ---: |
+| Wall time p50 (ms/play) | 13.270 | 13.095–13.366 |
+| Wall time p95 (ms/play) | 54.242 | 53.841–55.510 |
