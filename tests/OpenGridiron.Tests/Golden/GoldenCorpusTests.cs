@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using OpenGridiron.Cli;
+using OpenGridiron.Contracts;
 using OpenGridiron.Tests.Cli;
 using Xunit;
 using Xunit.Abstractions;
@@ -10,17 +11,18 @@ namespace OpenGridiron.Tests.Golden;
 public sealed class GoldenCorpusTests(ITestOutputHelper output)
 {
     [Fact]
-    public void V2CorpusCoversAllMatrixCellsAndRequiredOutcomes()
+    public void V3CorpusCoversAllMatrixCellsAndRequiredOutcomes()
     {
-        string corpusPath = Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v2.json");
+        string corpusPath = Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v3.json");
         GoldenCorpus corpus = GoldenCorpus.Read(File.ReadAllBytes(corpusPath));
-        Assert.Equal(2, corpus.SchemaVersion);
+        Assert.Equal(3, corpus.SchemaVersion);
         string root = Path.Combine(CliTestSupport.RepoRoot(), "content", "base", "plays");
         GoldenPlay[] plays = corpus.Resolve(root);
         var rejections = new GoldenRejections();
         GoldenSelection[] selected = GoldenCorpus.Select(plays, rejections);
         output.WriteLine(rejections.ToString());
-        var matrix = selected.Where(static entry => entry.Play.Case.TargetOutcome is null).ToArray();
+        var matrix = selected.Where(static entry => entry.Play.Case.Notes.StartsWith("Matrix:", StringComparison.Ordinal))
+            .ToArray();
         Assert.Equal(128, matrix.Length);
         Assert.Equal(8, matrix.Select(static entry => entry.Play.Case.Offense).Distinct().Count());
         Assert.Equal(8, matrix.Select(static entry => entry.Play.Case.Defense).Distinct().Count());
@@ -43,11 +45,18 @@ public sealed class GoldenCorpusTests(ITestOutputHelper output)
         }
 
         var covered = selected.SelectMany(static entry => entry.Outcome.Outcomes).ToHashSet();
-        // No qualifying QB scramble run was found in the bounded searches documented in golden-format.md.
-        GoldenOutcomeKind[] required = Enum.GetValues<GoldenOutcomeKind>()
-            .Where(static kind => kind != GoldenOutcomeKind.QuarterbackScrambleRun).ToArray();
+        GoldenOutcomeKind[] required = Enum.GetValues<GoldenOutcomeKind>();
         Assert.All(required, kind => Assert.Contains(kind, covered));
         Assert.Equal(required, selected.Select(static entry => entry.Play.Case.TargetOutcome)
-            .OfType<GoldenOutcomeKind>().Order());
+            .OfType<GoldenOutcomeKind>().Distinct().Order());
+
+        // D-059 coverage: Flip, bootleg play action, motion/jet, a designed QB run and sim/match defenses.
+        Assert.Contains(selected, static entry => entry.Play.Case.StrengthCall == DefensiveStrengthCall.Flip);
+        Assert.Contains(selected, static entry => entry.Play.Options.Offense.Concept == PlayConcept.Bootleg &&
+            entry.Outcome.Outcomes.Contains(GoldenOutcomeKind.PlayActionCompletion));
+        Assert.Contains(selected, static entry => entry.Play.Case.Offense.Contains("jet", StringComparison.Ordinal));
+        Assert.Contains(selected, static entry => entry.Play.Case.Offense == "shotgun-qb-draw");
+        Assert.Contains(selected, static entry => entry.Play.Case.Defense.Contains("sim", StringComparison.Ordinal));
+        Assert.Contains(selected, static entry => entry.Play.Case.Defense.Contains("match", StringComparison.Ordinal));
     }
 }
