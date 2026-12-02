@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Numerics;
 using System.Security.Cryptography;
 using OpenGridiron.Contracts;
@@ -256,6 +257,52 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         }
     }
 
+    internal DiagnosticState CaptureDiagnosticState()
+    {
+        EnterExclusive();
+        try
+        {
+            RequireUsable();
+            return BuildDiagnosticState();
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    private DiagnosticState BuildDiagnosticState() => new(
+        Snapshot,
+        _randomState with
+        {
+            Outcomes = _playState?.Contact.OutcomeRandomState ?? _contactState?.OutcomeRandomState ??
+                _passingState?.OutcomeRandomState ?? _randomState.Outcomes
+        },
+        _passingState,
+        _playState?.Contact ?? _contactState,
+        _playState is { Diagnostics.IsDefault: true } play ? play with { Diagnostics = [] } : _playState);
+
+    internal DiagnosticTick AdvanceDiagnosticTick()
+    {
+        EnterExclusive();
+        List<RandomDraw>? previous = SplitMix64.Recorder;
+        try
+        {
+            RequireLiveMode();
+            var plan = new DiagnosticPlan();
+            var draws = new List<RandomDraw>();
+            SplitMix64.Recorder = draws;
+            StepResult step = AdvanceLiveTick(NextTick(), plan);
+            return new DiagnosticTick(BuildDiagnosticState(), plan.Intents, plan.BallAction,
+                step.Events, step.AppliedCommands, [.. draws]);
+        }
+        finally
+        {
+            SplitMix64.Recorder = previous;
+            ExitExclusive();
+        }
+    }
+
     /// <summary>Commits a bounded batch. Each returned result describes one independently committed tick.</summary>
     public IReadOnlyList<StepResult> AdvanceTicks(int tickCount)
     {
@@ -428,7 +475,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         }
     }
 
-    private StepResult AdvanceLiveTick(SimulationTick tick)
+    private StepResult AdvanceLiveTick(SimulationTick tick, DiagnosticPlan? plan = null)
     {
         CommandEnvelope?[] bucket = Bucket(tick);
         List<CommandEnvelope>? winners = null;
@@ -457,7 +504,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             }
         }
 
-        StepResult result = BuildStep(tick, winners is null ? Array.Empty<CommandEnvelope>() : winners);
+        StepResult result = BuildStep(tick, winners is null ? Array.Empty<CommandEnvelope>() : winners, plan);
         if (consumed != 0)
         {
             Array.Clear(bucket);
@@ -468,7 +515,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         return result;
     }
 
-    private StepResult BuildStep(SimulationTick tick, IReadOnlyList<CommandEnvelope> applied)
+    private StepResult BuildStep(SimulationTick tick, IReadOnlyList<CommandEnvelope> applied,
+        DiagnosticPlan? diagnosticPlan = null)
     {
         Array.Clear(_intents);
         Array.Clear(_contactIntents);
@@ -510,6 +558,20 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
                 // A policy read takes precedence unless the human committed a ball action this tick.
                 playAction = action.Kind != BallActionKind.None && _commanded[0] ? action : policyAction;
             }
+
+            if (diagnosticPlan is not null)
+            {
+                var intents = ImmutableArray.CreateBuilder<DiagnosticIntent>(_roster.Length);
+                for (int slot = 0; slot < _roster.Length; slot++)
+                {
+                    intents.Add(new DiagnosticIntent(slot, _roster[slot].Pose.PlayerId, _intents[slot],
+                        _contactIntents[slot], _commanded[slot], _catchIntents[slot]));
+                }
+
+                diagnosticPlan.Intents = intents.MoveToImmutable();
+                diagnosticPlan.BallAction = playAction;
+            }
+
             // Validate staged poses through the shared projection constructors before publishing anything.
             float stepSeconds = (float)Configuration.StepSeconds;
             int carrierSlot = _play is not null &&
@@ -688,6 +750,12 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
     }
 
     public static bool IsSupportedBackend(string backendId) => backendId is BackendId or LocomotionBackendId;
+
+    private sealed class DiagnosticPlan
+    {
+        internal ImmutableArray<DiagnosticIntent> Intents { get; set; }
+        internal BallIntent BallAction { get; set; }
+    }
 
     private enum RunMode
     {

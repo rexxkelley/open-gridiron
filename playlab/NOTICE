@@ -1,0 +1,12 @@
+OpenGridiron PlayLab
+Copyright OpenGridiron contributors
+
+This product is licensed under the Apache License, Version 2.0.
+
+The PlayLab Rust crates are a port of, and derive from, the OpenGridiron
+simulation (src/OpenGridiron.Simulation and related projects), which is
+licensed under the Apache License, Version 2.0. This NOTICE must be retained
+in any redistribution, including after PlayLab moves to its own repository.
+
+Third-party crates (libm, serde_json and their dependencies) are used under
+their own licenses (MIT and/or Apache-2.0); see Cargo.lock for the exact set.

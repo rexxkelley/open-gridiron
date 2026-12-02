@@ -90,6 +90,7 @@ public static class CliApplication
             "verify" => RunReplay(rest, stdout, stderr, "verify"),
             "inspect" => RunInspect(rest, stdout),
             "benchmark" => RunBenchmark(rest, stdout),
+            "golden" => GoldenCli.Run(rest, stdout, stderr),
             "passing" => PassingCli.Demo(rest, stdout),
             "passing-verify" => PassingCli.Verify(rest, stdout, stderr),
             "contact" => ContactCli.Demo(rest, stdout),
@@ -474,6 +475,8 @@ public static class CliApplication
         stdout.WriteLine("  OpenGridiron.Cli verify <recording.json> [--expected-hash <sha256>] [--json]");
         stdout.WriteLine("  OpenGridiron.Cli inspect <recording.json> [--json]");
         stdout.WriteLine("  OpenGridiron.Cli benchmark [--players N] [--ticks N] [--warmup N] [--seed N] [--json]");
+        stdout.WriteLine("  OpenGridiron.Cli golden --corpus FILE --out DIR --source-commit SHA [--plays-root DIR]");
+        stdout.WriteLine("  OpenGridiron.Cli golden --bench --corpus FILE [--plays-root DIR] (Release)");
         stdout.WriteLine("  OpenGridiron.Cli passing [--snap Shotgun|UnderCenter] [--route Slant] [--style Touch|Bullet|Lob] [--seed N] [--target 3|4|5] [--throw-tick N] [--moving] [--unreachable] [--output FILE] [--json]");
         stdout.WriteLine("  OpenGridiron.Cli passing-verify FILE [--json]");
         stdout.WriteLine("  OpenGridiron.Cli contact [--drill open-field|line-battle|contested|carrier-contact] [--seed N] [--defenders N] [--blockers N] [--angle DEG] [--carrier-speed PCT] [--output FILE] [--json]");

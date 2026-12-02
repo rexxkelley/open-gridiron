@@ -1,0 +1,734 @@
+{
+  "format": "opengridiron.golden-manifest",
+  "schemaVersion": 1,
+  "sourceCommit": "fc13ba954ce5662202d477154678b86bbe48cdf1",
+  "corpusSha256": "28f9bc78566a752b9d9deabdefe0167f7bb85634ef4682c675834bbc23df59ed",
+  "build": {
+    "id": "opengridiron-cli/1.0.0\u002Bfc13ba954ce5662202d477154678b86bbe48cdf1-m0-05",
+    "configuration": "Release"
+  },
+  "environment": {
+    "id": "dotnet-10.0.3-win-x64",
+    "os": "Microsoft Windows 10.0.26300",
+    "architecture": "X64",
+    "runtime": ".NET 10.0.3",
+    "vectorHardwareAccelerated": true,
+    "fma": true
+  },
+  "cases": [
+    {
+      "id": "empty-choice-cover1-42",
+      "file": "empty-choice-cover1-42.json.gz",
+      "sha256": "1f611f7ab16e3599f896081ab9771a3eff2b3e4484cd8c4af9271f4cffcaf199",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 221,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-slants-cover2-42",
+      "file": "shotgun-slants-cover2-42.json.gz",
+      "sha256": "e71582186a5b7e46f5ff921f01d3bf7efd426d769b749156c0ec0acd4d8614c3",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 4.1390924,
+        "yardsFromLosb": "40847372",
+        "ballPossessor": 2,
+        "tickCount": 278,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-rb-screen-cover1-blitz-42",
+      "file": "shotgun-rb-screen-cover1-blitz-42.json.gz",
+      "sha256": "9fb8fee142dfff3de3c1e5d4c498f56b825b5eb36626a193968a88f6eacdf6a5",
+      "outcome": {
+        "eventKind": "QuarterbackSacked",
+        "yardsFromLos": -6.1603265,
+        "yardsFromLosb": "c0c52165",
+        "ballPossessor": 1,
+        "tickCount": 131,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "singleback-play-action-cover3-42",
+      "file": "singleback-play-action-cover3-42.json.gz",
+      "sha256": "cfd07ed88f4edb449a297cbd3c1d44e1db393e8d2fefc4b4fbd251321475e580",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 261,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-inside-zone-nickel-double-mug-cover0-42",
+      "file": "shotgun-inside-zone-nickel-double-mug-cover0-42.json.gz",
+      "sha256": "eea7378c253658892894a2b0ba4a6ede55bc3d2b765fa135cb86f1d09fc36f7c",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": -1.8230194,
+        "yardsFromLosb": "bfe958b3",
+        "ballPossessor": 2,
+        "tickCount": 194,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "pistol-rpo-glance-dime-quarters-42",
+      "file": "pistol-rpo-glance-dime-quarters-42.json.gz",
+      "sha256": "4aca8d124d88072904fd8cce7c3b1c8758dc07f564bd3d314186d16ac580d5ef",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 9.059335,
+        "yardsFromLosb": "4110f309",
+        "ballPossessor": 3,
+        "tickCount": 129,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-mesh-dime-quarters-42",
+      "file": "shotgun-mesh-dime-quarters-42.json.gz",
+      "sha256": "af4b4e618fd20bcd336cf86650d66036eba9a76d6b420ec6bee56f5b9185d90c",
+      "outcome": {
+        "eventKind": "BallOut",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 229,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-verticals-cover3-42",
+      "file": "shotgun-verticals-cover3-42.json.gz",
+      "sha256": "b51425654c6bc2ac29ee3fcc2cf0a00ad8838895ce8946b355ecc7d6110403af",
+      "outcome": {
+        "eventKind": "QuarterbackSacked",
+        "yardsFromLos": -6.9170237,
+        "yardsFromLosb": "c0dd5842",
+        "ballPossessor": 1,
+        "tickCount": 203,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "i-form-iso-cover1-42",
+      "file": "i-form-iso-cover1-42.json.gz",
+      "sha256": "a9fc319297c50a242ed3f9dc7e61c50646aa86d5df24584dafc9c0ea867fa8d0",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 19.56795,
+        "yardsFromLosb": "419c8b29",
+        "ballPossessor": 2,
+        "tickCount": 265,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "redzone-bunch-snag-cover2-42",
+      "file": "redzone-bunch-snag-cover2-42.json.gz",
+      "sha256": "d285880fbe64e7820dc5330ef96e965af3104a4a49e52e9ffa1945b123569f74",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 4.624382,
+        "yardsFromLosb": "4093faf0",
+        "ballPossessor": 4,
+        "tickCount": 199,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "pistol-pa-crossers-cover3-blitz-42",
+      "file": "pistol-pa-crossers-cover3-blitz-42.json.gz",
+      "sha256": "ed9fb5fc95fb6107f6fc09aa0f2857e0bb9121fc07e082efdb941380d929fc72",
+      "outcome": {
+        "eventKind": "BallOut",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 189,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-dagger-nickel-double-mug-cover0-42",
+      "file": "shotgun-dagger-nickel-double-mug-cover0-42.json.gz",
+      "sha256": "8b5a53860e5196d9e2c5b1c3ccd2e7309449c3e46942e96dcd4b3eb4af87bd6a",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 185,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-bubble-rpo-cover3-42",
+      "file": "shotgun-bubble-rpo-cover3-42.json.gz",
+      "sha256": "06c495151ea98fb9031c75a8676affdf98a3c4d455eb2d7dbb420f5c869ea463",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": -2.5915015,
+        "yardsFromLosb": "c025db29",
+        "ballPossessor": 2,
+        "tickCount": 167,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-levels-cover1-blitz-42",
+      "file": "shotgun-levels-cover1-blitz-42.json.gz",
+      "sha256": "cbac9ad0ca9a79994e57e80c607c81648c66c8274643199c57c3608b3974746e",
+      "outcome": {
+        "eventKind": "QuarterbackSacked",
+        "yardsFromLos": -6.4096193,
+        "yardsFromLosb": "c0cd1b9a",
+        "ballPossessor": 1,
+        "tickCount": 131,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-outside-zone-dime-quarters-42",
+      "file": "shotgun-outside-zone-dime-quarters-42.json.gz",
+      "sha256": "5b8cdfefb944330fafcf15de13b1a9a3ff445e04bb127c67bf881520993d98da",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 10.943191,
+        "yardsFromLosb": "412f174f",
+        "ballPossessor": 2,
+        "tickCount": 212,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-bunch-spot-cover2-42",
+      "file": "shotgun-bunch-spot-cover2-42.json.gz",
+      "sha256": "433b23e9a54f60f40f556f843e9b23e871221e813c0cd3a422c352d3c3c3aa86",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 5.0872445,
+        "yardsFromLosb": "40a2cab5",
+        "ballPossessor": 4,
+        "tickCount": 212,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "singleback-pa-sail-cover3-42",
+      "file": "singleback-pa-sail-cover3-42.json.gz",
+      "sha256": "90ccf7eb7c95d801cbcf1ec751cddd3685bb3a88ec22ed7310e4f84a67c06d4f",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 12.452666,
+        "yardsFromLosb": "41473e1f",
+        "ballPossessor": 4,
+        "tickCount": 247,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "empty-choice-cover1-73",
+      "file": "empty-choice-cover1-73.json.gz",
+      "sha256": "cba852c22558988252dd5677c169bb693a1833a796793a1b98d5b141c8a92622",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 246,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-slants-cover2-73",
+      "file": "shotgun-slants-cover2-73.json.gz",
+      "sha256": "a98d53adf7c21bd4d49711ea58de41fd918ca39bafac103fb177b8c77d718a1e",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 216,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-rb-screen-cover1-blitz-73",
+      "file": "shotgun-rb-screen-cover1-blitz-73.json.gz",
+      "sha256": "4190fc856ddd742b0b4cf70d31a55b9b852be31d9852565b88fca49c591c57f4",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 200,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "singleback-play-action-cover3-73",
+      "file": "singleback-play-action-cover3-73.json.gz",
+      "sha256": "f7a6c8c86f67ec8651f37c560bdd17ebb58bb7492394f6b6702c972295dc5d20",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 281,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-inside-zone-nickel-double-mug-cover0-73",
+      "file": "shotgun-inside-zone-nickel-double-mug-cover0-73.json.gz",
+      "sha256": "2e4ca93a2785662d13b86d984eef50bdbe043bb8b30e3caf1ff0b32c383676d5",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 0.1514724,
+        "yardsFromLosb": "3e1b1b95",
+        "ballPossessor": 2,
+        "tickCount": 206,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "pistol-rpo-glance-dime-quarters-73",
+      "file": "pistol-rpo-glance-dime-quarters-73.json.gz",
+      "sha256": "08beba1470162e0c59b709ef93a20c277a4eaab6af528849e013d501e5ba99bd",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": -0.839442,
+        "yardsFromLosb": "bf56e5ac",
+        "ballPossessor": 2,
+        "tickCount": 168,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-mesh-dime-quarters-73",
+      "file": "shotgun-mesh-dime-quarters-73.json.gz",
+      "sha256": "efd06803445f0d61fddaac891e847989a63e98f122f327b3477defee3a8bd4c7",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 18.583967,
+        "yardsFromLosb": "4194abf7",
+        "ballPossessor": 4,
+        "tickCount": 210,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-verticals-cover3-73",
+      "file": "shotgun-verticals-cover3-73.json.gz",
+      "sha256": "75a3510f837d0197bd8f4d55c781c760488a4b1803722a82284b8d9943c06d43",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 291,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "i-form-iso-cover1-73",
+      "file": "i-form-iso-cover1-73.json.gz",
+      "sha256": "56f71406bbc6e9c10abf208d7362c3519a44fe93b98a9070b79065bb90bd26a3",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 20.066984,
+        "yardsFromLosb": "41a0892f",
+        "ballPossessor": 2,
+        "tickCount": 257,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "redzone-bunch-snag-cover2-73",
+      "file": "redzone-bunch-snag-cover2-73.json.gz",
+      "sha256": "a10e2a7e940462c4efadee9663a5a776d835a6e38317499218459cf7df652504",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 4.4715686,
+        "yardsFromLosb": "408f1717",
+        "ballPossessor": 4,
+        "tickCount": 197,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "pistol-pa-crossers-cover3-blitz-73",
+      "file": "pistol-pa-crossers-cover3-blitz-73.json.gz",
+      "sha256": "d40d95d948e1480c241b0300acf83f0524b251ecd72fa129c1a84ab4c4f739e1",
+      "outcome": {
+        "eventKind": "Touchdown",
+        "yardsFromLos": 9.000437,
+        "yardsFromLosb": "411001ca",
+        "ballPossessor": 4,
+        "tickCount": 183,
+        "deadBallReason": "GoalLine",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-dagger-nickel-double-mug-cover0-73",
+      "file": "shotgun-dagger-nickel-double-mug-cover0-73.json.gz",
+      "sha256": "f985cf85d442383e0dfe931b08c4a1b5cae97ca69e62f923a5a82cb54074330e",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 226,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-bubble-rpo-cover3-73",
+      "file": "shotgun-bubble-rpo-cover3-73.json.gz",
+      "sha256": "25a55f37248a859d3042a8f8149c8173e261562ef6f81a0fa9e8193f5dd21f12",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 1.5851374,
+        "yardsFromLosb": "3fcae5c8",
+        "ballPossessor": 6,
+        "tickCount": 83,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-levels-cover1-blitz-73",
+      "file": "shotgun-levels-cover1-blitz-73.json.gz",
+      "sha256": "f3c941db1c6bb3619b9bff89ce2cef4097636257c1994c1f373bb19b11f6612a",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 209,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-outside-zone-dime-quarters-73",
+      "file": "shotgun-outside-zone-dime-quarters-73.json.gz",
+      "sha256": "7c04e2b306b7bd7c919ef9dff139a0b80e2f1e1fe8cd0f7e5446c4b8927d6bd3",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 6.451726,
+        "yardsFromLosb": "40ce748a",
+        "ballPossessor": 2,
+        "tickCount": 206,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-bunch-spot-cover2-73",
+      "file": "shotgun-bunch-spot-cover2-73.json.gz",
+      "sha256": "600e9834056e4b2310822d219f7b6e5a0f748e68b5272faaace4c17c91e67852",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 194,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "singleback-pa-sail-cover3-73",
+      "file": "singleback-pa-sail-cover3-73.json.gz",
+      "sha256": "51a8b799cc010170e1e553572d0dd5ed26c6cac5ee65068cc10b8c4766a0b2c6",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 306,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "empty-choice-cover1-199",
+      "file": "empty-choice-cover1-199.json.gz",
+      "sha256": "8e29e1077347dfb9304c4e443c3c1e7998276017d9a8e5999f667201b86c7879",
+      "outcome": {
+        "eventKind": "BallOut",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 255,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-slants-cover2-199",
+      "file": "shotgun-slants-cover2-199.json.gz",
+      "sha256": "08c32fd027dd6ddb55be0e82ed8e31d0f933caeef5ebcb3786f0b19d0666179c",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 7.5069523,
+        "yardsFromLosb": "40f038f4",
+        "ballPossessor": 2,
+        "tickCount": 302,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-rb-screen-cover1-blitz-199",
+      "file": "shotgun-rb-screen-cover1-blitz-199.json.gz",
+      "sha256": "5292ad86b3e3c6bfe2096473ba2f8749f1c658c8e1c802ef127991c1978c78be",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 215,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "singleback-play-action-cover3-199",
+      "file": "singleback-play-action-cover3-199.json.gz",
+      "sha256": "4ee813182864eb98ef57260f2aba1e8b02c8c4d2bf682b0b5c1fadafd54c00e2",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 301,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-inside-zone-nickel-double-mug-cover0-199",
+      "file": "shotgun-inside-zone-nickel-double-mug-cover0-199.json.gz",
+      "sha256": "4fc0a0f49161c3accb010adcd3e445554ee2e97e6e1ba6ff6b50bb7b1d86c5ed",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": -2.823119,
+        "yardsFromLosb": "c034adfb",
+        "ballPossessor": 2,
+        "tickCount": 128,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "pistol-rpo-glance-dime-quarters-199",
+      "file": "pistol-rpo-glance-dime-quarters-199.json.gz",
+      "sha256": "9322f4e2a804dd2c1447a589a424bc47a27412cff33bd02c62f079641929dd3a",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": -1.6310334,
+        "yardsFromLosb": "bfd0c5b4",
+        "ballPossessor": 2,
+        "tickCount": 135,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-mesh-dime-quarters-199",
+      "file": "shotgun-mesh-dime-quarters-199.json.gz",
+      "sha256": "946259c75e0767e61eb1202dbe37c27d5941768cf7f23ad5450c9c581eacb311",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 230,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-verticals-cover3-199",
+      "file": "shotgun-verticals-cover3-199.json.gz",
+      "sha256": "7a113439625ecfa49ce390fe9c8a3d674c5565f669afb0be98d12f0cfc6c8e5c",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 306,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "i-form-iso-cover1-199",
+      "file": "i-form-iso-cover1-199.json.gz",
+      "sha256": "1f3220d7b708147195738f0eb3c706da362900adb62b3c712637ba12e9be70ca",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 3.1672072,
+        "yardsFromLosb": "404ab386",
+        "ballPossessor": 2,
+        "tickCount": 148,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "redzone-bunch-snag-cover2-199",
+      "file": "redzone-bunch-snag-cover2-199.json.gz",
+      "sha256": "2e10b88c6c9a298a57b9c4a241c94851e097807fe4af80740e490e896a9d2f70",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 4.3989124,
+        "yardsFromLosb": "408cc3e4",
+        "ballPossessor": 4,
+        "tickCount": 195,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "pistol-pa-crossers-cover3-blitz-199",
+      "file": "pistol-pa-crossers-cover3-blitz-199.json.gz",
+      "sha256": "b80e7c14a9e063faccff19f86b7076b45a1a6124c8bc42ea84f6962cc2fc62ab",
+      "outcome": {
+        "eventKind": "BallOut",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 204,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-dagger-nickel-double-mug-cover0-199",
+      "file": "shotgun-dagger-nickel-double-mug-cover0-199.json.gz",
+      "sha256": "6d2de1ce067f1aec1b9c27f72f4cb123f4de312d659f7a01ca01660561319cb6",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 240,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-bubble-rpo-cover3-199",
+      "file": "shotgun-bubble-rpo-cover3-199.json.gz",
+      "sha256": "36c53482781f6c6cc950d9047f48c9387d416ba40e705bc52fbe5cbd1ce76a0f",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": 0,
+        "yardsFromLosb": "00000000",
+        "ballPossessor": null,
+        "tickCount": 105,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-levels-cover1-blitz-199",
+      "file": "shotgun-levels-cover1-blitz-199.json.gz",
+      "sha256": "1e8e090dfb22f8ff19b6f6c7dd8e9805654dc0de85e3ac282bbc86dfacf765ac",
+      "outcome": {
+        "eventKind": "QuarterbackSacked",
+        "yardsFromLos": -6.233257,
+        "yardsFromLosb": "c0c776d7",
+        "ballPossessor": 1,
+        "tickCount": 129,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-outside-zone-dime-quarters-199",
+      "file": "shotgun-outside-zone-dime-quarters-199.json.gz",
+      "sha256": "5911375b3b91a101b5c64e7e96f531deb2a9fec55c57d52d9b04ff76228797ea",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 4.359806,
+        "yardsFromLosb": "408b8388",
+        "ballPossessor": 2,
+        "tickCount": 158,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "shotgun-bunch-spot-cover2-199",
+      "file": "shotgun-bunch-spot-cover2-199.json.gz",
+      "sha256": "73d8b8b687ca8913b7089759f08ea22bbd61b0ddb73d444ee8add6cdcb9b1654",
+      "outcome": {
+        "eventKind": "CarrierDowned",
+        "yardsFromLos": 20.067146,
+        "yardsFromLosb": "41a08984",
+        "ballPossessor": 5,
+        "tickCount": 215,
+        "deadBallReason": "DownByContact",
+        "nextPossessionTeam": "Home"
+      }
+    },
+    {
+      "id": "singleback-pa-sail-cover3-199",
+      "file": "singleback-pa-sail-cover3-199.json.gz",
+      "sha256": "0bd531d032181d3291a9e604d86b33571ce4221671440795c860d65bcc5faced",
+      "outcome": {
+        "eventKind": "BallGrounded",
+        "yardsFromLos": -0,
+        "yardsFromLosb": "80000000",
+        "ballPossessor": null,
+        "tickCount": 325,
+        "deadBallReason": "IncompletePass",
+        "nextPossessionTeam": "Home"
+      }
+    }
+  ]
+}

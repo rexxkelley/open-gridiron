@@ -1,0 +1,1722 @@
+{
+  "format": "opengridiron.golden-vector",
+  "schemaVersion": 1,
+  "environment": "dotnet-10.0.3-win-x64",
+  "architecture": "X64",
+  "table": {
+    "branches": [
+      "held",
+      "free-flight-default-spiral",
+      "free-flight-explicit-spin",
+      "swept-ground-bounce",
+      "immediate-bounce",
+      "swept-positive-x-wall",
+      "swept-negative-y-wall",
+      "already-outside",
+      "rolling",
+      "rolling-wall",
+      "settled",
+      "predict-zero-time",
+      "predict-partial-substep",
+      "predict-multiple-substeps",
+      "predict-vacuum"
+    ],
+    "steps": [
+      {
+        "branch": "held",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 1.2,
+              "zb": "3f99999a"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Possessed",
+            "owner": {
+              "value": 1
+            },
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 1.2,
+              "zb": "3f99999a"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 1.2,
+            "zb": "3f99999a"
+          },
+          "sweepEnd": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 1.2,
+            "zb": "3f99999a"
+          },
+          "groundContact": false,
+          "outOfBounds": false,
+          "sweepSeconds": 0,
+          "sweepSecondsb": "00000000"
+        }
+      },
+      {
+        "branch": "free-flight-default-spiral",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 2,
+              "zb": "40000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 8,
+              "xb": "41000000",
+              "y": 1,
+              "yb": "3f800000",
+              "z": 3,
+              "zb": "40400000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 0.13326189,
+              "xb": "3e0875ce",
+              "y": 0.016657736,
+              "yb": "3c8875ce",
+              "z": 2.0486119,
+              "zb": "40031c75"
+            },
+            "velocityMetersPerSecond": {
+              "x": 7.9914346,
+              "xb": "40ffb9d5",
+              "y": 0.9989293,
+              "yb": "3f7fb9d5",
+              "z": 2.8334312,
+              "zb": "403556f0"
+            },
+            "orientation": {
+              "x": 0.39708027,
+              "xb": "3ecb4e1b",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 0.9177839,
+              "wb": "3f6af3e3"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 49,
+              "xb": "42440000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "sweepEnd": {
+            "x": 0.13326189,
+            "xb": "3e0875ce",
+            "y": 0.016657736,
+            "yb": "3c8875ce",
+            "z": 2.0486119,
+            "zb": "40031c75"
+          },
+          "groundContact": false,
+          "outOfBounds": false,
+          "sweepSeconds": 0.016666668,
+          "sweepSecondsb": "3c888889"
+        }
+      },
+      {
+        "branch": "free-flight-explicit-spin",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 2,
+              "zb": "40000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 8,
+              "xb": "41000000",
+              "y": 1,
+              "yb": "3f800000",
+              "z": 3,
+              "zb": "40400000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 20,
+              "yb": "41a00000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0.13326189,
+              "xb": "3e0875ce",
+              "y": 0.016657736,
+              "yb": "3c8875ce",
+              "z": 2.0486119,
+              "zb": "40031c75"
+            },
+            "velocityMetersPerSecond": {
+              "x": 7.9914346,
+              "xb": "40ffb9d5",
+              "y": 0.9989293,
+              "yb": "3f7fb9d5",
+              "z": 2.8334312,
+              "zb": "403556f0"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0.16589613,
+              "yb": "3e29e0ad",
+              "z": 0,
+              "zb": "00000000",
+              "w": 0.98614323,
+              "wb": "3f7c73e2"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 20,
+              "yb": "41a00000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "sweepEnd": {
+            "x": 0.13326189,
+            "xb": "3e0875ce",
+            "y": 0.016657736,
+            "yb": "3c8875ce",
+            "z": 2.0486119,
+            "zb": "40031c75"
+          },
+          "groundContact": false,
+          "outOfBounds": false,
+          "sweepSeconds": 0.016666668,
+          "sweepSecondsb": "3c888889"
+        }
+      },
+      {
+        "branch": "swept-ground-bounce",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.126,
+              "zb": "3e010625"
+            },
+            "velocityMetersPerSecond": {
+              "x": 2,
+              "xb": "40000000",
+              "y": 1,
+              "yb": "3f800000",
+              "z": -8,
+              "zb": "c1000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 20,
+              "zb": "41a00000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 0.009969613,
+              "xb": "3c235796",
+              "y": 0.0049848063,
+              "yb": "3ba35796",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 3.379481,
+              "zb": "4058496b"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.04983519,
+              "zb": "3d4c1ffc",
+              "w": 0.9987575,
+              "wb": "3f7fae92"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 13.5,
+              "zb": "41580000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.126,
+            "zb": "3e010625"
+          },
+          "sweepEnd": {
+            "x": 0.009969613,
+            "xb": "3c235796",
+            "y": 0.0049848063,
+            "yb": "3ba35796",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "groundContact": true,
+          "outOfBounds": false,
+          "sweepSeconds": 0.004985584,
+          "sweepSecondsb": "3ba35e1c"
+        }
+      },
+      {
+        "branch": "immediate-bounce",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 2,
+              "xb": "40000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": -2,
+              "zb": "c0000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.15400016,
+              "xb": "3e1db238",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.84,
+              "zb": "3f570a3d"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "sweepEnd": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "groundContact": true,
+          "outOfBounds": false,
+          "sweepSeconds": 0,
+          "sweepSecondsb": "00000000"
+        }
+      },
+      {
+        "branch": "swept-positive-x-wall",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 4.95,
+              "xb": "409e6666",
+              "y": 0,
+              "yb": "00000000",
+              "z": 2,
+              "zb": "40000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 14,
+              "xb": "41600000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 1,
+              "zb": "3f800000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 4.9999986,
+              "xb": "409ffffd",
+              "y": 0,
+              "yb": "00000000",
+              "z": 2.0035088,
+              "zb": "4000397d"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0.08740271,
+              "xb": "3db30031",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 0.9961731,
+              "wb": "3f7f0533"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 4.95,
+            "xb": "409e6666",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "sweepEnd": {
+            "x": 4.9999986,
+            "xb": "409ffffd",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2.0035088,
+            "zb": "4000397d"
+          },
+          "groundContact": false,
+          "outOfBounds": true,
+          "sweepSeconds": 0.0035720156,
+          "sweepSecondsb": "3b6a187a"
+        }
+      },
+      {
+        "branch": "swept-negative-y-wall",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": -5.96,
+              "yb": "c0beb852",
+              "z": 2,
+              "zb": "40000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": -9,
+              "yb": "c1100000",
+              "z": 1,
+              "zb": "3f800000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "InFlight",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": -6,
+              "yb": "c0c00000",
+              "z": 2.0043476,
+              "zb": "4000473b"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0.10868992,
+              "xb": "3dde98d2",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 0.9940757,
+              "wb": "3f7e7bbf"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -5.96,
+            "yb": "c0beb852",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "sweepEnd": {
+            "x": 0,
+            "xb": "00000000",
+            "y": -6,
+            "yb": "c0c00000",
+            "z": 2.0043476,
+            "zb": "4000473b"
+          },
+          "groundContact": false,
+          "outOfBounds": true,
+          "sweepSeconds": 0.004445105,
+          "sweepSecondsb": "3b91a83e"
+        }
+      },
+      {
+        "branch": "already-outside",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 5.01,
+              "xb": "40a051ec",
+              "y": 0,
+              "yb": "00000000",
+              "z": 2,
+              "zb": "40000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 1,
+              "xb": "3f800000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 5,
+              "xb": "40a00000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 2,
+              "zb": "40000000"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 5.01,
+            "xb": "40a051ec",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "sweepEnd": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "groundContact": false,
+          "outOfBounds": true,
+          "sweepSeconds": 0,
+          "sweepSecondsb": "00000000"
+        }
+      },
+      {
+        "branch": "rolling",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 2,
+              "xb": "40000000",
+              "y": 1,
+              "yb": "3f800000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 1,
+              "yb": "3f800000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0.032541476,
+              "xb": "3d054a36",
+              "y": 0.016270738,
+              "yb": "3c854a36",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 1.9049773,
+              "xb": "3ff3d64c",
+              "y": 0.95248866,
+              "yb": "3f73d64c",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0.008333229,
+              "yb": "3c088819",
+              "z": 0,
+              "zb": "00000000",
+              "w": 0.9999653,
+              "wb": "3f7ffdba"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0.95000005,
+              "yb": "3f733334",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "sweepEnd": {
+            "x": 0.032541476,
+            "xb": "3d054a36",
+            "y": 0.016270738,
+            "yb": "3c854a36",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "groundContact": false,
+          "outOfBounds": false,
+          "sweepSeconds": 0.01666665,
+          "sweepSecondsb": "3c888880"
+        }
+      },
+      {
+        "branch": "rolling-wall",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 4.98,
+              "xb": "409f5c29",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 5,
+              "xb": "40a00000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 1,
+              "yb": "3f800000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 5,
+              "xb": "40a00000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0.0020051345,
+              "yb": "3b036893",
+              "z": 0,
+              "zb": "00000000",
+              "w": 0.99999803,
+              "wb": "3f7fffdf"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 4.98,
+            "xb": "409f5c29",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "sweepEnd": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "groundContact": false,
+          "outOfBounds": true,
+          "sweepSeconds": 0.0040102713,
+          "sweepSecondsb": "3b836898"
+        }
+      },
+      {
+        "branch": "settled",
+        "input": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0.02,
+              "xb": "3ca3d70a",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "halfExtents": {
+            "x": 5,
+            "xb": "40a00000",
+            "y": 6,
+            "yb": "40c00000"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889"
+        },
+        "output": {
+          "ball": {
+            "id": {
+              "value": 1
+            },
+            "phase": "Loose",
+            "owner": null,
+            "positionMeters": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0.086,
+              "zb": "3db020c5"
+            },
+            "velocityMetersPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            },
+            "orientation": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000",
+              "w": 1,
+              "wb": "3f800000"
+            },
+            "angularVelocityRadiansPerSecond": {
+              "x": 0,
+              "xb": "00000000",
+              "y": 0,
+              "yb": "00000000",
+              "z": 0,
+              "zb": "00000000"
+            }
+          },
+          "sweepStart": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "sweepEnd": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 0.086,
+            "zb": "3db020c5"
+          },
+          "groundContact": false,
+          "outOfBounds": false,
+          "sweepSeconds": 0,
+          "sweepSecondsb": "00000000"
+        }
+      }
+    ],
+    "predictions": [
+      {
+        "branch": "predict-zero-time",
+        "input": {
+          "origin": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "velocity": {
+            "x": 22,
+            "xb": "41b00000",
+            "y": -3,
+            "yb": "c0400000",
+            "z": 8,
+            "zb": "41000000"
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889",
+          "seconds": 0,
+          "secondsb": "00000000"
+        },
+        "output": {
+          "x": 0,
+          "xb": "00000000",
+          "y": 0,
+          "yb": "00000000",
+          "z": 2,
+          "zb": "40000000"
+        }
+      },
+      {
+        "branch": "predict-partial-substep",
+        "input": {
+          "origin": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "velocity": {
+            "x": 22,
+            "xb": "41b00000",
+            "y": -3,
+            "yb": "c0400000",
+            "z": 8,
+            "zb": "41000000"
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889",
+          "seconds": 0.003,
+          "secondsb": "3b449ba6"
+        },
+        "output": {
+          "x": 0.06598249,
+          "xb": "3d8721d4",
+          "y": -0.008997613,
+          "yb": "bc136ab9",
+          "z": 2.0239496,
+          "zb": "40018864"
+        }
+      },
+      {
+        "branch": "predict-multiple-substeps",
+        "input": {
+          "origin": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "velocity": {
+            "x": 22,
+            "xb": "41b00000",
+            "y": -3,
+            "yb": "c0400000",
+            "z": 8,
+            "zb": "41000000"
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0.0075,
+            "quadraticDragb": "3bf5c28f",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889",
+          "seconds": 1.143,
+          "secondsb": "3f924dd3"
+        },
+        "output": {
+          "x": 22.970947,
+          "xb": "41b7c480",
+          "y": -3.1324027,
+          "yb": "c0487949",
+          "z": 4.3065763,
+          "zb": "4089cf79"
+        }
+      },
+      {
+        "branch": "predict-vacuum",
+        "input": {
+          "origin": {
+            "x": 0,
+            "xb": "00000000",
+            "y": 0,
+            "yb": "00000000",
+            "z": 2,
+            "zb": "40000000"
+          },
+          "velocity": {
+            "x": 22,
+            "xb": "41b00000",
+            "y": -3,
+            "yb": "c0400000",
+            "z": 8,
+            "zb": "41000000"
+          },
+          "properties": {
+            "massKilograms": 0.411,
+            "massKilogramsb": "3ed26e98",
+            "lengthMeters": 0.28,
+            "lengthMetersb": "3e8f5c29",
+            "radiusMeters": 0.086,
+            "radiusMetersb": "3db020c5",
+            "gravityMetersPerSecondSquared": 9.80665,
+            "gravityMetersPerSecondSquaredb": "411ce80a",
+            "quadraticDrag": 0,
+            "quadraticDragb": "00000000",
+            "spiralRadiansPerSecond": 49,
+            "spiralRadiansPerSecondb": "42440000",
+            "restitution": 0.42,
+            "restitutionb": "3ed70a3d",
+            "groundFriction": 0.65,
+            "groundFrictionb": "3f266666"
+          },
+          "dt": 0.016666668,
+          "dtb": "3c888889",
+          "seconds": 0.6,
+          "secondsb": "3f19999a"
+        },
+        "output": {
+          "x": 13.200009,
+          "xb": "4153333d",
+          "y": -1.7999997,
+          "yb": "bfe66664",
+          "z": 5.0347996,
+          "zb": "40a11d14"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "playlab-core"
+description = "Deterministic no_std core of the OpenGridiron PlayLab port."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libm.workspace = true

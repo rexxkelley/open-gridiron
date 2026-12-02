@@ -1,0 +1,27 @@
+# Determinism rules (D-006, D-008). Transcendentals and sqrt go through playlab_core::num (libm).
+disallowed-methods = [
+    { path = "f32::sin", reason = "use playlab_core::num::sinf (D-006)" },
+    { path = "f64::sin", reason = "use playlab_core::num::sin (D-006)" },
+    { path = "f32::cos", reason = "use playlab_core::num::cosf (D-006)" },
+    { path = "f64::cos", reason = "use playlab_core::num::cos (D-006)" },
+    { path = "f32::tan", reason = "use playlab_core::num::tanf (D-006)" },
+    { path = "f64::tan", reason = "use playlab_core::num::tan (D-006)" },
+    { path = "f32::atan2", reason = "use playlab_core::num::atan2f (D-006)" },
+    { path = "f64::atan2", reason = "use playlab_core::num::atan2 (D-006)" },
+    { path = "f32::acos", reason = "use playlab_core::num::acosf (D-006)" },
+    { path = "f64::acos", reason = "use playlab_core::num::acos (D-006)" },
+    { path = "f32::exp", reason = "use playlab_core::num::expf (D-006)" },
+    { path = "f64::exp", reason = "use playlab_core::num::exp (D-006)" },
+    { path = "f32::powf", reason = "use playlab_core::num::powf (D-006)" },
+    { path = "f64::powf", reason = "use playlab_core::num::pow (D-006)" },
+    { path = "f32::ln", reason = "use playlab_core::num::logf (D-006)" },
+    { path = "f64::ln", reason = "use playlab_core::num::log (D-006)" },
+    { path = "f32::sqrt", reason = "use playlab_core::num::sqrtf (single audit point, D-006)" },
+    { path = "f64::sqrt", reason = "use playlab_core::num::sqrt (single audit point, D-006)" },
+    { path = "f32::mul_add", reason = "fusing changes rounding; no FMA unless C# fuses (D-006)" },
+    { path = "f64::mul_add", reason = "fusing changes rounding; no FMA unless C# fuses (D-006)" },
+]
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "nondeterministic iteration order (D-008); use BTreeMap or Vec" },
+    { path = "std::collections::HashSet", reason = "nondeterministic iteration order (D-008); use BTreeSet or Vec" },
+]

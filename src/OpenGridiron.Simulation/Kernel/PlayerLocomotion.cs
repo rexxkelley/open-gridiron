@@ -57,7 +57,8 @@ internal static class PlayerLocomotion
     }
 
     internal static PlayerSnapshot Advance(PlayerSnapshot previous, MoveIntent intent,
-        PlayerPhysicalProperties physical, float stepSeconds, Vector2 halfExtents, bool carrierBurst = false)
+        PlayerPhysicalProperties physical, float stepSeconds, Vector2 halfExtents, bool carrierBurst = false,
+        Action<LocomotionBranch>? observe = null)
     {
         var input = new Vector2(intent.Longitudinal, intent.Lateral);
         var velocity = new Vector2(previous.VelocityMetersPerSecond.X, previous.VelocityMetersPerSecond.Y);
@@ -65,6 +66,7 @@ internal static class PlayerLocomotion
         float speed = velocity.Length();
         if (inputLength <= SpeedEpsilon && velocity == Vector2.Zero)
         {
+            observe?.Invoke(LocomotionBranch.Rest);
             return previous;
         }
 
@@ -80,13 +82,20 @@ internal static class PlayerLocomotion
             Vector2 desired = input / inputLength;
             float cosine = speed > PivotSpeed ? Vector2.Dot(velocity / speed, desired) : 1f;
             plant = Plant(cosine);
+            observe?.Invoke(plant == 0 ? LocomotionBranch.NoPlant :
+                plant == 1 ? LocomotionBranch.FullPlant : LocomotionBranch.PartialPlant);
             if (!intent.KeepFacing)
             {
                 double offset = FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(desired.Y, desired.X) - heading);
                 float carve = 1 - (1 - HeadingSteeringAtFullSpeed) * speedFraction;
                 float steer = MathF.Max(carve, carve + (PlantHeadingSteering - carve) * plant);
                 float turn = physical.TurnRateRadiansPerSecond * steer * stepSeconds;
+                observe?.Invoke(Math.Abs(offset) > turn ? LocomotionBranch.TurnLimited : LocomotionBranch.TurnReached);
                 heading = FieldCoordinates.NormalizeHeadingRadians(heading + Math.Clamp(offset, -turn, turn));
+            }
+            else
+            {
+                observe?.Invoke(LocomotionBranch.KeepFacing);
             }
 
             var facing = new Vector2((float)Math.Cos(heading), (float)Math.Sin(heading));
@@ -95,8 +104,14 @@ internal static class PlayerLocomotion
             {
                 forwardCap = physical.MaxSprintSpeedMetersPerSecond;
                 accelerationScale = carrierBurst ? CarrierBurstScale : 1f;
+                observe?.Invoke(carrierBurst ? LocomotionBranch.CarrierBurst : LocomotionBranch.Sprint);
+            }
+            else if (observe is not null && intent.Sprint)
+            {
+                observe(LocomotionBranch.SprintDenied);
             }
 
+            observe?.Invoke(alignment >= 0 ? LocomotionBranch.ForwardOrSide : LocomotionBranch.Backpedal);
             float directionalCap = alignment >= 0
                 ? forwardCap * (SideSpeedRatio + (1 - SideSpeedRatio) * alignment)
                 : forwardCap * (SideSpeedRatio + (SideSpeedRatio - ReverseSpeedRatio) * alignment);
@@ -104,13 +119,18 @@ internal static class PlayerLocomotion
         }
 
         velocity += VelocityChange(velocity, speed, target, physical, stepSeconds, steering,
-            accelerationScale, plant);
+            accelerationScale, plant, observe);
         // Existing sprint momentum survives a reduced cap. Steering cannot add speed above it.
         float maximumSpeed = MathF.Min(physical.MaxSprintSpeedMetersPerSecond, MathF.Max(speed, forwardCap));
         float nextSpeed = velocity.Length();
         if (nextSpeed > maximumSpeed)
         {
+            observe?.Invoke(LocomotionBranch.SpeedRescale);
             velocity *= maximumSpeed / nextSpeed;
+        }
+        if (observe is not null && speed > forwardCap && nextSpeed > forwardCap && velocity.Length() > forwardCap)
+        {
+            observe(LocomotionBranch.MomentumAboveRunCap);
         }
 
         var position = new Vector2(previous.PositionMeters.X, previous.PositionMeters.Y);
@@ -118,11 +138,13 @@ internal static class PlayerLocomotion
         position = Vector2.Clamp(proposed, -halfExtents, halfExtents);
         if ((position.X >= halfExtents.X && velocity.X > 0) || (position.X <= -halfExtents.X && velocity.X < 0))
         {
+            observe?.Invoke(LocomotionBranch.ClampX);
             velocity.X = 0;
         }
 
         if ((position.Y >= halfExtents.Y && velocity.Y > 0) || (position.Y <= -halfExtents.Y && velocity.Y < 0))
         {
+            observe?.Invoke(LocomotionBranch.ClampY);
             velocity.Y = 0;
         }
 
@@ -131,14 +153,16 @@ internal static class PlayerLocomotion
     }
 
     private static Vector2 VelocityChange(Vector2 velocity, float speed, Vector2 target,
-        PlayerPhysicalProperties physical, float stepSeconds, float steering, float accelerationScale, float plant)
+        PlayerPhysicalProperties physical, float stepSeconds, float steering, float accelerationScale, float plant,
+        Action<LocomotionBranch>? observe)
     {
         float acceleration = physical.AccelerationMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
         float braking = physical.BrakingMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
         Vector2 difference = target - velocity;
         if (speed <= SpeedEpsilon)
         {
-            return ClampLength(difference, target == Vector2.Zero ? braking : acceleration * accelerationScale);
+            observe?.Invoke(LocomotionBranch.NearRest);
+            return ClampLength(difference, target == Vector2.Zero ? braking : acceleration * accelerationScale, observe);
         }
 
         Vector2 travel = velocity / speed;
@@ -146,6 +170,7 @@ internal static class PlayerLocomotion
         if (target == Vector2.Zero)
         {
             // Releasing the stick is a controlled stop at the athlete's braking rate, not a plant.
+            observe?.Invoke(speed <= braking ? LocomotionBranch.BrakeToRest : LocomotionBranch.Brake);
             return speed <= braking ? -velocity : -travel * braking;
         }
 
@@ -154,6 +179,7 @@ internal static class PlayerLocomotion
         float planted = braking * planting;
         if (speed > PivotSpeed && targetAlongTravel < SharpCutAlignment * target.Length())
         {
+            observe?.Invoke(speed <= planted ? LocomotionBranch.ReversalToRest : LocomotionBranch.Reversal);
             return speed <= planted ? -velocity : -travel * planted;
         }
 
@@ -168,7 +194,8 @@ internal static class PlayerLocomotion
         if (drive >= 0)
         {
             // Propulsion along the line runs alongside the plant; it is limited by acceleration, not by grip.
-            Vector2 cancel = ClampLength(-offLine, grip);
+            observe?.Invoke(LocomotionBranch.Propulsion);
+            Vector2 cancel = ClampLength(-offLine, grip, observe);
             float push = acceleration * accelerationScale + CutMomentumRetention * cancel.Length();
             return cancel + line * MathF.Min(drive, push);
         }
@@ -179,8 +206,13 @@ internal static class PlayerLocomotion
         float totalUse = MathF.Sqrt(slowUse * slowUse + gripUse.LengthSquared());
         if (totalUse > 1)
         {
+            observe?.Invoke(LocomotionBranch.FrictionEllipseLimited);
             slowUse /= totalUse;
             gripUse /= totalUse;
+        }
+        else
+        {
+            observe?.Invoke(LocomotionBranch.FrictionEllipseWithinBudget);
         }
 
         return line * (planted * slowUse) + gripUse * grip;
@@ -208,9 +240,19 @@ internal static class PlayerLocomotion
         return MathF.Sqrt(grip * grip + push * push) * physical.GroundTraction;
     }
 
-    private static Vector2 ClampLength(Vector2 value, float limit)
+    private static Vector2 ClampLength(Vector2 value, float limit, Action<LocomotionBranch>? observe)
     {
         float length = value.Length();
+        observe?.Invoke(length > limit ? LocomotionBranch.LengthLimited : LocomotionBranch.LengthWithinBudget);
         return length > limit ? value * (limit / length) : value;
     }
+}
+
+// Fixture coverage only. Production callers leave the observer null.
+internal enum LocomotionBranch
+{
+    Rest, NearRest, NoPlant, PartialPlant, FullPlant, TurnLimited, TurnReached, KeepFacing, Sprint, CarrierBurst,
+    SprintDenied, ForwardOrSide, Backpedal, BrakeToRest, Brake, ReversalToRest, Reversal, Propulsion,
+    FrictionEllipseLimited, FrictionEllipseWithinBudget, LengthLimited, LengthWithinBudget,
+    SpeedRescale, MomentumAboveRunCap, ClampX, ClampY
 }
