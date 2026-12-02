@@ -164,14 +164,29 @@ public static class ForwardPassEligibility
     }
 
     /// <summary>
-    /// Evaluates authoritative forward-pass eligibility for the quarterback on a committed play snapshot.
-    /// Both the simulation and client presentation consume this exact evaluation.
+    /// Evaluates forward-pass eligibility for the quarterback on a committed play snapshot. A snapshot-only caller
+    /// (presentation) has no crossing latch, so a published Scramble trace also counts as a crossing.
     /// </summary>
     public static ForwardPassState Evaluate(
         PlayOptions options,
         MatchSnapshot snapshot,
-        bool? previouslyCrossedLineOfScrimmage = null,
-        bool forwardPassThrown = false)
+        bool previouslyCrossedLineOfScrimmage = false,
+        bool forwardPassThrown = false) =>
+        EvaluateCore(options, snapshot, previouslyCrossedLineOfScrimmage ? true : null, forwardPassThrown);
+
+    /// <summary>
+    /// The authority's evaluation: its tracked crossing latch is used as-is, because escaping the pocket (a
+    /// Scramble trace) is not crossing the line (D-044 fix 2, D-058f).
+    /// </summary>
+    internal static ForwardPassState EvaluateAuthoritative(
+        PlayOptions options, MatchSnapshot snapshot, bool crossedLineOfScrimmage, bool forwardPassThrown) =>
+        EvaluateCore(options, snapshot, crossedLineOfScrimmage, forwardPassThrown);
+
+    private static ForwardPassState EvaluateCore(
+        PlayOptions options,
+        MatchSnapshot snapshot,
+        bool? previouslyCrossedLineOfScrimmage,
+        bool forwardPassThrown)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -240,9 +255,13 @@ public static class ForwardPassEligibility
     public static bool CanThrowForwardPass(
         PlayOptions options,
         MatchSnapshot snapshot,
-        bool? previouslyCrossedLineOfScrimmage = null,
+        bool previouslyCrossedLineOfScrimmage = false,
         bool forwardPassThrown = false) =>
         Evaluate(options, snapshot, previouslyCrossedLineOfScrimmage, forwardPassThrown).CanThrowForwardPass;
+
+    internal static bool CanThrowForwardPassAuthoritative(
+        PlayOptions options, MatchSnapshot snapshot, bool crossedLineOfScrimmage, bool forwardPassThrown) =>
+        EvaluateAuthoritative(options, snapshot, crossedLineOfScrimmage, forwardPassThrown).CanThrowForwardPass;
 
     /// <summary>
     /// Evaluates whether an untargeted throwaway intent (<see cref="BallIntent.Receiver"/> is null and
@@ -253,8 +272,21 @@ public static class ForwardPassEligibility
         PlayOptions options,
         MatchSnapshot snapshot,
         BallIntent intent,
-        bool? previouslyCrossedLineOfScrimmage = null,
-        bool forwardPassThrown = false)
+        bool previouslyCrossedLineOfScrimmage = false,
+        bool forwardPassThrown = false) =>
+        EvaluateThrowawayCore(options, snapshot, intent, previouslyCrossedLineOfScrimmage ? true : null,
+            forwardPassThrown);
+
+    internal static ThrowawayLegality EvaluateThrowawayAuthoritative(PlayOptions options, MatchSnapshot snapshot,
+        BallIntent intent, bool crossedLineOfScrimmage, bool forwardPassThrown) =>
+        EvaluateThrowawayCore(options, snapshot, intent, crossedLineOfScrimmage, forwardPassThrown);
+
+    private static ThrowawayLegality EvaluateThrowawayCore(
+        PlayOptions options,
+        MatchSnapshot snapshot,
+        BallIntent intent,
+        bool? previouslyCrossedLineOfScrimmage,
+        bool forwardPassThrown)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -263,7 +295,7 @@ public static class ForwardPassEligibility
             return ThrowawayLegality.IllegalNotPassEligible;
         }
 
-        ForwardPassState state = Evaluate(options, snapshot, previouslyCrossedLineOfScrimmage, forwardPassThrown);
+        ForwardPassState state = EvaluateCore(options, snapshot, previouslyCrossedLineOfScrimmage, forwardPassThrown);
         if (!state.CanThrowForwardPass)
         {
             return ThrowawayLegality.IllegalNotPassEligible;

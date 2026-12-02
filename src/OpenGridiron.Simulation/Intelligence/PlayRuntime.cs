@@ -183,18 +183,18 @@ internal sealed class PlayRuntime
         if (pass.Receiver is { } target)
         {
             return ForwardPassEligibility.IsEligibleReceiver(_options, target) &&
-                ForwardPassEligibility.CanThrowForwardPass(_options, committed,
+                ForwardPassEligibility.CanThrowForwardPassAuthoritative(_options, committed,
                     state.QuarterbackCrossedLineOfScrimmage, state.ForwardPassThrown);
         }
 
         if (ForwardPassEligibility.IsOutOfBoundsThrowaway(pass))
         {
-            ThrowawayLegality legality = ForwardPassEligibility.EvaluateThrowaway(_options, committed,
+            ThrowawayLegality legality = ForwardPassEligibility.EvaluateThrowawayAuthoritative(_options, committed,
                 pass, state.QuarterbackCrossedLineOfScrimmage, state.ForwardPassThrown);
             return ForwardPassEligibility.IsLegalThrowaway(legality);
         }
 
-        return ForwardPassEligibility.CanThrowForwardPass(_options, committed,
+        return ForwardPassEligibility.CanThrowForwardPassAuthoritative(_options, committed,
             state.QuarterbackCrossedLineOfScrimmage, state.ForwardPassThrown);
     }
 
