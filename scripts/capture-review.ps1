@@ -5,6 +5,7 @@
 param(
     [string]$OutDir = (Join-Path (Split-Path -Parent $PSScriptRoot) "TestResults/review-capture"),
     [int]$Frames = 7200,
+    [string]$Resolution = "1280x720",
     [string]$GodotExe = $env:OPENGRIDIRON_GODOT_EXE,
     [switch]$NoSheet
 )
@@ -31,7 +32,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # Godot logs "ObjectDB leaked" warnings to stderr; Windows PowerShell 5.1 treats that as fatal under "Stop".
 $ErrorActionPreference = "Continue"
 & $GodotExe --path (Join-Path $repoRoot "src/OpenGridiron.Client") `
-    --write-movie $movie --fixed-fps 30 --resolution 1280x720 `
+    --write-movie $movie --fixed-fps 30 --resolution $Resolution `
     -- --review-movie $OutDir --review-frames $Frames
 $ErrorActionPreference = "Stop"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
