@@ -199,6 +199,7 @@ public sealed partial class ExhibitionController : Node3D
             new Color(_bundle.AwayTeam.PrimaryColorHex), (float)FieldDimensions.Reference.SidelineYMeters));
 
         _hud = new ExhibitionHud();
+        _hud.ApplyFeelConfig(_feel);
         _playCaller = new ExhibitionPlayCallerUi();
         _playCaller.SetInsightSource(new StatsRecorderInsightSource(_bundle.Stats), _bundle.HomeTeam, _bundle.AwayTeam);
         KickerAttributes homeKicker = DepthChartResolver.SelectKickerPlayer(_bundle.HomeTeam).Kicker!;
@@ -304,6 +305,7 @@ public sealed partial class ExhibitionController : Node3D
         _feel = feel;
         StadiumPresentation.ApplyLook(feel);
         _playView?.ApplyFeelConfig(feel);
+        _hud.ApplyFeelConfig(feel);
         _stadiumAudio.ApplySettings(new PlayAudioSettings(
             feel.MasterVolume, feel.SfxVolume, feel.Muted, feel.HapticsEnabled, feel.HapticsIntensity));
     }
