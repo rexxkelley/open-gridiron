@@ -1,0 +1,65 @@
+{
+  "$defs": {
+    "EligibleNumberingRule": {
+      "description": "Placeholder for eligible-receiver numbering rules (D-013; expanded in Phase 4).",
+      "enum": [
+        "Standard"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Data-only field geometry, roster-shape and tick-rate configuration.",
+  "properties": {
+    "eligibleNumbering": {
+      "$ref": "#/$defs/EligibleNumberingRule"
+    },
+    "endZoneDepthMeters": {
+      "format": "double",
+      "type": "number"
+    },
+    "fieldLengthMeters": {
+      "format": "double",
+      "type": "number"
+    },
+    "hashInsetFromSidelineMeters": {
+      "format": "double",
+      "type": "number"
+    },
+    "minPlayersOnLine": {
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "playersPerSide": {
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "tickRateHz": {
+      "format": "uint16",
+      "maximum": 65535,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "widthMeters": {
+      "format": "double",
+      "type": "number"
+    }
+  },
+  "required": [
+    "fieldLengthMeters",
+    "endZoneDepthMeters",
+    "widthMeters",
+    "hashInsetFromSidelineMeters",
+    "playersPerSide",
+    "minPlayersOnLine",
+    "eligibleNumbering",
+    "tickRateHz"
+  ],
+  "title": "Ruleset",
+  "type": "object"
+}

@@ -12,7 +12,10 @@ publish = false
 [workspace.dependencies]
 playlab-core = { path = "crates/playlab-core" }
 libm = "=0.2.16"
-serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+serde = { version = "=1.0.229", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "=1.0.154", default-features = false, features = ["alloc", "float_roundtrip"] }
+ts-rs = { version = "=12.0.1", features = ["serde-compat", "no-serde-warnings"] }
+schemars = { version = "=1.2.3", default-features = false, features = ["derive"] }
 
 # Never add target-cpu=native (or any target-feature) here or in .cargo/config: determinism (D-006).
 [profile.release]

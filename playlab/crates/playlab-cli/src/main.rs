@@ -5,17 +5,22 @@
 //! - `numerics-vectors <numerics.json>`: bit-exact `Vec2`/`Vec3` ops that core implements; the
 //!   rest are listed as skipped (D-047).
 //! - `libm-vectors <libm.json>`: informational ULP statistics of `num` (libm) vs .NET (D-047).
+//! - `validate-plays <dir>`: validates all schema-v1 plays and prints playable subset & diagnostics.
+//! - `generate-schemas <out-dir>`: emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`).
 //!
 //! Exit codes: 0 OK, 1 mismatch or malformed file, 2 usage error.
 #![forbid(unsafe_code)]
+
+mod schema_cmd;
 
 use playlab_core::num::{self, Vec2, Vec3};
 use playlab_core::rng::{DrawSite, SplitMix64};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors> <vectors.json>";
+const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|validate-plays|generate-schemas> <path>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -23,19 +28,26 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let run: fn(&str) -> Result<String, String> = match cmd.as_str() {
-        "rng-vectors" => verify_rng_vectors,
-        "numerics-vectors" => verify_numerics_vectors,
-        "libm-vectors" => libm_report,
+    let result = match cmd.as_str() {
+        "rng-vectors" | "numerics-vectors" | "libm-vectors" => {
+            let run: fn(&str) -> Result<String, String> = match cmd.as_str() {
+                "rng-vectors" => verify_rng_vectors,
+                "numerics-vectors" => verify_numerics_vectors,
+                "libm-vectors" => libm_report,
+                _ => unreachable!(),
+            };
+            std::fs::read_to_string(path)
+                .map_err(|e| format!("read {path}: {e}"))
+                .and_then(|text| run(&text))
+        }
+        "validate-plays" => schema_cmd::validate_plays(Path::new(path)),
+        "generate-schemas" => schema_cmd::generate_schemas(Path::new(path)),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
-    match std::fs::read_to_string(path)
-        .map_err(|e| format!("read {path}: {e}"))
-        .and_then(|text| run(&text))
-    {
+    match result {
         Ok(report) => {
             println!("{cmd} OK: {report}");
             ExitCode::SUCCESS

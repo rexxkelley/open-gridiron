@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Scrimmage situation input, including the PlayLab lateral ball spot (D-035, D-048).",
+  "properties": {
+    "attackSign": {
+      "format": "int8",
+      "maximum": 127,
+      "minimum": -128,
+      "type": "integer"
+    },
+    "ballLateralSpotYMeters": {
+      "format": "float",
+      "type": "number"
+    },
+    "distanceYards": {
+      "format": "float",
+      "type": "number"
+    },
+    "down": {
+      "format": "uint8",
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "lineOfScrimmageXMeters": {
+      "format": "float",
+      "type": "number"
+    }
+  },
+  "required": [
+    "lineOfScrimmageXMeters",
+    "attackSign",
+    "ballLateralSpotYMeters",
+    "down",
+    "distanceYards"
+  ],
+  "title": "Situation",
+  "type": "object"
+}

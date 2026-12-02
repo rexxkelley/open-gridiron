@@ -4,8 +4,8 @@ A deterministic Rust port of the OpenGridiron simulation. It is Apache-2.0; see 
 
 | Crate | What it is |
 |---|---|
-| `crates/playlab-core` | A `no_std` sim core. Its only dependency is `libm`. Modules: `rng` (SplitMix64), `num` (math), `detcheck` (determinism workload). |
-| `crates/playlab-cli` | Developer CLI. `rng-vectors`, `numerics-vectors` and `libm-vectors` check core against the C# Tier-1 vectors. |
+| `crates/playlab-core` | A `no_std` + `alloc` sim core. Default dependencies: `libm`, `serde`, `serde_json` (`alloc`, `float_roundtrip`). Optional non-default `ts` (`ts-rs`) and `json-schema` (`schemars`) features generate bindings without pulling `std` into default/wasm32 builds. Modules: `rng` (SplitMix64), `num` (math), `detcheck` (determinism workload), `ruleset` (`Ruleset`, `Situation`, `FieldZone`), `schema` (v1 playbook loader, canonical serializer, migrator diagnostics). |
+| `crates/playlab-cli` | Developer CLI. `rng-vectors`, `numerics-vectors` and `libm-vectors` check core against the C# Tier-1 vectors; `validate-plays <dir>` validates schema-v1 plays and prints the playable subset and migrator counts; `generate-schemas <out-dir>` emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`). |
 | `crates/playlab-detcheck` | A wasm32 `cdylib` that exports `detcheck_bytes(seed: u64) -> usize`, `detcheck_ptr() -> *const u8` and the digest `detcheck(seed: u64) -> u64`. It does not use wasm-bindgen. CI uses it. |
 
 ## Build and test
@@ -15,8 +15,12 @@ The toolchain is pinned to Rust `1.96.0` in `rust-toolchain.toml`, with the `was
 ```sh
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p playlab-core --all-targets --features ts,json-schema -- -D warnings
 cargo test --workspace
+cargo build -p playlab-core --target wasm32-unknown-unknown
 cargo build --release -p playlab-detcheck --target wasm32-unknown-unknown
+cargo run -p playlab-cli -- validate-plays ../content/base/plays
+cargo run -p playlab-cli -- generate-schemas schema
 ```
 
 If 1.96.0 is installed under a different name, such as `stable`, set `RUSTUP_TOOLCHAIN=stable` instead of letting rustup download a new copy.

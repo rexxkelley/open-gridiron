@@ -3,7 +3,7 @@
 //!
 //! Rules: no `std`, no unsafe, no std float math (use [`num`]), no `mul_add`,
 //! no hash maps. Enforced by `#![no_std]`, `forbid(unsafe_code)` and `clippy.toml`.
-#![no_std]
+#![cfg_attr(not(feature = "ts"), no_std)]
 #![forbid(unsafe_code)]
 
 extern crate alloc;
@@ -11,3 +11,5 @@ extern crate alloc;
 pub mod detcheck;
 pub mod num;
 pub mod rng;
+pub mod ruleset;
+pub mod schema;

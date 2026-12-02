@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "Diagnostic": {
+      "description": "One structured validation or migration diagnostic.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/DiagnosticCode"
+        },
+        "location": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "location",
+        "message"
+      ],
+      "type": "object"
+    },
+    "DiagnosticCode": {
+      "description": "Stable diagnostic identifier emitted by [`super::load_play`] and the migrator.",
+      "oneOf": [
+        {
+          "enum": [
+            "PLAY_DOCUMENT_TOO_LARGE",
+            "PLAY_EMPTY_DOCUMENT",
+            "PLAY_MAX_DEPTH_EXCEEDED",
+            "PLAY_MALFORMED_JSON",
+            "PLAY_INVALID_SCHEMA_VERSION",
+            "PLAY_INVALID_ID",
+            "PLAY_INVALID_NAME",
+            "PLAY_INVALID_CONCEPT_KIND",
+            "PLAY_MISSING_RPO_READ_TARGET",
+            "PLAY_INVALID_RPO_READ_TARGET",
+            "PLAY_UNDEFINED_READ_TARGET_SLOT",
+            "PLAY_INVALID_READ_TARGET_SLOT",
+            "PLAY_INVALID_SLOT_COUNT",
+            "PLAY_INVALID_SLOT_INDEX",
+            "PLAY_DUPLICATE_SLOT",
+            "PLAY_TOO_MANY_QUARTERBACKS",
+            "PLAY_MISSING_QUARTERBACK",
+            "PLAY_INVALID_ALIGNMENT",
+            "PLAY_INVALID_ASSIGNMENT_COUNT",
+            "PLAY_UNDEFINED_ASSIGNMENT_SLOT",
+            "PLAY_DUPLICATE_ASSIGNMENT",
+            "PLAY_MISSING_ASSIGNMENT",
+            "PLAY_INVALID_TARGET_SLOT",
+            "PLAY_UNDEFINED_TARGET_SLOT",
+            "PLAY_MISSING_MAN_COVER_TARGET",
+            "PLAY_INVALID_DEPTH",
+            "PLAY_INVALID_RUSH_LANE",
+            "PLAY_INVALID_HANDOFF_RECIPIENT",
+            "PLAY_INVALID_MOTION_COUNT",
+            "PLAY_UNDEFINED_MOTION_SLOT",
+            "PLAY_INELIGIBLE_MOTION_SLOT",
+            "PLAY_INVALID_MOTION_DISTANCE",
+            "PLAY_MOTION_PAST_LOS",
+            "PLAY_FORWARD_MOTION_AT_SNAP"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "MIGRATE_SPARSE_SLOT_IDS",
+          "description": "D-012 migrator rule: slot indices are not dense `0..slots.len()`.",
+          "type": "string"
+        },
+        {
+          "const": "MIGRATE_WRONG_SIDE_MAN_TARGET",
+          "description": "D-012 migrator rule: a `ManCover` target references the wrong side (e.g. `>= slots.len()`,\ndefense-side roster slots `11..=21`, or `ManCover` authored on an offense play).",
+          "type": "string"
+        }
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Collection of diagnostics returned when loading or migrating a play fails.",
+  "properties": {
+    "items": {
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "title": "Diagnostics",
+  "type": "object"
+}

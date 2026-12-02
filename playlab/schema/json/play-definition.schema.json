@@ -1,0 +1,299 @@
+{
+  "$defs": {
+    "AssignmentKind": {
+      "description": "Assignment primitive (`OpenGridiron.Contracts.AssignmentKind`).",
+      "enum": [
+        "PassRoute",
+        "PassProtect",
+        "RunBlock",
+        "Rush",
+        "ManCover",
+        "ZoneCover",
+        "Carry",
+        "CheckRelease",
+        "Pursue",
+        "Contain"
+      ],
+      "type": "string"
+    },
+    "CoverageShell": {
+      "description": "Legacy defensive coverage shell label (`OpenGridiron.Contracts.CoverageShell`).",
+      "enum": [
+        "Man",
+        "Cover2",
+        "Cover3"
+      ],
+      "type": "string"
+    },
+    "LegacyDefense": {
+      "$ref": "#/$defs/PlayV1",
+      "description": "Legacy v1 defensive play definition (D-011): used only for migration diagnostics and\nC#-scripted golden replays. Coverage v2 is authored separately."
+    },
+    "MotionTiming": {
+      "description": "Pre-snap motion timing (`OpenGridiron.Contracts.MotionTiming`).",
+      "enum": [
+        "Shift",
+        "AtSnap"
+      ],
+      "type": "string"
+    },
+    "OffensePlay": {
+      "$ref": "#/$defs/PlayV1",
+      "description": "Validated v1 offensive play definition (has exactly one `Quarterback`)."
+    },
+    "PlayAssignment": {
+      "additionalProperties": false,
+      "description": "One slot assignment (`OpenGridiron.Contracts.PlayAssignment`).",
+      "properties": {
+        "depthMeters": {
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/$defs/AssignmentKind"
+        },
+        "route": {
+          "$ref": "#/$defs/RouteKind"
+        },
+        "slot": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "targetSlot": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "zoneCenter": {
+          "$ref": "#/$defs/Point2"
+        }
+      },
+      "required": [
+        "slot",
+        "kind",
+        "route",
+        "zoneCenter",
+        "depthMeters"
+      ],
+      "type": "object"
+    },
+    "PlayConcept": {
+      "description": "Authored concept layered on [`PlayKind`] (`OpenGridiron.Contracts.PlayConcept`).",
+      "enum": [
+        "Standard",
+        "PlayAction",
+        "Bootleg",
+        "RunPassOption"
+      ],
+      "type": "string"
+    },
+    "PlayKind": {
+      "description": "Play family (`OpenGridiron.Contracts.PlayKind`).\n\nDeserialized **case-insensitively** (`\"pass\"`, `\"PASS\"`, `\"Pass\"`, `\"run\"`, `\"RUN\"`, `\"Run\"`),\npreserving C# `PlaybookLoader.cs:211-217` (`StringComparison.OrdinalIgnoreCase` /\n`Enum.Parse<PlayKind>(kindText, ignoreCase: true)`), while all other schema enums are\ncase-sensitive (`PlaybookLoader.cs:656-673`).",
+      "enum": [
+        "Pass",
+        "Run"
+      ],
+      "type": "string"
+    },
+    "PlayMotion": {
+      "additionalProperties": false,
+      "description": "One authored pre-snap motion (`OpenGridiron.Contracts.PlayMotion`).",
+      "properties": {
+        "alignmentMeters": {
+          "$ref": "#/$defs/Point2"
+        },
+        "slot": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "timing": {
+          "$ref": "#/$defs/MotionTiming"
+        }
+      },
+      "required": [
+        "slot",
+        "alignmentMeters",
+        "timing"
+      ],
+      "type": "object"
+    },
+    "PlaySlot": {
+      "additionalProperties": false,
+      "description": "One aligned participant slot in a play definition (`OpenGridiron.Contracts.PlaySlot`).",
+      "properties": {
+        "alignmentMeters": {
+          "$ref": "#/$defs/Point2"
+        },
+        "eligible": {
+          "type": "boolean"
+        },
+        "role": {
+          "$ref": "#/$defs/PositionRole"
+        },
+        "slot": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slot",
+        "role",
+        "alignmentMeters",
+        "eligible"
+      ],
+      "type": "object"
+    },
+    "PlayV1": {
+      "additionalProperties": false,
+      "description": "Canonical schema-v1 play definition payload (`OpenGridiron.Contracts.PlayDefinition`).",
+      "properties": {
+        "assignments": {
+          "items": {
+            "$ref": "#/$defs/PlayAssignment"
+          },
+          "type": "array"
+        },
+        "concept": {
+          "$ref": "#/$defs/PlayConcept"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PlayKind"
+        },
+        "motion": {
+          "items": {
+            "$ref": "#/$defs/PlayMotion"
+          },
+          "maxItems": 1,
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "readTargetSlot": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "schemaVersion": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "shell": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CoverageShell"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shotgun": {
+          "type": "boolean"
+        },
+        "slots": {
+          "items": {
+            "$ref": "#/$defs/PlaySlot"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "schemaVersion",
+        "name",
+        "shotgun",
+        "kind",
+        "concept",
+        "slots",
+        "assignments"
+      ],
+      "type": "object"
+    },
+    "Point2": {
+      "additionalProperties": false,
+      "description": "Play-frame 2D point in meters (`System.Numerics.Vector2` in JSON `{ x, y }`).",
+      "properties": {
+        "x": {
+          "format": "float",
+          "type": "number"
+        },
+        "y": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "PositionRole": {
+      "description": "Roster slot role within a play (`OpenGridiron.Contracts.PositionRole`).",
+      "enum": [
+        "Quarterback",
+        "RunningBack",
+        "Fullback",
+        "Receiver",
+        "TightEnd",
+        "Center",
+        "Guard",
+        "Tackle",
+        "End",
+        "DefensiveTackle",
+        "Linebacker",
+        "Cornerback",
+        "Safety"
+      ],
+      "type": "string"
+    },
+    "RouteKind": {
+      "description": "Route tree kind (`OpenGridiron.Contracts.RouteKind`).",
+      "enum": [
+        "Slant",
+        "Streak",
+        "Curl",
+        "Out",
+        "Dig",
+        "Post",
+        "Corner",
+        "Flat",
+        "Drag"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/OffensePlay"
+    },
+    {
+      "$ref": "#/$defs/LegacyDefense"
+    }
+  ],
+  "description": "Validated v1 play definition classified as either offense or [`LegacyDefense`].",
+  "title": "PlayDefinition"
+}
