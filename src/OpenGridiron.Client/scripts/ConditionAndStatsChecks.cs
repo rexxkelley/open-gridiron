@@ -448,6 +448,13 @@ internal static class ConditionAndStatsChecks
 
             // k) GF-04: Scoring-drive card (crest, plays, yards, TOP) matches box score and never overlaps extra-point setup.
             CheckScoringDriveCard(hud, tdCommit, tdCue, boxAfterTd, fgCommit, fgCue, boxAfterFg, home, away);
+
+            // l) GF-05: Scorebug team crests (all fictional teams + missing-art fallback + layout stability).
+            CheckScorebugCrests(hud, catalog, awayBallReg);
+
+            // m) GF-08: Quarter-end card (Q1->Q2 and Q3->Q4 only, <=2.5s, crests & field flip; never duplicates Halftime)
+            //    and QB introduction card (once per team per game, name/number/two ratings, exhaustive state coverage).
+            CheckQuarterEndAndQbIntroCards(hud, catalog, awayBallReg, boxAfterTd, recorder.GetActiveDrive(), home, away);
         }
         finally
         {
@@ -455,7 +462,7 @@ internal static class ConditionAndStatsChecks
             hud.QueueFree();
         }
 
-        // 2. End-to-end live AI exhibition run + Rematch: verify 1 cue per play, GF-02/03/04 invariants, and zero stale banners!
+        // 2. End-to-end live AI exhibition run + Rematch: verify 1 cue per play, GF-02/03/04/05/08 invariants, and zero stale banners!
         ExhibitionConfig gameConfig = baseSnapshot.Config with
         {
             HomeTeamId = home.Id,
@@ -475,11 +482,21 @@ internal static class ConditionAndStatsChecks
             bool sawFirstDownStripFlash = false;
             bool sawRoutineNoBanner = false;
             bool sawScoringDriveCard = false;
+            bool sawQ1QuarterEndCard = false;
+            bool sawQ3QuarterEndCard = false;
+            bool sawHalftime = false;
+
+            Require(controller.Hud.HasAwayScorebugCrestTexture && controller.Hud.HasHomeScorebugCrestTexture &&
+                    !controller.Hud.AwayScorebugCrestUsedFallback && !controller.Hud.HomeScorebugCrestUsedFallback,
+                "GF-05: Live exhibition scorebug must render both fictional teams' crests from team art.");
 
             for (int tick = 0; tick < 80_000 && controller.Match.Snapshot.Phase != ExhibitionPhase.Final; tick++)
             {
                 if (controller.Match.Snapshot.Phase == ExhibitionPhase.Halftime)
                 {
+                    sawHalftime = true;
+                    Require(controller.Hud.IsHalftimeVisible && !controller.Hud.IsQuarterEndCardVisible,
+                        "GF-08: Halftime must show only the existing halftime summary and never a duplicate quarter-end card.");
                     controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
                 }
 
@@ -490,8 +507,8 @@ internal static class ConditionAndStatsChecks
                 if (commit.After.Phase == ExhibitionPhase.LivePlay && !commit.After.DownDistance.IsKickoff)
                 {
                     Require(!controller.Hud.BannerVisible && !controller.Hud.IsFirstDownFlashVisible &&
-                            !controller.Hud.IsScoringDriveCardVisible,
-                        $"Stale HUD cue must remain hidden during LivePlay (banner='{controller.Hud.BannerTitleText}', flash={controller.Hud.IsFirstDownFlashVisible}, card={controller.Hud.IsScoringDriveCardVisible}).");
+                            !controller.Hud.IsScoringDriveCardVisible && !controller.Hud.IsQuarterEndCardVisible,
+                        $"Stale HUD cue must remain hidden during LivePlay (banner='{controller.Hud.BannerTitleText}', flash={controller.Hud.IsFirstDownFlashVisible}, card={controller.Hud.IsScoringDriveCardVisible}, qend={controller.Hud.IsQuarterEndCardVisible}).");
                 }
 
                 if (commit.After.DownDistance.IsTryAttempt &&
@@ -508,6 +525,32 @@ internal static class ConditionAndStatsChecks
                         Category: ResultCueCategory.TwoMinuteWarning,
                         Title: "TWO-MINUTE WARNING"
                     } && !controller.Hud.BannerVisible;
+                }
+
+                if (commit.Events.Any(static e => e.Kind == ExhibitionEventKind.QuarterEnded))
+                {
+                    if (commit.After.Phase == ExhibitionPhase.QuarterBreak)
+                    {
+                        Require(controller.Hud.IsQuarterEndCardVisible &&
+                                controller.Hud.HasQuarterEndCrests &&
+                                controller.Hud.QuarterEndRemainingSeconds > 0 &&
+                                controller.Hud.QuarterEndRemainingSeconds <= ExhibitionResultCueProjector.QuarterEndCardMaxDurationSeconds &&
+                                !controller.Hud.BannerVisible,
+                            $"GF-08: Q{commit.Before.GameClock.Quarter} QuarterBreak must show quarter-end card (<=2.5s) with crests and no centre banner.");
+                        if (commit.Before.GameClock.Quarter == 1)
+                        {
+                            sawQ1QuarterEndCard = true;
+                        }
+                        else if (commit.Before.GameClock.Quarter == 3)
+                        {
+                            sawQ3QuarterEndCard = true;
+                        }
+                    }
+                    else
+                    {
+                        Require(!controller.Hud.IsQuarterEndCardVisible,
+                            $"GF-08: QuarterEnded into phase {commit.After.Phase} must not show a quarter-end card.");
+                    }
                 }
 
                 if (commit.Play is not null && controller.Hud.LastDisplayedCue is { IsPlayResult: true } cue)
@@ -555,6 +598,11 @@ internal static class ConditionAndStatsChecks
             Require(sawFirstDownStripFlash, "180s regulation game must flash the scorebug strip on a FirstDown without a centre banner.");
             Require(sawRoutineNoBanner, "180s regulation game must suppress centre banners on routine plays.");
             Require(sawBigNonScoringBanner, "180s regulation game must show centre banners for big non-scoring moments (sacks/turnovers/missed kicks).");
+            Require(sawQ1QuarterEndCard && sawQ3QuarterEndCard && sawHalftime,
+                $"GF-08: Full regulation game must show Q1->Q2 ({sawQ1QuarterEndCard}) and Q3->Q4 ({sawQ3QuarterEndCard}) quarter-end cards and Halftime ({sawHalftime}).");
+            Require(controller.Hud.QbIntroDisplayCount(TeamSide.Home) == 1 &&
+                    controller.Hud.QbIntroDisplayCount(TeamSide.Away) == 1,
+                $"GF-08: QB intro card must appear strictly once per team per game (home={controller.Hud.QbIntroDisplayCount(TeamSide.Home)}, away={controller.Hud.QbIntroDisplayCount(TeamSide.Away)}).");
             if (controller.Stats.BuildBoxScore().ScoringPlays.Any(static s => s.Kind is ScoringKind.Touchdown or ScoringKind.FieldGoal))
             {
                 Require(sawScoringDriveCard, "Scoring plays in the live game must surface the GF-04 scoring-drive card.");
@@ -569,7 +617,7 @@ internal static class ConditionAndStatsChecks
             Require(uniquePlays.Count == cues.Count,
                 "Duplicate result cues were emitted for the same (MatchId, PlayNumber).");
 
-            // Rematch must clear all transient banners, strip flashes, scoring-drive cards, cue history, and match stats!
+            // Rematch must clear all transient banners, strip flashes, scoring-drive/quarter-end/QB cards, cue history, and match stats!
             int oldMatchId = controller.Match.Snapshot.MatchId.Value;
             controller.Hud.ShowBanner("STALE TEST", "Should clear on rematch", Colors.Red, 5.0);
             Require(controller.Hud.BannerVisible, "Test banner must be visible before rematch.");
@@ -577,12 +625,16 @@ internal static class ConditionAndStatsChecks
             Require(!controller.Hud.BannerVisible &&
                     !controller.Hud.IsFirstDownFlashVisible &&
                     !controller.Hud.IsScoringDriveCardVisible &&
+                    !controller.Hud.IsQuarterEndCardVisible &&
+                    !controller.Hud.IsQbIntroCardVisible &&
+                    controller.Hud.QbIntroDisplayCount(TeamSide.Home) == 0 &&
+                    controller.Hud.QbIntroDisplayCount(TeamSide.Away) == 0 &&
                     controller.Hud.LastDisplayedCue is null &&
                     controller.ResultCueHistoryForCheck.Count == 0 &&
                     controller.Match.Snapshot.MatchId.Value == oldMatchId + 1 &&
                     controller.Match.Snapshot.Score.HomeScore == 0 &&
                     controller.Match.Snapshot.Score.AwayScore == 0,
-                "Rematch must clear all transient banners, flashes, drive cards, and stats with zero stale notifications.");
+                "Rematch must clear all transient banners, flashes, drive/quarter/QB cards, and stats with zero stale notifications.");
         }
         finally
         {
@@ -772,6 +824,253 @@ internal static class ConditionAndStatsChecks
         hud.ShowResultCue(pickSixCue);
         Require(hud.BannerVisible && !hud.IsScoringDriveCardVisible,
             "GF-04: Defensive TD with no offensive DriveSummary must show the banner without a bogus drive card.");
+    }
+
+    private static void CheckScorebugCrests(
+        ExhibitionHud hud,
+        TeamCatalog catalog,
+        ExhibitionSnapshot scoreboardSnapshot)
+    {
+        hud.ResetTransientState();
+
+        // 1. Every pair of default fictional teams loads real SVG crests without fallback and keeps exact scorebug geometry.
+        hud.UpdateScoreboard(scoreboardSnapshot, catalog.Teams[1], catalog.Teams[0]);
+        Rect2 baselineRect = hud.ScorebugRectForCheck;
+        Require(MathF.Abs(baselineRect.Size.X - 560f) < 1f,
+            $"GF-05: Scorebug width must remain compact at 560px (got {baselineRect.Size.X:0.##}px).");
+
+        for (int i = 0; i < catalog.Teams.Length; i++)
+        {
+            TeamDefinition awayTeam = catalog.Teams[i];
+            TeamDefinition homeTeam = catalog.Teams[(i + 1) % catalog.Teams.Length];
+            hud.UpdateScoreboard(scoreboardSnapshot, homeTeam, awayTeam);
+            Require(hud.HasAwayScorebugCrestTexture && !hud.AwayScorebugCrestUsedFallback &&
+                    hud.HasHomeScorebugCrestTexture && !hud.HomeScorebugCrestUsedFallback,
+                $"GF-05: Default teams '{awayTeam.Id}' and '{homeTeam.Id}' must load SVG crests from TeamArt.");
+            Require(hud.ScorebugRectForCheck == baselineRect,
+                $"GF-05: Scorebug rect shifted between teams ({baselineRect} -> {hud.ScorebugRectForCheck}).");
+        }
+
+        // 2. Missing crest art falls back cleanly to the geometric emblem without throwing or shifting scorebug layout.
+        TeamDefinition missingAway = catalog.Teams[0] with
+        {
+            Id = "missing-away-art",
+            Abbreviation = "AB",
+            LogoAssetPath = "content/assets/export/logos/nonexistent-away-crest.svg"
+        };
+        TeamDefinition missingHome = catalog.Teams[1] with
+        {
+            Id = "missing-home-art",
+            Abbreviation = "WXYZ",
+            LogoAssetPath = "content/assets/export/logos/nonexistent-home-crest.svg"
+        };
+        hud.UpdateScoreboard(scoreboardSnapshot, missingHome, missingAway);
+        Require(hud.HasAwayScorebugCrestTexture && hud.AwayScorebugCrestUsedFallback &&
+                hud.HasHomeScorebugCrestTexture && hud.HomeScorebugCrestUsedFallback,
+            "GF-05: Missing team crest art must fall back cleanly to the geometric emblem.");
+        Require(hud.ScorebugRectForCheck == baselineRect,
+            $"GF-05: Missing-art fallback and 2..4 char abbreviations must not shift scorebug layout ({baselineRect} -> {hud.ScorebugRectForCheck}).");
+    }
+
+    private static void CheckQuarterEndAndQbIntroCards(
+        ExhibitionHud hud,
+        TeamCatalog catalog,
+        ExhibitionSnapshot baseSnapshot,
+        ExhibitionBoxScore boxScore,
+        DriveSummary? activeDrive,
+        TeamDefinition home,
+        TeamDefinition away)
+    {
+        hud.ResetTransientState();
+
+        // 1. Exhaustive phase/quarter projection matrix for GF-08 quarter-end card.
+        foreach (ExhibitionPhase afterPhase in Enum.GetValues<ExhibitionPhase>())
+        {
+            foreach ((int quarter, bool isOt) in new[] { (1, false), (2, false), (3, false), (4, false), (5, true) })
+            {
+                ExhibitionSnapshot before = baseSnapshot with
+                {
+                    Phase = ExhibitionPhase.BetweenPlays,
+                    GameClock = new GameClockState(quarter, isOt, isOt ? 1 : 0, 0, false, false, 18000)
+                };
+                ExhibitionSnapshot after = before with { Phase = afterPhase };
+                QuarterEndCardData? projected = ExhibitionResultCueProjector.ProjectQuarterEndCard(before, after, home, away);
+                bool expected = afterPhase == ExhibitionPhase.QuarterBreak && !isOt && quarter is 1 or 3;
+                Require((projected is not null) == expected,
+                    $"GF-08: ProjectQuarterEndCard(Q{quarter}/OT={isOt} -> {afterPhase}) expected present={expected}, got {projected is not null}.");
+                if (projected is not null)
+                {
+                    Require(projected.CompletedQuarter == quarter &&
+                            projected.NextQuarter == quarter + 1 &&
+                            projected.Headline == $"END OF Q{quarter}" &&
+                            projected.FieldFlipText.Contains("FIELD FLIP", StringComparison.Ordinal) &&
+                            projected.FieldFlipText.Contains($"Q{quarter + 1}", StringComparison.Ordinal),
+                        $"GF-08: Unexpected quarter-end projection '{projected.Headline}' / '{projected.FieldFlipText}'.");
+                }
+            }
+        }
+
+        // 2. Q1->Q2 QuarterEnded cue shows card with crests, score, field flip, duration <= 2.5s, and no centre banner.
+        ExhibitionSnapshot q1Before = baseSnapshot with
+        {
+            Phase = ExhibitionPhase.BetweenPlays,
+            Possession = TeamSide.Away,
+            Score = new ScoreState(7, 10, [7, 0, 0, 0], [10, 0, 0, 0], 3, 2),
+            DownDistance = new DownDistanceState(2, 6f, 42f, 48f, false, 1, false, false),
+            GameClock = new GameClockState(1, false, 0, 0, false, false, 18000)
+        };
+        ExhibitionSnapshot q1After = q1Before with { Phase = ExhibitionPhase.QuarterBreak };
+        var q1Commit = new ExhibitionCommit(
+            q1Before, q1After,
+            [new ExhibitionEvent(new SimulationTick(300), 0, ExhibitionEventKind.QuarterEnded)],
+            null);
+        ExhibitionResultCue q1Cue = ExhibitionResultCueProjector.ProjectEventCue(q1Commit, home, away)!;
+        Require(q1Cue.Category == ResultCueCategory.QuarterEnded &&
+                q1Cue.QuarterEnd is not null &&
+                q1Cue.DurationSeconds <= ExhibitionResultCueProjector.QuarterEndCardMaxDurationSeconds &&
+                q1Cue.HoldSeconds is > 0 and <= 1.5,
+            $"GF-08: Q1->Q2 cue must carry QuarterEndCardData with brief duration ({q1Cue.DurationSeconds:0.##}s) and hold ({q1Cue.HoldSeconds:0.##}s).");
+
+        hud.UpdateScoreboard(q1After, home, away);
+        hud.ShowResultCue(q1Cue with { DurationSeconds = 4.0 }); // Oversized duration must still cap at <=2.5s.
+        Require(hud.IsQuarterEndCardVisible &&
+                !hud.BannerVisible &&
+                hud.HasQuarterEndCrests &&
+                hud.QuarterEndHeadlineText == "END OF Q1" &&
+                hud.QuarterEndFlipText.Contains("FIELD FLIP", StringComparison.Ordinal) &&
+                hud.QuarterEndFlipText.Contains("Q2", StringComparison.Ordinal) &&
+                hud.QuarterEndRemainingSeconds <= ExhibitionResultCueProjector.QuarterEndCardMaxDurationSeconds,
+            $"GF-08: Quarter-end card mismatch (visible={hud.IsQuarterEndCardVisible}, crests={hud.HasQuarterEndCrests}, rem={hud.QuarterEndRemainingSeconds:0.##}s).");
+        Require(!hud.QuarterEndRectForCheck.Intersects(hud.ScorebugRectForCheck),
+            $"GF-08: Quarter-end card {hud.QuarterEndRectForCheck} must not intersect scorebug {hud.ScorebugRectForCheck}.");
+
+        hud.AdvanceNotificationsForCheck(ExhibitionResultCueProjector.QuarterEndCardMaxDurationSeconds + 0.05);
+        Require(!hud.IsQuarterEndCardVisible,
+            "GF-08: Quarter-end card must auto-dismiss within 2.5s.");
+
+        // Re-show and ensure entering PreSnap or opening PlayCaller dismisses immediately.
+        hud.ShowResultCue(q1Cue);
+        Require(hud.IsQuarterEndCardVisible, "GF-08: Quarter-end card must show on cue.");
+        hud.SetMatchStatsSuppressed(true);
+        Require(!hud.IsQuarterEndCardVisible, "GF-08: Quarter-end card must dismiss when PlayCaller opens.");
+        hud.SetMatchStatsSuppressed(false);
+
+        // Halftime QuarterEnded event (Q2 -> Halftime) must NOT produce a QuarterEndCardData or duplicate halftime summary.
+        ExhibitionSnapshot q2Before = q1Before with
+        {
+            GameClock = new GameClockState(2, false, 0, 0, false, false, 18000)
+        };
+        var q2Commit = new ExhibitionCommit(
+            q2Before, q2Before with { Phase = ExhibitionPhase.Halftime },
+            [new ExhibitionEvent(new SimulationTick(600), 0, ExhibitionEventKind.QuarterEnded),
+             new ExhibitionEvent(new SimulationTick(600), 1, ExhibitionEventKind.Halftime)],
+            null);
+        ExhibitionResultCue q2Cue = ExhibitionResultCueProjector.ProjectEventCue(q2Commit, home, away)!;
+        Require(q2Cue.QuarterEnd is null && q2Cue.HoldSeconds == 0.0,
+            "GF-08: Q2->Halftime must not emit a duplicate quarter-end card or extra hold.");
+        hud.ShowResultCue(q2Cue);
+        Require(!hud.IsQuarterEndCardVisible, "GF-08: Halftime event must leave quarter-end card hidden.");
+
+        // 3. Exhaustive phase/flag/roster projection checks for GF-08 QB intro card.
+        ExhibitionSnapshot awayPreSnap = baseSnapshot with
+        {
+            MatchId = new MatchId(88),
+            Phase = ExhibitionPhase.PreSnap,
+            Possession = TeamSide.Away,
+            DownDistance = new DownDistanceState(1, 10f, 25f, 35f, false, 1, false, false)
+        };
+        foreach (ExhibitionPhase phase in Enum.GetValues<ExhibitionPhase>())
+        {
+            QbIntroCardData? card = ExhibitionResultCueProjector.ProjectQbIntroCard(awayPreSnap with { Phase = phase }, home, away);
+            Require((card is not null) == (phase == ExhibitionPhase.PreSnap),
+                $"GF-08: ProjectQbIntroCard in phase {phase} expected {(phase == ExhibitionPhase.PreSnap)}, got {card is not null}.");
+        }
+
+        Require(ExhibitionResultCueProjector.ProjectQbIntroCard(
+            awayPreSnap with { DownDistance = awayPreSnap.DownDistance with { IsKickoff = true } }, home, away) is null,
+            "GF-08: Kickoff pre-snap must not project a QB intro card.");
+        Require(ExhibitionResultCueProjector.ProjectQbIntroCard(
+            awayPreSnap with { DownDistance = awayPreSnap.DownDistance with { IsTryAttempt = true } }, home, away) is null,
+            "GF-08: Try-attempt pre-snap must not project a QB intro card.");
+        TeamDefinition noQbTeam = away with
+        {
+            Roster = [.. away.Roster.Where(static p => p.PrimaryRole != PositionRole.Quarterback)]
+        };
+        Require(ExhibitionResultCueProjector.ProjectQbIntroCard(awayPreSnap, home, noQbTeam) is null,
+            "GF-08: Roster with no quarterback must fail cleanly without throwing.");
+
+        foreach (TeamDefinition team in catalog.Teams)
+        {
+            QbIntroCardData? teamQb = ExhibitionResultCueProjector.ProjectQbIntroCard(awayPreSnap, home, team);
+            RosterPlayerDefinition starterQb = team.Roster
+                .Where(static p => p.PrimaryRole == PositionRole.Quarterback)
+                .OrderBy(static p => p.DepthOrder)
+                .First();
+            Require(teamQb is not null &&
+                    teamQb.PlayerName == starterQb.Name &&
+                    teamQb.JerseyNumber == starterQb.JerseyNumber &&
+                    teamQb.PrimaryRatingLabel == "ARM" && teamQb.PrimaryRatingValue is >= 40 and <= 99 &&
+                    teamQb.SecondaryRatingLabel == "ACC" && teamQb.SecondaryRatingValue is >= 1 and <= 99,
+                $"GF-08: Starting QB card for '{team.Id}' must match roster starter #{starterQb.JerseyNumber} {starterQb.Name}.");
+        }
+
+        // 4. Once-per-team-per-game HUD lifecycle, spatial non-overlap (with & without dev HUD), and rematch reset.
+        hud.ResetTransientState();
+        hud.UpdateScoreboard(awayPreSnap, home, away);
+        Require(hud.IsQbIntroCardVisible &&
+                hud.HasQbIntroCrestTexture &&
+                hud.QbIntroTeamText == away.Abbreviation &&
+                hud.QbIntroNameText.Contains("#7", StringComparison.Ordinal) &&
+                hud.QbIntroPrimaryRatingText.StartsWith("ARM ", StringComparison.Ordinal) &&
+                hud.QbIntroSecondaryRatingText.StartsWith("ACC ", StringComparison.Ordinal) &&
+                hud.QbIntroRemainingSeconds <= ExhibitionResultCueProjector.QbIntroCardMaxDurationSeconds &&
+                hud.QbIntroDisplayCount(TeamSide.Away) == 1 &&
+                hud.QbIntroDisplayCount(TeamSide.Home) == 0,
+            $"GF-08: First Away offensive snap must show Away QB intro card once (visible={hud.IsQbIntroCardVisible}, name='{hud.QbIntroNameText}').");
+        Require(!hud.QbIntroRectForCheck.Intersects(hud.ScorebugRectForCheck),
+            $"GF-08: QB intro card {hud.QbIntroRectForCheck} must not intersect scorebug {hud.ScorebugRectForCheck}.");
+
+        // Enabling developer HUD shifts QB intro card below MatchStatsPill so they never intersect.
+        hud.UpdateMatchStats(awayPreSnap, boxScore, activeDrive, home, away);
+        hud.ApplyFeelConfig(GameplayFeelConfig.Default with { ShowDeveloperHud = true });
+        foreach ((string name, Rect2 rect) in hud.VisibleSurfacesForCheck())
+        {
+            if (name != "qb-intro")
+            {
+                Require(!hud.QbIntroRectForCheck.Intersects(rect),
+                    $"GF-08: QB intro card {hud.QbIntroRectForCheck} must not intersect '{name}' {rect} with ShowDeveloperHud=true.");
+            }
+        }
+
+        hud.ApplyFeelConfig(GameplayFeelConfig.Default);
+
+        // Auto-dismiss after <=2.5s; a second Away offensive snap must NOT re-trigger Away's QB intro card.
+        hud.AdvanceNotificationsForCheck(ExhibitionResultCueProjector.QbIntroCardMaxDurationSeconds + 0.05);
+        Require(!hud.IsQbIntroCardVisible, "GF-08: QB intro card must auto-dismiss after its brief timer.");
+        hud.UpdateScoreboard(awayPreSnap with { Phase = ExhibitionPhase.PlaySelection, PlayNumber = 2 }, home, away);
+        hud.UpdateScoreboard(awayPreSnap with { Phase = ExhibitionPhase.PreSnap, PlayNumber = 2 }, home, away);
+        Require(!hud.IsQbIntroCardVisible && hud.QbIntroDisplayCount(TeamSide.Away) == 1,
+            "GF-08: Away QB intro card must not appear a second time in the same game.");
+
+        // First Home offensive snap triggers Home's QB intro card once.
+        ExhibitionSnapshot homePreSnap = awayPreSnap with { Possession = TeamSide.Home, PlayNumber = 3 };
+        hud.UpdateScoreboard(homePreSnap, home, away);
+        Require(hud.IsQbIntroCardVisible &&
+                hud.QbIntroTeamText == home.Abbreviation &&
+                hud.QbIntroDisplayCount(TeamSide.Home) == 1 &&
+                hud.QbIntroDisplayCount(TeamSide.Away) == 1,
+            "GF-08: First Home offensive snap must show Home QB intro card once.");
+        hud.AdvanceNotificationsForCheck(ExhibitionResultCueProjector.QbIntroCardMaxDurationSeconds + 0.05);
+        hud.UpdateScoreboard(homePreSnap with { PlayNumber = 4 }, home, away);
+        Require(!hud.IsQbIntroCardVisible && hud.QbIntroDisplayCount(TeamSide.Home) == 1,
+            "GF-08: Home QB intro card must not appear a second time in the same game.");
+
+        // New MatchId resets per-game QB intro tracking so the next game introduces both QBs again.
+        hud.UpdateScoreboard(awayPreSnap with { MatchId = new MatchId(89), PlayNumber = 1 }, home, away);
+        Require(hud.IsQbIntroCardVisible &&
+                hud.QbIntroDisplayCount(TeamSide.Away) == 1 &&
+                hud.QbIntroDisplayCount(TeamSide.Home) == 0,
+            "GF-08: A new MatchId must reset QB intro tracking for the new game.");
     }
 
     private static ExhibitionCommit SyntheticPlayCommit(

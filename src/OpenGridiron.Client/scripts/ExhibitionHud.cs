@@ -14,18 +14,24 @@ namespace OpenGridiron.Client;
 /// </summary>
 public sealed partial class ExhibitionHud : CanvasLayer
 {
-    // Broadcast top scorebug widgets
+    // Broadcast top scorebug widgets (GF-05: team crests beside abbreviations)
     private readonly PanelContainer _scorebugPanel;
     private readonly ColorRect _awayAccentBar;
+    private readonly TextureRect _awayCrest;
     private readonly Label _awayAbbrLabel;
     private readonly Label _awayScoreLabel;
     private readonly Label _awayTimeoutsLabel;
     private readonly Label _awayPossDot;
     private readonly ColorRect _homeAccentBar;
+    private readonly TextureRect _homeCrest;
     private readonly Label _homeAbbrLabel;
     private readonly Label _homeScoreLabel;
     private readonly Label _homeTimeoutsLabel;
     private readonly Label _homePossDot;
+    private string _awayCrestKey = string.Empty;
+    private string _homeCrestKey = string.Empty;
+    private bool _awayCrestUsedFallback;
+    private bool _homeCrestUsedFallback;
     private readonly Label _quarterClockLabel;
     private readonly PanelContainer _playClockPanel;
     private readonly StyleBoxFlat _playClockStyle;
@@ -70,13 +76,44 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Label _scoringDrivePlaysUnit;
     private readonly Label _scoringDriveYardsValue;
     private readonly Label _scoringDriveTopValue;
-    private readonly Dictionary<string, Texture2D> _teamCrestCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Texture2D? Texture, bool UsedFallback)> _teamCrestCache = new(StringComparer.Ordinal);
     private ScoringDriveCardData? _activeScoringDriveCard;
     private double _scoringDriveTimer;
     private double _scoringDriveElapsed;
     private (TeamSide Scorer, int DriveNumber, ResultCueCategory Category, double DurationSeconds)? _pendingScoringDrive;
 
-    // Original text-only home-field pressure cue for the visiting offense (OGR-FILM-24)
+    // Compact quarter-end card (GF-08: Q1->Q2 and Q3->Q4 score, quarter, field flip; Halftime modal unchanged)
+    private readonly PanelContainer _quarterEndPanel;
+    private readonly Label _quarterEndHeadlineLabel;
+    private readonly TextureRect _quarterEndAwayCrest;
+    private readonly Label _quarterEndAwayAbbrLabel;
+    private readonly Label _quarterEndAwayScoreLabel;
+    private readonly Label _quarterEndHomeScoreLabel;
+    private readonly Label _quarterEndHomeAbbrLabel;
+    private readonly TextureRect _quarterEndHomeCrest;
+    private readonly Label _quarterEndFlipLabel;
+    private QuarterEndCardData? _activeQuarterEndCard;
+    private double _quarterEndTimer;
+    private double _quarterEndElapsed;
+
+    // Compact QB introduction card (GF-08: shown once per team per game on first offensive scrimmage snap)
+    private readonly PanelContainer _qbIntroPanel;
+    private readonly StyleBoxFlat _qbIntroStyle;
+    private readonly TextureRect _qbIntroCrest;
+    private readonly Label _qbIntroTeamLabel;
+    private readonly Label _qbIntroNameLabel;
+    private readonly Label _qbIntroPrimaryLabel;
+    private readonly Label _qbIntroPrimaryValue;
+    private readonly Label _qbIntroSecondaryLabel;
+    private readonly Label _qbIntroSecondaryValue;
+    private QbIntroCardData? _activeQbIntroCard;
+    private double _qbIntroTimer;
+    private double _qbIntroElapsed;
+    private int _qbIntroMatchId = -1;
+    private readonly bool[] _qbIntroShown = new bool[2];
+    private readonly int[] _qbIntroDisplayCount = new int[2];
+
+    // Crowd-noise home-field pressure meter for the visiting offense (OGR-FILM-24 / GF-07)
     private readonly HomeFieldPressureCue _homeFieldPressureCue;
 
     // Event / scoring banner
@@ -167,7 +204,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         bugRow.AddThemeConstantOverride("separation", 0);
         bugStack.AddChild(bugRow);
 
-        (_awayAccentBar, _awayPossDot, _awayAbbrLabel, _awayScoreLabel) = BuildTeamBugSlot(bugRow, "AWY", mirrored: false);
+        (_awayAccentBar, _awayPossDot, _awayCrest, _awayAbbrLabel, _awayScoreLabel) =
+            BuildTeamBugSlot(bugRow, "AWY", "AwayTeamCrest", mirrored: false);
 
         _quarterClockLabel = new Label
         {
@@ -181,7 +219,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         UiTheme.Style(_quarterClockLabel, UiTheme.Display, 19, UiTheme.TextPrimary);
         bugRow.AddChild(_quarterClockLabel);
 
-        (_homeAccentBar, _homePossDot, _homeAbbrLabel, _homeScoreLabel) = BuildTeamBugSlot(bugRow, "HME", mirrored: true);
+        (_homeAccentBar, _homePossDot, _homeCrest, _homeAbbrLabel, _homeScoreLabel) =
+            BuildTeamBugSlot(bugRow, "HME", "HomeTeamCrest", mirrored: true);
 
         var subPanel = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
         var subStyle = UiTheme.Tile(new Color("#ffffff0d"), UiTheme.Hairline, borderWidth: 0, margin: 0);
@@ -392,6 +431,16 @@ public sealed partial class ExhibitionHud : CanvasLayer
             _scoringDrivePlaysValue, _scoringDrivePlaysUnit, _scoringDriveYardsValue, _scoringDriveTopValue) =
             BuildScoringDriveCard();
 
+        // 1e. Top-centre quarter-end card (GF-08): brief Q1->Q2 and Q3->Q4 score/quarter/field-flip transition.
+        (_quarterEndPanel, _quarterEndHeadlineLabel, _quarterEndAwayCrest, _quarterEndAwayAbbrLabel,
+            _quarterEndAwayScoreLabel, _quarterEndHomeScoreLabel, _quarterEndHomeAbbrLabel, _quarterEndHomeCrest,
+            _quarterEndFlipLabel) = BuildQuarterEndCard();
+
+        // 1f. Top-left QB introduction card (GF-08): once per team per game on first offensive scrimmage snap.
+        (_qbIntroPanel, _qbIntroStyle, _qbIntroCrest, _qbIntroTeamLabel, _qbIntroNameLabel,
+            _qbIntroPrimaryLabel, _qbIntroPrimaryValue, _qbIntroSecondaryLabel, _qbIntroSecondaryValue) =
+            BuildQbIntroCard();
+
         // 2. Result / big-play banner: compact broadcast ribbon cleanly below the scorebug.
         _bannerStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: new Color("#0a101be6"));
         _bannerStyle.ContentMarginLeft = 22;
@@ -476,14 +525,23 @@ public sealed partial class ExhibitionHud : CanvasLayer
     internal bool IsMatchStatsVisible => _matchStatsPanel.Visible;
     internal string MatchStatsText => _matchStatsLabel.Text;
     internal bool ShowDeveloperHudEnabled => _feel.ShowDeveloperHud;
+    internal bool HasAwayScorebugCrestTexture => HasValidTexture(_awayCrest.Texture);
+    internal bool HasHomeScorebugCrestTexture => HasValidTexture(_homeCrest.Texture);
+    internal bool AwayScorebugCrestUsedFallback => _awayCrestUsedFallback;
+    internal bool HomeScorebugCrestUsedFallback => _homeCrestUsedFallback;
+    internal Rect2 AwayScorebugCrestRectForCheck => _awayCrest.GetGlobalRect();
+    internal Rect2 HomeScorebugCrestRectForCheck => _homeCrest.GetGlobalRect();
     internal bool IsHomeFieldPressureCueVisible => _homeFieldPressureCue.Visible;
     internal string HomeFieldPressureCueText => _homeFieldPressureCue.Text;
+    internal int HomeFieldPressureHeat => _homeFieldPressureCue.ActiveHeat;
+    internal int HomeFieldPressureCadenceTicks => _homeFieldPressureCue.ActiveCadenceTicks;
+    internal int HomeFieldPressureDecibels => _homeFieldPressureCue.ActiveDecibels;
+    internal int HomeFieldPressureLitBars => _homeFieldPressureCue.LitBarCount;
     internal bool IsFirstDownFlashVisible => _firstDownFlashTimer > 0;
     internal double FirstDownFlashRemainingSeconds => _firstDownFlashTimer;
     internal bool IsScoringDriveCardVisible => _scoringDrivePanel.Visible;
     internal ScoringDriveCardData? ActiveScoringDriveCard => _activeScoringDriveCard;
-    internal bool HasScoringDriveCrestTexture =>
-        _scoringDriveCrest.Texture is { } texture && texture.GetWidth() > 0 && texture.GetHeight() > 0;
+    internal bool HasScoringDriveCrestTexture => HasValidTexture(_scoringDriveCrest.Texture);
     internal string ScoringDriveHeadlineText => _scoringDriveTitleLabel.Text;
     internal string ScoringDriveTeamText => _scoringDriveTeamLabel.Text;
     internal string ScoringDrivePlaysText => _scoringDrivePlaysValue.Text;
@@ -491,6 +549,24 @@ public sealed partial class ExhibitionHud : CanvasLayer
     internal string ScoringDriveYardsText => _scoringDriveYardsValue.Text;
     internal string ScoringDriveTopText => _scoringDriveTopValue.Text;
     internal Rect2 ScoringDriveRectForCheck => _scoringDrivePanel.GetGlobalRect();
+    internal bool IsQuarterEndCardVisible => _quarterEndPanel.Visible;
+    internal QuarterEndCardData? ActiveQuarterEndCard => _activeQuarterEndCard;
+    internal double QuarterEndRemainingSeconds => _quarterEndTimer;
+    internal string QuarterEndHeadlineText => _quarterEndHeadlineLabel.Text;
+    internal string QuarterEndFlipText => _quarterEndFlipLabel.Text;
+    internal bool HasQuarterEndCrests =>
+        HasValidTexture(_quarterEndAwayCrest.Texture) && HasValidTexture(_quarterEndHomeCrest.Texture);
+    internal Rect2 QuarterEndRectForCheck => _quarterEndPanel.GetGlobalRect();
+    internal bool IsQbIntroCardVisible => _qbIntroPanel.Visible;
+    internal QbIntroCardData? ActiveQbIntroCard => _activeQbIntroCard;
+    internal double QbIntroRemainingSeconds => _qbIntroTimer;
+    internal string QbIntroNameText => _qbIntroNameLabel.Text;
+    internal string QbIntroTeamText => _qbIntroTeamLabel.Text;
+    internal string QbIntroPrimaryRatingText => $"{_qbIntroPrimaryLabel.Text} {_qbIntroPrimaryValue.Text}";
+    internal string QbIntroSecondaryRatingText => $"{_qbIntroSecondaryLabel.Text} {_qbIntroSecondaryValue.Text}";
+    internal bool HasQbIntroCrestTexture => HasValidTexture(_qbIntroCrest.Texture);
+    internal Rect2 QbIntroRectForCheck => _qbIntroPanel.GetGlobalRect();
+    internal int QbIntroDisplayCount(TeamSide side) => _qbIntroDisplayCount[(int)side];
     internal bool BannerVisible => _bannerPanel.Visible;
     internal string BannerTitleText => _bannerTitle.Text;
     internal string BannerDetailText => _bannerDetail.Text;
@@ -526,6 +602,16 @@ public sealed partial class ExhibitionHud : CanvasLayer
         {
             HideScoringDriveCard();
         }
+
+        if (_quarterEndTimer <= 0 && _quarterEndPanel.Visible)
+        {
+            HideQuarterEndCard();
+        }
+
+        if (_qbIntroTimer <= 0 && _qbIntroPanel.Visible)
+        {
+            HideQbIntroCard();
+        }
     }
 
     internal void AdvanceNotificationsForCheck(double delta) => AdvanceNotifications(delta);
@@ -538,7 +624,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         foreach ((string name, Control control) in new (string, Control)[]
                  {
                      ("scorebug", _scorebugPanel), ("banner", _bannerPanel), ("ticker", _matchStatsPanel),
-                     ("scoring-drive", _scoringDrivePanel), ("player-card", _identityPanel),
+                     ("scoring-drive", _scoringDrivePanel), ("quarter-end", _quarterEndPanel),
+                     ("qb-intro", _qbIntroPanel), ("player-card", _identityPanel),
                      ("pressure-cue", _homeFieldPressureCue.Panel)
                  })
         {
@@ -552,7 +639,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
     /// <summary>
     /// The caller sheet carries the same drive line as the top-left ticker, so the ticker steps aside while the sheet
     /// is up and its slot goes to the caller's previous-play card. Opening the caller sheet also dismisses any
-    /// lingering scoring-drive card before extra-point / next-play selection.
+    /// lingering scoring-drive, quarter-end, or QB intro card before extra-point / next-play selection.
     /// </summary>
     public void SetMatchStatsSuppressed(bool suppressed)
     {
@@ -561,6 +648,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         if (suppressed)
         {
             HideScoringDriveCard();
+            HideQuarterEndCard();
+            HideQbIntroCard();
         }
     }
 
@@ -626,6 +715,40 @@ public sealed partial class ExhibitionHud : CanvasLayer
                 _scoringDrivePanel.Modulate = new Color(1f, 1f, 1f, alpha);
             }
         }
+
+        if (_quarterEndTimer > 0)
+        {
+            _quarterEndElapsed += delta;
+            _quarterEndTimer -= delta;
+            if (_quarterEndTimer <= 0)
+            {
+                HideQuarterEndCard();
+            }
+            else
+            {
+                float fadeIn = (float)Math.Clamp(_quarterEndElapsed / 0.14, 0.0, 1.0);
+                float fadeOut = (float)Math.Clamp(_quarterEndTimer / 0.28, 0.0, 1.0);
+                float alpha = MathF.Min(fadeIn, fadeOut);
+                _quarterEndPanel.Modulate = new Color(1f, 1f, 1f, alpha);
+            }
+        }
+
+        if (_qbIntroTimer > 0)
+        {
+            _qbIntroElapsed += delta;
+            _qbIntroTimer -= delta;
+            if (_qbIntroTimer <= 0)
+            {
+                HideQbIntroCard();
+            }
+            else
+            {
+                float fadeIn = (float)Math.Clamp(_qbIntroElapsed / 0.14, 0.0, 1.0);
+                float fadeOut = (float)Math.Clamp(_qbIntroTimer / 0.28, 0.0, 1.0);
+                float alpha = MathF.Min(fadeIn, fadeOut);
+                _qbIntroPanel.Modulate = new Color(1f, 1f, 1f, alpha);
+            }
+        }
     }
 
     public void UpdateScoreboard(ExhibitionSnapshot snapshot, TeamDefinition home, TeamDefinition away)
@@ -634,6 +757,14 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(away);
 
+        if (_qbIntroMatchId != snapshot.MatchId.Value)
+        {
+            _qbIntroMatchId = snapshot.MatchId.Value;
+            Array.Clear(_qbIntroShown);
+            Array.Clear(_qbIntroDisplayCount);
+            HideQbIntroCard();
+        }
+
         int maxTimeouts = snapshot.GameClock.IsOvertime
             ? snapshot.Config.Ruleset.OvertimeTimeouts
             : snapshot.Config.Ruleset.TimeoutsPerHalf;
@@ -641,6 +772,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         bool homeHasBall = snapshot.Possession == TeamSide.Home;
 
         _awayAccentBar.Color = new Color(away.PrimaryColorHex);
+        SyncScorebugCrest(_awayCrest, away, ref _awayCrestKey, ref _awayCrestUsedFallback);
         _awayAbbrLabel.Text = away.Abbreviation;
         _awayAbbrLabel.AddThemeColorOverride("font_color", UiTheme.ContrastOn(_awayAccentBar.Color.Darkened(0.22f)));
         _awayScoreLabel.Text = snapshot.Score.AwayScore.ToString(CultureInfo.InvariantCulture);
@@ -651,6 +783,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _awayScoreLabel.AddThemeColorOverride("font_color", awayHasBall ? UiTheme.TextPrimary : UiTheme.TextSecondary);
 
         _homeAccentBar.Color = new Color(home.PrimaryColorHex);
+        SyncScorebugCrest(_homeCrest, home, ref _homeCrestKey, ref _homeCrestUsedFallback);
         _homeAbbrLabel.Text = home.Abbreviation;
         _homeAbbrLabel.AddThemeColorOverride("font_color", UiTheme.ContrastOn(_homeAccentBar.Color.Darkened(0.22f)));
         _homeScoreLabel.Text = snapshot.Score.HomeScore.ToString(CultureInfo.InvariantCulture);
@@ -702,6 +835,31 @@ public sealed partial class ExhibitionHud : CanvasLayer
             HideScoringDriveCard();
         }
 
+        // GF-08: quarter-end card clears before the next snap or any modal.
+        if (snapshot.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.Halftime or
+            ExhibitionPhase.Final or ExhibitionPhase.CoinToss or ExhibitionPhase.OvertimeCoinToss or
+            ExhibitionPhase.PenaltyEnforcement)
+        {
+            HideQuarterEndCard();
+        }
+
+        // GF-08: QB introduction card appears once per team per game on its first offensive scrimmage snap.
+        if (_matchStatsSuppressed ||
+            snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.QuarterBreak or ExhibitionPhase.Halftime or
+                ExhibitionPhase.Final or ExhibitionPhase.CoinToss or ExhibitionPhase.OvertimeCoinToss or
+                ExhibitionPhase.PenaltyEnforcement)
+        {
+            HideQbIntroCard();
+        }
+        else if (snapshot.Phase == ExhibitionPhase.PreSnap &&
+                 !_qbIntroShown[(int)snapshot.Possession] &&
+                 ExhibitionResultCueProjector.ProjectQbIntroCard(snapshot, home, away) is { } qbIntro)
+        {
+            _qbIntroShown[(int)qbIntro.TeamSide] = true;
+            _qbIntroDisplayCount[(int)qbIntro.TeamSide]++;
+            ShowQbIntroCard(qbIntro);
+        }
+
         _homeFieldPressureCue.Sync(snapshot);
     }
 
@@ -745,6 +903,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         bool visible = _matchStatsWanted && !_matchStatsSuppressed && _feel.ShowDeveloperHud;
         _matchStatsPanel.Visible = visible;
         _matchStatsLabel.Text = visible ? _latestMatchStatsText : string.Empty;
+        PositionQbIntroCard();
     }
 
     internal void UpdatePlayerIdentity(
@@ -809,11 +968,13 @@ public sealed partial class ExhibitionHud : CanvasLayer
             case ResultCuePresentation.CenterBanner:
                 HideFirstDownFlash();
                 HideScoringDriveCard();
+                HideQuarterEndCard();
                 ShowBanner(cue.Title, cue.Detail, cue.AccentColor, cue.DurationSeconds, isResultCue: true);
                 break;
             case ResultCuePresentation.ScorebugStripFlash:
                 HideBannerCore();
                 HideScoringDriveCard();
+                HideQuarterEndCard();
                 ShowFirstDownFlash(cue);
                 break;
             default:
@@ -822,6 +983,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
                     HideBannerCore();
                     HideFirstDownFlash();
                     HideScoringDriveCard();
+                    HideQuarterEndCard();
                 }
 
                 break;
@@ -848,6 +1010,11 @@ public sealed partial class ExhibitionHud : CanvasLayer
                     _pendingScoringDrive = (scorer, driveNumber, cue.Category, cue.DurationSeconds);
                 }
             }
+        }
+
+        if (cue.Category == ResultCueCategory.QuarterEnded && cue.QuarterEnd is { } quarterEnd)
+        {
+            ShowQuarterEndCard(quarterEnd, cue.DurationSeconds);
         }
     }
 
@@ -880,7 +1047,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _pendingScoringDrive = null;
         Color accent = new(card.Team.PrimaryColorHex);
         _scoringDriveStyle.BorderColor = accent;
-        _scoringDriveCrest.Texture = GetOrLoadTeamCrest(card.Team);
+        ApplyTeamCrest(_scoringDriveCrest, card.Team, out _);
         _scoringDriveTitleLabel.Text = card.Headline;
         _scoringDriveTitleLabel.AddThemeColorOverride("font_color", UiTheme.Gold);
         _scoringDriveTeamLabel.Text = card.Team.Abbreviation;
@@ -904,21 +1071,137 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _pendingScoringDrive = null;
     }
 
-    private Texture2D GetOrLoadTeamCrest(TeamDefinition team)
+    private void ShowQuarterEndCard(QuarterEndCardData card, double durationSeconds)
     {
-        if (_teamCrestCache.TryGetValue(team.Id, out Texture2D? cached))
+        HideBannerCore();
+        HideFirstDownFlash();
+        HideScoringDriveCard();
+        HideQbIntroCard();
+
+        _activeQuarterEndCard = card;
+        _quarterEndHeadlineLabel.Text = card.Headline;
+        ApplyTeamCrest(_quarterEndAwayCrest, card.AwayTeam, out _);
+        _quarterEndAwayAbbrLabel.Text = card.AwayTeam.Abbreviation;
+        _quarterEndAwayScoreLabel.Text = card.AwayScore.ToString(CultureInfo.InvariantCulture);
+        _quarterEndHomeScoreLabel.Text = card.HomeScore.ToString(CultureInfo.InvariantCulture);
+        _quarterEndHomeAbbrLabel.Text = card.HomeTeam.Abbreviation;
+        ApplyTeamCrest(_quarterEndHomeCrest, card.HomeTeam, out _);
+        _quarterEndFlipLabel.Text = card.FieldFlipText;
+
+        bool awayLeadsOrHas = card.Possession == TeamSide.Away;
+        _quarterEndAwayScoreLabel.AddThemeColorOverride("font_color",
+            awayLeadsOrHas ? UiTheme.TextPrimary : UiTheme.TextSecondary);
+        _quarterEndHomeScoreLabel.AddThemeColorOverride("font_color",
+            awayLeadsOrHas ? UiTheme.TextSecondary : UiTheme.TextPrimary);
+
+        double duration = double.IsFinite(durationSeconds) && durationSeconds > 0
+            ? Math.Min(durationSeconds, ExhibitionResultCueProjector.QuarterEndCardMaxDurationSeconds)
+            : ExhibitionResultCueProjector.QuarterEndCardDefaultDurationSeconds;
+        _quarterEndPanel.Modulate = Colors.White;
+        _quarterEndPanel.Visible = true;
+        _quarterEndTimer = duration;
+        _quarterEndElapsed = 0;
+    }
+
+    internal void HideQuarterEndCard()
+    {
+        _quarterEndPanel.Visible = false;
+        _quarterEndPanel.Modulate = Colors.White;
+        _quarterEndTimer = 0;
+        _quarterEndElapsed = 0;
+        _activeQuarterEndCard = null;
+    }
+
+    private void ShowQbIntroCard(QbIntroCardData card, double durationSeconds = ExhibitionResultCueProjector.QbIntroCardDefaultDurationSeconds)
+    {
+        _activeQbIntroCard = card;
+        _qbIntroStyle.BorderColor = new Color(card.Team.PrimaryColorHex);
+        ApplyTeamCrest(_qbIntroCrest, card.Team, out _);
+        _qbIntroTeamLabel.Text = card.Team.Abbreviation;
+        _qbIntroNameLabel.Text = string.Create(CultureInfo.InvariantCulture, $"#{card.JerseyNumber} {card.PlayerName}");
+        _qbIntroPrimaryLabel.Text = card.PrimaryRatingLabel;
+        _qbIntroPrimaryValue.Text = card.PrimaryRatingValue.ToString(CultureInfo.InvariantCulture);
+        _qbIntroSecondaryLabel.Text = card.SecondaryRatingLabel;
+        _qbIntroSecondaryValue.Text = card.SecondaryRatingValue.ToString(CultureInfo.InvariantCulture);
+        PositionQbIntroCard();
+
+        double duration = double.IsFinite(durationSeconds) && durationSeconds > 0
+            ? Math.Min(durationSeconds, ExhibitionResultCueProjector.QbIntroCardMaxDurationSeconds)
+            : ExhibitionResultCueProjector.QbIntroCardDefaultDurationSeconds;
+        _qbIntroPanel.Modulate = Colors.White;
+        _qbIntroPanel.Visible = true;
+        _qbIntroTimer = duration;
+        _qbIntroElapsed = 0;
+    }
+
+    internal void HideQbIntroCard()
+    {
+        _qbIntroPanel.Visible = false;
+        _qbIntroPanel.Modulate = Colors.White;
+        _qbIntroTimer = 0;
+        _qbIntroElapsed = 0;
+        _activeQbIntroCard = null;
+    }
+
+    private void PositionQbIntroCard()
+    {
+        // Keep clear of the optional developer stats pill when ShowDeveloperHud is enabled.
+        float top = _matchStatsPanel.Visible ? 58f : 12f;
+        _qbIntroPanel.OffsetTop = top;
+        _qbIntroPanel.OffsetBottom = top + 82f;
+    }
+
+    private static bool HasValidTexture(Texture2D? texture) =>
+        texture is not null && texture.GetWidth() > 0 && texture.GetHeight() > 0;
+
+    private static string TeamCrestCacheKey(TeamDefinition team) =>
+        string.Create(CultureInfo.InvariantCulture,
+            $"{team.Id}|{team.LogoAssetPath}|{team.PrimaryColorHex}|{team.SecondaryColorHex}|{team.AccentColorHex}");
+
+    private void SyncScorebugCrest(TextureRect target, TeamDefinition team, ref string cachedKey, ref bool usedFallback)
+    {
+        string key = TeamCrestCacheKey(team);
+        if (string.Equals(cachedKey, key, StringComparison.Ordinal))
         {
-            return cached;
+            return;
         }
 
-        Texture2D loaded = ExhibitionMenuUi.LoadTeamLogoTexture(team);
-        _teamCrestCache[team.Id] = loaded;
+        cachedKey = key;
+        ApplyTeamCrest(target, team, out usedFallback);
+    }
+
+    private void ApplyTeamCrest(TextureRect target, TeamDefinition team, out bool usedFallback)
+    {
+        Texture2D? texture = GetOrLoadTeamCrest(team, out usedFallback);
+        target.Texture = texture;
+        target.Visible = HasValidTexture(texture);
+    }
+
+    private Texture2D? GetOrLoadTeamCrest(TeamDefinition team, out bool usedFallback)
+    {
+        string key = TeamCrestCacheKey(team);
+        if (_teamCrestCache.TryGetValue(key, out (Texture2D? Texture, bool UsedFallback) cached))
+        {
+            usedFallback = cached.UsedFallback;
+            return cached.Texture;
+        }
+
+        // Reuse TeamArt's mipmapped SVG team emblem loader first; fall back cleanly to the geometric emblem if art is missing.
+        Texture2D? loaded = StadiumPresentation.TeamLogo(team, 0.5f);
+        usedFallback = !HasValidTexture(loaded);
+        if (usedFallback)
+        {
+            loaded = ExhibitionMenuUi.LoadTeamLogoTexture(team);
+        }
+
+        _teamCrestCache[key] = (loaded, usedFallback);
         return loaded;
     }
 
     public void ShowBanner(string title, string detail, Color accent, double durationSeconds = 2.2,
         bool isResultCue = false)
     {
+        HideQuarterEndCard();
         _bannerStyle.BorderColor = accent;
         _bannerTitle.Text = title;
         _bannerDetail.Text = detail;
@@ -946,6 +1229,11 @@ public sealed partial class ExhibitionHud : CanvasLayer
         {
             HideScoringDriveCard();
         }
+
+        if (_quarterEndPanel.Visible)
+        {
+            HideQuarterEndCard();
+        }
     }
 
     public void HideBanner()
@@ -953,6 +1241,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
         HideBannerCore();
         HideFirstDownFlash();
         HideScoringDriveCard();
+        HideQuarterEndCard();
     }
 
     private void HideBannerCore()
@@ -970,11 +1259,15 @@ public sealed partial class ExhibitionHud : CanvasLayer
     public void ResetTransientState()
     {
         HideBanner();
+        HideQbIntroCard();
         HideCoinToss();
         HidePenaltyPrompt();
         HideHalftime();
         HidePostgame();
         LastDisplayedCue = null;
+        _qbIntroMatchId = -1;
+        Array.Clear(_qbIntroShown);
+        Array.Clear(_qbIntroDisplayCount);
         _identityPanel.Visible = false;
         _latestMatchStatsText = string.Empty;
         _latestBoxScore = null;
@@ -989,6 +1282,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
     {
         ArgumentNullException.ThrowIfNull(awayTeam);
         HideBanner();
+        HideQbIntroCard();
         HidePenaltyPrompt();
         _coinTossTitle.Text = isOvertime
             ? $"{awayTeam.City} {awayTeam.Name} · OVERTIME COIN TOSS"
@@ -1066,6 +1360,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(away);
 
+        HideQuarterEndCard();
+        HideQbIntroCard();
         _halftimeScoreLabel.Text = string.Create(CultureInfo.InvariantCulture,
             $"{away.City} {away.Name}  {snapshot.Score.AwayScore}   —   {snapshot.Score.HomeScore}  {home.City} {home.Name}");
         _halftimeStatsLabel.Text = FormatStatTable(away.Abbreviation, home.Abbreviation,
@@ -1097,6 +1393,8 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ArgumentNullException.ThrowIfNull(home);
         ArgumentNullException.ThrowIfNull(away);
 
+        HideQuarterEndCard();
+        HideQbIntroCard();
         string winnerText = snapshot.IsTie
             ? "FINAL · TIE GAME"
             : snapshot.Winner == TeamSide.Home
@@ -1216,13 +1514,214 @@ public sealed partial class ExhibitionHud : CanvasLayer
         return (value, unit);
     }
 
-    private static (ColorRect Accent, Label PossDot, Label Abbr, Label Score)
-        BuildTeamBugSlot(HBoxContainer parent, string abbr, bool mirrored)
+    private (PanelContainer Panel, Label Headline, TextureRect AwayCrest, Label AwayAbbr, Label AwayScore,
+        Label HomeScore, Label HomeAbbr, TextureRect HomeCrest, Label FlipLabel) BuildQuarterEndCard()
     {
-        // Team-color block carrying the abbreviation and possession marker.
+        StyleBoxFlat style = UiTheme.Panel(UiTheme.Gold, accentWidth: 4, background: new Color("#0a101bef"));
+        style.ContentMarginLeft = 18;
+        style.ContentMarginRight = 18;
+        style.ContentMarginTop = 8;
+        style.ContentMarginBottom = 8;
+
+        var panel = new PanelContainer
+        {
+            Name = "QuarterEndCard",
+            AnchorLeft = 0.5f,
+            AnchorRight = 0.5f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetLeft = -230,
+            OffsetRight = 230,
+            OffsetTop = 76,
+            OffsetBottom = 176,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        panel.AddThemeStyleboxOverride("panel", style);
+        AddChild(panel);
+
+        var vbox = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        vbox.AddThemeConstantOverride("separation", 4);
+        panel.AddChild(vbox);
+
+        Label headline = UiTheme.Text("END OF Q1", UiTheme.Display, 18, UiTheme.Gold, uppercase: true);
+        headline.Name = "QuarterEndHeadline";
+        headline.HorizontalAlignment = HorizontalAlignment.Center;
+        vbox.AddChild(headline);
+
+        var scoreRow = new HBoxContainer
+        {
+            Alignment = BoxContainer.AlignmentMode.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        scoreRow.AddThemeConstantOverride("separation", 10);
+        vbox.AddChild(scoreRow);
+
+        var awayCrest = new TextureRect
+        {
+            Name = "QuarterEndAwayCrest",
+            CustomMinimumSize = new Vector2(28, 28),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = Control.TextureFilterEnum.LinearWithMipmaps,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        scoreRow.AddChild(awayCrest);
+
+        Label awayAbbr = UiTheme.Text("AWY", UiTheme.Heading, 15, UiTheme.TextSecondary, uppercase: true);
+        awayAbbr.Name = "QuarterEndAwayAbbr";
+        awayAbbr.VerticalAlignment = VerticalAlignment.Center;
+        scoreRow.AddChild(awayAbbr);
+
+        Label awayScore = UiTheme.Text("0", UiTheme.Display, 24, UiTheme.TextPrimary);
+        awayScore.Name = "QuarterEndAwayScore";
+        awayScore.VerticalAlignment = VerticalAlignment.Center;
+        scoreRow.AddChild(awayScore);
+
+        Label dash = UiTheme.Text("—", UiTheme.Heading, 16, UiTheme.TextMuted);
+        dash.VerticalAlignment = VerticalAlignment.Center;
+        scoreRow.AddChild(dash);
+
+        Label homeScore = UiTheme.Text("0", UiTheme.Display, 24, UiTheme.TextPrimary);
+        homeScore.Name = "QuarterEndHomeScore";
+        homeScore.VerticalAlignment = VerticalAlignment.Center;
+        scoreRow.AddChild(homeScore);
+
+        Label homeAbbr = UiTheme.Text("HME", UiTheme.Heading, 15, UiTheme.TextSecondary, uppercase: true);
+        homeAbbr.Name = "QuarterEndHomeAbbr";
+        homeAbbr.VerticalAlignment = VerticalAlignment.Center;
+        scoreRow.AddChild(homeAbbr);
+
+        var homeCrest = new TextureRect
+        {
+            Name = "QuarterEndHomeCrest",
+            CustomMinimumSize = new Vector2(28, 28),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = Control.TextureFilterEnum.LinearWithMipmaps,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        scoreRow.AddChild(homeCrest);
+
+        Label flipLabel = UiTheme.Text("FIELD FLIP · Q2 NEXT", UiTheme.Label, 10, UiTheme.Accent, uppercase: true);
+        flipLabel.Name = "QuarterEndFlipLabel";
+        flipLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        flipLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        vbox.AddChild(flipLabel);
+
+        return (panel, headline, awayCrest, awayAbbr, awayScore, homeScore, homeAbbr, homeCrest, flipLabel);
+    }
+
+    private (PanelContainer Panel, StyleBoxFlat Style, TextureRect Crest, Label TeamAbbr, Label NameLabel,
+        Label PrimaryLabel, Label PrimaryValue, Label SecondaryLabel, Label SecondaryValue) BuildQbIntroCard()
+    {
+        StyleBoxFlat style = UiTheme.SidePanel(UiTheme.Offense, accentWidth: 4);
+        style.BgColor = new Color("#0a101be8");
+        style.ContentMarginLeft = 10;
+        style.ContentMarginRight = 12;
+        style.ContentMarginTop = 7;
+        style.ContentMarginBottom = 7;
+
+        var panel = new PanelContainer
+        {
+            Name = "QbIntroCard",
+            AnchorLeft = 0f,
+            AnchorRight = 0f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetLeft = 16,
+            OffsetRight = 326,
+            OffsetTop = 12,
+            OffsetBottom = 94,
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        panel.AddThemeStyleboxOverride("panel", style);
+        AddChild(panel);
+
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 10);
+        panel.AddChild(row);
+
+        var crest = new TextureRect
+        {
+            Name = "QbIntroCrest",
+            CustomMinimumSize = new Vector2(40, 40),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = Control.TextureFilterEnum.LinearWithMipmaps,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        row.AddChild(crest);
+
+        var body = new VBoxContainer
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        body.AddThemeConstantOverride("separation", 2);
+        row.AddChild(body);
+
+        var header = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        header.AddThemeConstantOverride("separation", 6);
+        body.AddChild(header);
+
+        Label kicker = UiTheme.Text("STARTING QB", UiTheme.Label, 9, UiTheme.Gold, uppercase: true);
+        kicker.Name = "QbIntroKicker";
+        kicker.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        header.AddChild(kicker);
+
+        Label teamAbbr = UiTheme.Text(string.Empty, UiTheme.Heading, 10, UiTheme.TextSecondary, uppercase: true);
+        teamAbbr.Name = "QbIntroTeamAbbr";
+        teamAbbr.HorizontalAlignment = HorizontalAlignment.Right;
+        header.AddChild(teamAbbr);
+
+        Label nameLabel = UiTheme.Text(string.Empty, UiTheme.Heading, 15, UiTheme.TextPrimary, uppercase: true);
+        nameLabel.Name = "QbIntroName";
+        nameLabel.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        body.AddChild(nameLabel);
+
+        var ratingsRow = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        ratingsRow.AddThemeConstantOverride("separation", 16);
+        body.AddChild(ratingsRow);
+
+        (Label primaryLabel, Label primaryValue) = AddQbRatingChip(ratingsRow, "QbIntroPrimaryRating", "ARM", "80", UiTheme.TextPrimary);
+        (Label secondaryLabel, Label secondaryValue) = AddQbRatingChip(ratingsRow, "QbIntroSecondaryRating", "ACC", "85", UiTheme.Accent);
+
+        return (panel, style, crest, teamAbbr, nameLabel, primaryLabel, primaryValue, secondaryLabel, secondaryValue);
+    }
+
+    private static (Label RatingLabel, Label RatingValue) AddQbRatingChip(
+        HBoxContainer parent, string namePrefix, string labelText, string initialValue, Color valueColor)
+    {
+        var row = new HBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        row.AddThemeConstantOverride("separation", 5);
+        parent.AddChild(row);
+
+        Label label = UiTheme.Text(labelText, UiTheme.Label, 9, UiTheme.TextMuted, uppercase: true);
+        label.Name = $"{namePrefix}Label";
+        label.VerticalAlignment = VerticalAlignment.Center;
+        row.AddChild(label);
+
+        Label value = UiTheme.Text(initialValue, UiTheme.Display, 15, valueColor);
+        value.Name = $"{namePrefix}Value";
+        value.VerticalAlignment = VerticalAlignment.Center;
+        row.AddChild(value);
+
+        return (label, value);
+    }
+
+    private static (ColorRect Accent, Label PossDot, TextureRect Crest, Label Abbr, Label Score)
+        BuildTeamBugSlot(HBoxContainer parent, string abbr, string crestName, bool mirrored)
+    {
+        // Team-color block carrying the possession marker, team crest (GF-05) and abbreviation.
+        // Fixed 116px block width prevents any layout shift at 1280x720 or 1920x1080 regardless of crest state.
         var block = new Control
         {
-            CustomMinimumSize = new Vector2(92, 36),
+            CustomMinimumSize = new Vector2(116, 36),
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         var accent = new ColorRect
@@ -1246,27 +1745,45 @@ public sealed partial class ExhibitionHud : CanvasLayer
         {
             AnchorRight = 1,
             AnchorBottom = 1,
-            OffsetLeft = 8,
-            OffsetRight = -8,
+            OffsetLeft = 6,
+            OffsetRight = -6,
             Alignment = mirrored ? BoxContainer.AlignmentMode.End : BoxContainer.AlignmentMode.Begin,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
-        inner.AddThemeConstantOverride("separation", 4);
+        inner.AddThemeConstantOverride("separation", 5);
         block.AddChild(inner);
 
         Label possDot = UiTheme.Text(" ", UiTheme.Heading, 11, UiTheme.Gold);
         possDot.VerticalAlignment = VerticalAlignment.Center;
         possDot.CustomMinimumSize = new Vector2(10, 0);
-        Label abbrLabel = UiTheme.Text(abbr, UiTheme.Heading, 17, UiTheme.TextPrimary);
+
+        var crest = new TextureRect
+        {
+            Name = crestName,
+            CustomMinimumSize = new Vector2(24, 24),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            TextureFilter = Control.TextureFilterEnum.LinearWithMipmaps,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+
+        Label abbrLabel = UiTheme.Text(abbr, UiTheme.Heading, 16, UiTheme.TextPrimary);
         abbrLabel.VerticalAlignment = VerticalAlignment.Center;
+        abbrLabel.CustomMinimumSize = new Vector2(44, 0);
+        abbrLabel.HorizontalAlignment = mirrored ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        abbrLabel.ClipText = true;
+
         if (mirrored)
         {
             inner.AddChild(abbrLabel);
+            inner.AddChild(crest);
             inner.AddChild(possDot);
         }
         else
         {
             inner.AddChild(possDot);
+            inner.AddChild(crest);
             inner.AddChild(abbrLabel);
         }
 
@@ -1286,7 +1803,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
             parent.AddChild(scoreLabel);
         }
 
-        return (accent, possDot, abbrLabel, scoreLabel);
+        return (accent, possDot, crest, abbrLabel, scoreLabel);
     }
 
     private (Control Root, Label Title, Button Heads, Button Tails, Button Receive, Button Defer, Button Kick)

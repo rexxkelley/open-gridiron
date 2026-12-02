@@ -88,6 +88,37 @@ internal sealed record ScoringDriveCardData(
     }
 }
 
+/// <summary>
+/// Read-only quarter-end card data projected from a committed <see cref="ExhibitionEventKind.QuarterEnded"/>
+/// event during <see cref="ExhibitionPhase.QuarterBreak"/> (Q1→Q2 and Q3→Q4 only; Halftime and Final keep
+/// their dedicated summary modals) for GF-08.
+/// </summary>
+internal sealed record QuarterEndCardData(
+    int CompletedQuarter,
+    int NextQuarter,
+    TeamDefinition AwayTeam,
+    TeamDefinition HomeTeam,
+    int AwayScore,
+    int HomeScore,
+    TeamSide Possession,
+    string Headline,
+    string FieldFlipText);
+
+/// <summary>
+/// Read-only starting quarterback introduction card data projected from immutable roster ratings on each
+/// team's first offensive scrimmage snap of the match (GF-08).
+/// </summary>
+internal sealed record QbIntroCardData(
+    TeamSide TeamSide,
+    TeamDefinition Team,
+    PlayerId PlayerId,
+    string PlayerName,
+    int JerseyNumber,
+    string PrimaryRatingLabel,
+    int PrimaryRatingValue,
+    string SecondaryRatingLabel,
+    int SecondaryRatingValue);
+
 internal sealed record ExhibitionResultCue(
     int MatchId,
     int PlayNumber,
@@ -100,7 +131,8 @@ internal sealed record ExhibitionResultCue(
     double HoldSeconds,
     ScoringDriveCardData? ScoringDrive = null,
     TeamSide? ScoringTeam = null,
-    int? DriveNumber = null);
+    int? DriveNumber = null,
+    QuarterEndCardData? QuarterEnd = null);
 
 /// <summary>
 /// Pure read-only projector mapping committed <see cref="ExhibitionCommit"/>, <see cref="ExhibitionEvent"/>,
@@ -110,6 +142,11 @@ internal sealed record ExhibitionResultCue(
 internal static class ExhibitionResultCueProjector
 {
     internal const double FirstDownFlashMaxDurationSeconds = 1.2;
+    internal const double QuarterEndCardDefaultDurationSeconds = 2.2;
+    internal const double QuarterEndCardMaxDurationSeconds = 2.5;
+    internal const double QuarterEndBreakHoldSeconds = 1.4;
+    internal const double QbIntroCardDefaultDurationSeconds = 2.2;
+    internal const double QbIntroCardMaxDurationSeconds = 2.5;
 
     private static readonly Color Gold = new("#ffd36e");
     private static readonly Color Red = new("#ff6b6b");
@@ -625,12 +662,7 @@ internal static class ExhibitionResultCueProjector
                 string.Create(CultureInfo.InvariantCulture,
                     $"{team?.City} {team?.Name} · {(chosen.Team == TeamSide.Home ? commit.After.Score.HomeTimeouts : commit.After.Score.AwayTimeouts)} remaining"),
                 accent, DurationSeconds: 1.8, HoldSeconds: 0),
-            ExhibitionEventKind.QuarterEnded => new ExhibitionResultCue(
-                matchId, playNumber, false, ResultCueCategory.QuarterEnded,
-                string.Create(CultureInfo.InvariantCulture, $"END OF Q{commit.Before.GameClock.Quarter}"),
-                string.Create(CultureInfo.InvariantCulture,
-                    $"{away.Abbreviation} {commit.After.Score.AwayScore} - {home.Abbreviation} {commit.After.Score.HomeScore}"),
-                Gold, DurationSeconds: 1.9, HoldSeconds: 1.0),
+            ExhibitionEventKind.QuarterEnded => BuildQuarterEndedCue(commit, home, away),
             ExhibitionEventKind.CoinTossResolved => new ExhibitionResultCue(
                 matchId, playNumber, false, ResultCueCategory.CoinToss,
                 "COIN TOSS",
@@ -638,6 +670,122 @@ internal static class ExhibitionResultCueProjector
                 accent, DurationSeconds: 2.0, HoldSeconds: 0),
             _ => null
         };
+    }
+
+    /// <summary>
+    /// Projects a compact GF-08 quarter-end card for Q1→Q2 and Q3→Q4 transitions only.
+    /// Halftime (end of Q2) and Final/Overtime (end of Q4) keep their dedicated summary flows.
+    /// </summary>
+    internal static QuarterEndCardData? ProjectQuarterEndCard(
+        ExhibitionSnapshot before,
+        ExhibitionSnapshot after,
+        TeamDefinition home,
+        TeamDefinition away)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        ArgumentNullException.ThrowIfNull(home);
+        ArgumentNullException.ThrowIfNull(away);
+
+        if (after.Phase != ExhibitionPhase.QuarterBreak || before.GameClock.IsOvertime)
+        {
+            return null;
+        }
+
+        int completedQuarter = before.GameClock.Quarter;
+        if (completedQuarter is not (1 or 3))
+        {
+            return null;
+        }
+
+        int nextQuarter = completedQuarter + 1;
+        TeamDefinition possessionTeam = after.Possession == TeamSide.Home ? home : away;
+        string situation = SituationDisplayFormatter.FormatDownDistance(after.DownDistance);
+        return new QuarterEndCardData(
+            CompletedQuarter: completedQuarter,
+            NextQuarter: nextQuarter,
+            AwayTeam: away,
+            HomeTeam: home,
+            AwayScore: after.Score.AwayScore,
+            HomeScore: after.Score.HomeScore,
+            Possession: after.Possession,
+            Headline: string.Create(CultureInfo.InvariantCulture, $"END OF Q{completedQuarter}"),
+            FieldFlipText: string.Create(CultureInfo.InvariantCulture,
+                $"FIELD FLIP · Q{nextQuarter} NEXT · {possessionTeam.Abbreviation} {situation}"));
+    }
+
+    /// <summary>
+    /// Projects a compact GF-08 QB introduction card (name, number, ARM and ACC ratings) from the
+    /// possessing team's immutable roster on an offensive scrimmage pre-snap.
+    /// </summary>
+    internal static QbIntroCardData? ProjectQbIntroCard(
+        ExhibitionSnapshot snapshot,
+        TeamDefinition home,
+        TeamDefinition away)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(home);
+        ArgumentNullException.ThrowIfNull(away);
+
+        if (snapshot.Phase != ExhibitionPhase.PreSnap ||
+            snapshot.DownDistance.IsKickoff ||
+            snapshot.DownDistance.IsTryAttempt ||
+            snapshot.KickLive is not null)
+        {
+            return null;
+        }
+
+        TeamDefinition offenseTeam = snapshot.Possession == TeamSide.Home ? home : away;
+        RosterPlayerDefinition? qb = offenseTeam.Roster
+            .Where(static p => p.PrimaryRole == PositionRole.Quarterback)
+            .OrderBy(static p => p.DepthOrder)
+            .ThenBy(static p => p.PlayerId.Value)
+            .FirstOrDefault();
+        if (qb is null)
+        {
+            return null;
+        }
+
+        int armRating = Math.Clamp(
+            (int)MathF.Round(80f + (qb.Quarterback.MaximumThrowMetersPerSecond - 30f) * 2.5f,
+                MidpointRounding.AwayFromZero),
+            40, 99);
+        int accuracyRating = Math.Clamp(
+            (int)MathF.Round(qb.Quarterback.Accuracy * 100f, MidpointRounding.AwayFromZero),
+            1, 99);
+
+        return new QbIntroCardData(
+            TeamSide: snapshot.Possession,
+            Team: offenseTeam,
+            PlayerId: qb.PlayerId,
+            PlayerName: qb.Name,
+            JerseyNumber: qb.JerseyNumber,
+            PrimaryRatingLabel: "ARM",
+            PrimaryRatingValue: armRating,
+            SecondaryRatingLabel: "ACC",
+            SecondaryRatingValue: accuracyRating);
+    }
+
+    private static ExhibitionResultCue BuildQuarterEndedCue(
+        ExhibitionCommit commit,
+        TeamDefinition home,
+        TeamDefinition away)
+    {
+        QuarterEndCardData? quarterEnd = ProjectQuarterEndCard(commit.Before, commit.After, home, away);
+        double duration = quarterEnd is not null ? QuarterEndCardDefaultDurationSeconds : 1.9;
+        double hold = quarterEnd is not null ? QuarterEndBreakHoldSeconds : 0.0;
+        return new ExhibitionResultCue(
+            commit.After.MatchId.Value,
+            commit.After.PlayNumber,
+            false,
+            ResultCueCategory.QuarterEnded,
+            string.Create(CultureInfo.InvariantCulture, $"END OF Q{commit.Before.GameClock.Quarter}"),
+            string.Create(CultureInfo.InvariantCulture,
+                $"{away.Abbreviation} {commit.After.Score.AwayScore} - {home.Abbreviation} {commit.After.Score.HomeScore}"),
+            Gold,
+            DurationSeconds: duration,
+            HoldSeconds: hold,
+            QuarterEnd: quarterEnd);
     }
 
     public static string FormatMatchStatsStrip(
