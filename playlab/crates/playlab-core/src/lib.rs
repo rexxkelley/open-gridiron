@@ -10,6 +10,7 @@ extern crate alloc;
 
 pub mod ball;
 pub mod catching;
+pub mod coverage;
 pub mod detcheck;
 pub mod kernel;
 pub mod locomotion;
