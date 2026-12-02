@@ -35,6 +35,7 @@ internal static class ContactChecks
         CheckGaitBlend(riggedActor);
         CheckFootPlant(riggedActor);
         CheckBallGrip(view.Ball, riggedActor);
+        CheckAnimationBlends(view.Ball, riggedActor);
         CheckCarrierAnimations(riggedActor);
         CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
         CheckImpactMotion(riggedActor);
@@ -772,6 +773,198 @@ internal static class ContactChecks
         actor.SetJerseyNumber(jersey, roleLabel: role);
         Require(actor.Root.Transform == root, "Stances, specialist actions and reactions leave the actor root unchanged.");
         GD.Print("OPENGRIDIRON_PRESENTATION_ACTIONS_OK stances=8 special=3 reactions=3");
+    }
+
+    /// <summary>
+    /// Blend and timing continuity of the action pass: the windup meets the committed release tick without a seek
+    /// pop and under the speed cap, the throwing palm never jumps between 60 Hz samples, the passer's pocket hold
+    /// eases to the tuck without moving the ball by more than a few centimetres a frame, a pass in flight starts
+    /// the reach so its hands-on-ball marker lands on arrival, and a dive that lands without a finish gets up.
+    /// </summary>
+    private static void CheckAnimationBlends(PassingBallVisual football, ContactActor actor)
+    {
+        const double step = 1.0 / 60;
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        PlayerHands hands = actor.Hands ?? throw new InvalidOperationException("Expected the PracticeHumanoid hands.");
+        Transform3D root = actor.Root.Transform;
+
+        float worstMarkerGap = 0;
+        float worstPalmStep = 0;
+        float worstPalmJerk = 0;
+        string worstAt = string.Empty;
+        foreach (string clip in new[] { PassAnimationPlan.Touch, PassAnimationPlan.Bullet, PassAnimationPlan.Lob,
+                     PassAnimationPlan.RunLeft, PassAnimationPlan.RunRight })
+        {
+            foreach (int windowTicks in new[] { 10, 15, 21, 29 })
+            {
+                float window = windowTicks / 60f;
+                (float seek, float scale) = PassAnimationPlan.Windup(clip, window);
+                Require(scale <= PassAnimationPlan.MaximumWindupScale + 1e-4f,
+                    $"{clip} windup over {window:F3} s plays at {scale:F2}x, above the cap.");
+                Require(seek == 0 || window * PassAnimationPlan.MaximumWindupScale < PassAnimationPlan.ReleaseSeconds(clip),
+                    $"{clip} only skips the gather when the window is too short to play it.");
+                PassStyle style = clip switch
+                {
+                    PassAnimationPlan.Bullet => PassStyle.Bullet,
+                    PassAnimationPlan.Lob => PassStyle.Lob,
+                    _ => PassStyle.Touch
+                };
+                string? moving = clip is PassAnimationPlan.RunLeft or PassAnimationPlan.RunRight ? clip : null;
+                actor.Reset();
+                player.Advance(0.2);
+                actor.PrepareThrow(window, style, moving);
+                Require(actor.PlayingClip == clip, $"{clip} starts its windup on PassPreparing.");
+                player.Advance(0);
+                var palms = new List<Vector3>();
+                for (int tick = 0; tick < windowTicks + 24; tick++)
+                {
+                    if (tick == windowTicks)
+                    {
+                        float before = (float)player.CurrentAnimationPosition;
+                        worstMarkerGap = MathF.Max(worstMarkerGap, MathF.Abs(before - PassAnimationPlan.ReleaseSeconds(clip)));
+                        actor.ReleaseThrow(style, moving);
+                    }
+
+                    player.Advance(step);
+                    actor.AdvanceAnimation(step);
+                    // The first 0.1 s is the crossfade from whatever the passer was doing; measure after it.
+                    if (tick >= 6)
+                    {
+                        palms.Add(hands.Palm(right: true));
+                    }
+                }
+
+                for (int i = 2; i < palms.Count; i++)
+                {
+                    float stepLength = palms[i].DistanceTo(palms[i - 1]);
+                    float jerk = (palms[i] - 2 * palms[i - 1] + palms[i - 2]).Length();
+                    if (jerk > worstPalmJerk)
+                    {
+                        worstAt = FormattableString.Invariant($"{clip} window={windowTicks} sample={i + 6}");
+                    }
+
+                    worstPalmStep = MathF.Max(worstPalmStep, stepLength);
+                    worstPalmJerk = MathF.Max(worstPalmJerk, jerk);
+                }
+            }
+        }
+
+        // One tick of animation at the cap, so the release lands on the committed tick without a visible seek.
+        Require(worstMarkerGap <= step * PassAnimationPlan.MaximumWindupScale + 1e-3,
+            $"The windup reaches its release marker on the release tick. Gap={worstMarkerGap:F3} s.");
+        // A seek or lost crossfade shows as a one-tick spike in the palm's second difference. The authored
+        // cock-to-accelerate turnaround stays below the bound; replaying the old clamp's 0.12 s seek at release
+        // proves the bound flags a pop.
+        const float popBound = 0.13f;
+        Require(worstPalmStep < 0.2f && worstPalmJerk < popBound,
+            $"The throwing palm moves continuously at 60 Hz. Step={worstPalmStep:F3} m, second difference={worstPalmJerk:F3} m at {worstAt}.");
+        actor.Reset();
+        player.Advance(0.2);
+        actor.PrepareThrow(10 / 60f, PassStyle.Touch);
+        player.Advance(0);
+        var popped = new List<Vector3>();
+        for (int tick = 0; tick < 14; tick++)
+        {
+            if (tick == 10)
+            {
+                player.Seek(player.CurrentAnimationPosition + 0.12, update: true);
+            }
+
+            player.Advance(step);
+            popped.Add(hands.Palm(right: true));
+        }
+
+        float popJerk = 0;
+        for (int i = 8; i < popped.Count; i++)
+        {
+            popJerk = MathF.Max(popJerk, (popped[i] - 2 * popped[i - 1] + popped[i - 2]).Length());
+        }
+
+        Require(popJerk > popBound, $"The continuity bound flags a 0.12 s seek at release. Second difference={popJerk:F3} m.");
+
+        // Pocket hold: the passer's two hands close on the ball, and it eases into the one-hand tuck without a pop.
+        bool wasPasser = hands.Passer;
+        hands.Passer = true;
+        actor.Reset();
+        Vector3 proxy = actor.Root.GlobalPosition + Vector3.Up * (actor.Height * 0.58f) +
+            actor.Root.GlobalBasis * new Vector3(-0.16f, 0, 0.20f);
+        var held = new PassingSnapshot(new BallSnapshot(new FootballId(1), BallPhase.Possessed, actor.PlayerId,
+                new NumVector3(proxy.X, -proxy.Z, proxy.Y), NumVector3.Zero, System.Numerics.Quaternion.Identity,
+                NumVector3.Zero), new SimulationTick(1), default);
+        football.Reset();
+        float pocketGap = 0;
+        float worstBallStep = 0;
+        Vector3? ball = null;
+        for (int frame = 0; frame < 48; frame++)
+        {
+            string clip = frame < 24 ? "Idle" : "Run";
+            player.Advance(step);
+            football.Update(held, held, new SimulationTick(1), 1, step, hands, clip, actor.Height);
+            hands._ProcessModificationWithDelta(step);
+            hands.Skeleton.EmitSignal(Skeleton3D.SignalName.SkeletonUpdated);
+            Vector3 now = football.Root.GlobalPosition;
+            if (ball is { } last && frame > 1)
+            {
+                worstBallStep = MathF.Max(worstBallStep, now.DistanceTo(last));
+            }
+
+            ball = now;
+            if (frame == 23)
+            {
+                Require(hands.PocketWeight > 0.99f, "The passer settles into the pocket hold within 0.4 s.");
+                pocketGap = now.DistanceTo(hands.PocketBall());
+                float palms = hands.Palm(right: true).DistanceTo(hands.Palm(right: false));
+                Require(pocketGap < 0.07f && palms < 0.24f,
+                    $"Both palms hold the ball at the chest. Ball gap={pocketGap:F3} m, palms {palms:F3} m apart.");
+            }
+        }
+
+        Require(hands.PocketWeight < 0.01f, "Running tucks the ball into the one-hand carry.");
+        Require(worstBallStep < 0.045f, $"Pocket and tuck hold ease into each other. Ball step={worstBallStep:F3} m.");
+        hands.Passer = wasPasser;
+        football.Reset();
+
+        // A pass in flight starts the reach early; the catch event then keeps the running clip.
+        actor.Reset();
+        Require(!actor.AnticipateCatch(0.6f, 1.2f), "A reach does not start before its lead time.");
+        Require(actor.AnticipateCatch(0.25f, 1.2f) && actor.PlayingClip == "CatchRun", "A chest-high pass starts CatchRun.");
+        player.Advance(0);
+        for (int tick = 0; tick < 15; tick++)
+        {
+            player.Advance(step);
+            actor.AdvanceAnimation(step);
+        }
+
+        float reachGap = MathF.Abs((float)player.CurrentAnimationPosition - ContactAnimationPlan.CatchRunContactSeconds);
+        actor.PlayCatch(1.2f);
+        Require(reachGap < 0.02f && MathF.Abs((float)player.CurrentAnimationPosition - ContactAnimationPlan.CatchRunContactSeconds) < 0.02f,
+            $"The anticipated reach meets the ball on arrival and the catch keeps it. Gap={reachGap:F3} s.");
+        var receiver = new PlayerSnapshot(new EntityId(9), new PlayerId(9), new TeamId(1), new NumVector3(10, 0, 0),
+            new NumVector3(4, 0, 0), 0);
+        var flight = new BallSnapshot(new FootballId(1), BallPhase.InFlight, null, new NumVector3(0, 0, 1.6f),
+            new NumVector3(16, 0, 4f), System.Numerics.Quaternion.Identity, NumVector3.Zero);
+        Require(ContactAnimationPlan.CatchArrival(flight, receiver, 1.85f) is null,
+            "A pass still closing at the horizon does not start the reach yet.");
+        Require(ContactAnimationPlan.CatchArrival(flight, receiver, 1.85f, horizonSeconds: 1f) is { } arrival &&
+                MathF.Abs(arrival.Seconds - 10f / 12f) < 0.034f && arrival.BallHeight is > 1.2f and < 1.8f,
+            "The flight estimate meets a receiver running away from the throw at the expected time and height.");
+
+        // A dive that lands without a confirmed finish rises through the get-up, and a recoil cannot stand it up.
+        actor.Reset();
+        actor.PlayTackle(dive: true, protectFullClip: true);
+        player.Advance(0);
+        player.Advance(0.45);
+        actor.PlayTackleRecoil();
+        Require(actor.PlayingClip == ContactAnimationPlan.TackleDive, "A landed dive ignores the stumble recoil.");
+        player.Advance(player.CurrentAnimationLength);
+        actor.AdvanceAnimation(step);
+        Require(actor.PlayingClip == ContactAnimationPlan.GetUp, "An unfinished dive gets up instead of popping upright.");
+        Require(LocomotionPlayback.CrossfadeSeconds(ContactAnimationPlan.DefensiveLineStance, "Run") >= 0.3,
+            "A hand-down stance rises into the run over a longer crossfade.");
+        Require(actor.Root.Transform == root, "The blend checks never move the authoritative root.");
+        actor.Reset();
+        GD.Print(FormattableString.Invariant(
+            $"OPENGRIDIRON_ANIMATION_BLENDS_OK release_gap_s={worstMarkerGap:F3} palm_step_m={worstPalmStep:F3} palm_jerk_m={worstPalmJerk:F3} seek_pop_jerk_m={popJerk:F3} pocket_gap_m={pocketGap:F3} hold_step_m={worstBallStep:F3} reach_gap_s={reachGap:F3}"));
     }
 
     private static void CheckCarrierAnimations(ContactActor actor)
