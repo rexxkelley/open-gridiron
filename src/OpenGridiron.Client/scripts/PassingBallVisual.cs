@@ -273,7 +273,7 @@ internal sealed class PassingBallVisual
                  (clip is null || LocomotionPlayback.IsGait(clip)))
         {
             float settle = Mathf.SmoothStep(0.035f, 0.18f, gatherAge);
-            Vector3 tucked = hands.CarryPalm() + hands.Skeleton.GlobalBasis.X.Normalized() * 0.07f;
+            Vector3 tucked = hands.TuckBall(out _);
             hands.SetBallGrip(BallGrip.TwoHands, arrival.Lerp(tucked, settle), twoHandMix: 1 - settle);
         }
         else if (ContactAnimationPlan.IsCarrierAction(clip))
@@ -282,8 +282,12 @@ internal sealed class PassingBallVisual
         }
         else
         {
-            bool locomoting = clip is null || LocomotionPlayback.IsGait(clip);
-            hands.SetBallGrip(!locomoting ? BallGrip.AuthoredTuck
+            // After the two-hand secure, a catch goes straight to the high-and-tight tuck while its legs finish.
+            bool locomoting = LocomotionPlayback.IsLocomotion(clip) ||
+                clip is "CatchRun" or "CatchHigh" or "CatchLow" or "CatchElevated";
+            // Under contact (wrapped, protecting, stumbling) the carrier keeps the tuck and covers the nose.
+            hands.SetBallGrip(clip is ContactAnimationPlan.CarryProtect or ContactAnimationPlan.Stumble ? BallGrip.Cover
+                : !locomoting ? BallGrip.AuthoredTuck
                 : hands.Passer && PocketGait(clip) ? BallGrip.Pocket
                 : BallGrip.Carry);
         }

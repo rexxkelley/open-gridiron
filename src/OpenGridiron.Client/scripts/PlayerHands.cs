@@ -6,9 +6,10 @@ namespace OpenGridiron.Client;
 
 /// <summary>
 /// How the owner's hands hold the ball. <see cref="Pocket"/> is the passer's two-hand hold at the chest while he
-/// drops, sets and shuffles; it eases to and from the one-hand <see cref="Carry"/> tuck.
+/// drops, sets and shuffles; it eases to and from the one-hand <see cref="Carry"/> tuck. <see cref="Cover"/> keeps
+/// the tuck and brings the free hand over the nose of the ball when the carrier is wrapped or protecting it.
 /// </summary>
-internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw, Pocket }
+internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw, Pocket, Cover }
 internal enum ContactGrip { None, Block, Wrap, Dive }
 
 /// <summary>Cosmetic arm alignment on the shared PracticeHumanoid rig.</summary>
@@ -46,6 +47,17 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private const float PocketReleasePerSecond = 8f;
     // Ball centre in front of the right pec, relative to the chest joint, in rest skeleton axes.
     private static readonly Vector3 PocketOffset = new(-0.075f, 0.19f, 0.25f);
+    // High-and-tight carry, relative to the chest joint in rest skeleton axes (+X left, +Y up, +Z forward): the
+    // hand over the nose of the ball in front of the pec, the elbow tight and low so the back tip sits in its crook
+    // and the forearm runs along the outside of the ball against the ribs. Mirrored for the left arm.
+    private static readonly Vector3 TuckPalmOffset = new(-0.17f, 0.105f, 0.33f);
+    private static readonly Vector3 TuckElbowPole = new(-0.50f, -0.62f, -0.45f);
+    // Torso centre line at the height of the tucked ball; the ball rests on the inside of the forearm toward it.
+    private static readonly Vector3 TuckTorsoOffset = new(0f, 0.09f, 0.03f);
+    private const float TuckBallInset = 0.06f;
+    private const float TuckBlendPerSecond = 6f;
+    private float _tuckWeight;
+    private float _coverWeight;
 
     public Skeleton3D Skeleton => _skeleton;
     public bool LeftTuck { get; set; }
@@ -55,6 +67,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     public bool Passer { get; set; }
 
     internal float PocketWeight => _pocketWeight;
+    internal float TuckWeight => _tuckWeight;
     internal float HandoffTargetWeight => _handoffTargetWeight;
     internal bool FakeHandoffTuckActive => _fakeHandoffTuck && _handoffTuckOrigin.HasValue;
 
@@ -193,6 +206,8 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         _handoffTuckElapsed = 0f;
         _fakeHandoffTuck = false;
         _pocketWeight = 0f;
+        _tuckWeight = 0f;
+        _coverWeight = 0f;
         RefreshActive();
     }
 
@@ -221,10 +236,49 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         return _skeleton.ToGlobal(chest.Origin + turn * PocketOffset);
     }
 
-    public Vector3 CarryPalm()
+    /// <summary>A rest-relative offset from the chest joint, turned with the animated chest, in world space.</summary>
+    private Vector3 ChestPoint(Vector3 restOffset)
     {
         Transform3D chest = _skeleton.GetBoneGlobalPose(_chest);
-        return _skeleton.ToGlobal(chest.Origin + new Vector3(-0.245f, -0.055f, 0.23f));
+        Basis turn = chest.Basis * _skeleton.GetBoneGlobalRest(_chest).Basis.Inverse();
+        return _skeleton.ToGlobal(chest.Origin + turn * restOffset);
+    }
+
+    private static Vector3 Mirror(Vector3 rest) => new(-rest.X, rest.Y, rest.Z);
+
+    /// <summary>The carrying palm's goal in the high-and-tight tuck (the right arm unless the ball is tucked left).</summary>
+    public Vector3 CarryPalm() => CarryPalm(!LeftTuck);
+
+    public Vector3 CarryPalm(bool right) => ChestPoint(right ? TuckPalmOffset : Mirror(TuckPalmOffset));
+
+    /// <summary>Skeleton-space bend direction that keeps the carrying elbow low, back and tight to the body.</summary>
+    private Vector3 TuckPole(bool right)
+    {
+        Transform3D chest = _skeleton.GetBoneGlobalPose(_chest);
+        Basis turn = chest.Basis * _skeleton.GetBoneGlobalRest(_chest).Basis.Inverse();
+        return turn * (right ? TuckElbowPole : Mirror(TuckElbowPole));
+    }
+
+    /// <summary>
+    /// The tucked ball locked to the carrying forearm: its long axis along the forearm, nose at the wrist under the
+    /// hand, back tip in the crook of the elbow, and set in from the forearm toward the torso.
+    /// </summary>
+    public Vector3 TuckBall(out Vector3 axis) => TuckBall(!LeftTuck, out axis);
+
+    private Vector3 TuckBall(bool right, out Vector3 axis)
+    {
+        TwoBonePose arm = right ? _right : _left;
+        Vector3 elbow = _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(arm.Joint).Origin);
+        Vector3 wrist = _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(arm.End).Origin);
+        Vector3 along = wrist - elbow;
+        axis = along.LengthSquared() > 1e-6f ? along.Normalized() : _actor.GlobalBasis.Z.Normalized();
+        Vector3 middle = (elbow + wrist) * 0.5f;
+        Vector3 toward = ChestPoint(TuckTorsoOffset) - middle;
+        toward -= axis * toward.Dot(axis);
+        Vector3 inward = toward.LengthSquared() > 1e-6f
+            ? toward.Normalized()
+            : _actor.GlobalBasis.X.Normalized() * (right ? 1f : -1f);
+        return middle + inward * TuckBallInset + axis * 0.015f;
     }
 
     public Transform3D HeldBallPose()
@@ -280,6 +334,14 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         else
         {
             position += LeftTuck ? -TuckOffset() + Vector3.Up * 0.056f : TuckOffset();
+            if (_tuckWeight > 0.001f)
+            {
+                float tuck = Mathf.SmoothStep(0f, 1f, _tuckWeight);
+                Vector3 tucked = TuckBall(out Vector3 tuckAxis);
+                position = position.Lerp(tucked, tuck);
+                axis = axis.Lerp(tuckAxis, tuck).Normalized();
+            }
+
             if (_pocketWeight > 0.001f && !LeftTuck)
             {
                 position = position.Lerp(Palm(right: true).Lerp(Palm(right: false), 0.5f), _pocketWeight);
@@ -310,6 +372,16 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             : _ballGrip is BallGrip.Pocket or BallGrip.Carry or BallGrip.Throw
                 ? Mathf.MoveToward(_pocketWeight, pocketTarget, pocketRate * dt)
                 : Mathf.MoveToward(_pocketWeight, 0f, PocketReleasePerSecond * dt);
+        if (_player.Active)
+        {
+            // The forearm tuck owns the running carry; it eases in from authored tucks, catches and handoffs.
+            float tuckTarget = _ballGrip is BallGrip.Carry or BallGrip.Pocket or BallGrip.Cover &&
+                !_handoffTuckOrigin.HasValue ? 1f : 0f;
+            _tuckWeight = Mathf.MoveToward(_tuckWeight, tuckTarget, TuckBlendPerSecond * dt);
+            _coverWeight = Mathf.MoveToward(_coverWeight, _ballGrip == BallGrip.Cover ? 1f : 0f,
+                TuckBlendPerSecond * dt);
+        }
+
         float handoffRate = _player.Active ? 1f - Mathf.Exp(-18f * dt) : 0f;
         _handoffWeight = Mathf.Lerp(_handoffWeight, _handoffTargetWeight, handoffRate);
         if (_handoffTargetWeight <= 0f && _handoffWeight < 0.015f)
@@ -515,9 +587,18 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             return;
         }
 
-        if (_ballGrip is BallGrip.Carry or BallGrip.Pocket)
+        if (_ballGrip is BallGrip.Carry or BallGrip.Pocket or BallGrip.Cover or BallGrip.AuthoredTuck or
+            BallGrip.CarrierAction)
         {
-            AlignPalm(_right, CarryPalm(), 0.63f, _ballWeight, refine: true);
+            // Full weight once settled; authored tucks and carrier moves only see the tuck fading out.
+            AlignTuck(_ballGrip is BallGrip.Carry or BallGrip.Pocket or BallGrip.Cover ? _ballWeight : 1f);
+            float cover = Mathf.SmoothStep(0f, 1f, _coverWeight);
+            if (cover > 0.001f && _tuckWeight > 0.5f)
+            {
+                // The free hand closes over the nose of the tucked ball from above and in front.
+                Vector3 nose = TuckBall(out Vector3 axis) + axis * 0.10f + Vector3.Up * 0.05f;
+                AlignPalm(LeftTuck ? _right : _left, nose, 0.6f, cover, refine: true);
+            }
         }
         else if (_ballTarget is { } target && _ballGrip == BallGrip.TwoHands)
         {
@@ -560,13 +641,26 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         Vector3 ball = PocketBall();
         Vector3 side = _actor.GlobalBasis.X.Normalized() * 0.072f;
         Vector3 rightGoal = ball - side - Vector3.Up * 0.02f;
-        Vector3 from = fromPalm ? Palm(right: true) : CarryPalm();
-        AlignPalm(_right, from.Lerp(rightGoal, pocket), 0.63f, weight, refine: true);
+        Vector3 from = fromPalm ? Palm(right: true) : CarryPalm(right: true);
+        AlignPalm(_right, from.Lerp(rightGoal, pocket), 0.63f, weight, refine: true, pole: TuckPole(right: true));
         AlignPalm(_left, ball + side, 0.6f, weight * pocket, refine: true);
         return true;
     }
 
-    private void AlignPalm(TwoBonePose arm, Vector3 goal, float maxOffset, float weight, bool refine = false)
+    private void AlignTuck(float weight)
+    {
+        float tuck = Mathf.SmoothStep(0f, 1f, _tuckWeight) * weight;
+        if (tuck <= 0.001f)
+        {
+            return;
+        }
+
+        bool right = !LeftTuck;
+        AlignPalm(right ? _right : _left, CarryPalm(right), 0.63f, tuck, refine: true, pole: TuckPole(right));
+    }
+
+    private void AlignPalm(TwoBonePose arm, Vector3 goal, float maxOffset, float weight, bool refine = false,
+        Vector3? pole = null)
     {
         if (weight <= 0)
         {
@@ -577,14 +671,14 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         Vector3 palm = _skeleton.ToGlobal(wrist * PalmOffset);
         Vector3 corrected = palm + (goal - palm).LimitLength(maxOffset) * weight;
         Vector3 target = _skeleton.ToLocal(corrected);
-        arm.Solve(_skeleton, wrist, target - wrist.Basis * PalmOffset, preserveEndOrientation: false);
+        arm.Solve(_skeleton, wrist, target - wrist.Basis * PalmOffset, preserveEndOrientation: false, pole);
         if (refine)
         {
             // The first solve also changes palm-pad orientation. Re-evaluate that offset at the new wrist.
             wrist = _skeleton.GetBoneGlobalPose(arm.End);
             if ((wrist * PalmOffset).DistanceSquaredTo(target) > 0.000064f)
             {
-                arm.Solve(_skeleton, wrist, target - wrist.Basis * PalmOffset, preserveEndOrientation: false);
+                arm.Solve(_skeleton, wrist, target - wrist.Basis * PalmOffset, preserveEndOrientation: false, pole);
             }
         }
     }

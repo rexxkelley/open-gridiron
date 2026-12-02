@@ -10,10 +10,14 @@ internal readonly struct TwoBonePose(Skeleton3D skeleton, int root, int joint, i
     private readonly int _root = root;
     private readonly int _joint = joint;
     public int End { get; } = end;
+    public int Joint => _joint;
     private readonly float _upperLength = skeleton.GetBoneRest(joint).Origin.Length();
     private readonly float _lowerLength = skeleton.GetBoneRest(end).Origin.Length();
 
-    public void Solve(Skeleton3D skeleton, Transform3D endPose, Vector3 target, bool preserveEndOrientation)
+    /// <param name="pole">Optional skeleton-space direction the middle joint bends toward; by default the solve
+    /// keeps the animated bend plane.</param>
+    public void Solve(Skeleton3D skeleton, Transform3D endPose, Vector3 target, bool preserveEndOrientation,
+        Vector3? pole = null)
     {
         Transform3D upper = skeleton.GetBoneGlobalPose(_root);
         Transform3D lower = skeleton.GetBoneGlobalPose(_joint);
@@ -28,6 +32,12 @@ internal readonly struct TwoBonePose(Skeleton3D skeleton, int root, int joint, i
         Vector3 direction = reach.Normalized();
         Vector3 upperVector = lower.Origin - upper.Origin;
         Vector3 bend = upperVector - direction * upperVector.Dot(direction);
+        if (pole is { } hint && (hint - direction * hint.Dot(direction)) is var poleBend &&
+            poleBend.LengthSquared() > 0.000001f)
+        {
+            bend = poleBend;
+        }
+
         if (bend.LengthSquared() < 0.000001f)
         {
             return;

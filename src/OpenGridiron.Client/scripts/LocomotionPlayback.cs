@@ -76,6 +76,9 @@ internal sealed class LocomotionPlayback
 
     public static bool IsGait(string clip) => NominalSpeeds.ContainsKey(clip);
 
+    /// <summary>A gait loop or one of the authored plant and cut transitions between them.</summary>
+    public static bool IsLocomotion(string? clip) => clip is null || IsGait(clip) || clip is BrakeClip or "CutLeft" or "CutRight";
+
     public static double CrossfadeSeconds(string? from, string to)
     {
         if (from is null)
