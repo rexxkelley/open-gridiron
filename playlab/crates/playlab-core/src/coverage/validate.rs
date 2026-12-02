@@ -423,7 +423,7 @@ impl CoverageCheck {
 }
 
 impl Distribution {
-    fn index(self, receiver: ReceiverKey) -> Option<usize> {
+    pub(super) fn index(self, receiver: ReceiverKey) -> Option<usize> {
         let call = usize::from(self.call_side);
         let away = usize::from(self.away_side);
         let (number, count, offset) = match receiver {
@@ -442,7 +442,7 @@ impl Distribution {
     }
 }
 
-fn primary_reads(job: &Job) -> &[ReceiverKey] {
+pub(super) fn primary_reads(job: &Job) -> &[ReceiverKey] {
     match job {
         Job::Man(man) => core::slice::from_ref(&man.target),
         Job::Zone(zone) => &zone.reads,
@@ -468,7 +468,7 @@ fn can_own(job: &Job, receiver: ReceiverKey) -> bool {
     }
 }
 
-fn action_receiver(action: MatchAction) -> ReceiverKey {
+pub(super) fn action_receiver(action: MatchAction) -> ReceiverKey {
     match action {
         MatchAction::Carry { receiver, .. }
         | MatchAction::Cap { receiver, .. }
@@ -499,7 +499,7 @@ fn read_implies(confirmed: RouteRead, required: RouteRead) -> bool {
 }
 
 /// Twelfths from the away sideline so halves, thirds and quarters share exact edges.
-fn lane_bounds(lane: DeepLane) -> Range<u8> {
+pub(super) fn lane_bounds(lane: DeepLane) -> Range<u8> {
     match lane {
         DeepLane::AwayHalf => 0..6,
         DeepLane::CallHalf => 6..12,

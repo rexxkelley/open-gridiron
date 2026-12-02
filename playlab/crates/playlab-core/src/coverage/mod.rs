@@ -1,7 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Coverage v2 authoring data. See docs/coverage-v2.md for the proposed interpretation.
+//! Coverage v2 authoring and deterministic defender intent planning.
 
+mod field;
+mod formation;
+mod recognition;
+mod runtime;
 mod validate;
+
+use field::Field;
+use formation::Receiver;
+pub use formation::{
+    AttackDirection, CoverageBindError, DefenderBinding, EligibleReceiver, OffenseSide,
+    SnapAlignment,
+};
+pub use runtime::{
+    ContactRequest, Coverage, CoverageEvent, CoverageFrame, CoverageObservation, CoverageRule,
+    CoverageStepError, DefenderDecision, PlayRead, ReceiverDecision,
+};
+use validate::lane_bounds;
 
 use alloc::{string::String, vec::Vec};
 use serde::{Deserialize, Serialize};

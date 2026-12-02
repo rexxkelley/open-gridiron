@@ -101,8 +101,8 @@
           "slot": 4,
           "job": {
             "kind": "Zone",
-            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Away", "offsetOutwardMeters": -2.7432 },
-            "halfWidthMeters": 5.4864,
+            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Away", "offsetOutwardMeters": -4.572 },
+            "halfWidthMeters": 8.2296,
             "eyes": "Release",
             "reads": [],
             "rules": [
@@ -111,6 +111,13 @@
                 "action": {
                   "kind": "Drive",
                   "receiver": { "kind": "Numbered", "side": "Away", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Under" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }
                 }
               },
               {
@@ -205,8 +212,8 @@
           "slot": 8,
           "job": {
             "kind": "Zone",
-            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Call", "offsetOutwardMeters": -2.7432 },
-            "halfWidthMeters": 5.4864,
+            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Call", "offsetOutwardMeters": -4.572 },
+            "halfWidthMeters": 8.2296,
             "eyes": "Release",
             "reads": [],
             "rules": [
@@ -215,6 +222,13 @@
                 "action": {
                   "kind": "Drive",
                   "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Away", "number": 2 }, "cue": "Under" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Numbered", "side": "Away", "number": 2 }
                 }
               },
               {
@@ -693,8 +707,8 @@
           "slot": 4,
           "job": {
             "kind": "Zone",
-            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Away", "offsetOutwardMeters": -2.7432 },
-            "halfWidthMeters": 5.4864,
+            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Away", "offsetOutwardMeters": -4.572 },
+            "halfWidthMeters": 8.2296,
             "eyes": "Release",
             "reads": [],
             "rules": [
@@ -703,6 +717,13 @@
                 "action": {
                   "kind": "Drive",
                   "receiver": { "kind": "Numbered", "side": "Away", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Under" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }
                 }
               },
               {
@@ -813,8 +834,8 @@
           "slot": 8,
           "job": {
             "kind": "Zone",
-            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Call", "offsetOutwardMeters": -2.7432 },
-            "halfWidthMeters": 5.4864,
+            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Call", "offsetOutwardMeters": -4.572 },
+            "halfWidthMeters": 8.2296,
             "eyes": "Release",
             "reads": [],
             "rules": [
@@ -823,6 +844,13 @@
                 "action": {
                   "kind": "Drive",
                   "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Away", "number": 2 }, "cue": "Under" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Numbered", "side": "Away", "number": 2 }
                 }
               },
               {
