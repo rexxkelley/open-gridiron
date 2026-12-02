@@ -45,6 +45,23 @@ The seven fixes:
    Run both against `playlab/goldens/vectors/` and paste the output.
 5. **Gates.** fmt, clippy -D warnings, test, wasm build and detcheck (`powershell -File tools/detcheck.ps1`) all green, with actual output reported.
 
+## P1-H — Math tape + corpus v4 (D-069 to D-071)
+
+**Paths:** `src/OpenGridiron.Simulation/**` (math call sites plus the one gameplay fix), `src/OpenGridiron.Cli/Golden*`, `tests/OpenGridiron.Tests/**`, `playlab/goldens/**`, `docs/golden-format.md`. Commit with `phase1:` or `reference-fixed:` prefixes, staging explicit paths only. Another agent is editing `playlab/crates`.
+
+1. **`SimMath`.**
+   - Add `internal static class SimMath` in `Kernel/` with `Sin`, `Cos`, `Tan`, `Atan2`, `Acos`, `Asin` (if used), `Exp`, `Pow` and `Log`, in both `double` and `float` overloads that call the exact same `Math`/`MathF` functions used today.
+   - When a `[ThreadStatic]` tape recorder is non-null, append `(fn id, width, arg bits..., result bits)`.
+   - Replace **every** transcendental call in the play path: `Kernel`, `Passing`, `Contact`, `Intelligence` and `Rules`. Grep for `Math.` and `MathF.`. Leave `Sqrt`, `Abs`, `Min`, `Max`, `Clamp`, `Round` and `Floor` untouched: they are IEEE-exact or reproduced in Rust.
+   - `System.Numerics` calls that use sin/cos internally (`Quaternion.CreateFromAxisAngle`) must be recorded too. Wrap them, or record the internal sin/cos via an equivalent wrapper that is proven bit-identical.
+   - Out-of-scope paths (Exhibition, Kicking, Strategy) may stay unchanged.
+2. **Hash neutrality.** The existing state-hash fixture test must pass unchanged.
+3. **Trace v4.** Each tick carries `math: [...]` in call order. Margin rejection is off; margin records stay in traces. Update `golden-format.md`: the D-069 Tier-2 rule, the tape format, and margins as diagnostics.
+4. **`reference-fixed:` three-player simultaneous catch (D-070).** Write a failing test first. In the probe from `docs/review/phase-1-final-recheck-codex.md` (ContestedCatching.cs:239), moving a weaker second receiver closer raised INT from 362 to 643 over 1,000 seeds. Resolve the whole simultaneous group before awarding an INT. The regression must assert that the INT rate is non-increasing as any offensive receiver gets closer, for 2- and 3-player contests.
+5. **Corpus v4.** Same case list and seeds as v3. Remove the v2/v3 export paths for new generation; v4 only, and old manifests stay archived. Regenerate with `generate.ps1` from a scoped-clean committed tree, and run it twice to confirm the hashes reproduce. The coverage test must still pass; re-search any lost outcome.
+
+**Report:** commits, full Release `dotnet test` counts, hash neutrality, tape volume per play (entries and bytes), coverage table, any re-searched outcomes.
+
 ## P1-F — Football fix-on-fix (D-058), issued after the Gate 1 re-check
 
 **Paths:** `src/OpenGridiron.Simulation/**` (gameplay), `src/OpenGridiron.Contracts/**` only to restore the `ForwardPassEligibility` signatures, and `tests/OpenGridiron.Tests/**`. **Not** `src/OpenGridiron.Cli/Golden*` or `playlab/`.

@@ -2,6 +2,22 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-5 — Math source injection (D-069)
+
+**Paths:** `playlab/crates/**`, `playlab/README.md`. **Do not commit**; another agent is committing C# paths.
+
+1. **`Math` trait.** In `playlab-core`, add `pub trait Math` with the transcendental functions core uses: `sin`, `cos`, `tan`, `atan2`, `acos`, `asin`, `exp`, `pow` and `log`, each in f32 and f64.
+   - `LibmMath` (zero-sized) is the production implementation that delegates to the existing `num` wrappers.
+   - `TapeMath<'a>` reads a borrowed slice of tape entries `(fn id, width, args bits, result bits)` with a cursor. It checks the fn id and args bit-for-bit and returns the recorded result. On a mismatch it records the first divergence (entry index, expected vs. actual) and returns the recorded result anyway, so the harness can report rather than panic.
+2. **Threading.** Thread a generic `M: Math` through `locomotion::advance`, `Kernel::step` and every `ball` function that uses transcendentals (`Quaternion::create_from_axis_angle` included). Production call sites use `LibmMath`; it must stay zero-cost and no_std, with no dyn in the hot path and no allocation.
+3. **The fn ids** must match the C# `SimMath` ids. They are not yet defined: define them here as a `#[repr(u8)] enum MathFn` with explicit discriminants, and document them in the README so the C# side (P1-H) mirrors them. Use this order: Sin=0, Cos=1, Tan=2, Atan2=3, Acos=4, Asin=5, Exp=6, Pow=7, Log=8. Width is `f32` = 0 or `f64` = 1.
+4. **Tests.**
+   - A unit test where `TapeMath` replays a tape produced by `LibmMath` and gives bit-identical results.
+   - A test where a corrupted arg is detected at the right index.
+   - All existing vector commands and detcheck stay green; detcheck uses `LibmMath`.
+
+**Gates:** fmt, clippy -D warnings, test, wasm32, detcheck, all vector commands. Paste the output.
+
 ## P2-4 — Rust draw-site parity + detcheck/README catch-up (D-060)
 
 **Paths:** `playlab/crates/**`, `playlab/tools/**`, `playlab/README.md`. **Do not commit.** Another agent is committing C# paths.
