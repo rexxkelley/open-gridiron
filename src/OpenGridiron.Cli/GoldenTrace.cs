@@ -12,7 +12,7 @@ internal static class GoldenTrace
 {
     internal const int MaximumTicks = 900;
 
-    internal static GoldenOutcome Write(GoldenPlay play, Stream destination)
+    internal static GoldenOutcome Write(GoldenPlay play, Stream destination, int schemaVersion = 3)
     {
         PlayOptions options = play.Options with { IncludeDecisionDiagnostics = true };
         using MatchRunner runner = PlayDrill.Create(options);
@@ -22,7 +22,7 @@ internal static class GoldenTrace
         using var writer = new Utf8JsonWriter(destination);
         writer.WriteStartObject();
         writer.WriteString("format", "opengridiron.golden");
-        writer.WriteNumber("schemaVersion", 2);
+        writer.WriteNumber("schemaVersion", schemaVersion);
         WriteProperty(writer, "case", play.Case);
         WriteProperty(writer, "metadata", runner.Metadata);
         PlayOptions frozen = PlayDrill.Freeze(options);
@@ -68,7 +68,7 @@ internal static class GoldenTrace
         while (!Ended(tick.Events) && tick.State.Snapshot.Tick.Value < MaximumTicks);
 
         RequireTerminal(play, tick.Events);
-        GoldenOutcome outcome = Classify(history, events, tick.Events, options, margins, reads);
+        GoldenOutcome outcome = Classify(history, events, tick.Events, frozen, margins, reads);
         writer.WriteEndArray();
         WriteProperty(writer, "outcome", outcome);
         writer.WriteEndObject();
@@ -92,7 +92,8 @@ internal static class GoldenTrace
 
     internal static GoldenOutcome Inspect(GoldenPlay play)
     {
-        using MatchRunner runner = PlayDrill.Create(play.Options);
+        PlayOptions options = play.Options with { IncludeDecisionDiagnostics = true };
+        using MatchRunner runner = PlayDrill.Create(options);
         var history = new List<MatchSnapshot> { runner.Snapshot };
         var events = new List<SimulationEvent>();
         var margins = new GoldenMargins();
@@ -109,7 +110,7 @@ internal static class GoldenTrace
         while (!Ended(step.Events) && step.Snapshot.Tick.Value < MaximumTicks);
 
         RequireTerminal(play, step.Events);
-        return Classify(history, events, step.Events, play.Options, margins, reads);
+        return Classify(history, events, step.Events, PlayDrill.Freeze(options), margins, reads);
     }
 
     private static bool Ended(IReadOnlyList<SimulationEvent> events) =>
@@ -186,7 +187,7 @@ internal sealed record GoldenOutcome(SimulationEventKind EventKind, float YardsF
     GoldenMinimumMargin? MinimumMargin, GoldenMinimumMargin[] MarginsBySite, GoldenOutcomeKind[] Outcomes);
 
 internal sealed record GoldenMinimumMargin(long Tick, MarginSite Site, int Actor, double Value, double Threshold,
-    double Relative);
+    double Relative, double Scale);
 
 internal sealed class GoldenMargins
 {
@@ -197,14 +198,22 @@ internal sealed class GoldenMargins
     internal GoldenMinimumMargin? Minimum { get; private set; }
 
     internal static bool IsRejectionSite(MarginSite site) => site is not
-        (MarginSite.ContactFractionTieOverlap or MarginSite.PlantStartCosine or MarginSite.PlantFullCosine);
+        (MarginSite.ContactFractionTieOverlap or MarginSite.CatchCandidateFractionTieClamped or
+            MarginSite.PlantStartCosine or MarginSite.PlantFullCosine);
 
     internal GoldenMinimumMargin[] BySite() => [.. _bySite.OfType<GoldenMinimumMargin>()];
 
     internal void Observe(PredicateMargin observation)
     {
-        double relative = Math.Abs(observation.Value - observation.Threshold) /
-            Math.Max(Math.Abs(observation.Threshold), 1e-6);
+        // An explicit physical scale wins; otherwise a nonzero threshold is its own scale (D-056: no epsilon floor).
+        double scale = observation.Scale > 0.0 ? observation.Scale : Math.Abs(observation.Threshold);
+        if (!double.IsFinite(observation.Value) || !double.IsFinite(scale) || scale <= 0.0)
+        {
+            throw new InvalidOperationException(
+                $"Margin site '{observation.Site}' requires a finite value and positive normalization scale.");
+        }
+
+        double relative = Math.Abs(observation.Value - observation.Threshold) / scale;
         int index = (int)observation.Site;
         if (_bySite[index] is { } prior && relative >= prior.Relative)
         {
@@ -212,7 +221,7 @@ internal sealed class GoldenMargins
         }
 
         var margin = new GoldenMinimumMargin(observation.Tick, observation.Site, observation.Actor,
-            observation.Value, observation.Threshold, relative);
+            observation.Value, observation.Threshold, relative, scale);
         _bySite[index] = margin;
         if (IsRejectionSite(observation.Site) &&
             (Minimum is null || relative < Minimum.Relative))

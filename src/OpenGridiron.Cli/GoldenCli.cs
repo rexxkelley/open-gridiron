@@ -64,9 +64,9 @@ internal static class GoldenCli
 
         byte[] bytes = BoundedFile.Read(args.Require("--corpus"), 512 * 1024, "golden corpus");
         GoldenCorpus corpus = GoldenCorpus.Read(bytes);
-        if (!benchmark && corpus.SchemaVersion != 2)
+        if (!benchmark && corpus.SchemaVersion is not (2 or 3))
         {
-            throw new CliUsageException("golden export requires a v2 corpus. Use the original v1 exporter for v1 traces.");
+            throw new CliUsageException("golden export requires a v2 or v3 corpus. Use the original v1 exporter for v1 traces.");
         }
 
         GoldenPlay[] plays = corpus.Resolve(playsRoot);
@@ -81,7 +81,7 @@ internal static class GoldenCli
             GoldenSelection[] selected = GoldenCorpus.Select(plays, rejections);
             return benchmark
                 ? Benchmark(Array.ConvertAll(selected, static entry => entry.Play), stdout, stderr)
-                : Export(selected, destination!, source!, Sha256(bytes),
+                : Export(selected, corpus.SchemaVersion, destination!, source!, Sha256(bytes),
                     args.Has("--tree-clean"), rejections, stdout, stderr);
         }
         catch (Exception error) when (error is GoldenTickLimitException or GoldenSeedLimitException)
@@ -91,7 +91,7 @@ internal static class GoldenCli
         }
     }
 
-    private static int Export(GoldenSelection[] selected, string destination, string source, string corpusHash,
+    private static int Export(GoldenSelection[] selected, int schemaVersion, string destination, string source, string corpusHash,
         bool treeClean, GoldenRejections rejections, TextWriter stdout, TextWriter stderr)
     {
         string output = Directory.CreateDirectory(destination).FullName;
@@ -105,7 +105,7 @@ internal static class GoldenCli
                 GoldenPlay play = entry.Play;
                 GoldenOutcome result = entry.Outcome;
                 using var trace = new MemoryStream();
-                GoldenOutcome outcome = GoldenTrace.Write(play, trace);
+                GoldenOutcome outcome = GoldenTrace.Write(play, trace, schemaVersion);
                 if (outcome.MinimumMargin != result.MinimumMargin || !outcome.Outcomes.SequenceEqual(result.Outcomes))
                 {
                     stderr.WriteLine($"GOLDEN trace and seed inspection disagree for case={play.Case.Id}.");
@@ -123,7 +123,7 @@ internal static class GoldenCli
             var manifest = new
             {
                 format = "opengridiron.golden-manifest",
-                schemaVersion = 2,
+                schemaVersion,
                 sourceCommit = source,
                 treeClean,
                 corpusSha256 = corpusHash,
@@ -143,11 +143,12 @@ internal static class GoldenCli
                     fma = System.Runtime.Intrinsics.X86.Fma.IsSupported
                 },
                 rejectedCases = rejections.Count,
+                timedOutCases = rejections.TimedOut,
                 rejectedCasesBySite = rejections.Sites,
                 cases
             };
             Directory.Move(staging.FullName, Path.Combine(output, generation));
-            string path = Path.Combine(output, "manifest.v2.json");
+            string path = Path.Combine(output, $"manifest.v{schemaVersion}.json");
             BoundedFile.WriteAtomic(path, JsonSerializer.SerializeToUtf8Bytes(manifest, GoldenJson.Indented));
             stdout.WriteLine(FormattableString.Invariant($"GOLDEN OK cases={cases.Count} {rejections} manifest={path}"));
             return CliExitCodes.Success;

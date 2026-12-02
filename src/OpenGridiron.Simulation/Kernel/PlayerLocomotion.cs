@@ -194,6 +194,7 @@ internal static class PlayerLocomotion
         PredicateMargins.Observe(MarginSite.ReversePivotSpeed, actor, speed, PivotSpeed);
         if (speed > PivotSpeed && targetAlongTravel < ReverseThreshold(target, targetAlongTravel, actor))
         {
+            PredicateMargins.Observe(MarginSite.ReversalToRestSpeed, actor, speed, planted);
             observe?.Invoke(speed <= planted ? LocomotionBranch.ReversalToRest : LocomotionBranch.Reversal);
             return speed <= planted ? -velocity : -travel * planted;
         }
@@ -236,7 +237,11 @@ internal static class PlayerLocomotion
     private static float ReverseThreshold(Vector2 target, float targetAlongTravel, int actor)
     {
         float threshold = SharpCutAlignment * target.Length();
-        PredicateMargins.Observe(MarginSite.ReverseAlignment, actor, targetAlongTravel, threshold);
+        if (threshold != 0f)
+        {
+            // A zero target compares an exact 0 against an exact 0; there is no physical scale to drift across.
+            PredicateMargins.Observe(MarginSite.ReverseAlignment, actor, targetAlongTravel, threshold);
+        }
         return threshold;
     }
 

@@ -154,7 +154,12 @@ internal static class ContactGeometry
     private static float FirstTouchFraction(Vector2 startDelta, Vector2 endDelta, float radius, int actor)
     {
         float constant = startDelta.LengthSquared() - radius * radius;
-        PredicateMargins.Observe(MarginSite.ContactStartsOverlapping, actor, constant, 0);
+        if (PredicateMargins.Observer is not null)
+        {
+            // D-056: physical units, |distance - radiusSum| / radiusSum.
+            PredicateMargins.Observe(MarginSite.ContactStartsOverlapping, actor,
+                Math.Sqrt((double)startDelta.X * startDelta.X + (double)startDelta.Y * startDelta.Y), radius);
+        }
         if (constant <= 0)
         {
             return 0;
@@ -168,18 +173,40 @@ internal static class ContactGeometry
         }
 
         double linear = 2.0 * ((double)startDelta.X * travel.X + (double)startDelta.Y * travel.Y);
+        if (PredicateMargins.Observer is not null)
+        {
+            double startDist = Math.Sqrt((double)startDelta.X * startDelta.X + (double)startDelta.Y * startDelta.Y);
+            double travelDist = Math.Sqrt(quadratic);
+            // Triangle inequality: changing the sign of approach cannot create a hit
+            // when the sweep is too short to cover the initial gap.
+            if (startDist <= radius + travelDist)
+            {
+                PredicateMargins.ObserveScaled(MarginSite.ContactSweepApproaching, actor,
+                    linear, 0.0, 2.0 * startDist * travelDist);
+            }
+        }
         if (linear >= 0)
         {
             return NoContactFraction;
         }
 
         double discriminant = linear * linear - 4.0 * quadratic * constant;
+        if (PredicateMargins.Observer is not null)
+        {
+            double closestFraction = -linear / (2.0 * quadratic);
+            if (closestFraction <= 1.0)
+            {
+                PredicateMargins.ObserveScaled(MarginSite.ContactSweepDiscriminant, actor,
+                    discriminant, 0.0, 4.0 * quadratic * radius * radius);
+            }
+        }
         if (discriminant < 0)
         {
             return NoContactFraction;
         }
 
         double fraction = (-linear - Math.Sqrt(discriminant)) / (2.0 * quadratic);
+        PredicateMargins.Observe(MarginSite.ContactSweepHitBound, actor, fraction, 1.0);
         if (fraction > 1.0)
         {
             return NoContactFraction;

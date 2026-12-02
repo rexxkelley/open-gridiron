@@ -32,10 +32,9 @@ internal static class GoldenSearch
         int limit = args.Int("--max-seeds", DefaultMaximumSeeds, 1, DefaultMaximumSeeds);
         var entry = new GoldenCase("target-" + outcome, offense, defense, 0, los, sign,
             $"Targeted outcome: {outcome}.", TargetOutcome: requested);
-        byte[] bytes = GoldenCorpus.Encode(new GoldenCorpus(2, [entry]));
+        byte[] bytes = GoldenCorpus.Encode(new GoldenCorpus(3, [entry]));
         GoldenPlay play = GoldenCorpus.Read(bytes).Resolve(playsRoot)[0];
         var counts = new GoldenRejections();
-        int timedOut = 0;
         for (int seed = 0; seed < limit; seed++)
         {
             GoldenPlay candidate = WithSeed(play, (ulong)seed);
@@ -46,7 +45,7 @@ internal static class GoldenSearch
             }
             catch (GoldenTickLimitException)
             {
-                timedOut++;
+                counts.RecordTimeout();
                 continue;
             }
             bool hit = result.Outcomes.Contains(requested);
@@ -55,13 +54,13 @@ internal static class GoldenSearch
                 continue;
             }
 
-            stdout.WriteLine($"GOLDEN SEARCH OK inspected={seed + 1} timedOut={timedOut} {counts}");
+            stdout.WriteLine($"GOLDEN SEARCH OK inspected={seed + 1} {counts}");
             stdout.WriteLine(GoldenCorpus.EncodeCase(candidate.Case));
             stdout.WriteLine(JsonSerializer.Serialize(result, GoldenJson.Compact));
             return CliExitCodes.Success;
         }
 
-        stdout.WriteLine($"GOLDEN SEARCH MISS outcome={outcome} inspected={limit} timedOut={timedOut} {counts}");
+        stdout.WriteLine($"GOLDEN SEARCH MISS outcome={outcome} inspected={limit} {counts}");
         return CliExitCodes.VerificationFailed;
     }
 
@@ -81,7 +80,10 @@ internal sealed class GoldenRejections
 
     internal int Count { get; private set; }
     internal int OutcomeMatches { get; private set; }
+    internal int TimedOut { get; private set; }
     internal IReadOnlyDictionary<string, int> Sites => _sites;
+
+    internal void RecordTimeout() => TimedOut++;
 
     internal bool Reject(GoldenOutcome outcome, bool matchesOutcome)
     {
@@ -109,7 +111,7 @@ internal sealed class GoldenRejections
     }
 
     public override string ToString() =>
-        $"rejected={Count} rejectedOutcomeMatches={OutcomeMatches} " +
+        $"rejected={Count} timedOut={TimedOut} rejectedOutcomeMatches={OutcomeMatches} " +
         $"sites=[{string.Join(", ", _sites.Select(site => $"{site.Key}:{site.Value}"))}]" +
         (_first is null ? "" : FormattableString.Invariant(
             $" first=[{_first.Site} tick={_first.Tick} value={_first.Value:R} threshold={_first.Threshold:R}]"));

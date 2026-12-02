@@ -120,15 +120,26 @@ internal static class Catching
         CatchReason reason = CatchReason.None;
         int actor = current.PlayerId.Value;
         PredicateMargins.Observe(MarginSite.CatchReach, actor, horizontalDistance, reach);
+        float lowestHeight = LowestCatchHeightMeters - PositionEpsilonMeters;
+        float highestHeight = highestCatchHeight + PositionEpsilonMeters;
+        if (PredicateMargins.Observer is not null && horizontalDistance <= reach)
+        {
+            PredicateMargins.Observe(MarginSite.CatchLowestHeight, actor, ballHeight, lowestHeight);
+            if (ballHeight >= lowestHeight)
+            {
+                PredicateMargins.Observe(MarginSite.CatchHighestHeight, actor, ballHeight, highestHeight);
+            }
+        }
+
         if (horizontalDistance > reach)
         {
             reason = CatchReason.OutsideReach;
         }
-        else if (ballHeight < LowestCatchHeightMeters - PositionEpsilonMeters)
+        else if (ballHeight < lowestHeight)
         {
             reason = CatchReason.BelowReach;
         }
-        else if (ballHeight > highestCatchHeight + PositionEpsilonMeters)
+        else if (ballHeight > highestHeight)
         {
             reason = CatchReason.AboveReach;
         }
@@ -195,6 +206,7 @@ internal static class Catching
         // Consume exactly one draw for every eligible attempt, including a certain success or a
         // zero-hands failure, so the stream stays aligned with the number of executed attempts.
         double roll = random.NextUnitInterval(DrawSite.CatchExecution, actor);
+        PredicateMargins.ObserveScaled(MarginSite.CatchExecutionRoll, actor, roll, chance, 1.0);
         return roll < chance;
     }
 

@@ -155,13 +155,20 @@ internal static class Tackling
             return new TackleEligibility(false, reason, MathF.Max(0f, closingSpeed), approachAngle);
         }
 
-        if (!allowChaseTackle && approachAngle > MaximumApproachAngleRadians)
+        if (!allowChaseTackle)
         {
-            return new TackleEligibility(false, TackleReason.PoorAngle, MathF.Max(0f, closingSpeed),
-                approachAngle);
+            PredicateMargins.Observe(MarginSite.TackleApproachAngle, tackler.Player.Value,
+                approachAngle, MaximumApproachAngleRadians);
+            if (approachAngle > MaximumApproachAngleRadians)
+            {
+                return new TackleEligibility(false, TackleReason.PoorAngle, MathF.Max(0f, closingSpeed),
+                    approachAngle);
+            }
         }
 
         float facing = Vector2.Dot(Facing(tackler.HeadingRadians), toCarrier);
+        PredicateMargins.Observe(MarginSite.TackleFacingCosine, tackler.Player.Value,
+            facing, MinimumTacklerFacingCosine);
         if (facing < MinimumTacklerFacingCosine)
         {
             return new TackleEligibility(false, TackleReason.PoorAngle, MathF.Max(0f, closingSpeed),
@@ -237,6 +244,7 @@ internal static class Tackling
         }
 
         float chance = ExecutionChance(in tackler, facts, style, openFieldMode);
+        PredicateMargins.ObserveScaled(MarginSite.TackleAttemptRoll, tackler.Player.Value, roll, chance, 1.0);
         if (roll >= chance)
         {
             return ResolveFailedAttempt(in tackler, in carrier, facts, style, dt);
@@ -316,6 +324,7 @@ internal static class Tackling
         float breakChance = openFieldMode
             ? Math.Clamp((breakPressure - 1.24f) * OpenFieldBreakSlope, 0f, OpenFieldBreakCap)
             : Math.Clamp((breakPressure - 1.06f) * 0.42f, 0f, 0.78f);
+        PredicateMargins.ObserveScaled(MarginSite.TackleBreakRoll, tackler.Player.Value, roll, breakChance, 1.0);
         if (roll < breakChance)
         {
             float tacklerDelta = BoundedBalanceDelta(tackler.Balance,

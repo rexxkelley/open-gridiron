@@ -231,21 +231,31 @@ internal static class ContestedCatching
             int opponentOrderIndex = -1;
             if (simultaneousCatchToOffense)
             {
-                for (int j = i + 1; j < ordered.Length &&
-                    MathF.Abs(ordered[j].Opportunity.Fraction - candidate.Opportunity.Fraction) <= 0.0001f; j++)
+                const float simultaneousWindow = 0.0001f;
+                for (int j = i + 1; j < ordered.Length; j++)
                 {
-                    if (resolved[j])
+                    CatchCandidate other = ordered[j];
+                    float gap = MathF.Abs(other.Opportunity.Fraction - candidate.Opportunity.Fraction);
+                    if (gap > simultaneousWindow && PredicateMargins.Observer is null)
+                    {
+                        break;
+                    }
+
+                    if (resolved[j] || other.Defender == candidate.Defender ||
+                        contactImpaired[FindParticipantIndex(participants, other.Slot)])
                     {
                         continue;
                     }
 
-                    CatchCandidate other = ordered[j];
-                    int otherIndex = FindParticipantIndex(participants, other.Slot);
-                    if (other.Defender != candidate.Defender && !contactImpaired[otherIndex])
+                    // The list is ordered by fraction. Its first eligible opponent is the only
+                    // candidate that can determine whether this attempt uses the joint draw.
+                    PredicateMargins.Observe(MarginSite.SimultaneousCatchWindow,
+                        candidate.Player.Value, gap, simultaneousWindow);
+                    if (gap <= simultaneousWindow)
                     {
                         opponentOrderIndex = j;
-                        break;
                     }
+                    break;
                 }
             }
 
@@ -267,12 +277,16 @@ internal static class ContestedCatching
 
                 double jointRoll = random.NextUnitInterval(DrawSite.ContestedCatchExecution, candidate.Player.Value);
                 float simultaneousCutoff = offenseChance * defenseChance;
+                PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value,
+                    jointRoll, simultaneousCutoff, 1.0);
                 if (jointRoll < simultaneousCutoff)
                 {
                     return new ContestResolution(ContestOutcome.ContestedCatch, offense.Player, null,
                         Vector3.Zero, CatchReason.None, Simultaneous: true);
                 }
 
+                PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value,
+                    jointRoll, offenseChance, 1.0);
                 if (jointRoll < offenseChance)
                 {
                     return new ContestResolution(ContestOutcome.ContestedCatch, offense.Player, null,
@@ -280,6 +294,8 @@ internal static class ContestedCatching
                 }
 
                 float interceptionStart = 1f - defenseChance * (1f - offenseChance);
+                PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value,
+                    jointRoll, interceptionStart, 1.0);
                 if (jointRoll >= interceptionStart)
                 {
                     return new ContestResolution(ContestOutcome.Interception, defense.Player, null,
@@ -306,6 +322,7 @@ internal static class ContestedCatching
             }
 
             double roll = random.NextUnitInterval(DrawSite.ContestedCatchExecution, candidate.Player.Value);
+            PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value, roll, chance, 1.0);
             if (roll < chance)
             {
                 ContestOutcome outcome = candidate.Defender
@@ -511,6 +528,8 @@ internal static class ContestedCatching
         float deflectionChance = Math.Clamp(
             MathF.Sqrt(hands) * ((fullFieldContest ? 0.56f : 0.42f) + 0.36f * quality + 0.22f * anticipation),
             0f, 0.95f);
+        PredicateMargins.ObserveScaled(MarginSite.ContestedCatchRoll, candidate.Player.Value,
+            residual, deflectionChance, 1.0);
         return residual < deflectionChance;
     }
 
@@ -772,10 +791,20 @@ internal static class ContestedCatching
 
     private static int Compare(in CatchCandidate first, in CatchCandidate second)
     {
+        PredicateMargins.ObserveCatchCandidateFractions(
+            first.Opportunity.Fraction, second.Opportunity.Fraction, first.Player.Value);
         int fraction = first.Opportunity.Fraction.CompareTo(second.Opportunity.Fraction);
         if (fraction != 0)
         {
             return fraction;
+        }
+
+        if (PredicateMargins.Observer is not null)
+        {
+            double distanceScale = Math.Max(first.Opportunity.Distance, second.Opportunity.Distance);
+            PredicateMargins.ObserveScaled(MarginSite.CatchCandidateDistance, first.Player.Value,
+                first.Opportunity.Distance, second.Opportunity.Distance,
+                distanceScale > 0.0 ? distanceScale : 1.0);
         }
 
         int distance = first.Opportunity.Distance.CompareTo(second.Opportunity.Distance);

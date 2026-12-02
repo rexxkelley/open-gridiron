@@ -156,6 +156,8 @@ internal static class Fumbles
         }
 
         ValidateIntensity(contactIntensity, nameof(contactIntensity));
+        PredicateMargins.Observe(MarginSite.FumbleContactIntensity, carrier.Player.Value,
+            contactIntensity, ContactEvaluationThreshold);
         if (contactIntensity <= ContactEvaluationThreshold)
         {
             return FumbleDecision.None;
@@ -191,6 +193,7 @@ internal static class Fumbles
         // Exactly one draw above the threshold, including the pathological chance-zero and chance-capped
         // cases, so outcome-stream alignment never depends on the attributes.
         double roll = random.NextUnitInterval(DrawSite.ContactStrip, carrier.Player.Value);
+        PredicateMargins.ObserveScaled(MarginSite.FumbleStripRoll, carrier.Player.Value, roll, chance, 1.0);
         if (roll >= chance)
         {
             return FumbleDecision.None;
@@ -281,6 +284,8 @@ internal static class Fumbles
     {
         ValidateBody(quarterback, nameof(quarterback));
         ValidateIntensity(contactIntensity, nameof(contactIntensity));
+        PredicateMargins.Observe(MarginSite.FumbleThrowHitIntensity, quarterback.Player.Value,
+            contactIntensity, ThrowHitEvaluationThreshold);
         if (contactIntensity <= ThrowHitEvaluationThreshold)
         {
             return FumbleDecision.None;
@@ -299,6 +304,7 @@ internal static class Fumbles
             MaximumContactChance);
 
         double roll = random.NextUnitInterval(DrawSite.ThrowHitStrip, quarterback.Player.Value);
+        PredicateMargins.ObserveScaled(MarginSite.FumbleStripRoll, quarterback.Player.Value, roll, chance, 1.0);
         if (roll >= chance)
         {
             return FumbleDecision.None;
@@ -418,6 +424,8 @@ internal static class Fumbles
             }
 
             float effectiveReach = EffectiveReach(skill);
+            PredicateMargins.Observe(MarginSite.FumbleRecoveryReach, candidate.Player.Value,
+                candidate.ReachMeters, effectiveReach + PositionToleranceMeters);
             if (candidate.ReachMeters > effectiveReach + PositionToleranceMeters)
             {
                 continue;
@@ -443,6 +451,7 @@ internal static class Fumbles
                 MaximumRecoveryChance);
 
             double roll = random.NextUnitInterval(DrawSite.FumbleRecovery, candidate.Player.Value);
+            PredicateMargins.ObserveScaled(MarginSite.FumbleRecoveryRoll, candidate.Player.Value, roll, chance, 1.0);
             if (roll < chance)
             {
                 return new RecoveryResolution(true, candidate.Slot, candidate.Player);

@@ -321,6 +321,11 @@ internal static class OffenseCoordination
             {
                 minReleaseX = designedCatchX - ReceiverRoutes.ArrivalRadiusMeters;
             }
+            if (!throwUrgentPressure && tick < firstReadTick + 28)
+            {
+                PredicateMargins.ObserveScaled(MarginSite.OffenseWindowRouteRelease, qb.PlayerId.Value,
+                    recPos.X, minReleaseX, routeDepth);
+            }
             if (!throwUrgentPressure && recPos.X < minReleaseX && tick < firstReadTick + 28)
             {
                 continue;
@@ -335,6 +340,25 @@ internal static class OffenseCoordination
             // which open receiver to choose, so neither ever puts a ball into a window the quarterback would refuse.
             float rank = score + qbProfile.Awareness * ShellReadBonus(safeties, assignment, slotDef) +
                 ReceiverTrust(catches, slotIndex, meanQuality);
+            if (PredicateMargins.Observer is not null && float.IsFinite(score))
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowScore, qb.PlayerId.Value, score, minWindowScore);
+                if (score >= minWindowScore)
+                {
+                    if (float.IsFinite(bestRank))
+                    {
+                        double rankScale = Math.Max(Math.Max(Math.Abs(rank), Math.Abs(bestRank)), 1.0);
+                        PredicateMargins.ObserveScaled(MarginSite.OffenseWindowRank, qb.PlayerId.Value,
+                            rank, bestRank, rankScale);
+                    }
+
+                    if (scrambling)
+                    {
+                        PredicateMargins.Observe(MarginSite.OffenseScrambleThrowSeparation, qb.PlayerId.Value,
+                            separation, ScrambleThrowMinSeparationMeters);
+                    }
+                }
+            }
             if (rank > bestRank && score >= minWindowScore &&
                 (!scrambling || separation >= ScrambleThrowMinSeparationMeters))
             {
@@ -825,6 +849,17 @@ internal static class OffenseCoordination
         }
 
         float runScore = RunPassOptionRunScore(previous, qb, lane);
+        if (PredicateMargins.Observer is not null)
+        {
+            if (float.IsFinite(throwScore))
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowScore, qb.PlayerId.Value,
+                    throwScore, RunPassOptionThrowThreshold);
+            }
+
+            PredicateMargins.Observe(MarginSite.OffenseRpoRunScore, qb.PlayerId.Value,
+                runScore, RunPassOptionGiveThreshold);
+        }
         bool throwOpen = throwScore >= RunPassOptionThrowThreshold;
         bool giveOpen = runScore >= RunPassOptionGiveThreshold;
         if (!throwOpen && !giveOpen)
@@ -1028,6 +1063,12 @@ internal static class OffenseCoordination
                 previous, qb, receiver, slot, assignment, physicals[assignment.Slot],
                 routeCursors[assignment.Slot], qbProfile, readOrder, urgentPressure: false,
                 out float separation, out PassStyle style, out _);
+            if (PredicateMargins.Observer is not null && float.IsFinite(score) && float.IsFinite(bestScore))
+            {
+                double rankScale = Math.Max(Math.Max(Math.Abs(score), Math.Abs(bestScore)), 1.0);
+                PredicateMargins.ObserveScaled(MarginSite.OffenseWindowRank, qb.PlayerId.Value,
+                    score, bestScore, rankScale);
+            }
             if (score > bestScore)
             {
                 bestScore = score;
@@ -1036,6 +1077,12 @@ internal static class OffenseCoordination
                 bestStyle = style;
                 bestSeparation = separation;
             }
+        }
+
+        if (PredicateMargins.Observer is not null && float.IsFinite(bestScore))
+        {
+            PredicateMargins.Observe(MarginSite.OffenseWindowScore, qb.PlayerId.Value,
+                bestScore, RunPassOptionThrowThreshold);
         }
 
         return bestScore >= RunPassOptionThrowThreshold ? best : null;
@@ -1407,6 +1454,25 @@ internal static class OffenseCoordination
 
         // Choose throw style authentically: crisp Bullet on quick/intermediate timing routes up to 22m,
         // layered Touch on deeper windows, and high-arc Lob only on true deep bombs (>= 30m).
+        if (PredicateMargins.Observer is not null)
+        {
+            if (isDeepRoute)
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowPassRange, qb.PlayerId.Value, range, 30.0f);
+            }
+
+            bool fixedBullet = urgentPressure ||
+                assignment.Route is RouteKind.Slant or RouteKind.Drag or RouteKind.Out or RouteKind.Dig or RouteKind.Curl;
+            if (fixedBullet || projectedSeparation < 3.6f)
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowPassRange, qb.PlayerId.Value, range, 22.0f);
+            }
+            if (!fixedBullet && range <= 22.0f)
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowBulletSeparation, qb.PlayerId.Value,
+                    projectedSeparation, 3.6f);
+            }
+        }
         if (isDeepRoute && range >= 30.0f)
         {
             chosenStyle = PassStyle.Lob;
@@ -1423,6 +1489,20 @@ internal static class OffenseCoordination
 
         // Minimum separation floor (tighter for urgent pressure / higher risk tolerance)
         float separationFloor = urgentPressure ? 0.90f : (1.58f - 0.28f * qbProfile.RiskTolerance);
+        if (PredicateMargins.Observer is not null)
+        {
+            if (currentNearest < separationFloor + 0.35f)
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowSeparation, qb.PlayerId.Value,
+                    projectedSeparation, separationFloor);
+            }
+
+            if (projectedSeparation < separationFloor)
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowSeparation, qb.PlayerId.Value,
+                    currentNearest, separationFloor + 0.35f);
+            }
+        }
         if (projectedSeparation < separationFloor && currentNearest < separationFloor + 0.35f)
         {
             anticipationWindow = false;
@@ -1430,6 +1510,19 @@ internal static class OffenseCoordination
         }
 
         // Anticipation bonus: receiver is moving fast out of break with growing separation
+        if (PredicateMargins.Observer is not null)
+        {
+            float speed = PlanarVel(receiver).Length();
+            if (speed > 4.5f)
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowAnticipationGap, qb.PlayerId.Value,
+                    projectedNearest - currentNearest, 0.35f);
+            }
+            if (projectedNearest > currentNearest + 0.35f)
+            {
+                PredicateMargins.Observe(MarginSite.OffenseWindowAnticipationSpeed, qb.PlayerId.Value, speed, 4.5f);
+            }
+        }
         anticipationWindow = projectedNearest > currentNearest + 0.35f && PlanarVel(receiver).Length() > 4.5f;
         float anticipationBonus = anticipationWindow ? 0.55f * qbProfile.Awareness : 0f;
 
@@ -1575,12 +1668,19 @@ internal static class OffenseCoordination
 
             float sep = NearestOpponentDistance(previous, back, backPos);
             float floor = urgentPressure ? 0.9f : 1.35f;
+            PredicateMargins.Observe(MarginSite.OffenseCheckdownSeparation, qb.PlayerId.Value, sep, floor);
             if (sep < floor)
             {
                 continue;
             }
 
             float score = sep + (backPos.X - qbPos.X) * 0.15f;
+            if (PredicateMargins.Observer is not null && float.IsFinite(bestScore))
+            {
+                double rankScale = Math.Max(Math.Max(Math.Abs(score), Math.Abs(bestScore)), 1.0);
+                PredicateMargins.ObserveScaled(MarginSite.OffenseWindowRank, qb.PlayerId.Value,
+                    score, bestScore, rankScale);
+            }
             if (score > bestScore)
             {
                 bestScore = score;

@@ -109,6 +109,11 @@ internal static class Blocking
         }
 
         float score = LeverageScore(blocker, defender, normal);
+        if (PredicateMargins.Observer is not null)
+        {
+            PredicateMargins.Observe(MarginSite.BlockEngageLeverage, defender.Player.Value,
+                score, score >= 0f ? LeverageEnterThreshold : -LeverageEnterThreshold);
+        }
         EngagementLeverage leverage = InitialLeverage(score);
         float impactBalance = MathF.Min(0.02f, 0.5f * (blockerImpactSpeed + defenderImpactSpeed) * 0.05f);
         float blockerBalanceDelta = -0.5f * impactBalance;
@@ -171,6 +176,10 @@ internal static class Blocking
         Vector2 offset = Planar(defender.PositionMeters) - Planar(blocker.PositionMeters);
         float gap = offset.Length();
         float reach = blocker.CollisionRadiusMeters + defender.CollisionRadiusMeters + EngagementReachMeters;
+        if (float.IsFinite(gap))
+        {
+            PredicateMargins.Observe(MarginSite.BlockEngagementReach, defender.Player.Value, gap, reach);
+        }
         if (!float.IsFinite(gap) || gap > reach)
         {
             return Disengaged(false, 0, 0, Vector3.Zero, Vector3.Zero, dt);
@@ -256,23 +265,33 @@ internal static class Blocking
                 technique, side, pressureScale, normal3, tangent3, ref blockerDisplacement,
                 ref defenderDisplacement);
             defenderBalanceDelta -= 0.004f;
+            PredicateMargins.ObserveScaled(MarginSite.BlockRushBalance, defender.Player.Value, margin, 0.0, 1.0);
             blockerBalanceDelta -= margin > 0 ? 0.008f : 0.002f;
             // A defender who is winning the technique contest gradually erodes leverage and blocker balance
             // rather than snapping to DefenderAdvantage on tick 1.
+            PredicateMargins.Observe(MarginSite.BlockRushPressure, defender.Player.Value, margin, 0.025f);
             if (margin > 0.025f)
             {
                 leverageScore = MathF.Min(leverageScore, -0.09f);
             }
-            else if (margin < -ShedThreshold)
-            {
-                leverageScore = MathF.Max(leverageScore, 0.09f);
-            }
             else
             {
-                leverageScore -= Math.Clamp(margin * 1.8f, -0.14f, 0.14f);
+                PredicateMargins.Observe(MarginSite.BlockRushPushback, defender.Player.Value, margin, -ShedThreshold);
+                if (margin < -ShedThreshold)
+                {
+                    leverageScore = MathF.Max(leverageScore, 0.09f);
+                }
+                else
+                {
+                    leverageScore -= Math.Clamp(margin * 1.8f, -0.14f, 0.14f);
+                }
             }
         }
 
+        if (PredicateMargins.Observer is not null)
+        {
+            ObserveTransitionLeverage(engagement.Leverage, leverageScore, defender.Player.Value);
+        }
         EngagementLeverage leverage = TransitionLeverage(engagement.Leverage, leverageScore);
         blockerDisplacement = BoundDisplacement(blockerDisplacement, dt);
         defenderDisplacement = BoundDisplacement(defenderDisplacement, dt);
@@ -360,6 +379,25 @@ internal static class Blocking
         < -LeverageEnterThreshold => EngagementLeverage.DefenderAdvantage,
         _ => EngagementLeverage.Neutral
     };
+
+    private static void ObserveTransitionLeverage(EngagementLeverage current, float score, int actor)
+    {
+        switch (current)
+        {
+            case EngagementLeverage.BlockerAdvantage:
+                PredicateMargins.Observe(MarginSite.BlockTransitionLeverage, actor, score, -LeverageDirectSwitchThreshold);
+                PredicateMargins.Observe(MarginSite.BlockTransitionLeverage, actor, score, -LeverageReleaseThreshold);
+                break;
+            case EngagementLeverage.DefenderAdvantage:
+                PredicateMargins.Observe(MarginSite.BlockTransitionLeverage, actor, score, LeverageDirectSwitchThreshold);
+                PredicateMargins.Observe(MarginSite.BlockTransitionLeverage, actor, score, LeverageReleaseThreshold);
+                break;
+            default:
+                PredicateMargins.Observe(MarginSite.BlockTransitionLeverage, actor, score,
+                    score >= 0f ? LeverageEnterThreshold : -LeverageEnterThreshold);
+                break;
+        }
+    }
 
     private static EngagementLeverage TransitionLeverage(EngagementLeverage current, float score) => current switch
     {

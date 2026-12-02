@@ -35,9 +35,9 @@ internal sealed record GoldenCorpus(int SchemaVersion, GoldenCase[] Cases)
             throw new CliMalformedInputException($"Invalid golden corpus: {error.Message}", error);
         }
 
-        if (corpus is not { SchemaVersion: 1 or 2, Cases.Length: > 0 and <= 256 })
+        if (corpus is not { SchemaVersion: 1 or 2 or 3, Cases.Length: > 0 and <= 256 })
         {
-            throw new CliMalformedInputException("Golden corpus v1 or v2 must have 1 to 256 cases.");
+            throw new CliMalformedInputException("Golden corpus v1, v2 or v3 must have 1 to 256 cases.");
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -126,24 +126,30 @@ internal sealed record GoldenCorpus(int SchemaVersion, GoldenCase[] Cases)
     private static GoldenSelection SelectCase(GoldenPlay requested, HashSet<ulong> usedSeeds, GoldenRejections rejections)
     {
         GoldenOutcomeKind? target = requested.Case.TargetOutcome;
-        ulong seed = requested.Case.Seed;
-        for (int attempt = 0; attempt < GoldenSearch.DefaultMaximumSeeds; attempt++)
+        for (ulong offset = 0; offset < GoldenSearch.DefaultMaximumSeeds &&
+            offset <= ulong.MaxValue - requested.Case.Seed; offset++)
         {
+            ulong seed = requested.Case.Seed + offset;
             if (target.HasValue || !usedSeeds.Contains(seed))
             {
                 GoldenPlay candidate = GoldenSearch.WithSeed(requested, seed);
-                GoldenOutcome result = GoldenTrace.Inspect(candidate);
+                GoldenOutcome result;
+                try
+                {
+                    result = GoldenTrace.Inspect(candidate);
+                }
+                catch (GoldenTickLimitException)
+                {
+                    // D-059: skip 900-tick timeouts instead of aborting corpus selection.
+                    rejections.RecordTimeout();
+                    continue;
+                }
                 bool hit = target is null || result.Outcomes.Contains(target.Value);
                 if (!rejections.Reject(result, target.HasValue && hit) && hit)
                 {
                     return new GoldenSelection(candidate, requested.Case.Seed, result);
                 }
             }
-            if (seed == ulong.MaxValue)
-            {
-                break;
-            }
-            seed++;
         }
         throw new GoldenSeedLimitException($"GOLDEN case={requested.Case.Id} exhausted the seed limit. {rejections}");
     }

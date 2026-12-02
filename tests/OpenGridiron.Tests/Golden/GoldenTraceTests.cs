@@ -38,7 +38,7 @@ public sealed class GoldenTraceTests
 
             using JsonDocument document = JsonDocument.Parse(first.GetBuffer().AsMemory(0, checked((int)first.Length)));
             JsonElement root = document.RootElement;
-            Assert.Equal(2, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(3, root.GetProperty("schemaVersion").GetInt32());
             Assert.NotEqual(archived[play.Case.Id], Convert.ToHexStringLower(SHA256.HashData(
                 first.GetBuffer().AsSpan(0, checked((int)first.Length)))));
             Assert.False(root.GetProperty("initial").GetProperty("latent").GetProperty("play")
@@ -144,7 +144,7 @@ public sealed class GoldenTraceTests
     public void ExemptMarginsStayVisibleAndSweptTiesReject()
     {
         var margins = new GoldenMargins();
-        margins.Observe(new PredicateMargin(1, MarginSite.ContactFractionTieOverlap, -1, 0, 0));
+        margins.Observe(new PredicateMargin(1, MarginSite.ContactFractionTieOverlap, -1, 0, 0, Scale: 1));
         margins.Observe(new PredicateMargin(1, MarginSite.PlantStartCosine, 1, 0.995, 0.995));
         Assert.Null(margins.Minimum);
         Assert.Equal(2, margins.BySite().Length);

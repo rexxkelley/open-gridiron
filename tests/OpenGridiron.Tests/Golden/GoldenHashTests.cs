@@ -14,7 +14,7 @@ namespace OpenGridiron.Tests.Golden;
 public sealed class GoldenHashTests
 {
     [Fact]
-    public void FiveCasesPreserveEveryPreInstrumentationStateHash()
+    public void FiveCasesPreserveEveryPinnedStateHash()
     {
         string directory = GoldenTraceTests.GoldensDirectory;
         GoldenPlay[] plays = GoldenCorpus.Read(File.ReadAllBytes(Path.Combine(directory, "corpus.v1.json")))
@@ -50,13 +50,14 @@ public sealed class GoldenHashTests
 
         if (Fma.IsSupported && CliIdentity.DefaultEnvironmentId == "dotnet-10.0.3-win-x64")
         {
-            string[] expected = File.ReadAllLines(Path.Combine(directory, "p1-c-state-hashes.txt"));
-            // D-058(d) evaluates ContactStrip on open-field reach-only downs, changing the terminal RNG state of
-            // shotgun-slants-cover2-42 (tick 278) and shotgun-rb-screen-cover1-blitz-42 (tick 309) without changing
-            // their tick counts. Pin the updated hashes here until P1-G refreshes playlab/goldens/p1-c-state-hashes.txt.
-            expected[1] = "shotgun-slants-cover2-42 278 4f770e119c0ca6eb57d6c5b80c1182e81dff61380726a954ee7759259586eb0a";
-            expected[2] = "shotgun-rb-screen-cover1-blitz-42 309 a0ef7a9563cb8be296dca91173a25ea90bbdb091c92f003c99725b6480aa4ff4";
-            Assert.Equal(expected, baseline);
+            string fixture = Path.Combine(directory, "p1-c-state-hashes.txt");
+            if (Environment.GetEnvironmentVariable("OPENGRIDIRON_EXPORT_STATE_HASHES") == "1")
+            {
+                // Only for a reference-fixed behavior change; instrumentation must never need this.
+                File.WriteAllText(fixture, string.Join('\n', baseline) + "\n");
+            }
+
+            Assert.Equal(File.ReadAllLines(fixture), baseline);
         }
     }
 }

@@ -1006,8 +1006,11 @@ internal sealed class ContactRuntime(
             EngagementState engagement = engagements[i];
             float reach = _attributes[engagement.BlockerSlot].CollisionRadiusMeters +
                 _attributes[engagement.DefenderSlot].CollisionRadiusMeters + Blocking.EngagementReachMeters;
-            if (Vector3.Distance(players[engagement.BlockerSlot].PositionMeters,
-                    players[engagement.DefenderSlot].PositionMeters) > reach)
+            float gap = Vector3.Distance(players[engagement.BlockerSlot].PositionMeters,
+                players[engagement.DefenderSlot].PositionMeters);
+            PredicateMargins.Observe(MarginSite.BlockEngagementReach,
+                roster[engagement.DefenderSlot].Pose.PlayerId.Value, gap, reach);
+            if (gap > reach)
             {
                 SetCooldown(cooldowns, engagement.BlockerSlot, engagement.DefenderSlot, tick.Value + ReEngageCooldownTicks);
                 if (statuses[engagement.BlockerSlot] != ContactStatus.Downed)
@@ -1497,6 +1500,7 @@ internal sealed class ContactRuntime(
             float armReach = _attributes[slot].CollisionRadiusMeters +
                 _attributes[carrierSlot].CollisionRadiusMeters +
                 _attributes[slot].TackleReachMeters * reachFactor;
+            PredicateMargins.Observe(MarginSite.TackleReach, roster[slot].Pose.PlayerId.Value, separation, armReach);
             if (separation > armReach)
             {
                 continue;
@@ -1776,6 +1780,11 @@ internal sealed class ContactRuntime(
         PlayerSnapshot quarterback = players[QuarterbackSlot];
         float height = roster[QuarterbackSlot].PhysicalProperties.HeightMeters;
         BallSnapshot ball = state.Ball;
+        if (carrierContact is not null && carrierIntensity < Fumbles.ThrowHitEvaluationThreshold)
+        {
+            PredicateMargins.Observe(MarginSite.FumbleThrowHitIntensity, quarterback.PlayerId.Value,
+                carrierIntensity, Fumbles.ThrowHitEvaluationThreshold);
+        }
         if (carrierIntensity >= Fumbles.ThrowHitEvaluationThreshold && carrierContact is not null)
         {
             FumbleDecision strip = Fumbles.EvaluateThrowHit(_bodies[QuarterbackSlot], carrierIntensity, ref rng);
@@ -2238,7 +2247,13 @@ internal sealed class ContactRuntime(
         }
 
         CatchCandidate only = _candidates[0];
-        if (only.Defender || only.Opportunity.Fraction < 0.995f)
+        if (only.Defender)
+        {
+            return false;
+        }
+
+        PredicateMargins.Observe(MarginSite.CatchDeferFraction, only.Player.Value, only.Opportunity.Fraction, 0.995f);
+        if (only.Opportunity.Fraction < 0.995f)
         {
             return false;
         }
@@ -2262,6 +2277,7 @@ internal sealed class ContactRuntime(
         Vector2 relNow = new(step.SweepEnd.X - receiver.PositionMeters.X, step.SweepEnd.Y - receiver.PositionMeters.Y);
         float distNow = relNow.Length();
         float deferFloor = candidateCount == 1 ? 0.35f : 0.52f;
+        PredicateMargins.Observe(MarginSite.CatchDeferDistance, only.Player.Value, distNow, deferFloor);
         if (distNow <= deferFloor)
         {
             return false;
@@ -2283,6 +2299,7 @@ internal sealed class ContactRuntime(
         }
 
         float distNext = Vector2.Distance(new Vector2(nextBall.X, nextBall.Y), nextRec);
+        PredicateMargins.ObserveScaled(MarginSite.CatchDeferClosing, only.Player.Value, distNext, distNow - 0.04f, distNow);
         return distNext < distNow - 0.04f;
     }
 
