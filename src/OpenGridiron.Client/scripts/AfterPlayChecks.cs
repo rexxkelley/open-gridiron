@@ -26,10 +26,16 @@ internal static class AfterPlayChecks
         ArgumentNullException.ThrowIfNull(host);
         float incompleteDrop = CheckIncompletion();
         float tackleDrop = CheckTackle();
+        float pileDrop = CheckRunPlayPile();
+        float turnoverDrop = CheckTurnoverChoreography();
         float scoreDrop = CheckTouchdown();
         CheckHuddleCarry();
+        float maxPlannerDrop = MathF.Max(MathF.Max(incompleteDrop, tackleDrop),
+            MathF.Max(MathF.Max(pileDrop, turnoverDrop), scoreDrop));
         GD.Print(string.Create(CultureInfo.InvariantCulture,
-            $"OPENGRIDIRON_AFTER_PLAY_PLANNER_OK max_drop_per_frame={MathF.Max(incompleteDrop, MathF.Max(tackleDrop, scoreDrop)):F3}"));
+            $"OPENGRIDIRON_AFTER_PLAY_PLANNER_OK max_drop_per_frame={maxPlannerDrop:F3}"));
+        CheckTurnoverAndReactions(host);
+        CheckPositionBodyTypes(host);
         CheckExhibitionHandOff(host);
     }
 
@@ -124,6 +130,378 @@ internal static class AfterPlayChecks
         plan.Skip();
         Require(plan.Skipped, "Skip must mark the after-play as skipped.");
         return drop;
+    }
+
+    /// <summary>
+    /// Verifies GF-21: on a run-play tackle, involved tacklers and nearby engaged defenders go to the ground as part of
+    /// the pile cleanly, stay deterministic and velocity-continuous, preserve resting-body anchors, trigger staggered
+    /// get-up and walk-off beats (tacklers before carrier), and draw a nearby teammate help-up check.
+    /// </summary>
+    private static float CheckRunPlayPile()
+    {
+        MatchSnapshot baseWhistle = Whistle(static (id, p) => id switch
+        {
+            5 => With(p, position: new FieldPoint(8, 1.5f, 0), velocity: new FieldPoint(4.6f, 0.2f, 0)),
+            6 => With(p, position: new FieldPoint(5.0f, 3.4f, 0), velocity: new FieldPoint(1.2f, -0.3f, 0)),
+            7 => With(p, position: new FieldPoint(4.2f, 2.1f, 0), velocity: new FieldPoint(2.2f, -0.2f, 0)),
+            14 => With(p, position: new FieldPoint(8.8f, 1.0f, 0), velocity: new FieldPoint(-3.8f, 0.9f, 0)),
+            15 => With(p, position: new FieldPoint(8.2f, 2.7f, 0), velocity: new FieldPoint(-1.8f, -2.0f, 0)),
+            16 => With(p, position: new FieldPoint(14.2f, 1.5f, 0), velocity: new FieldPoint(-7.2f, 0, 0)),
+            _ => p
+        });
+        var contact = new ContactSnapshot(
+            [
+                new PlayerContactSnapshot(new PlayerId(5), ContactStatus.Downed, 0),
+                new PlayerContactSnapshot(new PlayerId(6), ContactStatus.Engaged, 0.6f),
+                new PlayerContactSnapshot(new PlayerId(14), ContactStatus.Wrapping, 0.55f),
+                new PlayerContactSnapshot(new PlayerId(15), ContactStatus.Engaged, 0.45f)
+            ],
+            [
+                new EngagementSnapshot(new PlayerId(6), new PlayerId(15), EngagementLeverage.Neutral,
+                    new SimulationTick(220))
+            ])
+        {
+            Diagnostics = new ContactDiagnostics(
+                ContactRepState.Ended,
+                new PlayerId(14),
+                TackleOutcome.Assisted,
+                TackleReason.CarrierDowned,
+                5.4f,
+                null,
+                FumbleReason.None,
+                null,
+                null,
+                ContestOutcome.None)
+        };
+        MatchSnapshot whistle = new(baseWhistle.MatchId, baseWhistle.Tick, baseWhistle.Players, null, contact);
+
+        // Authority only marks the ball carrier grounded; after-play choreography brings P14 & P15 into the pile.
+        AfterPlaySetup setup = Setup(whistle, AfterPlayOutcome.Tackle, grounded: [new PlayerId(5)],
+            carrier: new PlayerId(5), receiver: null, defender: null) with
+        {
+            SpotMeters = new FieldPoint(8, 1.5f, 0),
+            YardsGained = 5.5f,
+            FirstDown = false
+        };
+        var plan = new AfterPlayChoreography(setup);
+        float drop = SweepContinuity(plan, whistle, "run_play_pile");
+        RequireDeterministic(setup);
+
+        var carrier = new PlayerId(5);
+        var tackler = new PlayerId(14);
+        var assist = new PlayerId(15);
+        var pursuer = new PlayerId(16);
+        Require(plan.IsInitiallyGrounded(carrier) && plan.IsInPile(carrier),
+            "The tackled carrier must be in the pile from the whistle.");
+        Require(!plan.IsInitiallyGrounded(tackler) && plan.IsInPile(tackler) && plan.GetUpAt(tackler) >= 0,
+            "The primary tackler near the run spot must go to the turf as part of the pile.");
+        Require(!plan.IsInitiallyGrounded(assist) && plan.IsInPile(assist) && plan.GetUpAt(assist) >= 0,
+            "An involved defender in the contact scrum must join the pile.");
+        Require(plan.GetUpAt(pursuer) < 0, "A distant pursuer must stay upright and pull up short.");
+
+        // Pile fall cues emit cleanly in staggered order before get-ups.
+        AfterPlayCue tacklerFall = plan.Cues.Single(c => c.Player == tackler && c.Reaction == AfterPlayReaction.PileFall);
+        AfterPlayCue assistFall = plan.Cues.Single(c => c.Player == assist && c.Reaction == AfterPlayReaction.PileFall);
+        Require(tacklerFall.AtSeconds >= 0 && tacklerFall.AtSeconds < assistFall.AtSeconds &&
+                assistFall.AtSeconds < plan.GetUpAt(tackler),
+            "Pile defenders must stagger into the pile before starting to get up.");
+
+        // Staggered get-ups: tacklers roll off strictly before the carrier rises.
+        float tacklerUp = plan.GetUpAt(tackler);
+        float assistUp = plan.GetUpAt(assist);
+        float carrierUp = plan.GetUpAt(carrier);
+        Require(tacklerUp >= 0.85f && tacklerUp != assistUp && MathF.Max(tacklerUp, assistUp) < carrierUp &&
+                carrierUp <= 1.5f,
+            $"Pile get-ups must stagger with tacklers before carrier ({tacklerUp:F2}, {assistUp:F2} < {carrierUp:F2}).");
+
+        // Resting-body anchor works for pile-fall tackler as well as initially grounded carrier.
+        var anchored = new AfterPlayChoreography(setup);
+        anchored.Advance(tacklerUp - 0.005f);
+        Require(anchored.Advance(0.05).Any(c => c.Player == tackler && c.Kind == AfterPlayCueKind.GetUp),
+            "Pile tackler must receive its GetUp cue.");
+        PlayerSnapshot beforeAnchor = Pose(anchored.Sample(), tackler.Value);
+        anchored.AnchorRestingBody(tackler, new FieldVector(0.45f, -0.25f), Math.PI / 3);
+        PlayerSnapshot afterAnchor = Pose(anchored.Sample(), tackler.Value);
+        Require(MathF.Abs(afterAnchor.PositionMeters.X - (beforeAnchor.PositionMeters.X + 0.45f)) < 0.001f &&
+                MathF.Abs(afterAnchor.PositionMeters.Y - (beforeAnchor.PositionMeters.Y - 0.25f)) < 0.001f,
+            "Resting-body anchor must place the pile tackler's rising root under its fallen body.");
+
+        // Staggered walk-offs after rising & nearby teammate help-up check.
+        float beforeHelp = NearestTeammate(plan.SampleAt(0), carrier.Value);
+        float afterHelp = NearestTeammate(plan.SampleAt(plan.SettledSeconds), carrier.Value);
+        Require(afterHelp < beforeHelp - 1.5f,
+            $"A nearby teammate must check in / help up the run-play pile carrier ({beforeHelp:F1} -> {afterHelp:F1} m).");
+        return drop;
+    }
+
+    /// <summary>
+    /// Verifies GF-19 planner choreography: both standing interceptions and fumble recoveries (including grounded
+    /// recoverers) cue distinct turnover reactions for the takeaway player, team celebrations and opponent dejection.
+    /// </summary>
+    private static float CheckTurnoverChoreography()
+    {
+        MatchSnapshot intWhistle = Whistle(static (id, p) => id switch
+        {
+            13 => With(p, position: new FieldPoint(12, 3, 0), velocity: new FieldPoint(4.5f, -1.2f, 0)),
+            14 => With(p, position: new FieldPoint(14, 5, 0), velocity: new FieldPoint(-2.5f, -0.8f, 0)),
+            2 => With(p, position: new FieldPoint(11, 4, 0), velocity: new FieldPoint(2.2f, 0, 0)),
+            _ => p
+        });
+        AfterPlaySetup intSetup = Setup(intWhistle, AfterPlayOutcome.Other, grounded: [],
+            carrier: new PlayerId(13), receiver: new PlayerId(2), defender: new PlayerId(13)) with
+        {
+            PossessionChanged = true,
+            Interception = true,
+            SpotMeters = new FieldPoint(12, 3, 0)
+        };
+        var intPlan = new AfterPlayChoreography(intSetup);
+        float intDrop = SweepContinuity(intPlan, intWhistle, "interception");
+        RequireDeterministic(intSetup);
+        Require(intPlan.ReactionFor(new PlayerId(13)) == AfterPlayReaction.CelebrateTurnover,
+            "The interceptor must trigger CelebrateTurnover.");
+        Require(intPlan.Cues.Any(static c => c.Player.Value == 13 && c.Reaction == AfterPlayReaction.CelebrateTurnover &&
+                                             c.AtSeconds > 0.5f),
+            "The interceptor celebrates once slowed down.");
+        int defCelebrate = Enumerable.Range(12, 11)
+            .Count(id => intPlan.ReactionFor(new PlayerId(id)) == AfterPlayReaction.CelebrateTeam);
+        int offDejected = Enumerable.Range(1, 11)
+            .Count(id => intPlan.ReactionFor(new PlayerId(id)) == AfterPlayReaction.Dejected);
+        Require(defCelebrate == 3 && offDejected == 3,
+            $"Interception must cue 3 celebrating defenders and 3 dejected offense players (got {defCelebrate}, {offDejected}).");
+
+        MatchSnapshot fumbleWhistle = Whistle(static (id, p) => id switch
+        {
+            5 => With(p, position: new FieldPoint(6, -1, 0)),
+            14 => With(p, position: new FieldPoint(6.6f, -1.3f, 0)),
+            _ => p
+        });
+        AfterPlaySetup fumbleSetup = Setup(fumbleWhistle, AfterPlayOutcome.Tackle, grounded: [new PlayerId(5), new PlayerId(14)],
+            carrier: new PlayerId(14), receiver: null, defender: null) with
+        {
+            PossessionChanged = true,
+            Interception = false,
+            SpotMeters = new FieldPoint(6.4f, -1.2f, 0)
+        };
+        var fumblePlan = new AfterPlayChoreography(fumbleSetup);
+        float fumbleDrop = SweepContinuity(fumblePlan, fumbleWhistle, "fumble_recovery");
+        RequireDeterministic(fumbleSetup);
+        Require(fumblePlan.ReactionFor(new PlayerId(14)) == AfterPlayReaction.CelebrateTurnover,
+            "A grounded fumble recoverer must trigger CelebrateTurnover after getting up.");
+        AfterPlayCue fumbleReact = fumblePlan.Cues.Single(static c => c.Player.Value == 14 && c.Kind == AfterPlayCueKind.React);
+        Require(fumbleReact.AtSeconds > fumblePlan.GetUpAt(new PlayerId(14)) + AfterPlayChoreography.GetUpSeconds,
+            "The grounded recoverer celebrates only after standing up.");
+        return MathF.Max(intDrop, fumbleDrop);
+    }
+
+    private static void CheckTurnoverAndReactions(Node3D host)
+    {
+        var rigActor = new ContactActor(host, new PlayerSnapshot(new EntityId(701), new PlayerId(14), new TeamId(2),
+            new FieldPoint(0, 0, 0), FieldPoint.Zero, 0), new Color("#1d4ed8"), allowRig: true, 1.83f, 0.35f, "CB");
+        var capActor = new ContactActor(host, new PlayerSnapshot(new EntityId(702), new PlayerId(15), new TeamId(2),
+            new FieldPoint(3, 0, 0), FieldPoint.Zero, 0), new Color("#b91c1c"), allowRig: false, 1.83f, 0.35f, "CB");
+        try
+        {
+            Require(rigActor.HasRig, "GF-19 check requires the real M3 rig.");
+            Require(rigActor.Clips.Contains(ContactAnimationPlan.CelebrateTurnover),
+                "ContactRig must build and expose the CelebrateTurnover clip.");
+            Require(rigActor.UnboundClips.Count == 0,
+                $"All clips including CelebrateTurnover must bind cleanly (unbound: {string.Join(", ", rigActor.UnboundClips)}).");
+
+            var open = new PlayerContactSnapshot(rigActor.PlayerId, ContactStatus.Open, 1);
+            Transform3D rigRoot = rigActor.Root.Transform;
+
+            // Measure hand & root bone behavior on CelebrateTurnover vs Idle/CelebrateScore.
+            var player = rigActor.Root.FindChildren("*", "AnimationPlayer", owned: false).OfType<AnimationPlayer>().Single();
+            var skeleton = rigActor.Root.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>().Single();
+            int handR = skeleton.FindBone("HandSocket.R");
+            int footL = skeleton.FindBone("Foot.L");
+            int footR = skeleton.FindBone("Foot.R");
+            int rootBone = skeleton.FindBone("Root");
+            Require(handR >= 0 && footL >= 0 && footR >= 0 && rootBone >= 0, "Core rig bones must exist.");
+
+            rigActor.Reset();
+            rigActor.UpdateMotion(default, snap: false);
+            player.Advance(0.1);
+            float idleHandY = skeleton.GetBoneGlobalPose(handR).Origin.Y;
+
+            // One-line hook for GF-16: QueueTurnoverReaction(recoverer, recoveringTeam).
+            string? queued = rigActor.QueueTurnoverReaction(true, true);
+            Require(queued == ContactAnimationPlan.CelebrateTurnover,
+                "QueueTurnoverReaction(true, true) must select CelebrateTurnover.");
+            rigActor.AdvanceAnimation(0.4);
+            rigActor.ApplyState(open, false, true, null, false, false, 0);
+            rigActor.UpdateMotion(default, snap: false);
+            Require(rigActor.PlayingClip == ContactAnimationPlan.CelebrateTurnover,
+                $"CelebrateTurnover must play after queue delay (playing {rigActor.PlayingClip}).");
+
+            float maxTurnoverHandY = idleHandY;
+            float maxFootY = 0f;
+            float maxRootMove = 0f;
+            for (int step = 0; step < 18; step++)
+            {
+                rigActor.AdvanceAnimation(0.08);
+                player.Advance(0.08);
+                maxTurnoverHandY = MathF.Max(maxTurnoverHandY, skeleton.GetBoneGlobalPose(handR).Origin.Y);
+                maxFootY = MathF.Max(maxFootY, MathF.Max(
+                    skeleton.GetBoneGlobalPose(footL).Origin.Y,
+                    skeleton.GetBoneGlobalPose(footR).Origin.Y));
+                maxRootMove = MathF.Max(maxRootMove, skeleton.GetBonePosePosition(rootBone).Length());
+            }
+
+            Require(maxTurnoverHandY > idleHandY + 0.35f,
+                $"CelebrateTurnover must raise the arm dynamically ({idleHandY:F2} -> {maxTurnoverHandY:F2} m).");
+            Require(maxFootY < 0.20f, $"CelebrateTurnover must keep cleats grounded (maxFootY={maxFootY:F2}).");
+            Require(maxRootMove < 0.005f && rigActor.Root.Transform == rigRoot,
+                "CelebrateTurnover must not slide Root bone or actor Root transform.");
+
+            // Direct PlayAfterPlayReaction covers turnover, scorer, teammate & dejected, plus PileFall.
+            foreach ((AfterPlayReaction kind, string clip) in new (AfterPlayReaction, string)[]
+                     {
+                         (AfterPlayReaction.CelebrateScore, ContactAnimationPlan.CelebrateScore),
+                         (AfterPlayReaction.CelebrateTeam, ContactAnimationPlan.CelebrateTeam),
+                         (AfterPlayReaction.CelebrateTurnover, ContactAnimationPlan.CelebrateTurnover),
+                         (AfterPlayReaction.Dejected, ContactAnimationPlan.Dejected)
+                     })
+            {
+                rigActor.Reset();
+                Require(rigActor.PlayAfterPlayReaction(kind, 1.8f) == clip && rigActor.PlayingClip == clip,
+                    $"Rig must play {kind} via PlayAfterPlayReaction.");
+            }
+
+            // PileFall puts standing rig on the turf cleanly, then BeginGetUp restores upright.
+            rigActor.Reset();
+            Require(rigActor.PlayAfterPlayReaction(AfterPlayReaction.PileFall, 1.0f) == ContactAnimationPlan.FallForward &&
+                    rigActor.OnGround, "PileFall must put a standing player onto the ground.");
+            rigActor.BeginGetUp(AfterPlayChoreography.GetUpPlaybackScale);
+            Require(!rigActor.OnGround && rigActor.LastStartedClip == ContactAnimationPlan.GetUp,
+                "BeginGetUp must clear PileFall grounded state and trigger GetUp.");
+
+            // Capsule fallback: QueueTurnoverReaction + QueueScoreReaction + PlayAfterPlayReaction animate capsule cleanly.
+            Require(capActor.QueueTurnoverReaction(true, true) == ContactAnimationPlan.CelebrateTurnover,
+                "Capsule fallback must queue turnover celebration.");
+            capActor.AdvanceAnimation(0.2);
+            Require(capActor.ActiveCapsuleReaction == ContactAnimationPlan.CelebrateTurnover,
+                "Capsule fallback must enter CelebrateTurnover reaction.");
+            capActor.AdvanceAnimation(0.45);
+            Transform3D turnXf = capActor.CapsuleVisualTransform;
+            Require(turnXf != Transform3D.Identity, "Capsule turnover pose must animate capsule visual transform.");
+
+            capActor.Reset();
+            capActor.PlayAfterPlayReaction(AfterPlayReaction.CelebrateScore, 2.3f);
+            float maxScoreY = 0f;
+            for (int f = 0; f < 10; f++)
+            {
+                capActor.AdvanceAnimation(0.08);
+                maxScoreY = MathF.Max(maxScoreY, capActor.CapsuleVisualTransform.Origin.Y);
+            }
+
+            capActor.Reset();
+            capActor.PlayAfterPlayReaction(AfterPlayReaction.Dejected, 1.6f);
+            capActor.AdvanceAnimation(0.4f);
+            Transform3D dejXf = capActor.CapsuleVisualTransform;
+            Require(maxScoreY > 0.25f && dejXf.Origin.Y < -0.02f && turnXf != dejXf,
+                $"Capsule fallback poses must be distinct (scoreY={maxScoreY:F2}, dejY={dejXf.Origin.Y:F2}).");
+            capActor.ReleaseHeldState(cancelReaction: true);
+            Require(capActor.ActiveCapsuleReaction is null && capActor.CapsuleVisualTransform == Transform3D.Identity,
+                "ReleaseHeldState(cancelReaction: true) must reset capsule reaction transform cleanly.");
+
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_REACTIONS_OK turnover_hand_y={maxTurnoverHandY:F2} cap_score_y={maxScoreY:F2}"));
+        }
+        finally
+        {
+            host.RemoveChild(rigActor.Root);
+            rigActor.Root.QueueFree();
+            host.RemoveChild(capActor.Root);
+            capActor.Root.QueueFree();
+        }
+    }
+
+    private static void CheckPositionBodyTypes(Node3D host)
+    {
+        const float sameHeight = 1.88f;
+        var specs = new (int Id, string Role, float Radius)[]
+        {
+            (81, "T", 0.44f),
+            (82, "DT", 0.43f),
+            (83, "LB", 0.40f),
+            (84, "TE", 0.39f),
+            (85, "RB", 0.35f),
+            (86, "QB", 0.36f),
+            (87, "K", 0.36f),
+            (88, "WR", 0.34f),
+            (89, "CB", 0.35f)
+        };
+        var rigs = new Dictionary<string, ContactActor>(specs.Length);
+        var capsules = new Dictionary<string, ContactActor>(specs.Length);
+        try
+        {
+            foreach ((int id, string role, float radius) in specs)
+            {
+                var snap = new PlayerSnapshot(new EntityId(800 + id), new PlayerId(id), new TeamId(1),
+                    new FieldPoint((id - 85) * 1.5f, 0, 0), FieldPoint.Zero, 0);
+                var rig = new ContactActor(host, snap, new Color("#166534"), allowRig: true, sameHeight, radius, role);
+                rig.SetJerseyNumber(id, roleLabel: role);
+                var cap = new ContactActor(host, snap, new Color("#991b1b"), allowRig: false, sameHeight, radius, role);
+                cap.SetJerseyNumber(id, roleLabel: role);
+                rigs[role] = rig;
+                capsules[role] = cap;
+
+                Require(MathF.Abs(rig.CollisionRadius - radius) < 1e-5f &&
+                        MathF.Abs(cap.CollisionRadius - radius) < 1e-5f,
+                    $"Visual body scaling for {role} must never alter CollisionRadius ({rig.CollisionRadius} != {radius}).");
+                Require(MathF.Abs(rig.ModelVisualScale.Y - sameHeight / 1.914f) < 1e-4f &&
+                        MathF.Abs(cap.CapsuleVisualScale.Y - sameHeight / 1.85f) < 1e-4f,
+                    $"Height scale Y must stay faithful for {role} so feet stay on the turf.");
+                Require(rig.JerseyNumber == id && cap.FrontJerseyText == id.ToString(CultureInfo.InvariantCulture),
+                    $"Jersey numbers must stay preserved on {role}.");
+            }
+
+            // Strict position-group bulk hierarchy on both M3 rig and capsule fallback:
+            // OL/DL (heaviest) > LB/TE/RB (athletic/med-heavy) > QB/K (standard) > WR/DB (leaner).
+            Require(rigs["T"].ModelVisualScale.X > rigs["DT"].ModelVisualScale.X &&
+                    rigs["DT"].ModelVisualScale.X > rigs["LB"].ModelVisualScale.X &&
+                    rigs["LB"].ModelVisualScale.X > rigs["QB"].ModelVisualScale.X &&
+                    rigs["QB"].ModelVisualScale.X > rigs["CB"].ModelVisualScale.X &&
+                    rigs["RB"].ModelVisualScale.X > rigs["CB"].ModelVisualScale.X,
+                $"Rig X bulk hierarchy failed (T={rigs["T"].ModelVisualScale.X:F3}, LB={rigs["LB"].ModelVisualScale.X:F3}, " +
+                $"RB={rigs["RB"].ModelVisualScale.X:F3}, QB={rigs["QB"].ModelVisualScale.X:F3}, CB={rigs["CB"].ModelVisualScale.X:F3}).");
+            Require(capsules["T"].CapsuleVisualScale.X > capsules["LB"].CapsuleVisualScale.X &&
+                    capsules["LB"].CapsuleVisualScale.X > capsules["QB"].CapsuleVisualScale.X &&
+                    capsules["QB"].CapsuleVisualScale.X > capsules["WR"].CapsuleVisualScale.X &&
+                    capsules["RB"].CapsuleVisualScale.X > capsules["CB"].CapsuleVisualScale.X,
+                "Capsule fallback bulk hierarchy must mirror position groups cleanly.");
+
+            // Check authored Heavy / Lean blend shapes reflect position group.
+            MeshInstance3D tMesh = rigs["T"].Root.FindChildren("*", "MeshInstance3D", owned: false).OfType<MeshInstance3D>()
+                .First(m => m.FindBlendShapeByName("Heavy") >= 0);
+            MeshInstance3D wrMesh = rigs["WR"].Root.FindChildren("*", "MeshInstance3D", owned: false).OfType<MeshInstance3D>()
+                .First(m => m.FindBlendShapeByName("Lean") >= 0);
+            Require(tMesh.GetBlendShapeValue(tMesh.FindBlendShapeByName("Heavy")) > 0.7f &&
+                    wrMesh.GetBlendShapeValue(wrMesh.FindBlendShapeByName("Lean")) > 0.4f,
+                "Author blend shapes Heavy (lineman) and Lean (receiver) must be applied by position group.");
+
+            // Role change via SetJerseyNumber updates visual bulk without altering CollisionRadius or Root.
+            Transform3D beforeRoot = rigs["QB"].Root.Transform;
+            float beforeWidth = rigs["QB"].ModelVisualScale.X;
+            rigs["QB"].SetJerseyNumber(65, roleLabel: "G");
+            Require(rigs["QB"].ModelVisualScale.X > beforeWidth + 0.05f &&
+                    MathF.Abs(rigs["QB"].CollisionRadius - 0.36f) < 1e-5f &&
+                    rigs["QB"].Root.Transform == beforeRoot,
+                "Role reassignment must update visual bulk while preserving CollisionRadius and Root.");
+
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_BODY_TYPES_OK ol_x={rigs["T"].ModelVisualScale.X:F3} lb_x={rigs["LB"].ModelVisualScale.X:F3} " +
+                $"qb_x={rigs["K"].ModelVisualScale.X:F3} wr_x={rigs["WR"].ModelVisualScale.X:F3}"));
+        }
+        finally
+        {
+            foreach (ContactActor actor in rigs.Values.Concat(capsules.Values))
+            {
+                host.RemoveChild(actor.Root);
+                actor.Root.QueueFree();
+            }
+        }
     }
 
     private static float CheckTouchdown()
@@ -275,11 +653,13 @@ internal static class AfterPlayChecks
         IReadOnlyDictionary<PlayerId, ContactActor> actors = controller.ActivePlayActorsForCheck;
         Require(actors.Count == 22, "The after-play needs the 22 presented actors.");
         var grounded = actors.Keys.Where(id => afterPlay.GetUpAt(id) >= 0).ToHashSet();
-        Require(grounded.Count > 0 && grounded.All(id => actors[id].OnGround),
+        var initiallyGrounded = grounded.Where(afterPlay.IsInitiallyGrounded).ToHashSet();
+        Require(grounded.Count > 0 && initiallyGrounded.All(id => actors[id].OnGround),
             "Players the presentation tackle put on the turf must start the after-play on the ground.");
         var last = actors.ToDictionary(static pair => pair.Key, static pair => pair.Value.Root.Position);
         var lastSpeed = actors.Keys.ToDictionary(static id => id, static _ => -1f);
         var wasDown = actors.ToDictionary(static pair => pair.Key, static pair => pair.Value.OnGround);
+        var wentDown = grounded.ToDictionary(static id => id, id => actors[id].OnGround);
         var restingOffsets = new Dictionary<PlayerId, Vector3>();
         float maxDrop = 0;
         int rose = 0;
@@ -290,6 +670,7 @@ internal static class AfterPlayChecks
             {
                 if (actors[id].OnGround)
                 {
+                    wentDown[id] = true;
                     restingOffsets[id] = actors[id].RestingBody().Offset;
                 }
             }
@@ -334,6 +715,8 @@ internal static class AfterPlayChecks
         }
 
         Require(afterPlay.Settled, "The presented after-play must settle inside its window.");
+        Require(grounded.All(id => wentDown[id]),
+            "Every player assigned to the pile must go down onto the turf before rising.");
         Require(actors.Values.All(static actor => !actor.OnGround && !actor.InPhysicsTackle),
             "Every downed player must be back on his feet when the after-play settles.");
         Require(rose == grounded.Count, $"Every downed player must rise exactly once ({rose}/{grounded.Count}).");

@@ -59,9 +59,10 @@ internal static class ContactAnimationPlan
     public const string SnapperStance = "SnapperStance";
     public const string LongSnap = "LongSnap";
 
-    // Dead-ball reactions after a score.
+    // Dead-ball reactions after a score or turnover.
     public const string CelebrateScore = "CelebrateScore";
     public const string CelebrateTeam = "CelebrateTeam";
+    public const string CelebrateTurnover = "CelebrateTurnover";
     public const string Dejected = "Dejected";
 
     // Authored contact phase markers from docs/milestones/M3-assets.md.
@@ -119,6 +120,13 @@ internal static class ContactAnimationPlan
     /// </summary>
     public static string ScoreReaction(bool scorer, bool scoringTeam) =>
         scorer ? CelebrateScore : scoringTeam ? CelebrateTeam : Dejected;
+
+    /// <summary>
+    /// Dead-ball reaction for a player after a takeaway: the recoverer/interceptor strikes a turnover pose, the
+    /// recovering team celebrates and the losing side hangs its heads.
+    /// </summary>
+    public static string TurnoverReaction(bool recoverer, bool recoveringTeam) =>
+        recoverer ? CelebrateTurnover : recoveringTeam ? CelebrateTeam : Dejected;
 
     /// <summary>
     /// A stable per-player start offset and tempo so a team never celebrates in unison: up to a quarter
