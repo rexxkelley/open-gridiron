@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Collections.Immutable;
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
@@ -350,11 +351,204 @@ internal static class ExhibitionChecks
             aiController.QueueFree();
         }
 
+        CheckCelebrationAndTurnoverTriggers(host, catalog);
         AfterPlayChecks.Run(host);
         HomeFieldPressureChecks.Run(host);
         StadiumChecks.Run(host);
+        PlayAudioChecks.Run(host);
 
         GD.Print("OPENGRIDIRON_EXHIBITION_OK");
+    }
+
+    /// <summary>
+    /// Verifies GF-16 celebration & turnover trigger hooks on <see cref="ExhibitionController"/> (scrimmage
+    /// touchdown, interception, and fumble recovery commits) and GF-17 officials sync attachment.
+    /// </summary>
+    private static void CheckCelebrationAndTurnoverTriggers(Node3D host, TeamCatalog catalog)
+    {
+        var config = new ExhibitionConfig(
+            HomeTeamId: catalog.Teams[1].Id,
+            AwayTeamId: catalog.Teams[0].Id,
+            HomeControl: ControlMode.Ai,
+            AwayControl: ControlMode.Ai,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 78,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.PreSnap && !s.DownDistance.IsKickoff &&
+                s.ActivePlaySnapshot is not null, 1200, "CelebrationTriggerPreSnap");
+            controller.PresentActivePlay(1.0 / 60.0);
+            Require(controller.OfficialsForCheck.CrewCount == 5 && controller.OfficialsForCheck.Visible,
+                "GF-17 officials crew must be attached and visible during active scrimmage pre-snap.");
+
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            IReadOnlyDictionary<PlayerId, ContactActor> actors = controller.ActivePlayActorsForCheck;
+            Require(actors.Count == 22, $"Expected 22 active play actors, found {actors.Count}.");
+            int offenseSlots = controller.ActivePlayOptionsForCheck?.Offense.Slots.Count ?? 11;
+            TeamSide offense = snap.Possession;
+            TeamSide defense = offense == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+
+            static ExhibitionCommit BuildCommit(
+                ExhibitionSnapshot s,
+                TeamSide off,
+                PlayRuling ruling,
+                params SimulationEvent[] events)
+            {
+                var playCommit = new ExhibitionPlayCommit(
+                    off,
+                    s.DownDistance,
+                    ruling,
+                    ImmutableArray<MatchSnapshot>.Empty,
+                    [.. events],
+                    Kick: null);
+                return new ExhibitionCommit(s, s, ImmutableArray<ExhibitionEvent>.Empty, playCommit);
+            }
+
+            // 1. Scrimmage touchdown commit: scorer gets CelebrateScore, teammates CelebrateTeam, defense Dejected.
+            var scorer = new PlayerId(2);
+            var tdRuling = new PlayRuling(
+                PlayOutcomeKind.Touchdown,
+                ScoringKind.Touchdown,
+                offense,
+                6,
+                DeadBallReason.GoalLine,
+                new FieldPoint(48f, 0f, 0f),
+                48f,
+                25f,
+                PossessionChanged: false,
+                NextPossessionTeam: offense,
+                FirstDownEarned: false,
+                ClockStops: true,
+                ClockRestartsOnReady: false,
+                ClockRestartsOnSnap: true,
+                PlayClockResetSeconds: 40,
+                UntimedDown: false,
+                Penalties: ImmutableArray<PenaltyFlag>.Empty,
+                Summary: "Touchdown");
+            ExhibitionCommit tdCommit = BuildCommit(snap, offense, tdRuling,
+                new SimulationEvent(snap.GameTick, 0, SimulationEventKind.Touchdown, scorer));
+            int tdReacting = controller.PresentCommitReactionsForCheck(tdCommit);
+            Require(tdReacting == 22, $"Touchdown commit must queue reactions for all 22 actors (got {tdReacting}).");
+            Require(actors[scorer].PendingReaction == ContactAnimationPlan.CelebrateScore,
+                $"Touchdown scorer P{scorer.Value} must queue CelebrateScore (got {actors[scorer].PendingReaction ?? "none"}).");
+            foreach ((PlayerId id, ContactActor actor) in actors)
+            {
+                if (id == scorer)
+                {
+                    continue;
+                }
+
+                string expected = id.Value <= offenseSlots
+                    ? ContactAnimationPlan.CelebrateTeam
+                    : ContactAnimationPlan.Dejected;
+                Require(actor.PendingReaction == expected,
+                    $"Touchdown commit must queue {expected} for P{id.Value} (got {actor.PendingReaction ?? "none"}).");
+            }
+
+            // 2. Scrimmage interception commit: interceptor gets CelebrateTurnover, defense CelebrateTeam, offense Dejected.
+            foreach (ContactActor actor in actors.Values)
+            {
+                actor.ReleaseHeldState(cancelReaction: true);
+            }
+
+            var interceptor = new PlayerId(offenseSlots + 3);
+            var intRuling = new PlayRuling(
+                PlayOutcomeKind.Interception,
+                ScoringKind.None,
+                ScoringTeam: null,
+                PointsAwarded: 0,
+                DeadBallReason.DownByContact,
+                new FieldPoint(10f, 2f, 0f),
+                10f,
+                0f,
+                PossessionChanged: true,
+                NextPossessionTeam: defense,
+                FirstDownEarned: false,
+                ClockStops: true,
+                ClockRestartsOnReady: false,
+                ClockRestartsOnSnap: true,
+                PlayClockResetSeconds: 40,
+                UntimedDown: false,
+                Penalties: ImmutableArray<PenaltyFlag>.Empty,
+                Summary: "Interception");
+            ExhibitionCommit intCommit = BuildCommit(snap, offense, intRuling,
+                new SimulationEvent(snap.GameTick, 0, SimulationEventKind.Interception, interceptor));
+            int intReacting = controller.PresentCommitReactionsForCheck(intCommit);
+            Require(intReacting == 22, $"Interception commit must queue reactions for all 22 actors (got {intReacting}).");
+            Require(actors[interceptor].PendingReaction == ContactAnimationPlan.CelebrateTurnover,
+                $"Interceptor P{interceptor.Value} must queue CelebrateTurnover (got {actors[interceptor].PendingReaction ?? "none"}).");
+            foreach ((PlayerId id, ContactActor actor) in actors)
+            {
+                if (id == interceptor)
+                {
+                    continue;
+                }
+
+                string expected = id.Value > offenseSlots
+                    ? ContactAnimationPlan.CelebrateTeam
+                    : ContactAnimationPlan.Dejected;
+                Require(actor.PendingReaction == expected,
+                    $"Interception commit must queue {expected} for P{id.Value} (got {actor.PendingReaction ?? "none"}).");
+            }
+
+            // 3. Scrimmage fumble recovery commit: recoverer gets CelebrateTurnover, defense CelebrateTeam, offense Dejected.
+            foreach (ContactActor actor in actors.Values)
+            {
+                actor.ReleaseHeldState(cancelReaction: true);
+            }
+
+            var recoverer = new PlayerId(offenseSlots + 5);
+            var fumbleRuling = new PlayRuling(
+                PlayOutcomeKind.Fumble,
+                ScoringKind.None,
+                ScoringTeam: null,
+                PointsAwarded: 0,
+                DeadBallReason.DownByContact,
+                new FieldPoint(5f, -3f, 0f),
+                5f,
+                0f,
+                PossessionChanged: true,
+                NextPossessionTeam: defense,
+                FirstDownEarned: false,
+                ClockStops: true,
+                ClockRestartsOnReady: false,
+                ClockRestartsOnSnap: true,
+                PlayClockResetSeconds: 40,
+                UntimedDown: false,
+                Penalties: ImmutableArray<PenaltyFlag>.Empty,
+                Summary: "Fumble recovered by defense");
+            ExhibitionCommit fumbleCommit = BuildCommit(snap, offense, fumbleRuling,
+                new SimulationEvent(snap.GameTick, 0, SimulationEventKind.BallRecovered, recoverer));
+            int fumbleReacting = controller.PresentCommitReactionsForCheck(fumbleCommit);
+            Require(fumbleReacting == 22, $"Fumble recovery commit must queue reactions for all 22 actors (got {fumbleReacting}).");
+            Require(actors[recoverer].PendingReaction == ContactAnimationPlan.CelebrateTurnover,
+                $"Fumble recoverer P{recoverer.Value} must queue CelebrateTurnover (got {actors[recoverer].PendingReaction ?? "none"}).");
+            foreach ((PlayerId id, ContactActor actor) in actors)
+            {
+                if (id == recoverer)
+                {
+                    continue;
+                }
+
+                string expected = id.Value > offenseSlots
+                    ? ContactAnimationPlan.CelebrateTeam
+                    : ContactAnimationPlan.Dejected;
+                Require(actor.PendingReaction == expected,
+                    $"Fumble recovery commit must queue {expected} for P{id.Value} (got {actor.PendingReaction ?? "none"}).");
+            }
+
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_CELEBRATION_TRIGGERS_OK td={tdReacting} int={intReacting} fumble={fumbleReacting} officials={controller.OfficialsForCheck.CrewCount}"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
     }
 
     private const string MissingRigMessage =
