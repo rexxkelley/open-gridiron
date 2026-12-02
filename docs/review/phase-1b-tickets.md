@@ -45,6 +45,21 @@ The seven fixes:
    Run both against `playlab/goldens/vectors/` and paste the output.
 5. **Gates.** fmt, clippy -D warnings, test, wasm build and detcheck (`powershell -File tools/detcheck.ps1`) all green, with actual output reported.
 
+## P1-F — Football fix-on-fix (D-058), issued after the Gate 1 re-check
+
+**Paths:** `src/OpenGridiron.Simulation/**` (gameplay), `src/OpenGridiron.Contracts/**` only to restore the `ForwardPassEligibility` signatures, and `tests/OpenGridiron.Tests/**`. **Not** `src/OpenGridiron.Cli/Golden*` or `playlab/`.
+
+- Commit one `reference-fixed:` commit per item, staging by explicit path. Another agent is editing `playlab/crates` concurrently.
+- Each item needs a failing test first.
+- The items are D-058 (a) to (g) in `docs/decisions.md`. Evidence: `docs/review/phase-1-recheck-codex.md` (new findings) and `phase-1-recheck-gemini.md` (NF-1 to NF-5, NF-2's safety kickoff direction).
+- For (c), prove that CPU scramble runs exist again: a test seed where the QB scrambles and crosses the line of scrimmage, and a test seed where a scrambler behind the line throws to an open receiver.
+- For (e), add a monotonicity test that sweeps receiver-closer to defender-closer and asserts the INT rate is non-increasing as the receiver advantage grows.
+- Full `dotnet test` green after every commit; the Godot client builds.
+
+## P1-G — Margins + corpus v3 (D-056, D-057, D-059), after P1-F
+
+The paths and rules are as in P1-C. Regenerate as `corpus.v3.json`/`manifest.v3.json` with `generate.ps1` from a scoped-clean committed tree. Report the per-site rejection counts and the outcome coverage table.
+
 ## P1-C — Golden instrumentation + corpus v2 (D-038, D-039, D-041, D-042, D-043 C# part); runs after P1-D
 
 P1-D has landed (`9d54c01`), so this ticket is now issued.

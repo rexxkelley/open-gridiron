@@ -2,6 +2,22 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-4 — Rust draw-site parity + detcheck/README catch-up (D-060)
+
+**Paths:** `playlab/crates/**`, `playlab/tools/**`, `playlab/README.md`. **Do not commit.** Another agent is committing C# paths.
+
+1. `DrawSite` in `playlab-core/src/rng.rs` mirrors the C# `DrawSite` enum one-to-one, with the same names and discriminants. Find it in `src/OpenGridiron.Simulation/Kernel/` (added in commit `4d9d582`).
+   - Each draw records `(site, actor: i32, value)`, where actor is −1 when there is none.
+   - Move the test variants out of the production enum.
+   - Add a CLI check, `playlab-cli draw-sites <trace.json.gz>`, that maps every C# trace draw site name to the Rust enum and fails on an unknown name. Run it on a few traces generated with `playlab/goldens/generate.ps1`; if generation is blocked by a dirty tree, ask the lead.
+2. detcheck:
+   - Add rows that exercise `min_cs`, `max_cs` and `clamp_cs` with NaN and ±Inf operands, matching the documented .NET semantics.
+   - Add ball steps (flight, bounce, roll, wall contact) to the workload.
+   - Re-pin the digests and state in the README why they changed.
+3. README: document the ball module, `ball-vectors`, the quaternion rows now checked by `numerics-vectors`, and remove the stale "skipped" note for `Vec2.clamp` from `numerics-vectors` by actually checking clamp rows there.
+
+**Gates:** fmt, clippy -D warnings, test, wasm32, detcheck, all vector commands. Paste the output.
+
 ## P2-3 — Ball flight physics (module 2.4a)
 
 **Paths:** `playlab/crates/playlab-core/src/ball.rs` (or `ball/`), `playlab-core/src/num.rs` (additions only: `Vec3` ops and `Quaternion` as needed), `playlab-core/src/lib.rs`, and new subcommands in `playlab/crates/playlab-cli/**`. **Do not commit.** Do not touch `src/`, `tests/` or `playlab/goldens/`.
