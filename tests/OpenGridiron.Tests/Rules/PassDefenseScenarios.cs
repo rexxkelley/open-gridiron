@@ -83,7 +83,8 @@ public sealed class PassDefenseScenarios(ITestOutputHelper output)
         Assert.True(breakups > 0);
         // Clear restriction remains a foul when it precedes a later tip.
         // The per-rep assertion prohibits a flag at or after the tip.
-        Assert.Equal(1, tipsWithDpi);
+        // D-058(e) simultaneous-catch partition produces 2 pre-tip DPI reps in this cohort (Man/20, Cover3/4).
+        Assert.Equal(2, tipsWithDpi);
     }
 
     [Theory]

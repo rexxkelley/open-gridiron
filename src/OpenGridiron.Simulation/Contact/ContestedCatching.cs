@@ -200,8 +200,14 @@ internal static class ContestedCatching
             }
         }
 
+        Span<bool> resolved = stackalloc bool[ordered.Length];
         for (int i = 0; i < ordered.Length; i++)
         {
+            if (resolved[i])
+            {
+                continue;
+            }
+
             CatchCandidate candidate = ordered[i];
             int participantIndex = FindParticipantIndex(participants, candidate.Slot);
             if (contactImpaired[participantIndex])
@@ -215,28 +221,93 @@ internal static class ContestedCatching
             CatchAttributes skill = skills[participantIndex];
             float chance = ContestChance(candidate, skill);
 
+            // D-058(e): when a non-impaired opposing candidate arrives within the simultaneous-catch window,
+            // resolve the pair with one uniform draw partitioned into mutually exclusive independent joint
+            // events so odds are order-invariant and monotonic in receiver advantage (ties go to the offense):
+            //   [0, pR * pD)            -> Simultaneous catch (offense)
+            //   [pR * pD, pR)           -> Clean contested catch (offense)
+            //   [pR, 1 - pD * (1 - pR)) -> Neither catches (deflection checked on normalized residual)
+            //   [1 - pD * (1 - pR), 1)  -> Interception (defense)
+            int opponentOrderIndex = -1;
+            if (simultaneousCatchToOffense)
+            {
+                for (int j = i + 1; j < ordered.Length &&
+                    MathF.Abs(ordered[j].Opportunity.Fraction - candidate.Opportunity.Fraction) <= 0.0001f; j++)
+                {
+                    if (resolved[j])
+                    {
+                        continue;
+                    }
+
+                    CatchCandidate other = ordered[j];
+                    int otherIndex = FindParticipantIndex(participants, other.Slot);
+                    if (other.Defender != candidate.Defender && !contactImpaired[otherIndex])
+                    {
+                        opponentOrderIndex = j;
+                        break;
+                    }
+                }
+            }
+
+            if (opponentOrderIndex >= 0)
+            {
+                resolved[i] = true;
+                resolved[opponentOrderIndex] = true;
+                CatchCandidate opponent = ordered[opponentOrderIndex];
+                int opponentIndex = FindParticipantIndex(participants, opponent.Slot);
+                CatchAttributes opponentSkill = skills[opponentIndex];
+                float opponentChance = ContestChance(opponent, opponentSkill);
+
+                CatchCandidate offense = candidate.Defender ? opponent : candidate;
+                CatchCandidate defense = candidate.Defender ? candidate : opponent;
+                int defenseIndex = candidate.Defender ? participantIndex : opponentIndex;
+                CatchAttributes defenseSkill = candidate.Defender ? skill : opponentSkill;
+                float offenseChance = candidate.Defender ? opponentChance : chance;
+                float defenseChance = candidate.Defender ? chance : opponentChance;
+
+                double jointRoll = random.NextUnitInterval(DrawSite.ContestedCatchExecution, candidate.Player.Value);
+                float simultaneousCutoff = offenseChance * defenseChance;
+                if (jointRoll < simultaneousCutoff)
+                {
+                    return new ContestResolution(ContestOutcome.ContestedCatch, offense.Player, null,
+                        Vector3.Zero, CatchReason.None, Simultaneous: true);
+                }
+
+                if (jointRoll < offenseChance)
+                {
+                    return new ContestResolution(ContestOutcome.ContestedCatch, offense.Player, null,
+                        Vector3.Zero, CatchReason.None, Simultaneous: false);
+                }
+
+                float interceptionStart = 1f - defenseChance * (1f - offenseChance);
+                if (jointRoll >= interceptionStart)
+                {
+                    return new ContestResolution(ContestOutcome.Interception, defense.Player, null,
+                        Vector3.Zero, CatchReason.None, Simultaneous: false);
+                }
+
+                float missWidth = interceptionStart - offenseChance;
+                float jointResidual = missWidth > 1e-6f
+                    ? Math.Clamp((float)((jointRoll - offenseChance) / missWidth), 0f, 1f)
+                    : 0f;
+                if (!ShouldDeflect(defense, defenseSkill, participants[defenseIndex], jointResidual, fullFieldContest))
+                {
+                    continue;
+                }
+
+                BallSnapshot jointImpact = sweepStart is { } jointStart
+                    ? ball with { PositionMeters = Vector3.Lerp(jointStart, ball.PositionMeters, defense.Opportunity.Fraction) }
+                    : ball;
+                Vector3 jointDeflection = DeflectionVelocity(
+                    jointImpact, participants[defenseIndex], defense.Opportunity, jointResidual);
+                return new ContestResolution(
+                    ContestOutcome.PassDeflected, default, defense.Player, jointDeflection, CatchReason.SkillError)
+                { DeflectionPositionMeters = jointImpact.PositionMeters };
+            }
+
             double roll = random.NextUnitInterval(DrawSite.ContestedCatchExecution, candidate.Player.Value);
             if (roll < chance)
             {
-                if (simultaneousCatchToOffense)
-                {
-                    // A same-fraction opponent catches simultaneously when this same roll also beats his own
-                    // scaled chance: one draw per contest step, and the same odds as the main path.
-                    for (int j = i + 1; j < ordered.Length &&
-                        MathF.Abs(ordered[j].Opportunity.Fraction - candidate.Opportunity.Fraction) <= 0.0001f; j++)
-                    {
-                        CatchCandidate other = ordered[j];
-                        int otherIndex = FindParticipantIndex(participants, other.Slot);
-                        if (other.Defender != candidate.Defender && !contactImpaired[otherIndex] &&
-                            roll < ContestChance(other, skills[otherIndex]))
-                        {
-                            PlayerId offensiveWinner = candidate.Defender ? other.Player : candidate.Player;
-                            return new ContestResolution(ContestOutcome.ContestedCatch, offensiveWinner, null,
-                                Vector3.Zero, CatchReason.None, Simultaneous: true);
-                        }
-                    }
-                }
-
                 ContestOutcome outcome = candidate.Defender
                     ? ContestOutcome.Interception
                     : ordered.Length > 1
