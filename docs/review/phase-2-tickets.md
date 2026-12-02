@@ -2,6 +2,37 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-2 — Kernel state + locomotion (modules 2.2 and 2.3)
+
+**Paths:** `playlab/crates/playlab-core/src/{kernel,locomotion}.rs` (or `kernel/`), `playlab-core/src/lib.rs`, `playlab-core/src/num.rs` (additions only), and new subcommands in `playlab/crates/playlab-cli/**`. **Do not commit.** Do not touch `src/`, `tests/` or `playlab/goldens/` (another agent is committing there).
+
+**C# references:**
+- `src/OpenGridiron.Simulation/Kernel/{PlayerLocomotion,MatchRunner,LocomotionProfiles,PlayerInitialization}.cs`
+- `src/OpenGridiron.Contracts/{FieldCoordinates,Players,SimulationConfiguration}.cs`
+- `docs/review/phase-0-notes/kernel-movement.md` §1–2 and §4 (rounding and mixed-width hazards)
+
+1. **Kernel state.**
+   - A fixed-capacity struct-of-arrays for at most 22 players: id, entity id, team, position `x`/`y` (f32), velocity `x`/`y` (f32), heading (f64), and physical properties (f32 fields as in C#).
+   - The tick counter is i64 with checked increments.
+   - Iteration is in ascending entity ID (the order is computed once at construction).
+   - `MoveIntent { longitudinal, lateral, sprint, keep_facing }`, with C#'s admission normalization: clamp each axis to [−1, 1] and canonical +0.
+   - **No allocation after construction.** Add a test with a counting `#[global_allocator]` in an integration test that steps 600 ticks with 22 moving players and asserts zero allocations.
+2. **Locomotion.**
+   - Port `PlayerLocomotion.Advance` and `VelocityChange` with **exact expression shapes and widths**: f32 vs f64, `(float)Math.Cos(heading)`, and `MathF.Max`/`Math.Clamp` via the `num` wrappers.
+   - `Vector2.Clamp` semantics: check the .NET 10 source; it is `Min(Max(v, min), max)` per component. Write the wrapper and cite the source.
+   - `FieldCoordinates.NormalizeHeadingRadians` uses double `%`, which is IEEE fmod: use `libm::fmod`.
+   - Keep `PlayerLocomotion`'s constant names.
+   - Add a `LocomotionBranch` observer mirroring C#: an `Option<&mut dyn FnMut(LocomotionBranch)>`.
+3. **Tier-1 check: `playlab-cli locomotion-vectors <locomotion.json>`.** For each case:
+   - **branch agreement**: the set of branches observed must equal the C# set, so report the count and list any mismatches;
+   - exact-bit match counts per output field;
+   - max absolute and max ULP error per field.
+
+   Exit non-zero if any branch disagrees, or if any position/velocity error exceeds `1e-5` m or m/s, or any heading error exceeds `1e-9` rad. Expect small non-zero errors from libm (D-050); report them honestly and do not loosen thresholds silently. If they are exceeded, report the case, the field and the libm call responsible.
+4. **Docs.** A README section documenting the module and the measured errors.
+
+**Gates:** fmt, clippy -D warnings, test, the wasm32 build, detcheck, and `locomotion-vectors` against `playlab/goldens/vectors/locomotion.json`. Paste the actual output.
+
 ## P2-1 — Schema + ruleset (module 2.1)
 
 **Paths:** `playlab/crates/playlab-core/src/schema/**`, `playlab/crates/playlab-core/src/ruleset.rs`, `playlab/crates/playlab-cli/**` (new subcommands only), `playlab/crates/playlab-core/Cargo.toml`, `playlab/Cargo.toml`/`Cargo.lock`, `playlab/schema/**` (generated TS and JSON Schema), `playlab/README.md`. **Do not commit** (another agent may be committing C# paths). Do not touch `src/`, `tests/`, `playlab/goldens/`.

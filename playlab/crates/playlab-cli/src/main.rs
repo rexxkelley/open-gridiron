@@ -5,12 +5,15 @@
 //! - `numerics-vectors <numerics.json>`: bit-exact `Vec2`/`Vec3` ops that core implements; the
 //!   rest are listed as skipped (D-047).
 //! - `libm-vectors <libm.json>`: informational ULP statistics of `num` (libm) vs .NET (D-047).
+//! - `locomotion-vectors <locomotion.json>`: `locomotion::advance` vs C# `PlayerLocomotion.Advance`
+//!   (branch sets, exact bits, max abs/ULP error per field; tolerances 1e-5 pose, 1e-9 heading).
 //! - `validate-plays <dir>`: validates all schema-v1 plays and prints playable subset & diagnostics.
 //! - `generate-schemas <out-dir>`: emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`).
 //!
 //! Exit codes: 0 OK, 1 mismatch or malformed file, 2 usage error.
 #![forbid(unsafe_code)]
 
+mod locomotion_cmd;
 mod schema_cmd;
 
 use playlab_core::num::{self, Vec2, Vec3};
@@ -20,7 +23,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|validate-plays|generate-schemas> <path>";
+const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|validate-plays|generate-schemas> <path>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -29,11 +32,12 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let result = match cmd.as_str() {
-        "rng-vectors" | "numerics-vectors" | "libm-vectors" => {
+        "rng-vectors" | "numerics-vectors" | "libm-vectors" | "locomotion-vectors" => {
             let run: fn(&str) -> Result<String, String> = match cmd.as_str() {
                 "rng-vectors" => verify_rng_vectors,
                 "numerics-vectors" => verify_numerics_vectors,
                 "libm-vectors" => libm_report,
+                "locomotion-vectors" => locomotion_cmd::verify,
                 _ => unreachable!(),
             };
             std::fs::read_to_string(path)

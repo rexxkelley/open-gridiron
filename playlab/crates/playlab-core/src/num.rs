@@ -22,6 +22,7 @@ libm_wrappers! {
     pow(x, y): f64; powf(x, y): f32;
     log(x): f64; logf(x): f32;
     sqrt(x): f64; sqrtf(x): f32;
+    fmod(x, y): f64;
 }
 
 /// `Math.Round(x)` (default `MidpointRounding.ToEven`).
@@ -147,6 +148,61 @@ impl Vec2 {
     }
     pub fn lerp(self, o: Self, t: f32) -> Self {
         Self::new(lerp1(self.x, o.x, t), lerp1(self.y, o.y, t))
+    }
+}
+
+/// .NET 10 `Vector2.Clamp`: dotnet/runtime release/10.0, `System/Numerics/Vector2.cs` delegates to
+/// `Vector128.Clamp` (`System/Runtime/Intrinsics/Vector128.cs`), whose body is
+/// `return Min(Max(value, min), max);` ("We must follow HLSL behavior in the case user specified min
+/// value is bigger than max value"). So no min <= max check, and per-component `Max`/`Min` with the
+/// IEEE 754:2019 semantics of [`max_csf`]/[`min_csf`]. Checked bit-exact against the `clamp` rows of
+/// numerics.json by `playlab-cli`'s `vec2_clamp_matches_numerics_vectors` test.
+impl Vec2 {
+    pub const ZERO: Self = Self::new(0.0, 0.0);
+
+    pub fn clamp(self, min: Self, max: Self) -> Self {
+        Self::new(
+            min_csf(max_csf(self.x, min.x), max.x),
+            min_csf(max_csf(self.y, min.y), max.y),
+        )
+    }
+}
+
+// Component-wise `System.Numerics.Vector2` operators (no fusing: `a + b * s` rounds twice).
+impl core::ops::Add for Vec2 {
+    type Output = Self;
+    fn add(self, o: Self) -> Self {
+        Self::new(self.x + o.x, self.y + o.y)
+    }
+}
+
+impl core::ops::Sub for Vec2 {
+    type Output = Self;
+    fn sub(self, o: Self) -> Self {
+        Self::new(self.x - o.x, self.y - o.y)
+    }
+}
+
+impl core::ops::Neg for Vec2 {
+    type Output = Self;
+    fn neg(self) -> Self {
+        Self::new(-self.x, -self.y)
+    }
+}
+
+impl core::ops::Mul<f32> for Vec2 {
+    type Output = Self;
+    fn mul(self, s: f32) -> Self {
+        Self::new(self.x * s, self.y * s)
+    }
+}
+
+/// Component-wise division, as .NET 10 `Vector2 / float` (not a multiply by the reciprocal;
+/// `normalize` relies on the same shape and is bit-exact on numerics.json).
+impl core::ops::Div<f32> for Vec2 {
+    type Output = Self;
+    fn div(self, s: f32) -> Self {
+        Self::new(self.x / s, self.y / s)
     }
 }
 

@@ -9,6 +9,8 @@
 extern crate alloc;
 
 pub mod detcheck;
+pub mod kernel;
+pub mod locomotion;
 pub mod num;
 pub mod rng;
 pub mod ruleset;

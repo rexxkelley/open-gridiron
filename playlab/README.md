@@ -4,8 +4,8 @@ A deterministic Rust port of the OpenGridiron simulation. It is Apache-2.0; see 
 
 | Crate | What it is |
 |---|---|
-| `crates/playlab-core` | A `no_std` + `alloc` sim core. Default dependencies: `libm`, `serde`, `serde_json` (`alloc`, `float_roundtrip`). Optional non-default `ts` (`ts-rs`) and `json-schema` (`schemars`) features generate bindings without pulling `std` into default/wasm32 builds. Modules: `rng` (SplitMix64), `num` (math), `detcheck` (determinism workload), `ruleset` (`Ruleset`, `Situation`, `FieldZone`), `schema` (v1 playbook loader, canonical serializer, migrator diagnostics). |
-| `crates/playlab-cli` | Developer CLI. `rng-vectors`, `numerics-vectors` and `libm-vectors` check core against the C# Tier-1 vectors; `validate-plays <dir>` validates schema-v1 plays and prints the playable subset and migrator counts; `generate-schemas <out-dir>` emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`). |
+| `crates/playlab-core` | A `no_std` + `alloc` sim core. Default dependencies: `libm`, `serde`, `serde_json` (`alloc`, `float_roundtrip`). Optional non-default `ts` (`ts-rs`) and `json-schema` (`schemars`) features generate bindings without pulling `std` into default/wasm32 builds. Modules: `rng` (SplitMix64), `num` (math), `detcheck` (determinism workload), `ruleset` (`Ruleset`, `Situation`, `FieldZone`), `schema` (v1 playbook loader, canonical serializer, migrator diagnostics), `kernel` (player state), `locomotion` (`PlayerLocomotion` port). |
+| `crates/playlab-cli` | Developer CLI. `rng-vectors`, `numerics-vectors`, `libm-vectors` and `locomotion-vectors` check core against the C# Tier-1 vectors; `validate-plays <dir>` validates schema-v1 plays and prints the playable subset and migrator counts; `generate-schemas <out-dir>` emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`). |
 | `crates/playlab-detcheck` | A wasm32 `cdylib` that exports `detcheck_bytes(seed: u64) -> usize`, `detcheck_ptr() -> *const u8` and the digest `detcheck(seed: u64) -> u64`. It does not use wasm-bindgen. CI uses it. |
 
 ## Build and test
@@ -50,6 +50,7 @@ The workload, `playlab_core::detcheck`, works like this:
 cargo run -p playlab-cli -- rng-vectors goldens/vectors/splitmix64.json
 cargo run -p playlab-cli -- numerics-vectors goldens/vectors/numerics.json
 cargo run -p playlab-cli -- libm-vectors goldens/vectors/libm.json
+cargo run -p playlab-cli -- locomotion-vectors goldens/vectors/locomotion.json
 ```
 
 `rng-vectors` expects this schema. Each list is the sequence from a fresh `SplitMix64(seed)`:
@@ -71,7 +72,28 @@ Rules:
 
 `libm-vectors` is informational (D-047). For each function and width, it reports the row count, bit-exact matches, and the max and mean ULP difference between `num` (libm) and .NET. NaN-vs-number disagreements are counted separately as `nanMismatch`. It exits 0 unless the file is malformed.
 
+`locomotion-vectors` runs `locomotion::advance` on each C# `PlayerLocomotion.Advance` case. It reports the branch-set agreement (and whether the ordered branch sequences agree), then the exact-bit matches, max absolute error and max ULP error for position x/y, velocity x/y and heading. It fails on any branch-set mismatch, a position or velocity error above `1e-5`, or a heading error above `1e-9` rad.
+
 The commands exit with 0 when everything matches, 1 on a mismatch or a malformed file, and 2 on a usage error.
+
+## Kernel and locomotion (P2-2)
+
+- **`kernel`** is a fixed-capacity struct-of-arrays for up to 22 players. It holds the entity/player/team IDs, the f32 position and velocity, the f64 heading and the f32 `PhysicalProperties`. Construction validates the same things the C# `PlayerSnapshot` and `PlayerPhysicalProperties` constructors and `ValidateInitialPlayer` do. Slots are sorted by player ID, and the ascending-entity-ID step order is computed once (`MatchRunner._entityOrder`, stable). The tick is an `i64` with a checked increment. `step` re-admits every `MoveIntent` with C#'s rules: a non-finite axis is rejected, each axis is clamped to [-1, 1], and -0 becomes +0. On any error `step` changes nothing. The step is `(f32)(1.0 / rate)`. Carrier burst is not wired into `step` yet; it comes from play state. **Nothing allocates after construction.** `tests/kernel_alloc.rs` installs a counting `#[global_allocator]`, steps 22 moving players for 600 ticks and asserts zero allocations. That test is the only `unsafe` code outside `playlab-detcheck`.
+- **`locomotion`** ports `PlayerLocomotion.Advance` and `VelocityChange` with the C# constant names, expression shapes and widths. Pose math is f32 `Vec2`, and heading math is f64: `(float)Math.Cos(heading)`, `Math.Atan2` on widened floats, and `Math.Clamp(double offset, -turn, turn)`. It mirrors `MathF.Max`/`Min` and `Math.Clamp` through `num`. `normalize_heading_radians` uses `libm::fmod` (C# double `%`). The observer (`Option<&mut dyn FnMut(LocomotionBranch)>`) emits the same branches in the same order as C#. `PredicateMargins` is not ported.
+- **`num::Vec2::clamp`** follows .NET 10 `Vector2.Clamp`, which is `Vector128.Clamp` = `Min(Max(value, min), max)` per component (dotnet/runtime release/10.0, `Vector128.cs`). It has no min <= max check and uses IEEE 754:2019 max/min. It is bit-exact on all numerics.json clamp rows (`vec2_clamp_matches_numerics_vectors`). `Vec2` operators are component-wise, and `/` is a true division, not a multiply by the reciprocal.
+
+Measured against `goldens/vectors/locomotion.json` (`dotnet-10.0.3-win-x64`, 200 cases):
+
+```
+locomotion-vectors OK: 200 cases; branch sets equal 200/200 (sequence-equal 200/200)
+  position.x  exact 200/200  max |err| 0.000e0  max ulp 0
+  position.y  exact 200/200  max |err| 0.000e0  max ulp 0
+  velocity.x  exact 200/200  max |err| 0.000e0  max ulp 0
+  velocity.y  exact 200/200  max |err| 0.000e0  max ulp 0
+  heading     exact 198/200  max |err| 4.441e-16  max ulp 1  inexact: sweep-58, sweep-162
+```
+
+Both heading differences are `TurnReached` cases, where the new heading is the `atan2` of the stick direction. They are the 1-ULP `libm::atan2` vs UCRT gap from D-050. In both, the f32 `cos`/`sin` facing still rounds to the same value, so position and velocity are bit-exact. This holds for one tick only; free-running drift over many ticks is a Tier-2 question.
 
 ## Rules for core
 
