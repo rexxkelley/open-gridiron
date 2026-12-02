@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `replay-stages <manifest.v4.json | trace.json.gz> [--stage locomotion|ball|all]` (P2-6, D-069,
-//! D-071, D-072): replays the locomotion and ball stages of C# v4 golden traces in isolation,
-//! with `TapeMath` over that stage's math tape entries, and compares bit-exactly.
+//! `replay-stages <manifest.v5.json | trace.json.gz> [--stage locomotion|ball|release|all]` (P2-6,
+//! P2-10, D-069, D-071, D-072, D-075a): replays the locomotion, ball and pass-release stages of C#
+//! v5 golden traces in isolation, with `TapeMath` over that stage's math tape entries, and
+//! compares bit-exactly.
 //!
 //! - **Locomotion** (stage 1): for every tick, `locomotion::advance` runs per player in ascending
 //!   entity order from the previous committed `state.players` (tick 0: `initial`), the tick's
@@ -10,33 +11,45 @@
 //!   so the gate is reproduced from the previous state: the carrier is the owner (1..=11) of a
 //!   `Possessed` ball, it is rested when `latent.contact.stamina[slot] >= 0.2` (null = 1), a tired
 //!   carrier loses `sprint`, and burst = `commanded && rested`.
-//! - **Ball** (stage 3 = `FootballPhysics.Step`): when the previous ball is `InFlight` or `Loose`,
-//!   `ContactRuntime.AdvanceFlight`/`AdvanceLoose` steps it once with the full-field bounds and
-//!   `1f / rate`. The trace records only the committed ball, not `Step`'s output, so the step is
-//!   compared to `state.ball` only when contact adopted it unchanged: the committed ball is still
-//!   `InFlight`/`Loose` and no [`BALL_REWRITES`] event fired. On catch, deflection and dead-ball
-//!   ticks only the tape (call order, args, full consumption) is checked.
+//! - **Ball** (stage 3 = `FootballPhysics.Step`): when the previous ball is `InFlight`, `Loose`
+//!   or `Grounded`, `ContactRuntime.AdvanceFlight`/`AdvanceLoose` steps it once with the
+//!   full-field bounds and `1f / rate`. The result is compared with `tick.steppedBall`, `Step`'s
+//!   output before contact rules rewrite it (D-075a), so every step is compared. A
+//!   `steppedBall` without a stepping phase (or the reverse) is a divergence.
+//! - **Release** (stage 2 span `tick.releaseMath`): `passing_runtime::release` replays the throw
+//!   path of `ContactRuntime.Release` with that span of the tape, from the tick's committed poses,
+//!   route cursors and pending pass, the previous ball and the outcome stream as of the release
+//!   (previous `latent.contact.outcomeRandomState` advanced past the tick's earlier draws, which
+//!   must match). The launched ball must equal `state.ball` and the nine dispersion draws must
+//!   equal the trace's. Each `PassPreparing` tick also checks the committed deadline against
+//!   `quarterback::preparation_ticks`.
 //!
 //! Every stage tape must be consumed exactly. Malformed input is an error, never a panic.
 
 use super::ball_cmd::{phase, properties, quat, vec3};
 use super::locomotion_cmd::{physical, vec2};
-use super::{bits, f32_at, read_trace};
+use super::passing_cmd::{qb_skill, style};
+use super::{bits, f32_at, parse_u64, read_trace};
 use playlab_core::ball::{self, BallPhase, BallSnapshot, FootballProperties};
 use playlab_core::kernel::{MoveIntent, PhysicalProperties, Pose};
 use playlab_core::locomotion::{self, LocomotionBranch};
 use playlab_core::math::{MathCall, MathFn, TapeEntry, TapeMath, Width};
 use playlab_core::num::{Vec2, Vec3};
+use playlab_core::passing_runtime::{
+    self, PassIntent, PlayRoster, ReceiverAssignment, RouteKind, ScrimmageFrame,
+};
+use playlab_core::possession::PlayerSnapshot;
+use playlab_core::quarterback::{self, QuarterbackAttributes};
+use playlab_core::rng::{DrawSite, SplitMix64};
 use serde_json::Value;
 use std::path::Path;
 
 /// `CarrierMoves.BurstStaminaThreshold`.
 const BURST_STAMINA_THRESHOLD: f32 = 0.2;
 const LOCOMOTION_STAGE: u8 = 1;
+const CONTACT_STAGE: u8 = 2;
 const BALL_STAGE: u8 = 3;
-/// Events after which contact resolution replaced `Step`'s ball while it stays in play: a failed
-/// catch knocks it `Loose`, a defended pass deflects it.
-const BALL_REWRITES: [&str; 2] = ["CatchFailed", "PassDefended"];
+const TRACE_VERSION: u64 = 5;
 const FNS: [MathFn; 9] = [
     MathFn::Sin,
     MathFn::Cos,
@@ -54,6 +67,7 @@ const FNS: [MathFn; 9] = [
 pub struct Stages {
     locomotion: bool,
     ball: bool,
+    release: bool,
 }
 
 impl Default for Stages {
@@ -61,24 +75,23 @@ impl Default for Stages {
         Self {
             locomotion: true,
             ball: true,
+            release: true,
         }
     }
 }
 
-/// Parses the optional `--stage locomotion|ball|all`; `None` is a usage error.
+/// Parses the optional `--stage locomotion|ball|release|all`; `None` is a usage error.
 pub fn stages(flags: &[String]) -> Option<Stages> {
+    let only = |name: &str| Stages {
+        locomotion: name == "locomotion",
+        ball: name == "ball",
+        release: name == "release",
+    };
     match flags {
         [] => Some(Stages::default()),
         [flag, stage] if flag == "--stage" => match stage.as_str() {
-            "locomotion" => Some(Stages {
-                locomotion: true,
-                ball: false,
-            }),
-            "ball" => Some(Stages {
-                locomotion: false,
-                ball: true,
-            }),
             "all" => Some(Stages::default()),
+            name @ ("locomotion" | "ball" | "release") => Some(only(name)),
             _ => None,
         },
         _ => None,
@@ -90,6 +103,7 @@ pub fn stages(flags: &[String]) -> Option<Stages> {
 pub fn run(path: &Path, stages: Stages) -> Result<String, String> {
     let doc = parse(&read_trace(path)?)?;
     let mut lines = Vec::new();
+    let mut releases = Vec::new();
     let mut exact = 0;
     let mut total = 0;
     if doc["format"] == "opengridiron.golden-manifest" {
@@ -112,14 +126,19 @@ pub fn run(path: &Path, stages: Stages) -> Result<String, String> {
             exact += usize::from(report.exact());
             total += 1;
             lines.push(report.line());
+            releases.extend(report.release_rows());
         }
     } else {
         let report = replay(&doc, stages)?;
         exact += usize::from(report.exact());
         total += 1;
         lines.push(report.line());
+        releases.extend(report.release_rows());
     }
-    let text = format!("cases bit-exact {exact}/{total}\n{}", lines.join("\n"));
+    let mut text = format!("cases bit-exact {exact}/{total}\n{}", lines.join("\n"));
+    if stages.release {
+        text += &release_table(&releases);
+    }
     if exact == total { Ok(text) } else { Err(text) }
 }
 
@@ -130,9 +149,9 @@ fn parse(text: &str) -> Result<Value, String> {
 /// One stage's result for one case.
 #[derive(Default)]
 struct StageReport {
-    /// Poses (locomotion) or `Step` calls (ball) replayed.
+    /// Poses (locomotion), `Step` calls (ball) or launches (release) replayed.
     replayed: usize,
-    /// Of those, how many had a committed output to compare against.
+    /// Of those, how many had a captured output to compare against.
     compared: usize,
     tape_entries: usize,
     tape_consumed: usize,
@@ -149,10 +168,10 @@ impl StageReport {
     }
 
     fn summary(&self, unit: &str) -> String {
-        let compared = if unit == "steps" {
-            format!(" ({} vs committed ball)", self.compared)
-        } else {
+        let compared = if self.compared == self.replayed {
             String::new()
+        } else {
+            format!(" ({} compared)", self.compared)
         };
         let tape = format!(
             "tape {}/{} consumed{}",
@@ -174,11 +193,31 @@ impl StageReport {
     }
 }
 
+/// The release stage of one case: launches in the [`StageReport`], plus the preparation
+/// deadline checks and one table row per release tick.
+#[derive(Default)]
+struct ReleaseReport {
+    stage: StageReport,
+    preparations: usize,
+    rows: Vec<ReleaseRow>,
+}
+
+struct ReleaseRow {
+    tick: i64,
+    target: Option<i32>,
+    route: String,
+    style: String,
+    tape: usize,
+    draws: usize,
+    result: String,
+}
+
 struct CaseReport {
     id: String,
     ticks: usize,
     locomotion: Option<StageReport>,
     ball: Option<StageReport>,
+    release: Option<ReleaseReport>,
 }
 
 impl CaseReport {
@@ -186,7 +225,28 @@ impl CaseReport {
         [&self.locomotion, &self.ball]
             .into_iter()
             .flatten()
+            .chain(self.release.as_ref().map(|r| &r.stage))
             .all(|s| s.first.is_none())
+    }
+
+    fn release_rows(&self) -> Vec<String> {
+        self.release
+            .iter()
+            .flat_map(|r| &r.rows)
+            .map(|row| {
+                format!(
+                    "| {} | {} | {} | {} | {} | {} | {} | {} |",
+                    self.id,
+                    row.tick,
+                    row.target.map_or("-".into(), |t| t.to_string()),
+                    row.route,
+                    row.style,
+                    row.tape,
+                    row.draws,
+                    row.result
+                )
+            })
+            .collect()
     }
 
     fn line(&self) -> String {
@@ -202,8 +262,23 @@ impl CaseReport {
         if let Some(s) = &self.ball {
             line += &format!("; ball {}", s.summary("steps"));
         }
+        if let Some(r) = &self.release {
+            line += &format!(
+                "; release {}, prep {} deadlines",
+                r.stage.summary("launches"),
+                r.preparations
+            );
+        }
         line
     }
+}
+
+fn release_table(rows: &[String]) -> String {
+    format!(
+        "\nrelease cases {}\n| case | tick | target | route | style | tape | draws | result |\n| --- | ---: | ---: | --- | --- | ---: | ---: | --- |\n{}",
+        rows.len(),
+        rows.join("\n")
+    )
 }
 
 /// Committed or proposed player row, kept as raw values for bit comparison.
@@ -544,6 +619,96 @@ struct Setup {
     football: FootballProperties,
     field_bounds: Vec2,
     ball_dt: f32,
+    rate: i32,
+}
+
+/// Roster constants the release stage reads, from `initial` and `resolved`.
+struct ReleaseSetup {
+    teams: Vec<i32>,
+    anchors: Vec<Vec3>,
+    assignments: Vec<Option<ReceiverAssignment>>,
+    /// Authored route name per slot, for the report.
+    routes: Vec<String>,
+    frame: ScrimmageFrame,
+    quarterback: QuarterbackAttributes,
+}
+
+fn route_kind(name: &str) -> Option<RouteKind> {
+    Some(match name {
+        "Slant" => RouteKind::Slant,
+        "Streak" => RouteKind::Streak,
+        "Curl" => RouteKind::Curl,
+        "Out" => RouteKind::Out,
+        "Dig" => RouteKind::Dig,
+        "Post" => RouteKind::Post,
+        "Corner" => RouteKind::Corner,
+        "Flat" => RouteKind::Flat,
+        "Drag" => RouteKind::Drag,
+        _ => return None,
+    })
+}
+
+fn release_setup(doc: &Value, n: usize) -> Result<ReleaseSetup, String> {
+    let initial = players(&doc["initial"]["players"], "initial.players")?;
+    if initial.len() != n {
+        return Err(format!("{} initial players, {n} physicals", initial.len()));
+    }
+    let resolved = &doc["resolved"];
+    let mut assignments = vec![None; n];
+    let mut routes = vec![String::from("-"); n];
+    let rows = resolved["offense"]["assignments"]
+        .as_array()
+        .ok_or("resolved.offense.assignments: missing array")?;
+    for (i, row) in rows.iter().enumerate() {
+        let at = |e: String| format!("resolved.offense.assignments[{i}]: {e}");
+        let slot = row["slot"]
+            .as_u64()
+            .map(|s| s as usize)
+            .filter(|&s| s < n)
+            .ok_or_else(|| at(format!("bad slot {}", row["slot"])))?;
+        let route = row["route"].as_str().and_then(route_kind);
+        // `PredictRouteVelocity` takes the first assignment for the slot.
+        if assignments[slot].is_some() {
+            continue;
+        }
+        assignments[slot] = Some(match (row["kind"].as_str(), route) {
+            (Some("PassRoute" | "CheckRelease"), Some(route)) => {
+                routes[slot] = format!("{route:?}");
+                ReceiverAssignment::Route {
+                    route,
+                    depth_meters: f32_at(row, "depthMetersb").map_err(at)?,
+                }
+            }
+            (Some(kind), _) => {
+                routes[slot] = kind.to_owned();
+                ReceiverAssignment::Other
+            }
+            (None, _) => return Err(at(format!("bad kind {}", row["kind"]))),
+        });
+    }
+    let attack_sign = resolved["attackSign"]
+        .as_i64()
+        .filter(|s| s.abs() == 1)
+        .ok_or(format!(
+            "resolved.attackSign: expected +-1, got {}",
+            resolved["attackSign"]
+        ))?;
+    Ok(ReleaseSetup {
+        teams: initial.iter().map(|p| p.team as i32).collect(),
+        anchors: initial
+            .iter()
+            .map(|p| Vec3::new(p.position[0], p.position[1], p.position[2]))
+            .collect(),
+        assignments,
+        routes,
+        frame: ScrimmageFrame {
+            line_of_scrimmage: f32_at(resolved, "lineOfScrimmageXMetersb")
+                .map_err(|e| format!("resolved: {e}"))?,
+            attack_sign: attack_sign as i32,
+        },
+        quarterback: qb_skill(&resolved["ratings"]["quarterback"])
+            .map_err(|e| format!("resolved.ratings.quarterback: {e}"))?,
+    })
 }
 
 fn setup(doc: &Value) -> Result<Setup, String> {
@@ -598,23 +763,30 @@ fn setup(doc: &Value) -> Result<Setup, String> {
         football,
         field_bounds,
         ball_dt: 1.0 / rate as f32,
+        rate: rate as i32,
     })
 }
 
 fn replay(doc: &Value, stages: Stages) -> Result<CaseReport, String> {
-    if doc["format"] != "opengridiron.golden" || doc["schemaVersion"] != 4 {
+    if doc["format"] != "opengridiron.golden" || doc["schemaVersion"] != TRACE_VERSION {
         return Err(format!(
-            "not a v4 golden trace (format {}, schemaVersion {})",
+            "not a v{TRACE_VERSION} golden trace (format {}, schemaVersion {})",
             doc["format"], doc["schemaVersion"]
         ));
     }
     let setup = setup(doc)?;
+    let release_setup = if stages.release {
+        Some(release_setup(doc, setup.physicals.len())?)
+    } else {
+        None
+    };
     let ticks = doc["ticks"]
         .as_array()
         .filter(|t| !t.is_empty())
         .ok_or("missing or empty \"ticks\"")?;
     let mut locomotion_report = stages.locomotion.then(StageReport::default);
     let mut ball_report = stages.ball.then(StageReport::default);
+    let mut release_report = stages.release.then(ReleaseReport::default);
     let mut previous = &doc["initial"];
     for (t, tick) in ticks.iter().enumerate() {
         let state = &tick["state"];
@@ -635,19 +807,14 @@ fn replay(doc: &Value, stages: Stages) -> Result<CaseReport, String> {
             .map_err(ctx)?;
         }
         if let Some(report) = &mut ball_report {
-            let committed = ball_state(&state["ball"]).map_err(ctx)?;
-            let events = tick["events"]
-                .as_array()
-                .ok_or_else(|| ctx("missing \"events\" array".into()))?;
-            let rewritten = events.iter().any(|e| {
-                e["kind"]
-                    .as_str()
-                    .is_some_and(|k| BALL_REWRITES.contains(&k))
-            });
-            let adopted = (!rewritten
-                && matches!(committed.phase, BallPhase::InFlight | BallPhase::Loose))
-            .then_some(committed);
-            replay_ball(report, &setup, &previous_ball, adopted, &ball_tape, number);
+            let stepped = match &tick["steppedBall"] {
+                Value::Null => None,
+                v => Some(ball_state(v).map_err(|e| ctx(format!("steppedBall: {e}")))?),
+            };
+            replay_ball(report, &setup, &previous_ball, stepped, &ball_tape, number);
+        }
+        if let (Some(report), Some(roster)) = (&mut release_report, &release_setup) {
+            replay_release(report, &setup, roster, previous, tick, number).map_err(ctx)?;
         }
         previous = state;
     }
@@ -656,6 +823,7 @@ fn replay(doc: &Value, stages: Stages) -> Result<CaseReport, String> {
         ticks: ticks.len(),
         locomotion: locomotion_report,
         ball: ball_report,
+        release: release_report,
     })
 }
 
@@ -745,14 +913,28 @@ fn replay_ball(
     report: &mut StageReport,
     setup: &Setup,
     previous: &BallSnapshot,
-    // The committed ball when it is `Step`'s unchanged output, else `None` (tape-only tick).
-    adopted: Option<BallSnapshot>,
+    // `tick.steppedBall`: `Step`'s output before contact (D-075a).
+    stepped: Option<BallSnapshot>,
     stage: &StageTape,
     number: i64,
 ) {
     let mut tape = TapeMath::new(&stage.entries);
-    let mut mismatch = None;
-    if matches!(previous.phase, BallPhase::InFlight | BallPhase::Loose) {
+    let steps = matches!(
+        previous.phase,
+        BallPhase::InFlight | BallPhase::Loose | BallPhase::Grounded
+    );
+    let mut mismatch = match (steps, stepped) {
+        (true, None) => Some(format!(
+            "tick {number} previous ball {:?} has no steppedBall",
+            previous.phase
+        )),
+        (false, Some(_)) => Some(format!(
+            "tick {number} steppedBall after a {:?} ball",
+            previous.phase
+        )),
+        _ => None,
+    };
+    if steps {
         report.replayed += 1;
         match ball::step(
             &mut tape,
@@ -763,10 +945,10 @@ fn replay_ball(
         ) {
             Err(e) => mismatch = Some(format!("tick {number} step rejected its input: {e:?}")),
             Ok(step) => {
-                if let Some(committed) = adopted {
+                if let Some(want) = stepped {
                     report.compared += 1;
-                    mismatch = ball_fields(&committed, &step.ball)
-                        .map(|m| format!("tick {number} ball {m}"));
+                    mismatch =
+                        ball_fields(&want, &step.ball).map(|m| format!("tick {number} ball {m}"));
                 }
             }
         }
@@ -776,6 +958,225 @@ fn replay_ball(
     {
         report.diverge(m);
     }
+}
+
+fn has_event(tick: &Value, kind: &str) -> bool {
+    tick["events"]
+        .as_array()
+        .is_some_and(|e| e.iter().any(|e| e["kind"] == kind))
+}
+
+/// `tick.draws` as `(site, actor, value)`.
+fn tick_draws(tick: &Value) -> Result<Vec<(DrawSite, i32, u64)>, String> {
+    tick["draws"]
+        .as_array()
+        .ok_or("missing \"draws\" array")?
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let site = d["site"]
+                .as_str()
+                .and_then(DrawSite::from_name)
+                .ok_or(format!("draws[{i}]: unknown site {}", d["site"]))?;
+            let actor = d["actor"]
+                .as_i64()
+                .and_then(|a| i32::try_from(a).ok())
+                .ok_or(format!("draws[{i}]: bad actor {}", d["actor"]))?;
+            Ok((
+                site,
+                actor,
+                parse_u64(&d["value"]).map_err(|e| format!("draws[{i}]: {e}"))?,
+            ))
+        })
+        .collect()
+}
+
+/// `latent.contact.pending` as the release reads it.
+fn pass_intent(v: &Value) -> Result<PassIntent, String> {
+    let receiver = match &v["receiver"] {
+        Value::Null => None,
+        r => Some(
+            r["value"]
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .ok_or(format!("receiver: expected an int32 value, got {r}"))?,
+        ),
+    };
+    Ok(PassIntent {
+        receiver,
+        style: style(&v["style"])?,
+        placement: vec2(&v["placementMeters"]).map_err(|e| format!("placementMeters: {e}"))?,
+        target: match &v["targetMeters"] {
+            Value::Null => None,
+            t => Some(vec3(t).map_err(|e| format!("targetMeters: {e}"))?),
+        },
+        velocity_preference: f32_at(v, "velocityPreferenceb")?,
+    })
+}
+
+fn snapshots(rows: &[Player]) -> Vec<PlayerSnapshot> {
+    rows.iter()
+        .map(|p| PlayerSnapshot {
+            player_id: p.id as i32,
+            position: Vec3::new(p.position[0], p.position[1], p.position[2]),
+            velocity: Vec3::new(p.velocity[0], p.velocity[1], p.velocity[2]),
+            heading: p.heading,
+        })
+        .collect()
+}
+
+/// The release stage of one tick: the preparation deadline on `PassPreparing`, and on a tick
+/// with `releaseMath` the launched ball, its draws and its tape span.
+fn replay_release(
+    report: &mut ReleaseReport,
+    setup: &Setup,
+    roster: &ReleaseSetup,
+    previous: &Value,
+    tick: &Value,
+    number: i64,
+) -> Result<(), String> {
+    let contact = &tick["state"]["latent"]["contact"];
+    if has_event(tick, "PassPreparing") {
+        report.preparations += 1;
+        let ticks = quarterback::preparation_ticks(&roster.quarterback, setup.rate)
+            .map_err(|e| format!("preparation_ticks: {e:?}"))?;
+        let deadline = contact["deadline"]
+            .as_i64()
+            .ok_or("latent.contact.deadline: expected an integer")?;
+        if deadline != number + i64::from(ticks) {
+            report.stage.diverge(format!(
+                "tick {number} preparation deadline expected {deadline}, actual {}",
+                number + i64::from(ticks)
+            ));
+        }
+    }
+    let span = &tick["releaseMath"];
+    if span.is_null() {
+        return Ok(());
+    }
+    let math = tick["math"].as_array().ok_or("missing \"math\" array")?;
+    let (start, end) = match (span["start"].as_u64(), span["end"].as_u64()) {
+        (Some(s), Some(e)) if s <= e && e as usize <= math.len() => (s as usize, e as usize),
+        _ => {
+            return Err(format!(
+                "releaseMath {span} outside {} math rows",
+                math.len()
+            ));
+        }
+    };
+    let mut entries = Vec::with_capacity(end - start);
+    for (i, row) in math[start..end].iter().enumerate() {
+        let (stage, entry) = tape_entry(row).map_err(|e| format!("math[{}]: {e}", start + i))?;
+        if stage != CONTACT_STAGE {
+            return Err(format!(
+                "releaseMath row math[{}] has stage {stage}",
+                start + i
+            ));
+        }
+        entries.push(entry);
+    }
+    let stage = StageTape {
+        index: (start..end).collect(),
+        entries,
+    };
+
+    let committed = players(&tick["state"]["players"], "state.players")?;
+    let poses = snapshots(&committed);
+    let cursors = contact["routeCursors"]
+        .as_array()
+        .ok_or("latent.contact.routeCursors: missing array")?
+        .iter()
+        .map(|c| c.as_i64().and_then(|c| i32::try_from(c).ok()))
+        .collect::<Option<Vec<_>>>()
+        .ok_or("latent.contact.routeCursors: expected int32s")?;
+    let pending =
+        pass_intent(&contact["pending"]).map_err(|e| format!("latent.contact.pending: {e}"))?;
+    let held = ball_state(&previous["ball"])?;
+    let want = ball_state(&tick["state"]["ball"])?;
+
+    // The outcome stream at the release: earlier draws this tick (tackles, strip checks) precede it.
+    let draws = tick_draws(tick)?;
+    let mut random = SplitMix64::new(
+        parse_u64(&previous["latent"]["contact"]["outcomeRandomState"])
+            .map_err(|e| format!("previous latent.contact.outcomeRandomState: {e}"))?,
+    );
+    let first = draws
+        .iter()
+        .position(|d| d.0 == DrawSite::QbDispersionYaw)
+        .unwrap_or(draws.len());
+    let mut mismatch = None;
+    for (i, &(site, _, value)) in draws[..first].iter().enumerate() {
+        if random.next_raw() != value && mismatch.is_none() {
+            mismatch = Some(format!(
+                "tick {number} pre-release draw {i} ({site:?}) is not the outcome stream"
+            ));
+        }
+    }
+
+    let anchors = &roster.anchors;
+    let play = PlayRoster {
+        teams: &roster.teams,
+        physicals: &setup.physicals,
+        anchors,
+        assignments: &roster.assignments,
+        frame: roster.frame,
+        quarterback: roster.quarterback,
+        football: setup.football,
+        bounds: setup.half_extents,
+        dt: setup.ball_dt,
+    };
+    let mut tape = TapeMath::new(&stage.entries);
+    let mut got = Vec::new();
+    let mut record = |site, actor, value| got.push((site, actor, value));
+    let launched = passing_runtime::release(
+        &mut tape,
+        &play,
+        &poses,
+        &cursors,
+        &pending,
+        &held,
+        &mut random,
+        Some(&mut record),
+    );
+    let expected_draws = &draws[first..(first + got.len()).min(draws.len())];
+    report.stage.replayed += 1;
+    report.stage.compared += 1;
+    if mismatch.is_none() {
+        mismatch = match launched {
+            Err(e) => Some(format!("tick {number} release rejected its input: {e:?}")),
+            Ok(ball) => ball_fields(&want, &ball)
+                .map(|m| format!("tick {number} launched ball {m}"))
+                .or_else(|| {
+                    (expected_draws != got.as_slice()).then(|| {
+                        format!("tick {number} release draws expected {expected_draws:?}, actual {got:?}")
+                    })
+                }),
+        };
+    }
+    let tape_diverged = check_tape(&mut report.stage, &tape, &stage, number, "release");
+    if !tape_diverged && let Some(m) = &mismatch {
+        report.stage.diverge(m.clone());
+    }
+    let slot = pending
+        .receiver
+        .and_then(|id| usize::try_from(i64::from(id) - 1).ok());
+    report.rows.push(ReleaseRow {
+        tick: number,
+        target: pending.receiver,
+        route: slot
+            .and_then(|s| roster.routes.get(s))
+            .cloned()
+            .unwrap_or_else(|| "-".into()),
+        style: format!("{:?}", pending.style),
+        tape: stage.entries.len(),
+        draws: got.len(),
+        result: if tape_diverged || mismatch.is_some() {
+            "FAIL".into()
+        } else {
+            "exact".into()
+        },
+    });
+    Ok(())
 }
 
 #[cfg(test)]
@@ -872,7 +1273,10 @@ mod tests {
         })
     }
 
-    fn state(tick: i64, players: &[Player], ball: &BallSnapshot, stamina: f32) -> Value {
+    const PREPARED_DEADLINE: i64 = 18;
+    const RECEIVER_ID: i32 = 2;
+
+    fn state(tick: i64, players: &[Player], ball: &BallSnapshot, stamina: f32, rng: u64) -> Value {
         let stamina: Vec<Value> = players
             .iter()
             .map(|_| json!({ "valueb": stamina.hex() }))
@@ -881,14 +1285,48 @@ mod tests {
             "tick": tick,
             "players": players.iter().map(player_json).collect::<Vec<_>>(),
             "ball": ball_json(ball),
-            "latent": { "contact": { "stamina": stamina } },
+            "latent": { "contact": {
+                "stamina": stamina,
+                "routeCursors": [0, 1, 0],
+                "deadline": PREPARED_DEADLINE,
+                "outcomeRandomState": rng,
+                "pending": {
+                    "kind": "Pass", "receiver": { "value": RECEIVER_ID }, "style": "Touch",
+                    "placementMeters": { "xb": 0f32.hex(), "yb": 0f32.hex() },
+                    "targetMeters": null, "velocityPreferenceb": 0f32.hex(),
+                },
+            } },
         })
     }
 
-    /// A small synthetic v4 trace generated through Rust with a recording math source: three
+    fn release_roster<'a>(
+        physicals: &'a [PhysicalProperties],
+        anchors: &'a [Vec3],
+        assignments: &'a [Option<ReceiverAssignment>],
+        half: Vec2,
+    ) -> PlayRoster<'a> {
+        PlayRoster {
+            teams: &[1, 1, 2],
+            physicals,
+            anchors,
+            assignments,
+            frame: ScrimmageFrame {
+                line_of_scrimmage: -2.0,
+                attack_sign: 1,
+            },
+            quarterback: QuarterbackAttributes::REFERENCE,
+            football: FootballProperties::REFERENCE,
+            bounds: half,
+            dt: 1.0 / 60.0,
+        }
+    }
+
+    /// A small synthetic v5 trace generated through Rust with a recording math source: three
     /// players (entity order differs from slot order), a tired sprinting carrier on tick 1 (the
-    /// gate must drop its sprint), then a spinning ball in flight for the remaining ticks.
-    /// Each tick also carries a stage-0 and a stage-2 row that the replay must ignore.
+    /// gate must drop its sprint) who releases a touch pass to slot 1's streak (`releaseMath`
+    /// span after another stage-2 row, nine draws after one earlier draw), then a spinning ball
+    /// in flight for the remaining ticks, each with its `steppedBall`. Each tick also carries a
+    /// stage-0 and a stage-2 row that the replay must ignore. Tick 3 reports `PassPreparing`.
     fn fixture() -> Value {
         const RATE: f32 = 60.0;
         let physical = PhysicalProperties::WIDE_RECEIVER;
@@ -931,7 +1369,22 @@ mod tests {
             angular_velocity: Vec3::ZERO,
         };
         let tired = 0.1;
-        let initial = state(0, &players, &ball, tired);
+        let mut rng = SplitMix64::new(7);
+        let initial = state(0, &players, &ball, tired, rng.state());
+        let physicals = [physical; 3];
+        let anchors: Vec<Vec3> = players
+            .iter()
+            .map(|p| Vec3::new(p.position[0], p.position[1], p.position[2]))
+            .collect();
+        let assignments = [
+            Some(ReceiverAssignment::Other),
+            Some(ReceiverAssignment::Route {
+                route: RouteKind::Streak,
+                depth_meters: 16.0,
+            }),
+            None,
+        ];
+        let roster = release_roster(&physicals, &anchors, &assignments, half);
         let mut ticks = Vec::new();
         for tick in 1..=24i64 {
             let mut rec = Recorder::default();
@@ -990,17 +1443,35 @@ mod tests {
             }
             rec.stage = 2;
             rec.push(MathFn::Sin, &[0.25f64], 0.0f64);
+            let mut draws = Vec::new();
+            let mut release_math = Value::Null;
+            let mut stepped = Value::Null;
             let next_ball = if ball.phase == BallPhase::Possessed {
-                BallSnapshot {
-                    phase: BallPhase::InFlight,
-                    owner: None,
-                    velocity: Vec3::new(14.0, 2.0, 6.0),
-                    angular_velocity: Vec3::new(49.0, 0.0, 0.0),
-                    ..ball
-                }
+                let value = rng.next_raw();
+                draws.push(json!({ "site": "TackleAttempt", "actor": 3, "value": value }));
+                let start = rec.rows.len();
+                let mut record = |site: DrawSite, actor, value| {
+                    draws.push(
+                        json!({ "site": format!("{site:?}"), "actor": actor, "value": value }),
+                    );
+                };
+                let pending = pass_intent(&initial["latent"]["contact"]["pending"]).unwrap();
+                let released = passing_runtime::release(
+                    &mut rec,
+                    &roster,
+                    &snapshots(&next),
+                    &[0, 1, 0],
+                    &pending,
+                    &ball,
+                    &mut rng,
+                    Some(&mut record),
+                )
+                .unwrap();
+                release_math = json!({ "start": start, "end": rec.rows.len() });
+                released
             } else {
                 rec.stage = BALL_STAGE;
-                ball::step(
+                let step = ball::step(
                     &mut rec,
                     ball,
                     &FootballProperties::REFERENCE,
@@ -1008,7 +1479,14 @@ mod tests {
                     1.0 / RATE,
                 )
                 .unwrap()
-                .ball
+                .ball;
+                stepped = ball_json(&step);
+                step
+            };
+            let events = if tick == 3 {
+                json!([{ "kind": "PassPreparing", "tick": tick, "playerId": 1 }])
+            } else {
+                json!([{ "kind": "MovementIntentApplied", "tick": tick, "playerId": 1 }])
             };
             let intents: Vec<Value> = planned
                 .iter()
@@ -1023,16 +1501,19 @@ mod tests {
                 })
                 .collect();
             ticks.push(json!({
-                "state": state(tick, &next, &next_ball, 1.0),
+                "state": state(tick, &next, &next_ball, 1.0, rng.state()),
                 "plannedIntents": intents,
                 "proposedPlayers": next.iter().map(player_json).collect::<Vec<_>>(),
-                "events": [{ "kind": "MovementIntentApplied", "tick": tick, "playerId": 1 }],
+                "steppedBall": stepped,
+                "releaseMath": release_math,
+                "events": events,
+                "draws": draws,
                 "math": rec.rows,
             }));
             players = next;
             ball = next_ball;
         }
-        let physicals: Vec<Value> = players
+        let physical_rows: Vec<Value> = players
             .iter()
             .map(|_| {
                 let p = physical;
@@ -1051,7 +1532,7 @@ mod tests {
         let f = FootballProperties::REFERENCE;
         json!({
             "format": "opengridiron.golden",
-            "schemaVersion": 4,
+            "schemaVersion": 5,
             "case": { "id": "synthetic" },
             "metadata": { "configuration": {
                 "tickRateHz": 60,
@@ -1060,7 +1541,22 @@ mod tests {
                            "widthMetersb": 48.768f64.hex() },
             } },
             "resolved": {
-                "ratings": { "physicals": physicals },
+                "lineOfScrimmageXMetersb": (-2.0f32).hex(),
+                "attackSign": 1,
+                "offense": { "assignments": [
+                    { "slot": 0, "kind": "PassProtect", "route": "Slant", "depthMetersb": 0f32.hex() },
+                    { "slot": 1, "kind": "PassRoute", "route": "Streak", "depthMetersb": 16f32.hex() },
+                ] },
+                "ratings": {
+                    "physicals": physical_rows,
+                    "quarterback": {
+                        "maximumThrowMetersPerSecondb": 30f32.hex(), "accuracyb": 0.85f32.hex(),
+                        "releaseSpeedb": 0.75f32.hex(), "footworkb": 0.8f32.hex(),
+                        "mechanicsb": 0.8f32.hex(), "movingAccuracyb": 0.65f32.hex(),
+                        "movingStrengthb": 0.8f32.hex(), "orientationSensitivityb": 0.55f32.hex(),
+                        "anticipationb": 0.9f32.hex(),
+                    },
+                },
                 "practiceHalfExtents": { "xb": half.x.hex(), "yb": half.y.hex() },
                 "football": {
                     "massKilogramsb": f.mass_kilograms.hex(),
@@ -1112,22 +1608,80 @@ mod tests {
     }
 
     #[test]
-    fn ball_rewritten_by_contact_is_tape_only() {
-        // Contact knocks the last tick's ball loose after `Step`: the committed ball is no longer
-        // the step output, so only that tick's tape is checked.
+    fn ball_compares_the_stepped_ball_not_the_committed_one() {
+        // Contact knocks the last tick's ball loose after `Step`: the committed ball changes,
+        // the captured step output does not, so the tick is still compared in full.
         let mut doc = fixture();
-        let last = &mut doc["ticks"][23];
-        last["state"]["ball"]["phase"] = "Loose".into();
-        last["state"]["ball"]["velocity"]["xb"] = 0.5f32.hex().into();
-        assert!(fail(&doc).contains("first: tick 24 ball phase expected Loose, actual InFlight"));
-        doc["ticks"][23]["events"] = json!([{ "kind": "CatchFailed" }]);
+        doc["ticks"][23]["state"]["ball"]["phase"] = "Loose".into();
         let r = replay(&doc, Stages::default()).unwrap();
-        let b = r.ball.as_ref().unwrap();
         assert!(r.exact(), "{}", r.line());
-        assert_eq!((b.replayed, b.compared, b.tape_consumed), (23, 22, 46));
-        // The tape is still checked on that tick.
-        doc["ticks"][23]["math"].as_array_mut().unwrap().pop();
-        assert!(fail(&doc).contains("tick 24 ball tape[1] (past end)"));
+        assert_eq!(r.ball.as_ref().unwrap().compared, 23);
+        doc["ticks"][23]["steppedBall"]["velocity"]["xb"] = 0.5f32.hex().into();
+        let line = fail(&doc);
+        assert!(
+            line.contains("first: tick 24 ball velocity.x expected 3f000000"),
+            "{line}"
+        );
+        doc["ticks"][23]["steppedBall"] = Value::Null;
+        assert!(fail(&doc).contains("first: tick 24 previous ball InFlight has no steppedBall"));
+        let mut doc = fixture();
+        doc["ticks"][0]["steppedBall"] = doc["ticks"][1]["steppedBall"].clone();
+        assert!(fail(&doc).contains("first: tick 1 steppedBall after a Possessed ball"));
+    }
+
+    #[test]
+    fn release_replays_its_tape_span_and_draws() {
+        let doc = fixture();
+        let only = replay(&doc, stages(&["--stage".into(), "release".into()]).unwrap()).unwrap();
+        assert!(only.ball.is_none() && only.exact(), "{}", only.line());
+        let release = only.release.as_ref().unwrap();
+        let stage = &release.stage;
+        assert_eq!((stage.replayed, release.preparations), (1, 1));
+        assert!(stage.tape_entries > 0 && stage.tape_consumed == stage.tape_entries);
+        let row = &only.release_rows()[0];
+        assert!(
+            row.starts_with("| synthetic | 1 | 2 | Streak | Touch | "),
+            "{row}"
+        );
+        assert!(row.ends_with(" | 9 | exact |"), "{row}");
+
+        type Corrupt = fn(&mut Value);
+        let perturbed: [(&str, Corrupt); 5] = [
+            ("first: tick 1 launched ball velocity.y", |d| {
+                d["ticks"][0]["state"]["ball"]["velocity"]["yb"] = 1f32.hex().into()
+            }),
+            ("first: tick 1 release draws expected", |d| {
+                d["ticks"][0]["draws"][4]["value"] = 5.into()
+            }),
+            ("first: tick 1 pre-release draw 0 (TackleAttempt)", |d| {
+                d["ticks"][0]["draws"][0]["value"] = 5.into()
+            }),
+            (
+                "first: tick 3 preparation deadline expected 17, actual 18",
+                |d| d["ticks"][2]["state"]["latent"]["contact"]["deadline"] = 17.into(),
+            ),
+            ("(past end): expected end of tape", |d| {
+                let end = d["ticks"][0]["releaseMath"]["end"].as_u64().unwrap();
+                d["ticks"][0]["releaseMath"]["end"] = (end - 1).into();
+            }),
+        ];
+        for (want, corrupt) in perturbed {
+            let mut doc = fixture();
+            corrupt(&mut doc);
+            let r = replay(&doc, stages(&["--stage".into(), "release".into()]).unwrap()).unwrap();
+            assert!(
+                !r.exact() && r.line().contains(want),
+                "{want}: {}",
+                r.line()
+            );
+            if !want.contains("preparation") {
+                assert!(r.release_rows()[0].ends_with("| FAIL |"));
+            }
+        }
+        let mut doc = fixture();
+        doc["ticks"][0]["releaseMath"]["start"] = 0.into();
+        let e = replay(&doc, Stages::default()).err().unwrap();
+        assert!(e.contains("releaseMath row math[0] has stage 0"), "{e}");
     }
 
     #[test]
@@ -1191,6 +1745,8 @@ mod tests {
         let mut doc = fixture();
         let (t, i) = rows(&doc, LOCOMOTION_STAGE, None)[0];
         doc["ticks"][t]["math"].as_array_mut().unwrap().remove(i);
+        // The release span no longer lines up; this test is about the locomotion tape.
+        doc["ticks"][t]["releaseMath"] = Value::Null;
         let line = fail(&doc);
         assert!(
             line.contains("tick 1 locomotion tape[0] (math[1])"),

@@ -2,7 +2,7 @@
 
 The exporter drives an AI-controlled, full-field 11v11 `PlayDrill` at 60 Hz. It captures the existing C# behavior from initialization through the first committed `PracticeRepEnded` event. The simulation and its existing replay hashes use the same tick path with or without capture.
 
-## Regenerate v4
+## Regenerate v5
 
 Run these PowerShell commands from the repository root with the pinned .NET SDK.
 
@@ -12,14 +12,14 @@ dotnet test -c Release
 ./playlab/goldens/generate.ps1
 ./playlab/goldens/generate.ps1 -Out playlab/goldens/out/reproduction
 
-dotnet run -c Release --project src/OpenGridiron.Cli -- golden --bench --corpus playlab/goldens/corpus.v4.json
+dotnet run -c Release --project src/OpenGridiron.Cli -- golden --bench --corpus playlab/goldens/corpus.v5.json
 ```
 
 Commit all changes that feed the exporter before running the script. It resolves HEAD and checks `git status --porcelain -- src content tests 'playlab/goldens/corpus*.json' Directory.Build.props Directory.Packages.props global.json`. An empty result permits it to pass `--tree-clean` and the full source commit to the Release CLI. The scope permits concurrent Rust edits under `playlab/crates` (D-054). The CLI trusts the caller's cleanliness check and performs no Git or shell calls. `--allow-dirty` is available for standalone local exports and records `treeClean: false` when `--tree-clean` is absent. The CLI accepts `--plays-root` for standalone exports, searches, and benchmarks. The script uses the repository's committed playbooks.
 
-Compare the ordered `id`, `seed` and `sha256` fields of both generated manifests on the same environment before archiving one as `playlab/goldens/manifest.v4.json`. Each run creates a unique generation directory alongside its manifest. Locate a trace at `<output>/<generation>/<cases[i].file>`. The archived manifest retains the generation name from the producing run. The gzip files are generated artifacts under ignored `out/`. The CLI publishes the manifest by atomic replacement after installing all of the generation's files. Readers can finish reading a previous generation while a new run publishes. Interrupted runs can leave an unreferenced directory. A selected play that reaches 900 ticks without a terminal event aborts export before publication.
+Compare the ordered `id`, `seed` and `sha256` fields of both generated manifests on the same environment before archiving one as `playlab/goldens/manifest.v5.json`. Each run creates a unique generation directory alongside its manifest. Locate a trace at `<output>/<generation>/<cases[i].file>`. The archived manifest retains the generation name from the producing run. The gzip files are generated artifacts under ignored `out/`. The CLI publishes the manifest by atomic replacement after installing all of the generation's files. Readers can finish reading a previous generation while a new run publishes. Interrupted runs can leave an unreferenced directory. A selected play that reaches 900 ticks without a terminal event aborts export before publication.
 
-The CLI requires a v4 corpus for export. The v1 through v3 corpora and manifests and the Tier 1 vectors remain in the archive. The v1 manifest names a source commit that predates the exporter because it was generated from an uncommitted exporter patch. Its SHA-256 values cover v1 trace JSON. The state-hash fixture `p1-c-state-hashes.txt` was captured at `70d3ad2` on Windows x64 with .NET 10.0.3 and FMA. It hashes the ordered binary sequence of existing `ComputeStateHash()` digests from tick zero through the terminal tick for the first five v1 cases. The regression test checks state hashes tick by tick with diagnostic capture on and off on every environment, and additionally checks the pinned digest on the recorded environment. Instrumentation must never change the fixture. Only a `reference-fixed:` behavior change regenerates it, in that commit, with `OPENGRIDIRON_EXPORT_STATE_HASHES=1 dotnet test -c Release --filter FullyQualifiedName~GoldenHashTests`. P1-F (D-058(d)) and the D-064 contact slop (`0aec9e7`) are the regenerations so far.
+The CLI requires a v5 corpus for export. The v1 through v4 corpora and manifests and the Tier 1 vectors remain in the archive. The v1 manifest names a source commit that predates the exporter because it was generated from an uncommitted exporter patch. Its SHA-256 values cover v1 trace JSON. The state-hash fixture `p1-c-state-hashes.txt` was captured at `70d3ad2` on Windows x64 with .NET 10.0.3 and FMA. It hashes the ordered binary sequence of existing `ComputeStateHash()` digests from tick zero through the terminal tick for the first five v1 cases. The regression test checks state hashes tick by tick with diagnostic capture on and off on every environment, and additionally checks the pinned digest on the recorded environment. Instrumentation must never change the fixture. Only a `reference-fixed:` behavior change regenerates it, in that commit, with `OPENGRIDIRON_EXPORT_STATE_HASHES=1 dotnet test -c Release --filter FullyQualifiedName~GoldenHashTests`. P1-F (D-058(d)) and the D-064 contact slop (`0aec9e7`) are the regenerations so far.
 
 To regenerate the Tier 1 vector files:
 
@@ -31,7 +31,7 @@ Remove-Item Env:OPENGRIDIRON_EXPORT_GOLDEN_VECTORS
 
 ## Corpus and manifest
 
-`corpus.v4.json` has `schemaVersion: 4` and a `cases` array. Each case has a unique lowercase slug `id`, `offense` and `defense` playbook IDs, a u64 starting `seed`, `losXMeters`, `attackSign` (+1 or −1), and `notes`. `strengthCall` accepts `Auto` or `Flip` and defaults to `Auto`. Coordinates are read as f64, and the LOS is narrowed to the engine's f32 after validation. The CLI uses `FullField` and resolves roster profiles and strength from the play call. `ballSpotYMeters` is optional requested lateral metadata. The simulation anchors plays at center, recorded as `resolved.ballSpotYMeters: 0`.
+`corpus.v5.json` is `corpus.v4.json` with `schemaVersion: 5`: the same 148 cases and seeds. Only the trace format changed. A corpus has a `cases` array. Each case has a unique lowercase slug `id`, `offense` and `defense` playbook IDs, a u64 starting `seed`, `losXMeters`, `attackSign` (+1 or −1), and `notes`. `strengthCall` accepts `Auto` or `Flip` and defaults to `Auto`. Coordinates are read as f64, and the LOS is narrowed to the engine's f32 after validation. The CLI uses `FullField` and resolves roster profiles and strength from the play call. `ballSpotYMeters` is optional requested lateral metadata. The simulation anchors plays at center, recorded as `resolved.ballSpotYMeters: 0`.
 
 The 128 matrix rows (notes beginning `Matrix:`) use the seeds published in the v3 manifest. They cross 8 concepts with 8 coverages at two seeds per cell. The positive attack starts at midfield, or at the opponent's 35-yard line for four Two-man matchups whose midfield geometry began with bodies exactly touching. The negative attack starts at the opponent's 10-yard line.
 
@@ -48,7 +48,7 @@ V4 pins the v3 manifest's published seed for each of the 148 cases (D-071). The 
 
 The manifest records each case ID, seed, outcome and SHA-256 of the uncompressed UTF-8 trace. It also records the corpus SHA-256, source commit, build and environment. Compare the OS, architecture, runtime and hardware indicators before comparing trace hashes.
 
-Two clean Release generations at `416d7f5` reproduced all 148 trace hashes on .NET 10.0.3 Windows x64 with FMA. Both generations totaled 1,046,488,687 uncompressed trace bytes and 169,074,781 gzip bytes. The manifests differed only in their generation directory names.
+Two clean Release generations at `416d7f5` reproduced all 148 v4 trace hashes on .NET 10.0.3 Windows x64 with FMA. Both generations totaled 1,046,488,687 uncompressed trace bytes and 169,074,781 gzip bytes. The manifests differed only in their generation directory names. Two clean v5 generations at `0d57587` likewise reproduced all 148 trace hashes, with manifests differing only in the generation name. Every case kept its v4 seed and outcome labels.
 
 ## Outcome coverage and seed search
 
@@ -87,9 +87,9 @@ Outcome labels need evidence in the trace (D-059):
 
 V3 searched beyond the default 2,000-seed window to find its scramble run and fifth-read completion. V4 retained all 15 targeted outcomes and every case's outcome labels at the published seeds.
 
-## Trace v4
+## Trace v5
 
-Each case file contains one compact JSON object with `format: "opengridiron.golden"` and `schemaVersion: 4`. The two v4 additions per tick are the pre-contact player poses and the ordered math tape (D-069, D-072). The trace starts from the captured tick-zero state. The tape covers tick execution through the terminal tick.
+Each case file contains one compact JSON object with `format: "opengridiron.golden"` and `schemaVersion: 5`. V4 added the pre-contact player poses and the ordered math tape per tick (D-069, D-072). V5 adds the post-`Step` ball and the release's tape span (D-075a). Both are diagnostic captures through a thread-static observer that is null outside `AdvanceDiagnosticTick`, so state hashes are unchanged. The trace starts from the captured tick-zero state. The tape covers tick execution through the terminal tick.
 
 | Field | Meaning |
 | --- | --- |
@@ -111,6 +111,8 @@ Each tick holds the following fields.
 | `state.latent` | Internal committed `passing`, `contact` and `play` substates, with null for inactive backends. Full-field plays use the contact runtime for the ball. The play's contact state appears at `latent.contact`. V2 omits the duplicate `latent.play.committedSnapshot`. The gameplay fields are normative, subject to the named defense diagnostic exemptions below. |
 | `plannedIntents[]` | A row for each slot immediately after Plan and before the carrier stamina sprint gate and locomotion. Slot is zero-based and `playerId.value` is the corresponding player ID. `move` uses world-relative axes, sprint and optional `keepFacing` (default false). `contact` carries action kind, target and aggressiveness. `commanded` and `catch` are the manual override and catch flags. Non-play captures default `catch` to false. Script defender rows (slots 11–21) into the Rust port. |
 | `proposedPlayers[]` | The same fields, bit encoding and player order as `state.players[]`, captured immediately after locomotion and before contact can change the poses. |
+| `steppedBall` | The free ball exactly as `FootballPhysics.Step` returned it in `ContactRuntime.AdvanceFlight` or `AdvanceLoose`, in the `state.ball` projection, before catch, deflection, recovery or dead-ball rules replace it. Null on ticks without that step. |
+| `releaseMath` | Half-open `{start, end}` indices into this tick's `math[]` covering the throw path of `ContactRuntime.Release`: from the hand origin through `Quarterback.Plan`, after any throw-hit strip check. All rows in the span are stage 2. Null when no pass launched this tick. |
 | `plannedBallAction` | Effective ball intent after arbitration between the submitted and policy actions. |
 | `progressionRead` | Selected primary read on this tick, or null. Includes tick, target ID and one-based read number. |
 | `appliedCommands[]` | Admitted, normalized external commands in player order. The scripted corpus submits none. |
@@ -291,6 +293,10 @@ These were measured on the same Ryzen 7 5800H with .NET 10.0.3 Windows x64, at c
 | Min–max | 13.117–13.174 | 53.031–53.403 |
 
 The run-to-run spreads were 0.057 ms at p50 and 0.372 ms at p95. Each run averaged 192.22 ticks per play (p50 184, p95 323) and about 6.94 MB allocated per play (p50 6,680,728 bytes, p95 11,429,392 bytes). The v2 medians were 13.218 ms at p50 and 52.806 ms at p95, over a different case set.
+
+### V5 runs
+
+The v5 capture adds a null check per ball step and per release when no observer is installed. Three Release runs on .NET 10.0.3 Windows x64 timed 444 plays each with capture disabled: p50 13.474, 13.319 and 13.307 ms (median 13.319), and p95 54.717, 52.929 and 53.841 ms (median 53.841). The average was 192.22 ticks per play, the same as v4.
 
 ### V4 runs
 

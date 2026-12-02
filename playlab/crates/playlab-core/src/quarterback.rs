@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Port of `Sim/Passing/Quarterback.cs` `Plan`: bounded launch-velocity search for a pass style,
+//! Port of `Sim/Passing/Quarterback.cs`: `PreparationTicks`, `EstimateFlightSeconds` and `Plan`'s bounded launch-velocity search for a pass style,
 //! receiver lead by committed velocity, the infeasible best-approximation fallback and seeded skill
 //! dispersion. Expression shapes and widths follow the C# exactly (f32 unless C# widens to double);
 //! transcendentals come from `M: Math` (D-069) and draws go through [`SplitMix64`] with the C#
@@ -15,6 +15,8 @@ use crate::num::{Vec2, Vec3, clamp_cs, max_csf, min_csf, sqrt, sqrtf};
 use crate::possession::PlayerSnapshot;
 use crate::rng::{DrawRecorder, DrawSite, SplitMix64};
 
+const MINIMUM_RELEASE_SECONDS: f32 = 0.16;
+const MAXIMUM_RELEASE_SECONDS: f32 = 0.48;
 const MAXIMUM_PLACEMENT_METERS: f32 = 4.0;
 const MAXIMUM_FLIGHT_SECONDS: f32 = 8.0;
 const TOUCH_LAUNCH_RADIANS: f32 = 0.384;
@@ -115,6 +117,7 @@ pub enum QuarterbackError {
     HalfExtents,
     Target,
     Ball(BallError),
+    TickRate,
 }
 
 impl From<BallError> for QuarterbackError {
@@ -133,6 +136,54 @@ pub struct ThrowRequest {
     pub velocity_preference: f32,
     pub pressure_factor: f32,
     pub full_field_dispersion_scale: f32,
+}
+
+/// `PreparationTicks`: the release windup, `max(1, ceil(seconds * rate))`.
+pub fn preparation_ticks(
+    skill: &QuarterbackAttributes,
+    tick_rate_hz: i32,
+) -> Result<i32, QuarterbackError> {
+    skill.validate()?;
+    if !(1..=1000).contains(&tick_rate_hz) {
+        return Err(QuarterbackError::TickRate);
+    }
+    let seconds = MAXIMUM_RELEASE_SECONDS
+        - (MAXIMUM_RELEASE_SECONDS - MINIMUM_RELEASE_SECONDS) * skill.release_speed;
+    // `Math.Ceiling` of the f32 product widened to double; the value is in (0, 480].
+    let product = f64::from(seconds * tick_rate_hz as f32);
+    let truncated = product as i32;
+    let ceiling = truncated + i32::from(f64::from(truncated) < product);
+    Ok(ceiling.max(1))
+}
+
+/// `EstimateFlightSeconds`: the drag-inclusive flight time `Plan` would solve for `aim` at full
+/// arm strength, clamped to [0.12, 8] s. Tape: `cos`/`sin` (f64) of heading 0, then the
+/// trajectory solve's calls. Like C#, nothing is validated.
+#[allow(clippy::too_many_arguments)] // mirrors the C# signature plus the math source
+pub fn estimate_flight_seconds<M: Math>(
+    math: &mut M,
+    origin: Vec3,
+    aim: Vec3,
+    style: PassStyle,
+    velocity_preference: f32,
+    skill: &QuarterbackAttributes,
+    ball: &FootballProperties,
+    dt: f32,
+) -> Result<f32, QuarterbackError> {
+    let preference = clamp_cs(velocity_preference, -1.0, 1.0);
+    let fallback = fallback_direction(math, 0.0, origin, aim);
+    let solution = build_trajectory(
+        math,
+        origin,
+        aim,
+        skill.maximum_throw_meters_per_second,
+        style,
+        preference,
+        ball,
+        dt,
+        fallback,
+    )?;
+    Ok(clamp_cs(solution.seconds, 0.12, MAXIMUM_FLIGHT_SECONDS))
 }
 
 /// `Quarterback.Plan`.
@@ -896,6 +947,49 @@ mod tests {
         assert!(
             p.landing.distance(Vec3::new(9.0, 1.0, 0.086)) < 4.0,
             "{p:?}"
+        );
+    }
+
+    #[test]
+    fn preparation_ticks_round_up_the_windup() {
+        let skill = QuarterbackAttributes::REFERENCE;
+        // 0.48 - 0.32 * 0.75 = 0.24 s (f32 0.24000001) -> ceil(14.400001) = 15.
+        assert_eq!(preparation_ticks(&skill, 60), Ok(15));
+        let instant = QuarterbackAttributes {
+            release_speed: 1.0,
+            ..skill
+        };
+        assert_eq!(preparation_ticks(&instant, 1), Ok(1));
+        assert_eq!(
+            preparation_ticks(&skill, 0),
+            Err(QuarterbackError::TickRate)
+        );
+    }
+
+    #[test]
+    fn estimate_flight_seconds_is_clamped() {
+        let math = &mut LibmMath;
+        let skill = QuarterbackAttributes::REFERENCE;
+        let ball = FootballProperties::REFERENCE;
+        let origin = Vec3::new(0.0, 0.0, 1.9);
+        let at = |m: &mut LibmMath, aim| {
+            estimate_flight_seconds(
+                m,
+                origin,
+                aim,
+                PassStyle::Touch,
+                0.0,
+                &skill,
+                &ball,
+                1.0 / 60.0,
+            )
+            .unwrap()
+        };
+        let short = at(math, Vec3::new(2.0, 0.0, 1.3));
+        let long = at(math, Vec3::new(30.0, 0.0, 1.3));
+        assert!(
+            (0.12..=8.0).contains(&short) && short < long,
+            "{short} {long}"
         );
     }
 

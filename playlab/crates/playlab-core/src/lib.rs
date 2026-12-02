@@ -16,6 +16,7 @@ pub mod kernel;
 pub mod locomotion;
 pub mod math;
 pub mod num;
+pub mod passing_runtime;
 pub mod possession;
 pub mod quarterback;
 pub mod rng;

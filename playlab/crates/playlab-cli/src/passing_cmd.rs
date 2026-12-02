@@ -215,7 +215,7 @@ fn v3(prefix: [&'static str; 3], want: Vec3, got: Vec3) -> [Field; 3] {
 // ---------------------------------------------------------------------------------------------
 // quarterback-vectors
 
-fn style(v: &Value) -> Result<PassStyle, String> {
+pub(super) fn style(v: &Value) -> Result<PassStyle, String> {
     match v.as_str() {
         Some("Touch") => Ok(PassStyle::Touch),
         Some("Bullet") => Ok(PassStyle::Bullet),
@@ -224,7 +224,7 @@ fn style(v: &Value) -> Result<PassStyle, String> {
     }
 }
 
-fn qb_skill(v: &Value) -> Result<QuarterbackAttributes, String> {
+pub(super) fn qb_skill(v: &Value) -> Result<QuarterbackAttributes, String> {
     let f = |k: &str| f32_at(v, &format!("{k}b"));
     Ok(QuarterbackAttributes {
         maximum_throw_meters_per_second: f("maximumThrowMetersPerSecond")?,
