@@ -50,6 +50,8 @@ public sealed partial class ExhibitionController : Node3D
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
     private readonly ExhibitionKickMeter _kickMeter;
+    private readonly ExhibitionCallCard _callCard;
+    private readonly ExhibitionCutawayCamera _cutaway = new();
     private readonly SpecialTeamsResolver? _kickPreviewResolver;
     private readonly bool _presentationEnabled = DisplayServer.GetName() != "headless";
     private ExhibitionHuddleTransition? _huddle;
@@ -222,6 +224,10 @@ public sealed partial class ExhibitionController : Node3D
         AddChild(_hud);
         AddChild(_playCaller);
         AddChild(_kickMeter);
+        _callCard = new ExhibitionCallCard(_bundle.Match, _bundle.Stats, _bundle.HomeTeam, _bundle.AwayTeam,
+            side => ControlOf(side) == ControlMode.Human);
+        AddChild(_callCard);
+        AddChild(_cutaway);
 
         WireUiCallbacks();
         SyncUiAndWorld(_bundle.Match.Snapshot, force: true);
@@ -267,6 +273,8 @@ public sealed partial class ExhibitionController : Node3D
     internal bool IsAfterPlayCameraGlideForCheck => _afterPlayCameraGlideStart >= 0;
     internal float FinishSecondsForCheck => _finishSeconds;
     internal double PhaseHoldSecondsForCheck => _phaseHoldSeconds;
+    internal ExhibitionCallCard CallCardForCheck => _callCard;
+    internal ExhibitionCutawayCamera CutawayForCheck => _cutaway;
 
     /// <summary>Feeds one input event through the controller's skip/advance input handler for headless checks.</summary>
     internal void HandleInputForCheck(InputEvent @event) => _Input(@event);
@@ -322,6 +330,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        _callCard.Advance(_bundle.Match.Snapshot, _paused ? 0 : delta);
         if (_paused)
         {
             PresentActivePlay(0);
@@ -2331,6 +2340,13 @@ public sealed partial class ExhibitionController : Node3D
             grounded,
             Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)commit.After.PlayNumber));
         _afterPlay = new AfterPlayChoreography(setup);
+        if (_cutaway.TryBegin(outcome, possessionChanged, yardsGained, scorer ?? carrier, possessionChanged ? -sign : sign) &&
+            OS.HasFeature("movie"))
+        {
+            GD.Print($"OPENGRIDIRON_CUTAWAY play={commit.After.PlayNumber} outcome={outcome} turnover={possessionChanged} " +
+                string.Create(CultureInfo.InvariantCulture, $"yards={yardsGained:0.0}"));
+        }
+
         _afterPlayPose = null;
         _afterPlayCameraGlideStart = -1;
         _afterPlayAttackSign = _activePlayOptions.AttackSign;
@@ -2341,6 +2357,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private void DiscardAfterPlay()
     {
+        _cutaway.End();
         _afterPlay = null;
         _afterPlayPose = null;
         _afterPlayCameraGlideStart = -1;
@@ -2407,7 +2424,9 @@ public sealed partial class ExhibitionController : Node3D
         view.Present(previous, current, 1, _motions, _paused, CommandRejection.None, string.Empty);
         ApplyPlayActorCues(snap, current);
         view.TrackCamera(seconds, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
-        if (!_presentationEnabled)
+        if (!_presentationEnabled || _cutaway.Present(!afterPlay.Skipped && _cutaway.Subject is { } subject &&
+                _activePlayActors.TryGetValue(subject, out ContactActor? subjectActor) ? subjectActor.Root.GlobalPosition : null,
+                seconds, view.Camera))
         {
             return;
         }
