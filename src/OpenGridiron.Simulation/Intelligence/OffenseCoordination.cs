@@ -4,6 +4,7 @@ using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Passing;
+using OpenGridiron.Simulation.Strategy;
 
 namespace OpenGridiron.Simulation.Intelligence;
 
@@ -38,6 +39,7 @@ internal static class OffenseCoordination
     private const float RunPassOptionGiveThreshold = 0.90f;
     private const float RunPassOptionKeepFallbackMeters = 2.4f;
     private const float ScreenReadKey = -1000f;
+    private const float BackfieldOutletReadKey = 1000f;
     private const float ScrambleThrowMinWindowScore = 2.45f;
     private const float ScrambleThrowMinSeparationMeters = 2.60f;
     private const float ScrambleThrowMinPressureDistanceMeters = 2.40f;
@@ -309,13 +311,13 @@ internal static class OffenseCoordination
             }
 
             // Skip receivers who haven't cleared the LOS yet on deep routes unless urgent pressure. A designed
-            // screen (caught at or behind the line) is in its window once the receiver reaches its own route
-            // depth, within the route arrival radius.
+            // screen (authored screen concept with a behind-the-line flat) is in its window once the receiver
+            // reaches its own route depth, within the route arrival radius (D-058g).
             Vector2 recPos = Planar(receiver);
             float routeDepth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
             float minReleaseX = MathF.Min(routeDepth * 0.38f, 4.5f);
             float designedCatchX = DesignedCatchX(slotDef, assignment);
-            if (designedCatchX <= 0f)
+            if (IsDesignedScreenTarget(offense, slotDef, assignment))
             {
                 minReleaseX = designedCatchX - ReceiverRoutes.ArrivalRadiusMeters;
             }
@@ -1193,8 +1195,7 @@ internal static class OffenseCoordination
     }
 
     /// <summary>
-    /// Play-frame X of the deepest point of the authored route. At or behind the line (zero) it is a designed
-    /// screen: thrown behind the line on purpose, so it is read first and readable before it crosses.
+    /// Play-frame X of the deepest point of the authored route.
     /// </summary>
     private static float DesignedCatchX(PlaySlot slot, PlayAssignment assignment)
     {
@@ -1209,6 +1210,40 @@ internal static class OffenseCoordination
         return slot.AlignmentMeters.X + depth;
     }
 
+    /// <summary>
+    /// True only for an authored screen play: a standard pass play classified as <see cref="OffenseConcepts.Screen"/>
+    /// that also commits an eligible skill-position blocker to <see cref="AssignmentKind.RunBlock"/>. Narrowing
+    /// beyond <c>DesignedCatchX &lt;= 0</c> prevents custom backfield checkdown flats from being promoted to Read #1
+    /// (D-058g).
+    /// </summary>
+    private static bool IsDesignedScreenPlay(PlayDefinition offense)
+    {
+        if (offense.Kind != PlayKind.Pass || offense.Concept != PlayConcept.Standard)
+        {
+            return false;
+        }
+
+        bool hasSkillScreenBlocker = false;
+        for (int i = 0; i < offense.Assignments.Count; i++)
+        {
+            PlayAssignment assignment = offense.Assignments[i];
+            if (assignment.Kind == AssignmentKind.RunBlock &&
+                FindSlot(offense, assignment.Slot) is { Eligible: true })
+            {
+                hasSkillScreenBlocker = true;
+                break;
+            }
+        }
+
+        return hasSkillScreenBlocker &&
+            (CallConcepts.ClassifyOffense(offense).Concepts & OffenseConcepts.Screen) != 0;
+    }
+
+    private static bool IsDesignedScreenTarget(PlayDefinition offense, PlaySlot slot, PlayAssignment assignment) =>
+        assignment.Route == RouteKind.Flat &&
+        DesignedCatchX(slot, assignment) <= 0f &&
+        IsDesignedScreenPlay(offense);
+
     private static int BuildProgressionOrder(PlayDefinition offense, ulong seed, Span<int> slots)
     {
         // Sort primary PassRoute receivers by authored depth (shallow/rhythm first, with seed tie-variation
@@ -1217,6 +1252,7 @@ internal static class OffenseCoordination
         Span<float> keys = stackalloc float[5];
         int count = 0;
         bool deepFirst = (seed & 1UL) == 1UL;
+        bool screenPlay = IsDesignedScreenPlay(offense);
 
         foreach (PlayAssignment assignment in offense.Assignments)
         {
@@ -1232,9 +1268,13 @@ internal static class OffenseCoordination
             }
 
             float depth = assignment.DepthMeters > 0.5f ? assignment.DepthMeters : 8f;
-            // Quick game reads short-to-deep; verticals/levels alternate high-low by seed. A designed screen is
-            // the primary read either way: its window is early and the deep routes only clear it out.
-            float key = DesignedCatchX(slotDef, assignment) <= 0f ? ScreenReadKey + depth
+            float catchX = DesignedCatchX(slotDef, assignment);
+            bool screenTarget = screenPlay && assignment.Route == RouteKind.Flat && catchX <= 0f;
+            // Quick game reads short-to-deep; verticals/levels alternate high-low by seed. Only a true designed
+            // screen is promoted to Read #1; non-screen backfield flats caught behind the line stay late outlets
+            // after primary downfield routes (D-058g).
+            float key = screenTarget ? ScreenReadKey + depth
+                : catchX <= 0f ? BackfieldOutletReadKey + depth
                 : deepFirst && depth >= 10f ? -depth : depth;
             candidates[count] = assignment.Slot;
             keys[count] = key;
