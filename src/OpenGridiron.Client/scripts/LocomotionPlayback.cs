@@ -85,8 +85,10 @@ internal sealed class LocomotionPlayback
 
         if (!IsGait(from))
         {
-            // Coming out of stance or contact into movement.
-            return 0.18;
+            // Coming out of stance or contact into movement. A hand-down stance rises through its get-off
+            // instead of popping upright.
+            return from is ContactAnimationPlan.OffensiveLineStance or ContactAnimationPlan.DefensiveLineStance or
+                ContactAnimationPlan.TightEndStance ? 0.3 : 0.18;
         }
 
         if (from == "Idle" || to == "Idle")
