@@ -600,6 +600,23 @@ internal sealed class ContactRuntime(
         Vector3? attemptAnchor = state.FirstAttemptPositionMeters;
         bool downedNow = false;
         bool endedBeforeBall = repEnded;
+        bool stripBeforeDown = false;
+
+        void RuleDown()
+        {
+            diagnostics = gaveUp
+                ? diagnostics with { RepState = ContactRepState.Ended }
+                : diagnostics with
+                {
+                    RepState = ContactRepState.Ended,
+                    LastTackleOutcome = diagnostics.LastTackleOutcome == TackleOutcome.Assisted
+                        ? TackleOutcome.Assisted : TackleOutcome.Completed,
+                    LastTackleReason = TackleReason.CarrierDowned
+                };
+            Add(events, tick, SimulationEventKind.CarrierDowned, state.Ball.Owner ?? ContactDrill.CarrierId);
+            downedNow = true;
+        }
+
         if (!repEnded && diagnostics.RepState == ContactRepState.Live)
         {
             bool downed = Array.IndexOf(statuses, ContactStatus.Downed) >= 0;
@@ -612,19 +629,17 @@ internal sealed class ContactRuntime(
                 Add(events, tick, SimulationEventKind.PracticeRepEnded, state.Ball.Owner.Value);
                 endedBeforeBall = true;
             }
+            else if (downed && scrimmage.HasValue && !gaveUp && carrierContactExists &&
+                state.Ball.Phase == BallPhase.Possessed)
+            {
+                // The downing contact is evaluated for a strip before the down is ruled. A ball that comes loose
+                // before or at the same contact that downs the runner is a live fumble: the same-tick tie
+                // resolves strip-first. The down is ruled after the ball stage only if he kept the ball.
+                stripBeforeDown = true;
+            }
             else if (downed)
             {
-                diagnostics = gaveUp
-                    ? diagnostics with { RepState = ContactRepState.Ended }
-                    : diagnostics with
-                    {
-                        RepState = ContactRepState.Ended,
-                        LastTackleOutcome = diagnostics.LastTackleOutcome == TackleOutcome.Assisted
-                            ? TackleOutcome.Assisted : TackleOutcome.Completed,
-                        LastTackleReason = TackleReason.CarrierDowned
-                    };
-                Add(events, tick, SimulationEventKind.CarrierDowned, state.Ball.Owner ?? ContactDrill.CarrierId);
-                downedNow = true;
+                RuleDown();
                 endedBeforeBall = scrimmage.HasValue;
             }
             else if (fieldBounds is { } field && state.Ball.Owner is { } liveCarrier &&
@@ -661,6 +676,19 @@ internal sealed class ContactRuntime(
         BallAdvance advance = AdvanceBall(state, previous, players, statuses, balances, ballAction, contactIntents, events, tick,
             carrierIntensity, carrierContactExists ? carrierContact : null, ref rng, ref diagnostics,
             endedBeforeBall, defenseInputs);
+        if (stripBeforeDown && advance.Ball.Phase != BallPhase.Loose)
+        {
+            RuleDown();
+            endedBeforeBall = true;
+        }
+        else if (stripBeforeDown)
+        {
+            // Strip first: the runner hit the ground without the ball, so he is not down. A downed status is only
+            // valid on a dead ball, so he stays live but grounded (stumbled, no balance) while the fumble plays on.
+            int stripped = state.Ball.Owner!.Value.Value - 1;
+            statuses[stripped] = ContactStatus.Stumbled;
+            balances[stripped] = 0f;
+        }
 
         if (advance.ResetAttemptAnchor)
         {
@@ -689,8 +717,9 @@ internal sealed class ContactRuntime(
 
         if (downedNow && !events.Any(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded))
         {
-            // The whistle blows on the down whether or not the down-moment strip left the ball loose. The ball
-            // stage may already have emitted the single rep end (same-tick recovery or boundary).
+            // A ruled down is whistled. In a drill that includes a down-moment strip that left the ball loose;
+            // scrimmage rules such a strip first and never rules the down. The ball stage may already have emitted
+            // the single rep end (same-tick recovery or boundary).
             Add(events, tick, SimulationEventKind.PracticeRepEnded, state.Ball.Owner ?? ContactDrill.CarrierId);
         }
 
