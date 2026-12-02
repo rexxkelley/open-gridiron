@@ -570,7 +570,8 @@ internal sealed class ContactRuntime(
         if (scrimmage.HasValue && !repEnded)
         {
             ResolveFullFieldReachTackles(state, contactIntents, wraps, players, statuses, balances,
-                events, tick, ref rng, ref diagnostics, manifoldCount, defenseInputs);
+                events, tick, ref rng, ref diagnostics, manifoldCount, defenseInputs,
+                ref carrierIntensity, ref carrierContact, ref carrierContactExists);
         }
 
         ExpireSeparated(engagements, cooldowns, wraps, players, statuses, events, tick);
@@ -581,27 +582,34 @@ internal sealed class ContactRuntime(
         BuildBodies(players, statuses, balances);
 
         bool gaveUp = _move.Outcome == CarrierMoveOutcome.GaveUp && state.CarrierMove.Outcome != CarrierMoveOutcome.GaveUp;
-        if (scrimmage is { } fallFrame && !repEnded && !gaveUp && state.Ball.Owner is { } fallen &&
-            statuses[fallen.Value - 1] == ContactStatus.Downed && state.Statuses[fallen.Value - 1] != ContactStatus.Downed)
-        {
-            // A carrier tackled while driving forward lands ahead of the contact point (the ball is spotted where
-            // he goes down, not where he was hit). The lean can carry the ball across the goal line.
-            int slot = fallen.Value - 1;
-            int sign = players[slot].TeamId.Value == 1 ? fallFrame.AttackSign : -fallFrame.AttackSign;
-            float fall = CarrierMoves.FallForwardMeters(previous.Players[slot], sign, _attributes[slot]);
-            if (fall > 0)
-            {
-                Vector3 landed = players[slot].PositionMeters + new Vector3(sign * fall, 0, 0);
-                landed.X = Math.Clamp(landed.X, -bounds.X, bounds.X);
-                players[slot] = WithPose(players[slot], landed, players[slot].VelocityMetersPerSecond);
-            }
-        }
 
         // A down is a contact fact: publish it before any ball-outcome facts.
         Vector3? attemptAnchor = state.FirstAttemptPositionMeters;
         bool downedNow = false;
         bool endedBeforeBall = repEnded;
         bool stripBeforeDown = false;
+
+        bool ApplyFallForwardAndCheckGoal()
+        {
+            if (scrimmage is { } fallFrame && !repEnded && !gaveUp && state.Ball.Owner is { } fallen &&
+                statuses[fallen.Value - 1] == ContactStatus.Downed && state.Statuses[fallen.Value - 1] != ContactStatus.Downed)
+            {
+                // A carrier tackled while driving forward lands ahead of the contact point (the ball is spotted where
+                // he goes down, not where he was hit). The lean can carry the held ball across the goal line.
+                int slot = fallen.Value - 1;
+                int sign = players[slot].TeamId.Value == 1 ? fallFrame.AttackSign : -fallFrame.AttackSign;
+                float fall = CarrierMoves.FallForwardMeters(previous.Players[slot], sign, _attributes[slot]);
+                if (fall > 0)
+                {
+                    Vector3 landed = players[slot].PositionMeters + new Vector3(sign * fall, 0, 0);
+                    landed.X = Math.Clamp(landed.X, -bounds.X, bounds.X);
+                    players[slot] = WithPose(players[slot], landed, players[slot].VelocityMetersPerSecond);
+                    return CrossedGoalInBounds(previous.Players[slot], players[slot]);
+                }
+            }
+
+            return false;
+        }
 
         void RuleDown()
         {
@@ -631,17 +639,27 @@ internal sealed class ContactRuntime(
                 endedBeforeBall = true;
             }
             else if (downed && scrimmage.HasValue && !gaveUp && carrierContactExists &&
-                state.Ball.Phase == BallPhase.Possessed)
+                state.Ball.Phase is BallPhase.Possessed or BallPhase.Preparing)
             {
-                // The downing contact is evaluated for a strip before the down is ruled. A ball that comes loose
-                // before or at the same contact that downs the runner is a live fumble: the same-tick tie
-                // resolves strip-first. The down is ruled after the ball stage only if he kept the ball.
+                // D-058(d): evaluate the downing contact for a strip BEFORE ruling the down or applying the
+                // fall-forward lean (covers Possessed, Preparing strip-sacks, and reach-only downs). A ball
+                // stripped at the downing contact stays live; the lean and down/TD ruling run only if held.
                 stripBeforeDown = true;
             }
             else if (downed)
             {
-                RuleDown();
-                endedBeforeBall = scrimmage.HasValue;
+                if (ApplyFallForwardAndCheckGoal())
+                {
+                    diagnostics = diagnostics with { RepState = ContactRepState.Ended };
+                    Add(events, tick, SimulationEventKind.Touchdown, state.Ball.Owner!.Value);
+                    Add(events, tick, SimulationEventKind.PracticeRepEnded, state.Ball.Owner.Value);
+                    endedBeforeBall = true;
+                }
+                else
+                {
+                    RuleDown();
+                    endedBeforeBall = scrimmage.HasValue;
+                }
             }
             else if (fieldBounds is { } field && state.Ball.Owner is { } liveCarrier &&
                 IsOutsideField(players[liveCarrier.Value - 1].PositionMeters, field))
@@ -679,13 +697,35 @@ internal sealed class ContactRuntime(
             endedBeforeBall, defenseInputs, quarterbackCrossedLineOfScrimmage, forwardPassThrown);
         if (stripBeforeDown && advance.Ball.Phase != BallPhase.Loose)
         {
-            RuleDown();
+            bool leanTouchdown = ApplyFallForwardAndCheckGoal();
+            if (advance.Ball.Owner is { } heldBy)
+            {
+                int slot = heldBy.Value - 1;
+                advance = advance with
+                {
+                    Ball = Possession.Attach(advance.Ball, players[slot],
+                        roster[slot].PhysicalProperties.HeightMeters, advance.Ball.Phase)
+                };
+            }
+
+            if (leanTouchdown)
+            {
+                diagnostics = diagnostics with { RepState = ContactRepState.Ended };
+                Add(events, tick, SimulationEventKind.Touchdown, state.Ball.Owner!.Value);
+                Add(events, tick, SimulationEventKind.PracticeRepEnded, state.Ball.Owner.Value);
+            }
+            else
+            {
+                RuleDown();
+            }
+
             endedBeforeBall = true;
         }
         else if (stripBeforeDown)
         {
-            // Strip first: the runner hit the ground without the ball, so he is not down. A downed status is only
-            // valid on a dead ball, so he stays live but grounded (stumbled, no balance) while the fumble plays on.
+            // Strip first: the runner hit the ground without the ball, so he is not down and gets no fall-forward
+            // lean. A downed status is only valid on a dead ball, so he stays live but grounded (stumbled, no
+            // balance) while the fumble plays on.
             int stripped = state.Ball.Owner!.Value.Value - 1;
             statuses[stripped] = ContactStatus.Stumbled;
             balances[stripped] = 0f;
@@ -1403,7 +1443,8 @@ internal sealed class ContactRuntime(
     private void ResolveFullFieldReachTackles(ContactState state, ReadOnlySpan<ContactIntent> intents,
         List<WrapState> wraps, PlayerSnapshot[] finalized, ContactStatus[] statuses, float[] balances,
         List<SimulationEvent> events, SimulationTick tick, ref SplitMix64 rng, ref ContactDiagnostics diagnostics,
-        int manifoldCount, PlayDefenseInputs defenseInputs)
+        int manifoldCount, PlayDefenseInputs defenseInputs,
+        ref float carrierIntensity, ref ContactBody carrierContact, ref bool carrierContactExists)
     {
         if (state.Ball.Owner is not { } owner)
         {
@@ -1471,8 +1512,29 @@ internal sealed class ContactRuntime(
                 finalized[secondSlot].VelocityMetersPerSecond.Y);
             float closing = MathF.Max(0f, Vector2.Dot(vFirst - vSecond, canonicalNormal));
             var reachManifold = new ContactManifold(firstSlot, secondSlot, 1f, canonicalNormal, 0f, closing);
-            ResolveWrapOrAttempt(reachManifold, state, intents, wraps, finalized, statuses, balances,
+            bool sustained = ResolveWrapOrAttempt(reachManifold, state, intents, wraps, finalized, statuses, balances,
                 events, tick, ref rng, ref diagnostics, defenseInputs);
+            // D-058(d): carry reach-only downing contact (and throw-disrupting wraps during Preparing) into
+            // possession arbitration so strip-first covers reach-only downs and reach strip-sacks without
+            // rolling non-downing CollisionStrip checks on every tick of an arm-reach drag.
+            bool reachDown = statuses[carrierSlot] == ContactStatus.Downed;
+            bool reachPreparingWrap = state.Ball.Phase == BallPhase.Preparing && sustained;
+            if (reachDown || reachPreparingWrap)
+            {
+                ContactBody contact = _bodies[slot];
+                float intensity = ContactIntensity(_bodies[carrierSlot], contact, closing);
+                if (intents[carrierSlot].Kind == ContactActionKind.ProtectBall)
+                {
+                    intensity *= ProtectBallIntensityScale;
+                }
+
+                if (intensity > carrierIntensity)
+                {
+                    carrierIntensity = intensity;
+                    carrierContact = contact;
+                    carrierContactExists = true;
+                }
+            }
         }
     }
 
@@ -1595,16 +1657,40 @@ internal sealed class ContactRuntime(
                         passDiag, caughtFromPass, -1, -1, false);
                 }
 
-            case BallPhase.Preparing when !repEnded && statuses[ownerSlot] == ContactStatus.Downed:
-                return new BallAdvance(
-                    Possession.Attach(ball, players[ownerSlot], roster[ownerSlot].PhysicalProperties.HeightMeters, BallPhase.Possessed),
-                    default, 0, passDiag, caughtFromPass, tipSlot, tipUntil, false);
-            case BallPhase.Preparing when !repEnded && playOffense is not null && statuses[ownerSlot] == ContactStatus.Wrapped:
-                // A tackler wrapping the quarterback during the throwing windup disrupts the throw and lets
-                // the wrap resolve into a sack (or rare escape) rather than releasing through a bear-hug.
-                return new BallAdvance(
-                    Possession.Attach(ball, players[ownerSlot], roster[ownerSlot].PhysicalProperties.HeightMeters, BallPhase.Possessed),
-                    default, 0, passDiag, caughtFromPass, tipSlot, tipUntil, false);
+            case BallPhase.Preparing when !repEnded &&
+                (statuses[ownerSlot] == ContactStatus.Downed ||
+                 (playOffense is not null && statuses[ownerSlot] == ContactStatus.Wrapped)):
+                {
+                    // D-058(d): evaluate a throw-hit strip before aborting the windup on a sack or wrap.
+                    if (carrierContact is not null)
+                    {
+                        FumbleDecision throwStrip = Fumbles.EvaluateThrowHit(_bodies[ownerSlot], carrierIntensity, ref rng);
+                        if (throwStrip.Fumbled)
+                        {
+                            Add(events, tick, SimulationEventKind.FumbleForced, ball.Owner!.Value);
+                            Add(events, tick, SimulationEventKind.PossessionReleased, ball.Owner!.Value);
+                            diagnostics = diagnostics with
+                            {
+                                LastFumbleCarrier = ball.Owner,
+                                LastFumbleReason = throwStrip.Reason
+                            };
+                            return new BallAdvance(ball with
+                            {
+                                Phase = BallPhase.Loose,
+                                Owner = null,
+                                PositionMeters = throwStrip.ReleasePositionMeters,
+                                VelocityMetersPerSecond = throwStrip.ReleaseVelocityMetersPerSecond,
+                                AngularVelocityRadiansPerSecond = throwStrip.ReleaseAngularVelocityRadiansPerSecond
+                            }, state.Pending, state.Deadline, passDiag, false, -1, -1, true);
+                        }
+                    }
+
+                    // Otherwise a tackler downing or wrapping the quarterback during the throwing windup disrupts
+                    // the throw and returns possession to Possessed so the wrap/sack resolves normally.
+                    return new BallAdvance(
+                        Possession.Attach(ball, players[ownerSlot], roster[ownerSlot].PhysicalProperties.HeightMeters, BallPhase.Possessed),
+                        default, 0, passDiag, caughtFromPass, tipSlot, tipUntil, false);
+                }
             case BallPhase.Preparing when !repEnded && tick.Value >= state.Deadline:
                 {
                     if (!CanReleaseForwardPass(players[ownerSlot], quarterbackCrossedLineOfScrimmage, forwardPassThrown))
