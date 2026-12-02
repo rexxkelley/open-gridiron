@@ -3,6 +3,10 @@
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Stats;
+using OpenGridiron.Simulation.Teams;
 
 namespace OpenGridiron.Client;
 
@@ -26,7 +30,206 @@ internal static class PlayCameraChecks
         CheckTurnoverInterceptionAndFumbleRecovery();
         CheckTurnoverImmediateTackleAndPenaltyReset();
         CheckTurnoverCameraRelativeInputContinuity();
-        GD.Print("OPENGRIDIRON_CAMERA_CHECKS_OK behind_offense=True pullback=True stable_between_play=True pass_tracking=True turnover_reorientation=True");
+        CheckCutawayTriggersAndFraming();
+        GD.Print("OPENGRIDIRON_CAMERA_CHECKS_OK behind_offense=True pullback=True stable_between_play=True pass_tracking=True turnover_reorientation=True cutaway_framing=True");
+    }
+
+    /// <summary>GF-15: only scores, turnovers and 20+ yard gains cut away; the lens is low, close and in bounds.</summary>
+    private static void CheckCutawayTriggersAndFraming()
+    {
+        Require(ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.Touchdown, false, 0) &&
+            ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.Safety, false, -3) &&
+            ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.Tackle, true, 0) &&
+            ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.OutOfBounds, false, 20f),
+            "Scores, turnovers and 20-yard gains must cut away.");
+        Require(!ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.Tackle, false, 19.9f) &&
+            !ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.Incomplete, false, 0) &&
+            !ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.OutOfBounds, false, 6) &&
+            !ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.Other, false, -4),
+            "Routine plays must never cut away.");
+        float shot = ExhibitionCutawayCamera.ShotSeconds;
+        Require(shot is >= 1f and <= 2f && shot < 1.1f + AfterPlayMinimumHoldForCheck,
+            "The cutaway must last 1-2 s and fit inside the shortest whistle-plus-after-play beat.");
+
+        var cutaway = new ExhibitionCutawayCamera();
+        try
+        {
+            Require(!cutaway.TryBegin(AfterPlayOutcome.Tackle, false, 7, new PlayerId(3), 1) && !cutaway.Active &&
+                cutaway.Count == 0, "A routine tackle must not arm a cutaway.");
+            Require(!cutaway.TryBegin(AfterPlayOutcome.Touchdown, false, 30, null, 1) && !cutaway.Active,
+                "A cutaway needs a ball carrier to frame.");
+            Require(cutaway.TryBegin(AfterPlayOutcome.Touchdown, false, 30, new PlayerId(3), 1) && cutaway.Active &&
+                cutaway.Count == 1 && cutaway.Subject == new PlayerId(3), "A touchdown must arm a cutaway on the scorer.");
+            Require(!cutaway.Present(null, 0.1, cutaway.CameraForCheck) && !cutaway.Active && cutaway.Subject is null,
+                "A cutaway whose subject is gone (or skipped) must end at once.");
+        }
+        finally
+        {
+            cutaway.Free();
+        }
+
+        float sideline = (float)FieldDimensions.Reference.SidelineYMeters;
+        foreach (int sign in new[] { 1, -1 })
+        {
+            foreach (float x in new[] { -45f, -10f, 0f, 30f, 52f })
+            {
+                foreach (float z in new[] { -sideline - 1f, -15f, 0f, 9f, sideline + 1f })
+                {
+                    var subject = new Vector3(x, 0, z);
+                    Transform3D start = ExhibitionCutawayCamera.Frame(subject, sign, 0);
+                    Transform3D end = ExhibitionCutawayCamera.Frame(subject, sign, 1);
+                    var chest = new Vector3(x, 1.05f, z);
+                    foreach (Transform3D frame in new[] { start, end })
+                    {
+                        Vector3 eye = frame.Origin;
+                        float range = new Vector2(eye.X - x, eye.Z - z).Length();
+                        Require(eye.Y is > 0.8f and < 2f && range is > 5f and < 8f,
+                            $"Cutaway lens must sit low and close (height={eye.Y}, range={range}).");
+                        Require(MathF.Abs(eye.Z) <= sideline - 3f || MathF.Abs(eye.Z) < MathF.Abs(z),
+                            $"Cutaway lens must stay off the bench (z={eye.Z}, subject z={z}).");
+                        Require((eye.X - x) * sign > 0, "Cutaway lens must sit ahead of the carrier to see his front.");
+                        Require((-frame.Basis.Z).Dot((chest - eye).Normalized()) > 0.999f, "Cutaway lens must aim at the carrier.");
+                    }
+
+                    Require(end.Origin.DistanceTo(chest) < start.Origin.DistanceTo(chest) - 1f, "Cutaway must push in.");
+                }
+            }
+        }
+    }
+
+    private const float AfterPlayMinimumHoldForCheck = 0.6f;
+
+    /// <summary>
+    /// GF-14/GF-15 in a seeded AI-vs-AI game through the presenting path: every scrimmage snap shows the call card
+    /// inside the existing pre-snap window and hides it at the snap; cutaways arm on scores, turnovers and long gains
+    /// and never on routine plays.
+    /// </summary>
+    public static void RunExhibitionFlow(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Ai, ControlMode.Ai,
+            RulesetCatalog.Pro2025, Seed: 42, QuarterLengthSeconds: 300, OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            ExhibitionCallCard card = controller.CallCardForCheck;
+            ExhibitionCutawayCamera cutaway = controller.CutawayForCheck;
+            const double frame = 1.0 / ExhibitionMatch.TickRateHz;
+            int snaps = 0, cards = 0, visibleTicks = 0, preSnapTicks = 0, longestCard = 0, shortestCard = int.MaxValue;
+            int armed = 0, routine = 0, big = 0;
+            (bool Armed, int Score, TeamSide Possession, int Down)? pending = null;
+            for (int tick = 0; tick < 90000 && snaps < 80; tick++)
+            {
+                ExhibitionSnapshot snap = controller.Match.Snapshot;
+                if (snap.Phase == ExhibitionPhase.Final)
+                {
+                    break;
+                }
+
+                if (snap.Phase == ExhibitionPhase.Halftime)
+                {
+                    pending = null;
+                    controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
+                }
+
+                card.Advance(snap, frame);
+                Require(!card.IsShowingForCheck || snap.Phase == ExhibitionPhase.PreSnap,
+                    $"The call card must only show before the snap (phase {snap.Phase}).");
+                bool scrimmagePreSnap = snap.Phase == ExhibitionPhase.PreSnap && !snap.DownDistance.IsKickoff &&
+                    controller.Match.PlannedAiKickKind is null && snap.SelectedOffensePlayId is not null &&
+                    controller.Match.OffensePlaybook.ContainsKey(snap.SelectedOffensePlayId);
+                preSnapTicks += scrimmagePreSnap ? 1 : 0;
+                visibleTicks += card.IsShowingForCheck ? 1 : 0;
+
+                bool live = snap.Phase == ExhibitionPhase.LivePlay && !snap.DownDistance.IsKickoff &&
+                    snap.KickLive is null && snap.ActivePlaySnapshot is not null;
+                ExhibitionCommit commit = live
+                    ? controller.AdvanceOneTickPresentingForCheck()
+                    : controller.AdvanceOneAuthoritativeTick();
+                if (controller.IsPresentingKickForCheck)
+                {
+                    controller.AdvanceOneAuthoritativeTick();
+                    continue;
+                }
+
+                if (scrimmagePreSnap && commit.After.Phase == ExhibitionPhase.LivePlay && commit.After.KickLive is null)
+                {
+                    snaps++;
+                    Require(card.TextForCheck is { DefenseCall: { } defense } text && defense.Contains(" · ", StringComparison.Ordinal) &&
+                        text.OffenseCall.Length > 0 && text.Insight.Length > 0 && visibleTicks > 0,
+                        $"Play {snap.PlayNumber}: an AI-vs-AI snap must show both calls and an insight before the snap " +
+                        $"(text={card.TextForCheck}, off={snap.SelectedOffensePlayId}, def={snap.SelectedDefensePlayId}, " +
+                        $"try={snap.DownDistance.IsTryAttempt}, visible={visibleTicks}/{preSnapTicks}).");
+                    cards++;
+                    longestCard = Math.Max(longestCard, visibleTicks);
+                    shortestCard = Math.Min(shortestCard, visibleTicks);
+                    Require(visibleTicks <= ExhibitionCallCard.ShowSeconds * ExhibitionMatch.TickRateHz + 1 &&
+                        (visibleTicks >= ExhibitionCallCard.ShowSeconds * ExhibitionMatch.TickRateHz - 1 || visibleTicks >= preSnapTicks - 1),
+                        $"Play {snap.PlayNumber}: the card must show for {ExhibitionCallCard.ShowSeconds} s or until the snap (shown {visibleTicks} of {preSnapTicks} ticks).");
+                    card.Advance(commit.After, frame);
+                    Require(!card.IsShowingForCheck, "The snap must hide the call card.");
+                }
+
+                if (snap.Phase != ExhibitionPhase.PreSnap)
+                {
+                    visibleTicks = 0;
+                    preSnapTicks = 0;
+                }
+
+                if (live && commit.After.Phase == ExhibitionPhase.DeadBall && controller.AfterPlayForCheck is not null)
+                {
+                    bool isArmed = cutaway.Active && cutaway.Subject is not null;
+                    armed += isArmed ? 1 : 0;
+                    pending = (isArmed, snap.Score.HomeScore + snap.Score.AwayScore, snap.Possession, snap.DownDistance.Down);
+                }
+                else if (pending is { } play && commit.After.Phase == ExhibitionPhase.PlaySelection &&
+                    controller.Stats.GetLastExecutedCall() is { NoPlay: false, OfficialScrimmagePlay: true } call &&
+                    commit.After.PendingPenalties.IsDefaultOrEmpty)
+                {
+                    pending = null;
+                    bool scored = commit.After.Score.HomeScore + commit.After.Score.AwayScore != play.Score;
+                    bool turnover = commit.After.Possession != play.Possession && play.Down < 4 && !scored;
+                    if (!scored && !turnover && call.OffensiveYards < 15)
+                    {
+                        routine++;
+                        Require(!play.Armed, $"Play {call.PlayNumber}: a routine {call.OffensiveYards:0}-yard play must not cut away.");
+                    }
+                    else if (scored || turnover || call.OffensiveYards >= 25)
+                    {
+                        big++;
+                        Require(play.Armed, $"Play {call.PlayNumber}: a score, turnover or {call.OffensiveYards:0}-yard gain must cut away.");
+                    }
+                }
+            }
+
+            Require(snaps >= 20 && cards == snaps, $"Expected a call card on every scrimmage snap ({cards}/{snaps}).");
+            Require(routine >= 10, $"The seeded game must cover routine plays ({routine}).");
+
+            // Human games reveal only the AI side's call; nothing is shown when both sides are human.
+            ExhibitionSnapshot now = controller.Match.Snapshot with
+            {
+                Phase = ExhibitionPhase.PreSnap,
+                SelectedOffensePlayId = controller.Match.OffensePlaybook.Keys.First(),
+                SelectedDefensePlayId = controller.Match.DefensePlaybook.Keys.First()
+            };
+            CallCardText? humanOffense = ExhibitionCallCard.Compose(now, controller.Match.OffensePlaybook,
+                controller.Match.DefensePlaybook, controller.HomeTeam, controller.AwayTeam, revealOffense: true,
+                revealDefense: false, null, null);
+            Require(humanOffense is { Insight: "First call of the game" } &&
+                humanOffense.DefenseCall == $"VS {controller.AwayTeam.Abbreviation} DEFENSE",
+                "A human offense must not see the AI defense call on the card.");
+            Require(ExhibitionCallCard.Compose(now, controller.Match.OffensePlaybook, controller.Match.DefensePlaybook,
+                controller.HomeTeam, controller.AwayTeam, false, false, null, null) is null,
+                "Human-vs-human games must not show either call.");
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_CALL_CARD_CUTAWAY_OK snaps={snaps} cards={cards} card_ticks={shortestCard}..{longestCard} cutaways={armed} big={big} routine={routine}"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
     }
 
     private static void CheckBehindOffenseFramingAndPullback()
