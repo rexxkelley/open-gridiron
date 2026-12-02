@@ -4,7 +4,11 @@ using Godot;
 
 namespace OpenGridiron.Client;
 
-internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw }
+/// <summary>
+/// How the owner's hands hold the ball. <see cref="Pocket"/> is the passer's two-hand hold at the chest while he
+/// drops, sets and shuffles; it eases to and from the one-hand <see cref="Carry"/> tuck.
+/// </summary>
+internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw, Pocket }
 internal enum ContactGrip { None, Block, Wrap, Dive }
 
 /// <summary>Cosmetic arm alignment on the shared PracticeHumanoid rig.</summary>
@@ -36,10 +40,21 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private float _handoffTuckElapsed;
     private bool _fakeHandoffTuck;
     private bool _alignmentActive;
+    private float _pocketWeight;
+    // The hold eases to and from the tuck over a quarter second and hands over to the windup in about 0.12 s.
+    private const float PocketBlendPerSecond = 4f;
+    private const float PocketReleasePerSecond = 8f;
+    // Ball centre in front of the right pec, relative to the chest joint, in rest skeleton axes.
+    private static readonly Vector3 PocketOffset = new(-0.075f, 0.19f, 0.25f);
 
     public Skeleton3D Skeleton => _skeleton;
     public bool LeftTuck { get; set; }
     public bool InPhysicsTackle { get; set; }
+
+    /// <summary>The quarterback carries a possessed ball in the two-hand pocket hold at walking speeds.</summary>
+    public bool Passer { get; set; }
+
+    internal float PocketWeight => _pocketWeight;
     internal float HandoffTargetWeight => _handoffTargetWeight;
     internal bool FakeHandoffTuckActive => _fakeHandoffTuck && _handoffTuckOrigin.HasValue;
 
@@ -177,6 +192,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         _handoffTuckOrigin = null;
         _handoffTuckElapsed = 0f;
         _fakeHandoffTuck = false;
+        _pocketWeight = 0f;
         RefreshActive();
     }
 
@@ -196,6 +212,14 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     private Vector3 TuckOffset() =>
         _actor.GlobalBasis.X.Normalized() * 0.042f + Vector3.Up * 0.028f;
+
+    /// <summary>Where the pocket hold carries the ball centre, following the animated chest.</summary>
+    public Vector3 PocketBall()
+    {
+        Transform3D chest = _skeleton.GetBoneGlobalPose(_chest);
+        Basis turn = chest.Basis * _skeleton.GetBoneGlobalRest(_chest).Basis.Inverse();
+        return _skeleton.ToGlobal(chest.Origin + turn * PocketOffset);
+    }
 
     public Vector3 CarryPalm()
     {
@@ -248,10 +272,18 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             Transform3D wrist = _skeleton.GlobalTransform * _skeleton.GetBoneGlobalPose(_right.End);
             axis = wrist.Basis.Y.Normalized().Lerp(axis, 0.35f).Normalized();
             position += Vector3.Up * 0.04f;
+            if (_pocketWeight > 0.001f)
+            {
+                position = position.Lerp(Palm(right: true).Lerp(Palm(right: false), 0.5f), _pocketWeight);
+            }
         }
         else
         {
             position += LeftTuck ? -TuckOffset() + Vector3.Up * 0.056f : TuckOffset();
+            if (_pocketWeight > 0.001f && !LeftTuck)
+            {
+                position = position.Lerp(Palm(right: true).Lerp(Palm(right: false), 0.5f), _pocketWeight);
+            }
         }
 
         Vector3 up = Mathf.Abs(axis.Dot(Vector3.Up)) > 0.96f ? _actor.GlobalBasis.Z.Normalized() : Vector3.Up;
@@ -272,6 +304,12 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         }
 
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
+        float pocketTarget = _ballGrip == BallGrip.Pocket ? 1f : 0f;
+        float pocketRate = _ballGrip == BallGrip.Throw ? PocketReleasePerSecond : PocketBlendPerSecond;
+        _pocketWeight = !_player.Active ? _pocketWeight
+            : _ballGrip is BallGrip.Pocket or BallGrip.Carry or BallGrip.Throw
+                ? Mathf.MoveToward(_pocketWeight, pocketTarget, pocketRate * dt)
+                : Mathf.MoveToward(_pocketWeight, 0f, PocketReleasePerSecond * dt);
         float handoffRate = _player.Active ? 1f - Mathf.Exp(-18f * dt) : 0f;
         _handoffWeight = Mathf.Lerp(_handoffWeight, _handoffTargetWeight, handoffRate);
         if (_handoffTargetWeight <= 0f && _handoffWeight < 0.015f)
@@ -302,6 +340,8 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         {
             if (_handoffIsGiver)
             {
+                // The passer's pocket hold is the base the exchange reaches out from.
+                AlignPocket(fromPalm: true, 1f);
                 AlignHandoffGive(handoffPartner, _handoffWeight);
             }
             else if (_ballGrip == BallGrip.None)
@@ -468,9 +508,16 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     private void AlignBallHands()
     {
-        if (_ballGrip == BallGrip.Carry)
+        bool throwing = _ballGrip == BallGrip.Throw;
+        if (_ballGrip is BallGrip.Carry or BallGrip.Pocket or BallGrip.Throw &&
+            AlignPocket(fromPalm: throwing, throwing ? 1f : _ballWeight) && !throwing)
         {
-            AlignPalm(_right, CarryPalm(), 0.63f, _ballWeight);
+            return;
+        }
+
+        if (_ballGrip is BallGrip.Carry or BallGrip.Pocket)
+        {
+            AlignPalm(_right, CarryPalm(), 0.63f, _ballWeight, refine: true);
         }
         else if (_ballTarget is { } target && _ballGrip == BallGrip.TwoHands)
         {
@@ -495,6 +542,28 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         {
             AlignPalm(_right, release - Vector3.Up * 0.04f, 0.34f, _ballWeight, refine: true);
         }
+    }
+
+    /// <summary>
+    /// Both palms close on the sides of the pocket ball, the throwing hand slightly under and behind it. When the
+    /// hold is fading under a windup or an exchange, the right hand starts from its animated palm instead of the
+    /// tuck, so the hands ease away rather than drop. Returns false when the hold has no weight.
+    /// </summary>
+    private bool AlignPocket(bool fromPalm, float weight)
+    {
+        float pocket = Mathf.SmoothStep(0f, 1f, _pocketWeight);
+        if (pocket <= 0.001f)
+        {
+            return false;
+        }
+
+        Vector3 ball = PocketBall();
+        Vector3 side = _actor.GlobalBasis.X.Normalized() * 0.072f;
+        Vector3 rightGoal = ball - side - Vector3.Up * 0.02f;
+        Vector3 from = fromPalm ? Palm(right: true) : CarryPalm();
+        AlignPalm(_right, from.Lerp(rightGoal, pocket), 0.63f, weight, refine: true);
+        AlignPalm(_left, ball + side, 0.6f, weight * pocket, refine: true);
+        return true;
     }
 
     private void AlignPalm(TwoBonePose arm, Vector3 goal, float maxOffset, float weight, bool refine = false)

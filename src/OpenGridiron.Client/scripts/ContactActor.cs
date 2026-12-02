@@ -348,6 +348,10 @@ internal sealed class ContactActor
         VisualBodyProfile profile = ComputeVisualBodyProfile(_roleLabel, CollisionRadius);
         _capsuleBody.Scale = new Vector3(profile.WidthScale, _height / 1.85f, profile.DepthScale);
         _rig?.SetDimensions(_height, CollisionRadius, profile);
+        if (_rig?.Hands is { } hands)
+        {
+            hands.Passer = _roleLabel.Trim().Equals("QB", StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     internal readonly record struct VisualBodyProfile(float Build, float WidthScale, float DepthScale, float PadBoost);

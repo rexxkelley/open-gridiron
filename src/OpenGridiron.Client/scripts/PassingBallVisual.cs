@@ -283,9 +283,15 @@ internal sealed class PassingBallVisual
         else
         {
             bool locomoting = clip is null || LocomotionPlayback.IsGait(clip);
-            hands.SetBallGrip(locomoting ? BallGrip.Carry : BallGrip.AuthoredTuck);
+            hands.SetBallGrip(!locomoting ? BallGrip.AuthoredTuck
+                : hands.Passer && PocketGait(clip) ? BallGrip.Pocket
+                : BallGrip.Carry);
         }
     }
+
+    /// <summary>A passer keeps the two-hand pocket hold until he runs: dropping, setting, shuffling or jogging.</summary>
+    internal static bool PocketGait(string? clip) => clip is null or "Idle" or "Walk" or "Jog" or "Backpedal" or
+        "StrafeLeft" or "StrafeRight" or "Brake" or "CutLeft" or "CutRight";
 
     private void UpdateReleaseHands(PassingSnapshot passing, SimulationTick tick, float alpha, double stepSeconds,
         PlayerHands? releasing)
