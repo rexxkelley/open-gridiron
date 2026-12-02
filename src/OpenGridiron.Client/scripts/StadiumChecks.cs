@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Collections.Immutable;
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
@@ -10,7 +11,7 @@ using OpenGridiron.Simulation.Teams;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// Headless Godot verification routine for M7 Stream D stadium tickets (GF-24, GF-18, GF-20),
+/// Headless Godot verification routine for M7 Stream D stadium tickets (GF-24, GF-18, GF-20, GF-17),
 /// invoked as part of <c>--exhibition-check</c>.
 /// </summary>
 internal static class StadiumChecks
@@ -31,6 +32,7 @@ internal static class StadiumChecks
         VerifyEnvironmentAndLightingIsolation(host, homeTeam, awayTeam);
         VerifyHomeCrowdWeightingAndShaders(host, homeTeam, awayTeam);
         VerifyEventDrivenRibbonBoardsAndSignWaves(host, homeTeam, awayTeam);
+        CheckOfficials(host, homeTeam, awayTeam);
 
         GD.Print("OPENGRIDIRON_STADIUM_CHECKS_OK");
     }
@@ -460,6 +462,431 @@ internal static class StadiumChecks
             stadium.QueueFree();
         }
     }
+
+    private static void CheckOfficials(Node3D host, TeamDefinition homeTeam, TeamDefinition awayTeam)
+    {
+        var aiConfig = new ExhibitionConfig(
+            HomeTeamId: homeTeam.Id,
+            AwayTeamId: awayTeam.Id,
+            HomeControl: ControlMode.Ai,
+            AwayControl: ControlMode.Ai,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 42,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: true);
+
+        using ExhibitionSessionBundle bundle = ExhibitionFactory.Create(aiConfig);
+        using ExhibitionSessionBundle baseline = ExhibitionFactory.Create(aiConfig);
+
+        var officials = new Officials();
+        host.AddChild(officials);
+
+        try
+        {
+            Require(officials.CrewCount == 5, $"Officials crew must contain 5 figures, found {officials.CrewCount}.");
+            Require(!officials.UseCapsuleFallback, "Officials must start in stylized procedural mesh mode.");
+            foreach (OfficialRole role in Enum.GetValues<OfficialRole>())
+            {
+                Require(!officials.OfficialUsesCapsule(role),
+                    $"{role} must start with stylized procedural geometry active.");
+            }
+
+            const double dt = 1.0 / ExhibitionMatch.TickRateHz;
+            var cameraRig = new PlayCameraRig();
+            float sidelineY = (float)FieldDimensions.Reference.SidelineYMeters;
+            float endLineX = (float)FieldDimensions.Reference.EndLineXMeters;
+
+            bool sawPreSnap = false;
+            bool sawLivePlay = false;
+            bool sawDrift = false;
+            float maxBallMoveX = 0f;
+            Vector3 initialDownJudgePreSnap = Vector3.Zero;
+            Vector3 initialLiveRef = Vector3.Zero;
+            float minCameraClearance = float.PositiveInfinity;
+
+            ExhibitionSnapshot? samplePreSnap = null;
+            MatchSnapshot? samplePlaySnap = null;
+            var observedRealSignals = new HashSet<OfficialSignal>();
+
+            const int maxTicks = 12_000;
+            for (int tick = 0; tick < maxTicks && bundle.Match.Snapshot.Phase != ExhibitionPhase.Final; tick++)
+            {
+                bundle.Match.AdvanceOneTick();
+                baseline.Match.AdvanceOneTick();
+
+                ExhibitionSnapshot snap = bundle.Match.Snapshot;
+                ExhibitionSnapshot baseSnap = baseline.Match.Snapshot;
+                Require(string.Equals(snap.StateHash, baseSnap.StateHash, StringComparison.Ordinal),
+                    $"Officials must have zero effect on simulation hashes (mismatch at tick {tick}: {snap.StateHash} != {baseSnap.StateHash}).");
+
+                officials.Sync(snap, snap.ActivePlaySnapshot, dt);
+
+                if (snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or
+                    ExhibitionPhase.DeadBall or ExhibitionPhase.BetweenPlays)
+                {
+                    foreach (OfficialRole role in Enum.GetValues<OfficialRole>())
+                    {
+                        Vector3 pos = officials.OfficialPosition(role);
+                        Require(IsFinite(pos), $"{role} position must stay finite (found {pos}).");
+                        Require(MathF.Abs(pos.X) <= endLineX && MathF.Abs(pos.Z) <= sidelineY + 2.0f,
+                            $"{role} must stay inside stadium field/sideline bounds (pos={pos}).");
+                        Require(officials.OfficialIsVisible(role),
+                            $"{role} must be visible during {snap.Phase}.");
+                    }
+                }
+
+                if (officials.ActiveSignal != OfficialSignal.None)
+                {
+                    observedRealSignals.Add(officials.ActiveSignal);
+                }
+
+                if (snap.DownDistance.IsKickoff || snap.ActivePlaySnapshot is not { } playSnap)
+                {
+                    continue;
+                }
+
+                int attackSign = snap.DownDistance.AttackSign < 0 ? -1 : 1;
+                float losX = FieldScrimmageMarkers.ComputeLayout(snap.DownDistance, snap.Phase).LosWorldX;
+                Vector3 carrierOrBall = ResolveCarrierOrBallWorld(playSnap, losX);
+                PlayCameraPose camPose = StepDefaultCamera(cameraRig, snap, playSnap, losX, attackSign, dt);
+
+                if (snap.Phase == ExhibitionPhase.PreSnap)
+                {
+                    if (!sawPreSnap)
+                    {
+                        sawPreSnap = true;
+                        samplePreSnap = snap;
+                        samplePlaySnap = playSnap;
+                        cameraRig.Reset();
+                        camPose = StepDefaultCamera(cameraRig, snap, playSnap, losX, attackSign, dt);
+                    }
+
+                    Vector3 downJudge = officials.OfficialPosition(OfficialRole.DownJudge);
+                    Vector3 lineJudge = officials.OfficialPosition(OfficialRole.LineJudge);
+                    Vector3 referee = officials.OfficialPosition(OfficialRole.Referee);
+
+                    Require(downJudge.Z > sidelineY && lineJudge.Z < -sidelineY,
+                        $"DownJudge (+Z) and LineJudge (-Z) must stand on opposite sidelines (djZ={downJudge.Z}, ljZ={lineJudge.Z}).");
+                    Require(MathF.Abs(downJudge.X - losX) < 1.25f && MathF.Abs(lineJudge.X - losX) < 1.25f,
+                        $"Sideline LOS officials must track LOS pre-snap (losX={losX}, djX={downJudge.X}, ljX={lineJudge.X}).");
+                    Require((referee.X - losX) * attackSign < -6.0f && MathF.Abs(referee.Z) >= 6.0f,
+                        $"Referee must line up in offensive backfield offset wide laterally (losX={losX}, ref={referee}).");
+
+                    float clearance = Officials.MinimumCameraRayClearance(officials, camPose.Position, carrierOrBall);
+                    float refClearance = officials.OfficialCameraRayClearance(OfficialRole.Referee, camPose.Position, carrierOrBall);
+                    minCameraClearance = MathF.Min(minCameraClearance, clearance);
+                    Require(!officials.WouldOccludeCameraRay(camPose.Position, carrierOrBall, clearanceRadiusMeters: 1.5f) &&
+                            refClearance >= 3.5f,
+                        $"Officials must not occlude pre-snap camera-to-carrier ray (minClearance={clearance}, refClearance={refClearance}).");
+
+                    initialDownJudgePreSnap = downJudge;
+                }
+                else if (snap.Phase == ExhibitionPhase.LivePlay)
+                {
+                    if (!sawLivePlay)
+                    {
+                        sawLivePlay = true;
+                        initialLiveRef = officials.OfficialPosition(OfficialRole.Referee);
+                    }
+
+                    float ballAdvance = MathF.Abs(carrierOrBall.X - losX);
+                    maxBallMoveX = MathF.Max(maxBallMoveX, ballAdvance);
+                    if (ballAdvance > 4.0f)
+                    {
+                        Vector3 djNow = officials.OfficialPosition(OfficialRole.DownJudge);
+                        Vector3 refNow = officials.OfficialPosition(OfficialRole.Referee);
+                        if (MathF.Abs(djNow.X - initialDownJudgePreSnap.X) > 1.0f ||
+                            refNow.DistanceTo(initialLiveRef) > 1.0f)
+                        {
+                            sawDrift = true;
+                        }
+                    }
+
+                    float clearance = Officials.MinimumCameraRayClearance(officials, camPose.Position, carrierOrBall);
+                    float refClearance = officials.OfficialCameraRayClearance(OfficialRole.Referee, camPose.Position, carrierOrBall);
+                    minCameraClearance = MathF.Min(minCameraClearance, clearance);
+                    Require(!officials.WouldOccludeCameraRay(camPose.Position, carrierOrBall, clearanceRadiusMeters: 1.5f) &&
+                            refClearance >= 3.5f,
+                        $"Officials must never occlude live camera-to-carrier ray (minClearance={clearance}, refClearance={refClearance}, phase={snap.Phase}).");
+                }
+
+                if (sawPreSnap && sawLivePlay && sawDrift && tick > 1800 && observedRealSignals.Count >= 2)
+                {
+                    break;
+                }
+            }
+
+            Require(sawPreSnap && samplePreSnap is not null && samplePlaySnap is not null,
+                "CheckOfficials must observe scrimmage PreSnap.");
+            Require(sawLivePlay && maxBallMoveX > 2.0f,
+                "CheckOfficials must observe live scrimmage play ball movement.");
+            Require(sawDrift,
+                "Officials must drift smoothly with live play along sidelines and backfield.");
+
+            // Adversarial sideline-sweep check: carrier running directly toward +Z and -Z sidelines must stay unoccluded.
+            foreach (float sweepZ in new[] { 14f, -14f })
+            {
+                PlayerSnapshot qb = samplePlaySnap!.Players[0];
+                var sweptPlayers = samplePlaySnap.Players.ToArray();
+                sweptPlayers[0] = new PlayerSnapshot(
+                    qb.EntityId,
+                    qb.PlayerId,
+                    qb.TeamId,
+                    new System.Numerics.Vector3(qb.PositionMeters.X + 8f, -sweepZ, 0f),
+                    qb.VelocityMetersPerSecond,
+                    qb.HeadingRadians);
+                BallSnapshot carriedBall = new(
+                    new FootballId(1),
+                    BallPhase.Possessed,
+                    qb.PlayerId,
+                    sweptPlayers[0].PositionMeters,
+                    System.Numerics.Vector3.Zero,
+                    System.Numerics.Quaternion.Identity,
+                    System.Numerics.Vector3.Zero);
+                var sweptPlay = new MatchSnapshot(
+                    samplePlaySnap.MatchId,
+                    new SimulationTick(samplePlaySnap.Tick.Value + 1),
+                    sweptPlayers,
+                    new PassingSnapshot(carriedBall, samplePlaySnap.Tick, samplePlaySnap.Passing!.Diagnostics));
+                ExhibitionSnapshot liveSnap = samplePreSnap! with
+                {
+                    Phase = ExhibitionPhase.LivePlay,
+                    ActivePlaySnapshot = sweptPlay
+                };
+
+                for (int step = 0; step < 90; step++)
+                {
+                    officials.Sync(liveSnap, sweptPlay, dt);
+                }
+
+                Vector3 carrierWorld = PracticeField.Point(sweptPlayers[0].PositionMeters);
+                Vector3 advCam = new(carrierWorld.X - 14f * liveSnap.DownDistance.AttackSign, 8.2f, carrierWorld.Z);
+                float advClearance = Officials.MinimumCameraRayClearance(officials, advCam, carrierWorld);
+                Require(!officials.WouldOccludeCameraRay(advCam, carrierWorld) && advClearance >= 2.5f,
+                    $"Referee must stay clear of camera ray on wide sweep (z={sweepZ}, clearance={advClearance}).");
+            }
+
+            // Verify committed snapshot signals (Touchdown, FirstDown, Incomplete) and between-play ball spotting.
+            int testAttackSign = samplePreSnap!.DownDistance.AttackSign < 0 ? -1 : 1;
+
+            var tdRuling = new PlayRuling(
+                PlayOutcomeKind.Touchdown, ScoringKind.Touchdown, samplePreSnap.Possession, 6,
+                DeadBallReason.GoalLine, new System.Numerics.Vector3(45.72f * testAttackSign, 0f, 0f),
+                45.72f * testAttackSign, 35f, false, samplePreSnap.Possession, false,
+                true, false, false, 25, false, ImmutableArray<PenaltyFlag>.Empty, "Touchdown");
+            ExhibitionSnapshot tdSnap = samplePreSnap with { Phase = ExhibitionPhase.DeadBall, LastRuling = tdRuling };
+            for (int step = 0; step < 30; step++)
+            {
+                officials.Sync(tdSnap, samplePlaySnap, dt);
+            }
+
+            Require(officials.ActiveSignal == OfficialSignal.Touchdown,
+                "Committed Touchdown ruling must trigger Touchdown signal.");
+            (Vector3 tdLeftHand, Vector3 tdRightHand) = officials.OfficialHandOffsets(OfficialRole.Referee);
+            (Vector3 tdLeftDeg, Vector3 tdRightDeg) = officials.OfficialArmRotationsDegrees(OfficialRole.Referee);
+            Require(tdLeftHand.Y > 0.35f && tdRightHand.Y > 0.35f &&
+                    tdLeftDeg.Z > 150f && tdRightDeg.Z < -150f,
+                $"Touchdown signal must raise both arms straight up (leftHand={tdLeftHand}, rightHand={tdRightHand}).");
+
+            var firstDownRuling = new PlayRuling(
+                PlayOutcomeKind.Run, ScoringKind.None, null, 0,
+                DeadBallReason.DownByContact, new System.Numerics.Vector3(5f * testAttackSign, 0f, 0f),
+                5f * testAttackSign, 14f, false, samplePreSnap.Possession, FirstDownEarned: true,
+                false, true, false, 40, false, ImmutableArray<PenaltyFlag>.Empty, "First down");
+            ExhibitionSnapshot fdSnap = samplePreSnap with { Phase = ExhibitionPhase.BetweenPlays, LastRuling = firstDownRuling };
+            for (int step = 0; step < 30; step++)
+            {
+                officials.Sync(fdSnap, samplePlaySnap, dt);
+            }
+
+            Require(officials.ActiveSignal == OfficialSignal.FirstDown,
+                "Committed FirstDown ruling must trigger FirstDown signal.");
+            (_, Vector3 fdRightHand) = officials.OfficialHandOffsets(OfficialRole.Referee);
+            (_, Vector3 fdRightDeg) = officials.OfficialArmRotationsDegrees(OfficialRole.Referee);
+            Require(fdRightHand.X * testAttackSign > 0.35f && fdRightDeg.X < -60f,
+                $"FirstDown signal must extend one arm downfield in attack direction (rightHand={fdRightHand}, attackSign={testAttackSign}).");
+
+            var incRuling = new PlayRuling(
+                PlayOutcomeKind.IncompletePass, ScoringKind.None, null, 0,
+                DeadBallReason.IncompletePass, new System.Numerics.Vector3(0f, 0f, 0f),
+                0f, 0f, false, samplePreSnap.Possession, false,
+                true, false, true, 40, false, ImmutableArray<PenaltyFlag>.Empty, "Incomplete");
+            ExhibitionSnapshot incSnap = samplePreSnap with { Phase = ExhibitionPhase.DeadBall, LastRuling = incRuling };
+            for (int step = 0; step < 20; step++)
+            {
+                officials.Sync(incSnap, samplePlaySnap, dt);
+            }
+
+            Require(officials.ActiveSignal == OfficialSignal.Incomplete,
+                "Committed IncompletePass ruling must trigger Incomplete signal.");
+            (Vector3 incLeftA, Vector3 incRightA) = officials.OfficialHandOffsets(OfficialRole.Referee);
+            Require(MathF.Abs(incLeftA.Y) < 0.25f && MathF.Abs(incRightA.Y) < 0.25f,
+                $"Incomplete signal must keep arms horizontal (left={incLeftA}, right={incRightA}).");
+            for (int step = 0; step < 12; step++)
+            {
+                officials.Sync(incSnap, samplePlaySnap, dt);
+            }
+
+            (Vector3 incLeftB, _) = officials.OfficialHandOffsets(OfficialRole.Referee);
+            Require(incLeftA.DistanceTo(incLeftB) > 0.04f,
+                $"Incomplete signal must wave arms horizontally across frames (delta={incLeftA.DistanceTo(incLeftB)}).");
+
+            // Between-play ball spotting: move LOS downfield by 12 yards and settle BetweenPlays.
+            float nextSpotYards = Math.Clamp(samplePreSnap.DownDistance.LineOfScrimmageYardsFromOwnGoal + 12f, 5f, 95f);
+            DownDistanceState nextDown = samplePreSnap.DownDistance with
+            {
+                Down = 1,
+                YardsToGain = 10f,
+                LineOfScrimmageYardsFromOwnGoal = nextSpotYards,
+                LineToGainYardsFromOwnGoal = Math.Min(100f, nextSpotYards + 10f)
+            };
+            ExhibitionSnapshot spotSnap = samplePreSnap with
+            {
+                Phase = ExhibitionPhase.BetweenPlays,
+                DownDistance = nextDown,
+                LastRuling = firstDownRuling
+            };
+            float expectedNewLosX = FieldScrimmageMarkers.ComputeLayout(nextDown, ExhibitionPhase.BetweenPlays).LosWorldX;
+            for (int step = 0; step < 120; step++)
+            {
+                officials.Sync(spotSnap, null, dt);
+            }
+
+            Vector3 umpireSpot = officials.OfficialPosition(OfficialRole.Umpire);
+            Vector3 djSpot = officials.OfficialPosition(OfficialRole.DownJudge);
+            Require(MathF.Abs(umpireSpot.X - expectedNewLosX) < 1.5f && MathF.Abs(djSpot.X - expectedNewLosX) < 1.5f,
+                $"Officials must move to spot the ball at new LOS between plays (expectedLosX={expectedNewLosX}, umpireX={umpireSpot.X}, djX={djSpot.X}).");
+
+            // Capsule fallback check.
+            officials.SetCapsuleFallback(true);
+            Require(officials.UseCapsuleFallback, "SetCapsuleFallback(true) must enable capsule mode.");
+            foreach (OfficialRole role in Enum.GetValues<OfficialRole>())
+            {
+                Require(officials.OfficialUsesCapsule(role),
+                    $"{role} must switch to capsule fallback when SetCapsuleFallback(true) is called.");
+            }
+
+            officials.Sync(tdSnap, samplePlaySnap, dt);
+            Require(officials.ActiveSignal == OfficialSignal.Touchdown,
+                "Signals must remain active in capsule fallback mode.");
+
+            officials.SetCapsuleFallback(false);
+            Require(!officials.UseCapsuleFallback, "SetCapsuleFallback(false) must restore stylized geometry.");
+            foreach (OfficialRole role in Enum.GetValues<OfficialRole>())
+            {
+                Require(!officials.OfficialUsesCapsule(role),
+                    $"{role} must restore stylized procedural geometry when SetCapsuleFallback(false) is called.");
+            }
+
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_OFFICIALS_CHECK_OK crew={officials.CrewCount} min_cam_clearance={minCameraClearance:F2} max_ball_dx={maxBallMoveX:F2} real_signals={observedRealSignals.Count}"));
+        }
+        finally
+        {
+            host.RemoveChild(officials);
+            officials.QueueFree();
+        }
+    }
+
+    private static Vector3 ResolveCarrierOrBallWorld(MatchSnapshot playSnap, float losX)
+    {
+        if (playSnap.Passing is { } passing)
+        {
+            if (passing.Ball.Owner is { } ownerId)
+            {
+                foreach (PlayerSnapshot player in playSnap.Players)
+                {
+                    if (player.PlayerId == ownerId)
+                    {
+                        Vector3 p = PracticeField.Point(player.PositionMeters);
+                        return new Vector3(p.X, 1.0f, p.Z);
+                    }
+                }
+            }
+
+            Vector3 b = PracticeField.Point(passing.Ball.PositionMeters);
+            return new Vector3(b.X, Math.Clamp(b.Y, 0.8f, 2.0f), b.Z);
+        }
+
+        return new Vector3(losX, 1.0f, 0f);
+    }
+
+    private static PlayCameraPose StepDefaultCamera(
+        PlayCameraRig rig,
+        ExhibitionSnapshot snap,
+        MatchSnapshot playSnap,
+        float losX,
+        int attackSign,
+        double dt)
+    {
+        var subjects = new Vector3[playSnap.Players.Count];
+        Vector3 controlledFocus = Vector3.Zero;
+        Vector3? ballOwnerFocus = null;
+        bool ownerIsDefense = false;
+        PlayerId? owner = playSnap.Passing?.Ball.Owner;
+
+        for (int i = 0; i < playSnap.Players.Count; i++)
+        {
+            PlayerSnapshot p = playSnap.Players[i];
+            Vector3 world = PracticeField.Point(p.PositionMeters);
+            subjects[i] = new Vector3(world.X, 1.0f, world.Z);
+            if (p.PlayerId.Value == 1)
+            {
+                controlledFocus = subjects[i];
+            }
+
+            if (owner is { } ownerId && p.PlayerId == ownerId)
+            {
+                ballOwnerFocus = subjects[i];
+                ownerIsDefense = p.TeamId.Value == 2;
+            }
+        }
+
+        BallSnapshot? ball = playSnap.Passing?.Ball;
+        Vector3 ballPos = ball is { } b ? PracticeField.Point(b.PositionMeters) : new Vector3(losX, 0.2f, 0f);
+        Vector3? passLandingPos = playSnap.Passing is { } pSnap &&
+            (pSnap.Ball.Phase == BallPhase.InFlight || pSnap.Diagnostics.Outcome != PassOutcome.None) &&
+            PassingVisualMath.IsFinite(pSnap.Diagnostics.PredictedLandingMeters)
+            ? PracticeField.Point(pSnap.Diagnostics.PredictedLandingMeters)
+            : null;
+        bool isPreSnap = snap.Phase == ExhibitionPhase.PreSnap;
+        var ctx = new PlayCameraContext(
+            IsPreSnap: isPreSnap,
+            PlayingDefense: false,
+            ControlledPlayer: owner ?? new PlayerId(1),
+            BallOwner: owner,
+            BallPhase: ball?.Phase ?? BallPhase.Possessed,
+            BallPosition: ballPos,
+            PassTargetPosition: null,
+            PreSnapDistance: GameplayFeelConfig.Default.PreSnapDistanceMeters,
+            PreSnapPitch: GameplayFeelConfig.Default.PreSnapPitchDegrees,
+            SmoothingHz: GameplayFeelConfig.Default.CameraSmoothingHz,
+            ShakeEnabled: false,
+            ShakeIntensity: 0f,
+            LineOfScrimmageX: losX,
+            AttackSign: attackSign,
+            IsDeadBall: snap.Phase == ExhibitionPhase.DeadBall,
+            InspectingPlayArt: false,
+            PassOutcome: playSnap.Passing?.Diagnostics.Outcome ?? PassOutcome.None,
+            PassLandingPosition: passLandingPos,
+            BallOwnerIsDefense: ownerIsDefense);
+
+        return rig.Step(
+            in ctx,
+            ballOwnerFocus ?? controlledFocus,
+            ballOwnerFocus,
+            subjects,
+            subjects,
+            GameplayFeelConfig.Default.FollowDistanceMeters,
+            GameplayFeelConfig.Default.FollowPitchDegrees,
+            aspect: 16f / 9f,
+            elapsedSeconds: (float)dt,
+            snap: false,
+            paused: false);
+    }
+
+    private static bool IsFinite(Vector3 v) =>
+        float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
     private static bool MatchesScaledHue(Color actual, Color reference)
     {
