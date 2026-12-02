@@ -36,6 +36,7 @@ internal static class ContactChecks
         CheckFootPlant(riggedActor);
         CheckBallGrip(view.Ball, riggedActor);
         CheckAnimationBlends(view.Ball, riggedActor);
+        CheckBallCarry(view.Ball, riggedActor);
         CheckCarrierAnimations(riggedActor);
         CheckPairedHands(riggedActor, view.Actors.Values.Skip(1).First());
         CheckImpactMotion(riggedActor);
@@ -965,6 +966,160 @@ internal static class ContactChecks
         actor.Reset();
         GD.Print(FormattableString.Invariant(
             $"OPENGRIDIRON_ANIMATION_BLENDS_OK release_gap_s={worstMarkerGap:F3} palm_step_m={worstPalmStep:F3} palm_jerk_m={worstPalmJerk:F3} seek_pop_jerk_m={popJerk:F3} pocket_gap_m={pocketGap:F3} hold_step_m={worstBallStep:F3} reach_gap_s={reachGap:F3}"));
+    }
+
+    /// <summary>
+    /// High-and-tight carry across the run cycle, cuts, the brake plant and contact protect poses: the ball stays at
+    /// the same place against the ribs relative to the chest, is locked along the carrying forearm with the hand
+    /// over its nose, does not sink into the torso, and moves without one-tick jumps.
+    /// </summary>
+    private static void CheckBallCarry(PassingBallVisual football, ContactActor actor)
+    {
+        const double step = 1.0 / 60;
+        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+        PlayerHands hands = actor.Hands ?? throw new InvalidOperationException("Expected the PracticeHumanoid hands.");
+        Skeleton3D skeleton = hands.Skeleton;
+        int chest = skeleton.FindBone("Chest");
+        int elbowBone = skeleton.FindBone("Forearm.R");
+        int wristBone = skeleton.FindBone("HandSocket.R");
+        bool wasPasser = hands.Passer;
+        hands.Passer = false;
+        actor.Reset();
+        football.Reset();
+        Vector3 proxy = actor.Root.GlobalPosition + Vector3.Up * (actor.Height * 0.58f);
+        var held = new PassingSnapshot(new BallSnapshot(new FootballId(1), BallPhase.Possessed, actor.PlayerId,
+                new NumVector3(proxy.X, -proxy.Z, proxy.Y), NumVector3.Zero, System.Numerics.Quaternion.Identity,
+                NumVector3.Zero), new SimulationTick(1), default);
+
+        // Ball centre in the chest's rest frame, skeleton units.
+        Vector3 ChestLocal(Vector3 world)
+        {
+            Transform3D pose = skeleton.GetBoneGlobalPose(chest);
+            Basis turn = pose.Basis * skeleton.GetBoneGlobalRest(chest).Basis.Inverse();
+            return turn.Inverse() * (skeleton.ToLocal(world) - pose.Origin);
+        }
+
+        // Distance from the ball surface into the torso, modelled as the rib-height ellipse measured on the mesh
+        // (0.16 m half-width, 0.11 m half-depth about a centre 0.04 m ahead of the spine).
+        static float Penetration(Vector3 local)
+        {
+            var flat = new Vector2(local.X / 0.16f, (local.Z - 0.04f) / 0.11f);
+            float r = flat.Length();
+            float radial = new Vector2(local.X, local.Z - 0.04f).Length();
+            float outside = r > 1e-4f ? radial * (1 - 1 / r) : -0.11f;
+            return 0.085f - outside;
+        }
+
+        string? Animation(string clip) => player.GetAnimationList().FirstOrDefault(name =>
+            name == clip || name.EndsWith("/" + clip, StringComparison.Ordinal));
+
+        var locals = new List<Vector3>();
+        float worstLock = 0;
+        float worstPenetration = float.MinValue;
+        float worstNose = 0;
+        float worstJerk = 0;
+        string worstAt = string.Empty;
+        string jerkAt = string.Empty;
+        foreach (string clip in new[] { "Walk", "Jog", "Run", "Sprint", "CutLeft", "CutRight", "Brake" })
+        {
+            if (Animation(clip) is not { } name)
+            {
+                continue;
+            }
+
+            player.Play(name, 0);
+            double length = player.CurrentAnimationLength;
+            var path = new List<Vector3>();
+            int samples = (int)Math.Ceiling(length / step);
+            for (int frame = -12; frame < samples; frame++)
+            {
+                // Twelve settling frames let the tuck ease in before sampling the loop.
+                player.Seek(Math.Max(0, frame) * step, update: true);
+                football.Update(held, held, new SimulationTick(1), 1, step, hands, clip, actor.Height);
+                hands._ProcessModificationWithDelta(step);
+                skeleton.EmitSignal(Skeleton3D.SignalName.SkeletonUpdated);
+                if (frame < 0)
+                {
+                    continue;
+                }
+
+                Transform3D ball = hands.HeldBallPose();
+                Vector3 elbow = skeleton.ToGlobal(skeleton.GetBoneGlobalPose(elbowBone).Origin);
+                Vector3 wrist = skeleton.ToGlobal(skeleton.GetBoneGlobalPose(wristBone).Origin);
+                Vector3 along = (wrist - elbow).Normalized();
+                Vector3 offset = ball.Origin - elbow;
+                float lockGap = MathF.Abs((offset - along * offset.Dot(along)).Length() - 0.06f);
+                Vector3 local = ChestLocal(ball.Origin);
+                float penetration = Penetration(local);
+                float nose = hands.Palm(right: true).DistanceTo(ball.Origin + ball.Basis.Z.Normalized() * 0.12f);
+                worstLock = MathF.Max(worstLock, lockGap);
+                worstNose = MathF.Max(worstNose, nose);
+                if (penetration > worstPenetration)
+                {
+                    worstPenetration = penetration;
+                    worstAt = FormattableString.Invariant($"{clip} t={frame * step:F2}");
+                }
+
+                locals.Add(local);
+                // Relative to the chest: authored plants lurch the whole torso, the ball must not move on it.
+                path.Add(ChestLocal(football.Root.GlobalPosition));
+            }
+
+            for (int i = 2; i < path.Count; i++)
+            {
+                float jerk = (path[i] - 2 * path[i - 1] + path[i - 2]).Length();
+                if (jerk > worstJerk)
+                {
+                    worstJerk = jerk;
+                    jerkAt = FormattableString.Invariant($"{clip} t={i * step:F2}");
+                }
+            }
+        }
+
+        Require(locals.Count > 0 && hands.TuckWeight > 0.99f, "The running carry settles into the forearm tuck.");
+        Vector3 mean = locals.Aggregate(Vector3.Zero, (sum, point) => sum + point) / locals.Count;
+        float spread = locals.Max(point => point.DistanceTo(mean));
+        Require(mean.X < -0.1f && mean.Z > 0.05f && mean.Y is > 0f and < 0.25f,
+            $"The tuck sits at the front of the right ribs below the pec. Chest-local mean={mean}.");
+        Require(spread < 0.08f, $"The tucked ball stays put against the chest through runs and cuts. Spread={spread:F3} m.");
+        Require(worstLock < 0.02f, $"The ball is locked along the carrying forearm. Gap={worstLock:F3} m.");
+        Require(worstNose < 0.1f, $"The hand covers the nose of the ball. Gap={worstNose:F3} m.");
+        Require(worstPenetration < 0.035f,
+            $"The tucked ball rests against the ribs without sinking in. Penetration={worstPenetration:F3} m at {worstAt}.");
+        Require(worstJerk < 0.03f,
+            $"The tucked ball moves on the chest without one-tick jumps. Second difference={worstJerk:F3} m at {jerkAt}.");
+
+        // Contact: wrapped or protecting carriers use the authored protect pose; the ball must stay out of the torso.
+        float protectPenetration = float.MinValue;
+        foreach (string contactClip in new[] { ContactAnimationPlan.CarryProtect, ContactAnimationPlan.Stumble })
+        {
+            if (Animation(contactClip) is not { } protect)
+            {
+                continue;
+            }
+
+            player.Play(protect, 0);
+            for (int frame = 0; frame < 30; frame++)
+            {
+                player.Seek(frame * player.CurrentAnimationLength / 30, update: true);
+                football.Update(held, held, new SimulationTick(1), 1, step, hands, contactClip, actor.Height);
+                hands._ProcessModificationWithDelta(step);
+                skeleton.EmitSignal(Skeleton3D.SignalName.SkeletonUpdated);
+                if (frame >= 12)
+                {
+                    protectPenetration = MathF.Max(protectPenetration,
+                        Penetration(ChestLocal(hands.HeldBallPose().Origin)));
+                }
+            }
+        }
+
+        Require(protectPenetration < 0.035f,
+            $"A wrapped carrier covers the tucked ball instead of sinking it into the torso. Penetration={protectPenetration:F3} m.");
+        hands.Passer = wasPasser;
+        football.Reset();
+        actor.Reset();
+        GD.Print(FormattableString.Invariant(
+            $"OPENGRIDIRON_BALL_CARRY_OK samples={locals.Count} chest_mean_m=({mean.X:F3},{mean.Y:F3},{mean.Z:F3}) spread_m={spread:F3} forearm_gap_m={worstLock:F3} nose_gap_m={worstNose:F3} penetration_m={worstPenetration:F3} protect_penetration_m={protectPenetration:F3} jerk_m={worstJerk:F3}"));
     }
 
     private static void CheckCarrierAnimations(ContactActor actor)

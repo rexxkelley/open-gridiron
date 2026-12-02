@@ -118,6 +118,16 @@ internal sealed partial class AnimationReview : Node3D
         _caption.AddThemeConstantOverride("outline_size", 6);
         layer.AddChild(_caption);
         _script = BuildScript();
+        string[] args = OS.GetCmdlineUserArgs();
+        int beatsAt = Array.IndexOf(args, "--beats");
+        if (beatsAt >= 0 && beatsAt + 1 < args.Length && args[beatsAt + 1].Split('-') is [var from, var to] &&
+            int.TryParse(from, out int first) && int.TryParse(to, out int last) && first >= 1 && last >= first)
+        {
+            // A contiguous slice for quick iteration; the first beat starts a fresh section.
+            _script = _script.Skip(first - 1).Take(last - first + 1).ToList();
+            _script[0] = _script[0] with { NewSection = true };
+        }
+
         GD.Print(FormattableString.Invariant(
             $"OPENGRIDIRON_ANIM_REVIEW_START beats={_script.Count} seconds={_script.Sum(beat => beat.Seconds):F1} angle={(_alternate ? "alt" : "primary")} rig={_actor.RigSource}"));
     }
@@ -556,6 +566,9 @@ internal sealed partial class AnimationReview : Node3D
                 Move: t => Toward(0.15f, 1),
                 Start: () => GiveBall(),
                 Tick: t => { if (_ballState == BallState.Held && t >= 1.1) { Throw(PassStyle.Touch, 0.30); } }),
+            new("Scramble: pocket to tuck and run", 2.2, 60, 120, "QB",
+                Move: t => Toward(t < 0.4 ? 0 : 1, 0, sprint: t > 1.0),
+                Start: () => GiveBall()),
             new("Handoff: take and tuck", 1.5, 90, 30, "RB", NewSection: true,
                 Move: t => Toward(t < 0.2 ? 0.3f : 0.7f, 0),
                 Tick: t =>
@@ -596,7 +609,10 @@ internal sealed partial class AnimationReview : Node3D
                 Tick: t => { if (_ballState == BallState.None && t >= 0.4) { PassTo(0.9f, 2.35f, new NVector3(-15, 3, 0), CatchKind.High); } }),
             new("Catch low", 1.9, 30, 150, "WR", NewSection: true, Move: t => Toward(t < 0.6 ? 0.35f : 0, 0),
                 Tick: t => { if (_ballState == BallState.None && t >= 0.4) { PassTo(0.8f, 0.45f, new NVector3(-13, 3, 0), CatchKind.Low); } }),
-            new("Tackle: wrap, physics finish", 2.2, 90, 20, "LB", NewSection: true, Move: t => Toward(t < 0.35 ? 0.4f : 0, 0),
+            new("Return: field the kick, tuck and run", 2.6, 30, 90, "KR", NewSection: true,
+                Move: t => Toward(t < 1.0 ? 0 : 1, 0, sprint: t > 1.5),
+                Tick: t => { if (_ballState == BallState.None && t >= 0.1) { PassTo(0.8f, 1.35f, new NVector3(12, 2, 14), CatchKind.None); } }),
+            new("Tackle: wrap, physics finish", 2.2, 90, -90, "LB", NewSection: true, Move: t => Toward(t < 0.35 ? 0.4f : 0, 0),
                 Start: () => { PlacePartner(2.6f, "RB"); GiveBall(partner: true); },
                 Tick: t =>
                 {
@@ -619,7 +635,7 @@ internal sealed partial class AnimationReview : Node3D
                             _previous.Players[0], carrier);
                     }
                 }),
-            new("Tackle: carrier gets up", 1.9, 90, 20, "LB",
+            new("Tackle: carrier gets up", 1.9, 90, -90, "LB",
                 Start: () =>
                 {
                     _finish = null;
