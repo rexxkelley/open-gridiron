@@ -2,6 +2,24 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-11 — Contact part 1 + plan-stage split (D-080)
+
+**Paths:**
+- C#: `src/OpenGridiron.Simulation/**` (diagnostic hooks only, hash-neutral), `src/OpenGridiron.Cli/Golden*`, `tests/OpenGridiron.Tests/Golden/**`, `playlab/goldens/**`, `docs/golden-format.md`.
+- Rust: `playlab-core/src/contact/**` (new) and `lib.rs` (module line), plus the CLI files `contact_cmd.rs` (new), `replay_cmd.rs` and `main.rs`; also `playlab/README.md`.
+
+Commit with the `phase2:` prefix, staging explicit paths only.
+
+1. **Plan-stage split.** Plan-stage math from defense planning (`DefenseCoordination` and friends) is tagged stage **5** (PlanDefense). Offense and other planning stays stage 0. This must be hash-neutral. Update the trace docs; `replay-stages` must keep ignoring 0 and 5. Regenerate as **corpus v6** with the same seeds, twice for reproducibility.
+2. **C# Tier-1 vectors with math tape and draw logs**, each covering every declared branch:
+   - `ContactGeometry.Detect`: 3 mm slop, start-overlap, sweep, graze/reach, fraction ordering, swept discs at mixed radii. About 200 cases.
+   - The passive `ContactSolver`: 4 passes, restitution threshold, traction cap, KE guard. About 100 cases.
+   - `ContestedCatching.Resolve`, including the fixed simultaneous group (D-073). About 150 cases.
+   - `Fumbles.EvaluateThrowHit` and `Fumbles.Recovery`. About 80 cases.
+3. **Rust ports**, bit-exact under TapeMath, with no allocation and with the fixed-capacity manifold buffer sized for the worst case (231 pairs; D-018). CLI checks: `contact-vectors` for each file, and they must be bit-exact on outputs, draws and branches.
+
+**Gates:** all Rust gates, `replay-stages` v6 at 148/148, all older vector commands, and the full Release `dotnet test`.
+
 ## P2-9 — Coverage v2 interpreter (module 2.6 behavior)
 
 **Paths:** `playlab-core/src/coverage/**`, `playlab-core/src/lib.rs` (module lines only), `playlab/content/coverages/**`, `docs/coverage-v2.md` (append "implemented as" notes only). Commit with the `phase2:` prefix, staging explicit paths only. Another agent edits other `playlab-core` files, the CLI, `src/` and `tests/`.
