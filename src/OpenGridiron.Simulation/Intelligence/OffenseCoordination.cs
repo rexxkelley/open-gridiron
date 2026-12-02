@@ -224,21 +224,22 @@ internal static class OffenseCoordination
         }
 
         // 5. Sequential progression read: evaluate primary routes in concept progression order
-        //    Number of reads unlocked scales smoothly with elapsed ticks after firstReadTick.
+        //    Number of reads unlocked scales smoothly with elapsed ticks after firstReadTick, up to every primary.
+        Span<int> progressionSlots = stackalloc int[5];
+        int primaryCount = BuildProgressionOrder(offense, seed, progressionSlots);
+        int readCap = Math.Max(1, primaryCount);
         int progressionDwell = Math.Clamp((int)MathF.Round(24f - 10f * qbProfile.ReactionSpeed), 12, 24);
         int elapsedReadTicks = Math.Max(0, tick - firstReadTick);
-        int unlockedReads = urgentPressure ? 4 : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, 4);
+        int unlockedReads = urgentPressure ? readCap : Math.Clamp(1 + elapsedReadTicks / progressionDwell, 1, readCap);
 
         // Post-snap safety read: with no deep safety the ball must come out now, so every
         // read is live at once; otherwise the shell shows where the coverage is thin.
         SafetyRead safeties = ReadSafeties(previous, qb);
         if (safeties == SafetyRead.Zero)
         {
-            unlockedReads = 4;
+            unlockedReads = readCap;
         }
 
-        Span<int> progressionSlots = stackalloc int[5];
-        int primaryCount = BuildProgressionOrder(offense, seed, progressionSlots);
         int evaluateCount = Math.Min(primaryCount, unlockedReads);
         float meanQuality = MeanReceiverQuality(catches, progressionSlots[..primaryCount]);
 
