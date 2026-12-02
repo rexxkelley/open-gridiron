@@ -219,7 +219,6 @@ mod tests {
     use super::*;
 
     const LOCOMOTION: &str = include_str!("../../../goldens/vectors/locomotion.json");
-    const NUMERICS: &str = include_str!("../../../goldens/vectors/numerics.json");
 
     #[test]
     fn committed_locomotion_vectors_pass() {
@@ -246,29 +245,5 @@ mod tests {
         let bad = mutated(|c| c["branches"] = serde_json::json!(["NearRest"]));
         let err = verify(&bad).unwrap_err();
         assert!(err.contains("branch mismatch rest"), "{err}");
-    }
-
-    /// `Vec2::clamp` (.NET `Vector2.Clamp`) is bit-exact on every numerics.json row.
-    #[test]
-    fn vec2_clamp_matches_numerics_vectors() {
-        let doc: Value = serde_json::from_str(NUMERICS).unwrap();
-        let t = &doc["table"];
-        let (min, max) = (
-            vec2(&t["clampMinimum"]).unwrap(),
-            vec2(&t["clampMaximum"]).unwrap(),
-        );
-        let cases = t["cases"].as_array().unwrap();
-        for case in cases {
-            let a = vec2(&case["a"]).unwrap();
-            let want = vec2(&case["vector2"]["clamp"]).unwrap();
-            let got = a.clamp(min, max);
-            assert_eq!(
-                (got.x.to_bits(), got.y.to_bits()),
-                (want.x.to_bits(), want.y.to_bits()),
-                "{}",
-                case["branch"]
-            );
-        }
-        assert!(cases.len() >= 87);
     }
 }

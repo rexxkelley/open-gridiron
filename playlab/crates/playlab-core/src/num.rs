@@ -89,7 +89,8 @@ min_max_cs!(min_cs, max_cs, f64);
 min_max_cs!(min_csf, max_csf, f32);
 
 /// `Math.Clamp`: panics if `min > max` (C# throws `ArgumentException`).
-/// A NaN `value` is returned unchanged, as in C#.
+/// A NaN `value` is returned unchanged and a NaN bound is never selected nor rejected, as in C#
+/// (see `min_max_clamp_match_dotnet_nan_and_infinity`).
 #[inline]
 pub fn clamp_cs<T: PartialOrd + Copy + core::fmt::Debug>(value: T, min: T, max: T) -> T {
     if min > max {
@@ -156,7 +157,7 @@ impl Vec2 {
 /// `return Min(Max(value, min), max);` ("We must follow HLSL behavior in the case user specified min
 /// value is bigger than max value"). So no min <= max check, and per-component `Max`/`Min` with the
 /// IEEE 754:2019 semantics of [`max_csf`]/[`min_csf`]. Checked bit-exact against the `clamp` rows of
-/// numerics.json by `playlab-cli`'s `vec2_clamp_matches_numerics_vectors` test.
+/// numerics.json by `playlab-cli numerics-vectors`.
 impl Vec2 {
     pub const ZERO: Self = Self::new(0.0, 0.0);
 
@@ -526,6 +527,63 @@ mod tests {
         assert_eq!(clamp_cs(0.25f32, 0.0, 1.0), 0.25);
         assert_eq!(clamp_cs(3, 3, 3), 3);
         assert!(clamp_cs(f32::NAN, 0.0, 1.0).is_nan());
+    }
+
+    // `Math.Min/Max/Clamp` and `MathF.Min/Max`/`Math.Clamp(float)` with NaN and ±Inf operands,
+    // observed on .NET 10.0.3 x64 (all 36 min/max pairs and 42 clamp rows of a probe over
+    // {NaN, +Inf, -Inf, 1, -0, 0}). `N` is `double.NaN` (0xfff8000000000000), whose f32 cast is
+    // `float.NaN` (0xffc00000); the f32 results were the casts of the f64 results in every row.
+    // Math.Clamp (Math.cs, release/10.0) is `if (min > max) throw; if (value < min) return min;
+    // else if (value > max) return max; return value;`, so a NaN bound never throws and never
+    // wins a comparison.
+    #[test]
+    fn min_max_clamp_match_dotnet_nan_and_infinity() {
+        const N: f64 = f64::from_bits(0xfff8_0000_0000_0000);
+        const P: f64 = f64::INFINITY;
+        const M: f64 = f64::NEG_INFINITY;
+        let same64 = |got: f64, want: f64| got.to_bits() == want.to_bits();
+        let same32 = |got: f32, want: f64| got.to_bits() == (want as f32).to_bits();
+        #[rustfmt::skip]
+        let min_max: [(f64, f64, f64, f64); 36] = [
+            (N, N, N, N), (N, P, N, N), (N, M, N, N), (N, 1.0, N, N), (N, -0.0, N, N),
+            (N, 0.0, N, N), (P, N, N, N), (P, P, P, P), (P, M, M, P), (P, 1.0, 1.0, P),
+            (P, -0.0, -0.0, P), (P, 0.0, 0.0, P), (M, N, N, N), (M, P, M, P), (M, M, M, M),
+            (M, 1.0, M, 1.0), (M, -0.0, M, -0.0), (M, 0.0, M, 0.0), (1.0, N, N, N),
+            (1.0, P, 1.0, P), (1.0, M, M, 1.0), (1.0, 1.0, 1.0, 1.0), (1.0, -0.0, -0.0, 1.0),
+            (1.0, 0.0, 0.0, 1.0), (-0.0, N, N, N), (-0.0, P, -0.0, P), (-0.0, M, M, -0.0),
+            (-0.0, 1.0, -0.0, 1.0), (-0.0, -0.0, -0.0, -0.0), (-0.0, 0.0, -0.0, 0.0),
+            (0.0, N, N, N), (0.0, P, 0.0, P), (0.0, M, M, 0.0), (0.0, 1.0, 0.0, 1.0),
+            (0.0, -0.0, -0.0, 0.0), (0.0, 0.0, 0.0, 0.0),
+        ];
+        for (a, b, min, max) in min_max {
+            assert!(
+                same64(min_cs(a, b), min) && same64(max_cs(a, b), max),
+                "{a} {b}"
+            );
+            let (x, y) = (a as f32, b as f32);
+            assert!(
+                same32(min_csf(x, y), min) && same32(max_csf(x, y), max),
+                "{a} {b}"
+            );
+        }
+        #[rustfmt::skip]
+        let clamp: [(f64, f64, f64, f64); 42] = [
+            (N, M, P, N), (N, N, 1.0, N), (N, -1.0, N, N), (N, N, N, N), (N, P, P, N),
+            (N, M, M, N), (N, -1.0, 1.0, N), (P, M, P, P), (P, N, 1.0, 1.0), (P, -1.0, N, P),
+            (P, N, N, P), (P, P, P, P), (P, M, M, M), (P, -1.0, 1.0, 1.0), (M, M, P, M),
+            (M, N, 1.0, M), (M, -1.0, N, -1.0), (M, N, N, M), (M, P, P, P), (M, M, M, M),
+            (M, -1.0, 1.0, -1.0), (1.0, M, P, 1.0), (1.0, N, 1.0, 1.0), (1.0, -1.0, N, 1.0),
+            (1.0, N, N, 1.0), (1.0, P, P, P), (1.0, M, M, M), (1.0, -1.0, 1.0, 1.0),
+            (-0.0, M, P, -0.0), (-0.0, N, 1.0, -0.0), (-0.0, -1.0, N, -0.0), (-0.0, N, N, -0.0),
+            (-0.0, P, P, P), (-0.0, M, M, M), (-0.0, -1.0, 1.0, -0.0), (0.0, M, P, 0.0),
+            (0.0, N, 1.0, 0.0), (0.0, -1.0, N, 0.0), (0.0, N, N, 0.0), (0.0, P, P, P),
+            (0.0, M, M, M), (0.0, -1.0, 1.0, 0.0),
+        ];
+        for (x, lo, hi, want) in clamp {
+            assert!(same64(clamp_cs(x, lo, hi), want), "clamp({x}, {lo}, {hi})");
+            let got = clamp_cs(x as f32, lo as f32, hi as f32);
+            assert!(same32(got, want), "clamp({x}, {lo}, {hi}) f32");
+        }
     }
 
     #[test]

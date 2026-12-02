@@ -16,14 +16,17 @@ const PINNED_SEEDED: [u64; SEEDS.len()] = [
     0x4ba5958d4353a32f,
 ];
 
-// Digests of the full buffer (seeded + edge rows), recorded in P1-E. A change here means the
-// workload, the toolchain or libm changed results: treat it as a review item.
+// Digests of the full buffer (seeded + edge + NaN/±Inf + ball rows), re-pinned in P2-4 when the
+// NaN/±Inf `min_cs`/`max_cs`/`clamp_cs` rows and the ball-step scenarios were appended (D-060).
+// P1-E values, over seeded + edge rows only: 2a4de7df0f807f19, b81b2972faf003f7,
+// fa44942f8784db8c, d65a541b57a305f4, 450d8135481c302a. A change here means the workload, the
+// toolchain or libm changed results: treat it as a review item.
 const PINNED: [u64; SEEDS.len()] = [
-    0x2a4de7df0f807f19,
-    0xb81b2972faf003f7,
-    0xfa44942f8784db8c,
-    0xd65a541b57a305f4,
-    0x450d8135481c302a,
+    0x14842e30f410a335,
+    0x9644212c40f204b3,
+    0x47e260e13f2fb7b4,
+    0x5bda8b9fdac58f1c,
+    0xfe6994bd05e2e2b2,
 ];
 
 #[test]

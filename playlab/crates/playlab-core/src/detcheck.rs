@@ -3,8 +3,9 @@
 //! bytes. Each result is one operation; [`Workload::ops`] maps byte offsets back to operations so
 //! a native/wasm diff can name the first divergent one.
 
+use crate::ball::{self, BallPhase, BallSnapshot, FootballProperties};
 use crate::num::*;
-use crate::rng::{DrawSite, SplitMix64};
+use crate::rng::SplitMix64;
 use alloc::vec::Vec;
 
 /// RNG draws per workload run.
@@ -56,17 +57,20 @@ pub fn canonical_bytes(seed: u64) -> Vec<u8> {
 }
 
 /// 10k draws plus mixed `num` and Vec math, then fixed edge rows (subnormals, ±0, zero-length
-/// normalize, huge/tiny magnitudes, lerp edge values), as little-endian raw bits. NaN is
-/// canonicalized, since wasm does not guarantee NaN payloads.
+/// normalize, huge/tiny magnitudes, lerp edge values), NaN/±Inf rows for the C#-semantics
+/// wrappers and fixed ball-step scenarios, as little-endian raw bits. NaN is canonicalized, since
+/// wasm does not guarantee NaN payloads.
 pub fn workload(seed: u64) -> Workload {
     let mut w = Writer {
-        bytes: Vec::with_capacity(DRAWS / 4 * 240 + 16 * 1024),
-        ops: Vec::with_capacity(DRAWS / 4 * 44 + 1024),
+        bytes: Vec::with_capacity(DRAWS / 4 * 240 + 64 * 1024),
+        ops: Vec::with_capacity(DRAWS / 4 * 44 + 8 * 1024),
         row: 0,
     };
     seeded_rows(&mut w, seed);
     let seeded_len = w.bytes.len();
     edge_rows(&mut w);
+    nonfinite_rows(&mut w);
+    ball_rows(&mut w);
     Workload {
         bytes: w.bytes,
         ops: w.ops,
@@ -110,10 +114,10 @@ impl Writer {
 fn seeded_rows(w: &mut Writer, seed: u64) {
     let mut rng = SplitMix64::new(seed);
     for _ in 0..DRAWS / 4 {
-        let raw = rng.next_u64(DrawSite::Detcheck, None);
-        let u = rng.next_unit_interval(DrawSite::Detcheck, None);
-        let v = rng.next_unit_interval(DrawSite::Detcheck, None);
-        let wv = rng.next_unit_interval(DrawSite::Detcheck, None);
+        let raw = rng.next_raw();
+        let u = rng.next_unit_interval_raw();
+        let v = rng.next_unit_interval_raw();
+        let wv = rng.next_unit_interval_raw();
         let x = u * 20.0 - 10.0;
         w.u64("draw", raw);
 
@@ -310,6 +314,176 @@ fn edge_rows(w: &mut Writer) {
     }
 }
 
+/// Operands for the NaN/±Inf rows (D-060). Each ordered pair goes through `min_cs`/`max_cs` and
+/// each value through `clamp_cs` with every [`CLAMP_BOUNDS`] pair, in f64 and f32. Expected .NET
+/// results are pinned by `num`'s `min_max_clamp_match_dotnet_nan_and_infinity` test.
+const NONFINITE: [f64; 6] = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1.0, -0.0, 0.0];
+
+/// Clamp bounds that never trip the `min > max` panic: infinite, NaN and degenerate ranges.
+const CLAMP_BOUNDS: [(f64, f64); 7] = [
+    (f64::NEG_INFINITY, f64::INFINITY),
+    (f64::NAN, 1.0),
+    (-1.0, f64::NAN),
+    (f64::NAN, f64::NAN),
+    (f64::INFINITY, f64::INFINITY),
+    (f64::NEG_INFINITY, f64::NEG_INFINITY),
+    (-1.0, 1.0),
+];
+
+fn nonfinite_rows(w: &mut Writer) {
+    for &a in &NONFINITE {
+        for &b in &NONFINITE {
+            w.f64("nonfinite min_cs", min_cs(a, b));
+            w.f64("nonfinite max_cs", max_cs(a, b));
+            w.f32("nonfinite min_csf", min_csf(a as f32, b as f32));
+            w.f32("nonfinite max_csf", max_csf(a as f32, b as f32));
+        }
+        for (lo, hi) in CLAMP_BOUNDS {
+            w.f64("nonfinite clamp_cs", clamp_cs(a, lo, hi));
+            w.f32(
+                "nonfinite clamp_csf",
+                clamp_cs(a as f32, lo as f32, hi as f32),
+            );
+        }
+        w.row += 1;
+    }
+}
+
+/// A fixed `ball::step` run: one row per tick (flags as a u64, then 17 f32 state fields),
+/// starting from `ball`.
+struct BallScenario {
+    ball: BallSnapshot,
+    half_extents: Vec2,
+    rate_hz: f64,
+    ticks: u32,
+}
+
+const fn loose(position: Vec3, velocity: Vec3, angular_velocity: Vec3) -> BallSnapshot {
+    BallSnapshot {
+        id: 1,
+        phase: BallPhase::Loose,
+        owner: None,
+        position,
+        velocity,
+        orientation: Quaternion::IDENTITY,
+        angular_velocity,
+    }
+}
+
+const FIELD: Vec2 = Vec2::new(60.0, 30.0);
+
+/// Flight, bounce, roll and wall contact (D-060). `ball_scenarios_cover_each_contact_kind` checks
+/// that each kind actually occurs.
+const BALL_SCENARIOS: [BallScenario; 5] = [
+    // A spiral pass (zero spin: step applies the reference spiral) that lands, bounces, rolls
+    // and settles.
+    BallScenario {
+        ball: BallSnapshot {
+            phase: BallPhase::InFlight,
+            orientation: Quaternion::new(0.0, -0.3, 0.1, 0.95),
+            ..loose(
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::new(15.0, 2.0, 9.0),
+                Vec3::ZERO,
+            )
+        },
+        half_extents: FIELD,
+        rate_hz: 60.0,
+        ticks: 300,
+    },
+    // The same throw at 30 Hz: four 1/120 s chunks leave a residual fifth chunk.
+    BallScenario {
+        ball: BallSnapshot {
+            phase: BallPhase::InFlight,
+            ..loose(
+                Vec3::new(0.0, 0.0, 2.0),
+                Vec3::new(15.0, 2.0, 9.0),
+                Vec3::ZERO,
+            )
+        },
+        half_extents: FIELD,
+        rate_hz: 30.0,
+        ticks: 60,
+    },
+    // A loose ball that hits the +y sideline in flight, then drops at the wall.
+    BallScenario {
+        ball: loose(
+            Vec3::new(0.0, 27.0, 1.5),
+            Vec3::new(2.0, 12.0, 3.0),
+            Vec3::new(0.0, 4.0, 1.0),
+        ),
+        half_extents: FIELD,
+        rate_hz: 60.0,
+        ticks: 90,
+    },
+    // A ball rolling on the ground into the +x boundary.
+    BallScenario {
+        ball: loose(
+            Vec3::new(55.0, 0.0, 0.086),
+            Vec3::new(12.0, 1.0, 0.0),
+            Vec3::new(0.0, 6.0, 0.0),
+        ),
+        half_extents: FIELD,
+        rate_hz: 60.0,
+        ticks: 60,
+    },
+    // A ball that starts outside the practice area is clamped back and stopped.
+    BallScenario {
+        ball: loose(
+            Vec3::new(61.0, -5.0, 3.0),
+            Vec3::new(4.0, 0.0, 1.0),
+            Vec3::ZERO,
+        ),
+        half_extents: FIELD,
+        rate_hz: 60.0,
+        ticks: 3,
+    },
+];
+
+fn ball_rows(w: &mut Writer) {
+    let props = FootballProperties::REFERENCE;
+    for scenario in &BALL_SCENARIOS {
+        let dt = (1.0 / scenario.rate_hz) as f32;
+        let mut ball = scenario.ball;
+        for _ in 0..scenario.ticks {
+            let Ok(s) = ball::step(ball, &props, scenario.half_extents, dt) else {
+                // Never taken (the coverage test steps every scenario without error).
+                w.u64("ball error", u64::MAX);
+                w.row += 1;
+                break;
+            };
+            ball = s.ball;
+            let flags = u64::from(s.ground_contact)
+                | u64::from(s.out_of_bounds) << 1
+                | (ball.phase as u64) << 8;
+            w.u64("ball flags", flags);
+            let o = ball.orientation;
+            for (label, x) in [
+                ("ball position.x", ball.position.x),
+                ("ball position.y", ball.position.y),
+                ("ball position.z", ball.position.z),
+                ("ball velocity.x", ball.velocity.x),
+                ("ball velocity.y", ball.velocity.y),
+                ("ball velocity.z", ball.velocity.z),
+                ("ball orientation.x", o.x),
+                ("ball orientation.y", o.y),
+                ("ball orientation.z", o.z),
+                ("ball orientation.w", o.w),
+                ("ball angular.x", ball.angular_velocity.x),
+                ("ball angular.y", ball.angular_velocity.y),
+                ("ball angular.z", ball.angular_velocity.z),
+                ("ball sweep_end.x", s.sweep_end.x),
+                ("ball sweep_end.y", s.sweep_end.y),
+                ("ball sweep_end.z", s.sweep_end.z),
+                ("ball sweep_seconds", s.sweep_seconds),
+            ] {
+                w.f32(label, x);
+            }
+            w.row += 1;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,10 +505,20 @@ mod tests {
         let edge = EDGE64.len() * 14 * 8
             + EDGE32.len() * 14 * 4
             + EDGE_VECS.len() * (13 + LERP_T.len() * 5) * 4;
-        assert_eq!(wl.bytes.len(), wl.seeded_len + edge);
+        let n = NONFINITE.len();
+        let nonfinite = n * (n * 24 + CLAMP_BOUNDS.len() * 12);
+        let ticks: usize = BALL_SCENARIOS.iter().map(|s| s.ticks as usize).sum();
+        assert_eq!(
+            wl.bytes.len(),
+            wl.seeded_len + edge + nonfinite + ticks * (8 + 17 * 4)
+        );
         assert_eq!(
             wl.ops.len(),
-            DRAWS / 4 * 44 + 30 * 14 + EDGE_VECS.len() * 53
+            DRAWS / 4 * 44
+                + 30 * 14
+                + EDGE_VECS.len() * 53
+                + n * (n * 4 + CLAMP_BOUNDS.len() * 2)
+                + ticks * 18
         );
     }
 
@@ -366,5 +550,36 @@ mod tests {
         assert_eq!(EDGE_VECS[3].length_squared(), 0.0);
         assert!(EDGE32[4].is_subnormal() && EDGE64[4].is_subnormal());
         assert!(LERP_T[6].is_subnormal() && LERP_T[7] < 1.0);
+        // No clamp row trips the `min > max` panic.
+        assert!(!CLAMP_BOUNDS.iter().any(|&(lo, hi)| lo > hi));
+    }
+
+    /// Every scenario steps without error, and together they cover in-flight travel, ground
+    /// bounce, rolling, settling, in-flight wall contact, a ground roll into the boundary and
+    /// the starts-outside clamp.
+    #[test]
+    fn ball_scenarios_cover_each_contact_kind() {
+        let props = FootballProperties::REFERENCE;
+        let radius = props.radius_meters;
+        let mut seen = [false; 7];
+        for (i, scenario) in BALL_SCENARIOS.iter().enumerate() {
+            let dt = (1.0 / scenario.rate_hz) as f32;
+            let mut ball = scenario.ball;
+            for tick in 0..scenario.ticks {
+                let s = ball::step(ball, &props, scenario.half_extents, dt)
+                    .unwrap_or_else(|e| panic!("scenario {i} tick {tick}: {e:?}"));
+                let p = s.ball.position;
+                let at_wall = p.x.abs() == FIELD.x || p.y.abs() == FIELD.y;
+                seen[0] |= !s.ground_contact && !s.out_of_bounds && p.z > radius;
+                seen[1] |= s.ground_contact && s.ball.velocity.z > 0.0;
+                seen[2] |= !s.ground_contact && p.z == radius && s.ball.velocity != Vec3::ZERO;
+                seen[3] |= p.z == radius && s.ball.velocity == Vec3::ZERO && !at_wall;
+                seen[4] |= s.out_of_bounds && p.z > radius && s.sweep_seconds > 0.0;
+                seen[5] |= i == 3 && s.out_of_bounds && p.x == FIELD.x && p.z == radius;
+                seen[6] |= s.out_of_bounds && s.sweep_seconds == 0.0;
+                ball = s.ball;
+            }
+        }
+        assert_eq!(seen, [true; 7]);
     }
 }

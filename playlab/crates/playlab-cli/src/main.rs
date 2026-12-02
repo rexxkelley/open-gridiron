@@ -3,12 +3,15 @@
 //!
 //! - `rng-vectors <splitmix64.json>`: bit-exact SplitMix64 draws, unit intervals and final state.
 //! - `numerics-vectors <numerics.json>`: bit-exact `Vec2`/`Vec3` ops that core implements; the
-//!   rest are listed as skipped (D-047). Includes the quaternion and rotation-matrix rows.
+//!   rest are listed as skipped (D-047). Includes `Vector2.Clamp` and the quaternion and
+//!   rotation-matrix rows.
 //! - `libm-vectors <libm.json>`: informational ULP statistics of `num` (libm) vs .NET (D-047).
 //! - `locomotion-vectors <locomotion.json>`: `locomotion::advance` vs C# `PlayerLocomotion.Advance`
 //!   (branch sets, exact bits, max abs/ULP error per field; tolerances 1e-5 pose, 1e-9 heading).
 //! - `ball-vectors <ball.json>`: `ball::step`/`predict_position` vs C# `FootballPhysics` (phase and
 //!   contact kind, exact bits, max abs/ULP error per field; tolerances 1e-5 m, 1e-4 m/s).
+//! - `draw-sites <trace.json.gz>`: maps every draw site name in a C# golden trace onto
+//!   `rng::DrawSite`; fails on an unknown name (D-060).
 //! - `validate-plays <dir>`: validates all schema-v1 plays and prints playable subset & diagnostics.
 //! - `generate-schemas <out-dir>`: emits TypeScript (`<out-dir>/ts/`) and JSON Schemas (`<out-dir>/json/`).
 //!
@@ -23,10 +26,11 @@ use playlab_core::num::{self, Quaternion, Vec2, Vec3};
 use playlab_core::rng::{DrawSite, SplitMix64};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|ball-vectors|validate-plays|generate-schemas> <path>";
+const USAGE: &str = "usage: playlab-cli <rng-vectors|numerics-vectors|libm-vectors|locomotion-vectors|ball-vectors|draw-sites|validate-plays|generate-schemas> <path>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
                 .map_err(|e| format!("read {path}: {e}"))
                 .and_then(|text| run(&text))
         }
+        "draw-sites" => verify_draw_sites(Path::new(path)),
         "validate-plays" => schema_cmd::validate_plays(Path::new(path)),
         "generate-schemas" => schema_cmd::generate_schemas(Path::new(path)),
         _ => {
@@ -94,7 +99,7 @@ fn verify_rng_vectors(text: &str) -> Result<String, String> {
         let mut rng = SplitMix64::new(seed);
         for (j, want) in expected.iter().enumerate() {
             let want = parse_u64(want).map_err(|e| format!("{}: {e}", ctx("draws", j)))?;
-            let got = rng.next_u64(DrawSite::VectorCheck, None);
+            let got = rng.next_raw();
             if got != want {
                 return Err(format!(
                     "{}: expected {want:#018x}, got {got:#018x}",
@@ -139,9 +144,7 @@ fn verify_rng_vectors(text: &str) -> Result<String, String> {
                         .and_then(parse_hex)
                 }
                 .map_err(|e| format!("{}: {e}", ctx(key, j)))?;
-                let got = rng
-                    .next_unit_interval(DrawSite::VectorCheck, None)
-                    .to_bits();
+                let got = rng.next_unit_interval_raw().to_bits();
                 if got != want {
                     return Err(format!(
                         "{}: expected bits {want:016x}, got {got:016x}",
@@ -188,16 +191,75 @@ fn f32_at(v: &Value, key: &str) -> Result<f32, String> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// draw-sites
+
+/// Reads a golden trace (`.json.gz`, or plain `.json`) and maps every `ticks[].draws[].site` onto
+/// [`DrawSite`] by name. Fails on an unknown name, an actor outside i32 or a value outside u64.
+fn verify_draw_sites(path: &Path) -> Result<String, String> {
+    let raw = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text = if raw.starts_with(&[0x1f, 0x8b]) {
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(raw.as_slice())
+            .read_to_string(&mut text)
+            .map_err(|e| format!("gunzip {}: {e}", path.display()))?;
+        text
+    } else {
+        String::from_utf8(raw).map_err(|e| format!("{}: {e}", path.display()))?
+    };
+    draw_sites_report(&text)
+}
+
+fn draw_sites_report(text: &str) -> Result<String, String> {
+    let doc: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
+    let ticks = doc["ticks"].as_array().ok_or("missing \"ticks\" array")?;
+    let mut counts = [0usize; DrawSite::ALL.len()];
+    let mut unknown: BTreeMap<&str, usize> = BTreeMap::new();
+    for (t, tick) in ticks.iter().enumerate() {
+        let draws = tick["draws"]
+            .as_array()
+            .ok_or(format!("ticks[{t}]: missing \"draws\" array"))?;
+        for (d, draw) in draws.iter().enumerate() {
+            let at = format!("ticks[{t}].draws[{d}]");
+            let name = draw["site"]
+                .as_str()
+                .ok_or(format!("{at}: \"site\" is not a string"))?;
+            draw["actor"]
+                .as_i64()
+                .and_then(|a| i32::try_from(a).ok())
+                .ok_or(format!("{at}: \"actor\" is not an i32"))?;
+            parse_u64(&draw["value"]).map_err(|e| format!("{at}: value: {e}"))?;
+            match DrawSite::from_name(name) {
+                Some(site) => counts[site as usize] += 1,
+                None => *unknown.entry(name).or_default() += 1,
+            }
+        }
+    }
+    let total: usize = counts.iter().sum::<usize>() + unknown.values().sum::<usize>();
+    let case = doc["case"]["id"].as_str().unwrap_or("?");
+    let mut report = format!("{case}: {total} draws in {} ticks", ticks.len());
+    for (&site, &n) in DrawSite::ALL.iter().zip(&counts).filter(|(_, n)| **n > 0) {
+        report += &format!("\n  {:<24} = {:>2}  {n}", site.name(), site as u16);
+    }
+    if unknown.is_empty() {
+        Ok(report)
+    } else {
+        Err(format!("unknown draw sites {unknown:?}\n{report}"))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // numerics-vectors
 
 /// Per-case result fields that core implements; any other field is reported as skipped.
-const VEC_OPS: [&str; 6] = [
+/// `clamp` is `Vec2` only: the sim never calls `Vector3.Clamp`.
+const VEC_OPS: [&str; 7] = [
     "length",
     "lengthSquared",
     "dot",
     "distance",
     "normalize",
     "lerp",
+    "clamp",
 ];
 
 /// Table keys that carry inputs or metadata rather than op results, or are checked separately
@@ -212,7 +274,8 @@ const NUMERICS_META: [&str; 6] = [
 ];
 
 /// Bit-exact check of `table.cases[*].vector2|vector3` against `num::Vec2`/`Vec3`, with `a` and
-/// `b` as the operands and `t` the lerp weight (Vector2 uses the x/y components).
+/// `b` as the operands, `t` the lerp weight and `table.clampMinimum`/`clampMaximum` the clamp
+/// bounds (Vector2 uses the x/y components).
 fn verify_numerics_vectors(text: &str) -> Result<String, String> {
     let doc: Value = serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
     let table = doc["table"].as_object().ok_or("missing \"table\" object")?;
@@ -221,6 +284,11 @@ fn verify_numerics_vectors(text: &str) -> Result<String, String> {
         .and_then(Value::as_array)
         .filter(|c| !c.is_empty())
         .ok_or("missing or empty \"table.cases\"")?;
+    let bound = |key: &str| -> Result<Vec2, String> {
+        let v = &table.get(key).ok_or(format!("missing \"table.{key}\""))?;
+        Ok(Vec2::new(f32_at(v, "xb")?, f32_at(v, "yb")?))
+    };
+    let (clamp_min, clamp_max) = (bound("clampMinimum")?, bound("clampMaximum")?);
 
     let mut tally: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut skipped: BTreeMap<String, usize> = BTreeMap::new();
@@ -245,6 +313,8 @@ fn verify_numerics_vectors(text: &str) -> Result<String, String> {
                 .as_object()
                 .ok_or_else(|| err(format!("missing \"{dim}\"")))?;
             let vec = |v: Vec3| [v.x, v.y, v.z];
+            let c = a2.clamp(clamp_min, clamp_max);
+            let c = [c.x, c.y, 0.0];
             let (n, l) = if dim == "vector2" {
                 let (n, l) = (a2.normalize(), a2.lerp(b2, t));
                 ([n.x, n.y, 0.0], [l.x, l.y, 0.0])
@@ -263,14 +333,18 @@ fn verify_numerics_vectors(text: &str) -> Result<String, String> {
             };
             for key in res.keys().filter(|k| !k.ends_with('b')) {
                 let op = format!("{}.{key}", if dim == "vector2" { "Vec2" } else { "Vec3" });
-                if !VEC_OPS.contains(&key.as_str()) {
+                if !VEC_OPS.contains(&key.as_str()) || (dim == "vector3" && key == "clamp") {
                     *skipped.entry(op).or_default() += 1;
                     continue;
                 }
                 let mut checks = Vec::new();
                 match key.as_str() {
-                    "normalize" | "lerp" => {
-                        let got = if key == "normalize" { n } else { l };
+                    "normalize" | "lerp" | "clamp" => {
+                        let got = match key.as_str() {
+                            "normalize" => n,
+                            "lerp" => l,
+                            _ => c,
+                        };
                         for (c, comp) in comps.iter().enumerate() {
                             let want = f32_at(&case[dim][key], &format!("{comp}b")).map_err(err)?;
                             checks.push((format!("{op}.{comp}"), want, got[c]));
@@ -635,7 +709,9 @@ mod tests {
     fn committed_numerics_vectors_are_bit_exact() {
         let report = verify_numerics_vectors(NUMERICS).unwrap();
         assert!(report.contains("Vec3.lerp            87/87"), "{report}");
-        assert!(report.contains("Vec2.clamp (87)"), "{report}");
+        assert!(report.contains("Vec2.clamp           87/87"), "{report}");
+        assert!(!report.contains("Vec2.clamp ("), "{report}");
+        assert!(report.contains("Vec3.clamp (87)"), "{report}");
         for (op, n) in [
             ("Quaternion.createFromAxisAngle", 6),
             ("Quaternion.multiply", 6),
@@ -691,6 +767,53 @@ mod tests {
         }
         let bad = LIBM.replacen("\"resultb\": \"80000000\"", "\"resultb\": \"800\"", 1);
         assert!(libm_report(&bad).unwrap_err().contains("resultb"));
+    }
+
+    #[test]
+    fn draw_sites_map_known_names_and_reject_unknown() {
+        let trace = r#"{"case":{"id":"t"},"ticks":[{"draws":[]},{"draws":[
+            {"site":"QbDispersionYaw","actor":10,"value":18446744073709551615,"file":"f","line":1},
+            {"site":"FumbleRecovery","actor":-1,"value":0,"file":"f","line":2}]}]}"#;
+        let report = draw_sites_report(trace).unwrap();
+        assert!(report.starts_with("t: 2 draws in 2 ticks"), "{report}");
+        assert!(
+            report.contains("QbDispersionYaw          =  0  1"),
+            "{report}"
+        );
+        assert!(
+            report.contains("FumbleRecovery           = 10  1"),
+            "{report}"
+        );
+        let bad = trace.replace("FumbleRecovery", "Detcheck");
+        assert!(
+            draw_sites_report(&bad)
+                .unwrap_err()
+                .contains("\"Detcheck\": 1")
+        );
+        let bad = trace.replace("\"actor\":-1", "\"actor\":4294967296");
+        assert!(draw_sites_report(&bad).unwrap_err().contains("actor"));
+        assert!(draw_sites_report(r#"{"ticks":[{}]}"#).is_err());
+    }
+
+    /// `rng::DrawSite` lists the C# `DrawSite` members in declaration order, so names and
+    /// (implicit, 0-based) discriminants agree one-to-one.
+    #[test]
+    fn draw_site_enum_matches_csharp_source() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../src/OpenGridiron.Simulation/Kernel/SplitMix64.cs"
+        );
+        let source = std::fs::read_to_string(path).unwrap();
+        let body = source.split("internal enum DrawSite").nth(1).unwrap();
+        let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
+        let csharp: Vec<&str> = body
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .collect();
+        assert!(csharp.iter().all(|n| n.chars().all(char::is_alphanumeric)));
+        let rust: Vec<&str> = DrawSite::ALL.iter().map(|s| s.name()).collect();
+        assert_eq!(rust, csharp);
     }
 
     #[test]

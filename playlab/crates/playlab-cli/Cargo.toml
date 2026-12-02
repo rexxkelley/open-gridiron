@@ -12,3 +12,6 @@ playlab-core = { workspace = true, features = ["ts", "json-schema"] }
 serde_json.workspace = true
 ts-rs.workspace = true
 schemars.workspace = true
+# `draw-sites` reads .json.gz traces. Pure-Rust miniz_oxide backend; MIT OR Apache-2.0 (deps:
+# miniz_oxide, adler2, simd-adler32, crc32fast, cfg-if, all MIT-compatible).
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
