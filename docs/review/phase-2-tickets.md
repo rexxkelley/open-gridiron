@@ -2,6 +2,43 @@
 
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
+## P2-9 — Coverage v2 interpreter (module 2.6 behavior)
+
+**Paths:** `playlab-core/src/coverage/**`, `playlab-core/src/lib.rs` (module lines only), `playlab/content/coverages/**`, `docs/coverage-v2.md` (append "implemented as" notes only). Commit with the `phase2:` prefix, staging explicit paths only. Another agent edits other `playlab-core` files, the CLI, `src/` and `tests/`.
+
+1. **Interpreter.** Implement the engine primitives from `coverage-v2.md` §§ numbering, recognition, ownership and leverage, with every rule from D-077.
+   - Input: an immutable prior-tick observation: positions and velocities of all players (the kernel SoA), ball state, LOS, hash/ball spot, and ruleset.
+   - Output: per-defender `MoveIntent` plus a typed decision record (owner, receiver id, rule fired, aim point).
+   - State is a fixed-capacity struct carried between ticks: ownership, recognition dwell counters, green-dog commitment.
+   - Requirements: no allocation per tick, deterministic tie order, generic over `M: Math`.
+2. **Scenario tests** driven by synthetic offense trajectories built in tests, with no C# involvement. They cover the worked installs × 2×2 verticals, 3×1 trips, mesh and flat-wheel, for Cover 1, Cover 3 Match and Quarters, and assert:
+   - receiver ownership at specific ticks;
+   - nobody uncovered except where the doc says the coverage concedes it;
+   - leverage side;
+   - the switch only after acceptance;
+   - a red-zone compressed drop;
+   - reaction ticks varying with awareness.
+3. **Encode the remaining worked coverages** as JSON in `playlab/content/coverages/`: Cover 0, Cover 2, 2-Man, Cover 3 Sky/Cloud, Cover 6, Tampa 2, a fire zone and Robber/Bracket. All must pass the validator, plus at least one scenario test each.
+
+**Gates:** fmt, clippy -D warnings (including features), test, wasm32. Report the scenario table (coverage × concept → pass/fail) and any assumption that needed refinement.
+
+## P2-10 — Pass release, per-tick catch arbitration, post-Step ball (module 2.4c; D-075a)
+
+**Paths:**
+- C#: `src/OpenGridiron.Cli/Golden*`, `MatchRunnerDiagnostics`/`MatchRunner` (diagnostic only), `tests/OpenGridiron.Tests/Golden/**`, `playlab/goldens/**`, `docs/golden-format.md`.
+- Rust: `playlab-core/src/{passing_runtime,quarterback,catching}.rs`, `playlab-cli/src/{replay_cmd,passing_cmd}.rs`, `playlab/README.md`.
+
+Commit with the `phase2:` prefix, staging explicit paths only.
+
+1. **C# trace v5:** add the per-tick post-`Step` pre-contact ball (D-075a). It must be hash-neutral. Regenerate the corpus as v5 with the same seeds, from a scoped-clean tree, twice for reproducibility.
+2. **Rust ports:** `Quarterback.PreparationTicks`, `EstimateFlightSeconds`, `PassingRuntime.Release` (lead prediction included; port `ReceiverRoutes.Predict` only as far as Release needs it, and note what remains) and per-tick catch arbitration (`AdvanceFree` ordering, earliest fraction, then roll).
+3. **`replay-stages`:**
+   - Ball ticks compare against the post-`Step` ball, so there are no tape-only ticks.
+   - Add a `release` check: on each release tick, replay `Release` with the stage-tagged tape and compare the launched ball bit-exact.
+   - Report a case table.
+
+**Gates:** all Rust gates, plus `replay-stages` over v5 at 148/148 and the full Release `dotnet test`.
+
 ## P2-7 — QB throw planning, possession and catching (module 2.4b)
 
 **Paths:**
