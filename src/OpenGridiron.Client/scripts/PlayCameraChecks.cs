@@ -20,6 +20,7 @@ internal static class PlayCameraChecks
     public static void Run()
     {
         CheckBehindOffenseFramingAndPullback();
+        CheckTightenedLiveFraming();
         CheckStableBetweenPlayFraming();
         CheckPassTrackingThroughCatchWindowAndDeadBall();
         CheckTurnoverInterceptionAndFumbleRecovery();
@@ -150,6 +151,59 @@ internal static class PlayCameraChecks
                 }
             }
         }
+    }
+
+    /// <summary>GF-13: a live ball carrier reads at least 15% taller than under the legacy 16.5 m / 56 deg follow framing.</summary>
+    private static void CheckTightenedLiveFraming()
+    {
+        GameplayFeelConfig feel = GameplayFeelConfig.Default;
+        const float legacyFov = 56f;
+        foreach (int attackSign in new[] { 1, -1 })
+        {
+            float los = -10f * attackSign;
+            Vector3 carrier = new(los + 6f * attackSign, 1.1f, 4f);
+            var rig = new PlayCameraRig();
+            PlayCameraContext live = new(
+                IsPreSnap: false,
+                PlayingDefense: false,
+                ControlledPlayer: new PlayerId(2),
+                BallOwner: new PlayerId(2),
+                BallPhase: BallPhase.Possessed,
+                BallPosition: carrier,
+                PassTargetPosition: null,
+                PreSnapDistance: feel.PreSnapDistanceMeters,
+                PreSnapPitch: feel.PreSnapPitchDegrees,
+                SmoothingHz: feel.CameraSmoothingHz,
+                ShakeEnabled: false,
+                ShakeIntensity: 0f,
+                LineOfScrimmageX: los,
+                AttackSign: attackSign);
+            PlayCameraPose pose = rig.Step(live, carrier, carrier, ReadOnlySpan<Vector3>.Empty, ReadOnlySpan<Vector3>.Empty,
+                feel.FollowDistanceMeters, feel.FollowPitchDegrees, Aspect16x9, StepDt, snap: true, paused: false);
+
+            float pitch = Mathf.DegToRad(feel.FollowPitchDegrees);
+            Vector3 legacyOffset = new(-attackSign * MathF.Cos(pitch) * feel.FollowDistanceMeters,
+                MathF.Sin(pitch) * feel.FollowDistanceMeters, 0f);
+            Vector3 legacyPosition = pose.LookTarget + legacyOffset;
+            Basis legacyBasis = new Transform3D(Basis.Identity, legacyPosition).LookingAt(pose.LookTarget, Vector3.Up).Basis;
+            var legacy = new PlayCameraPose(legacyPosition, pose.LookTarget, legacyBasis, legacyFov, 0f, false);
+
+            float tightened = NdcHeight(pose, carrier);
+            float before = NdcHeight(legacy, carrier);
+            Require(tightened >= before * 1.15f,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"Live framing must read players >=15% larger (now {tightened:F3}, legacy {before:F3}, sign={attackSign})."));
+            RequireInFrame(pose, carrier with { Y = 1.9f }, Aspect16x9, 0.9f, 0.9f, "TightenedCarrierHead");
+            RequireCameraRelativeControls(pose.UnshakenBasis, attackSign, "TightenedLive");
+        }
+    }
+
+    private static float NdcHeight(in PlayCameraPose pose, Vector3 player)
+    {
+        bool feetVisible = PlayCameraRig.TryProjectToNdc(pose, player with { Y = 0f }, Aspect16x9, out Vector2 feet, out _);
+        bool headVisible = PlayCameraRig.TryProjectToNdc(pose, player with { Y = 1.9f }, Aspect16x9, out Vector2 head, out _);
+        Require(feetVisible && headVisible, "Player must project in front of the camera.");
+        return head.Y - feet.Y;
     }
 
     private static void CheckStableBetweenPlayFraming()

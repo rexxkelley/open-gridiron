@@ -28,6 +28,7 @@ internal static class KickCameraChecks
         ArgumentNullException.ThrowIfNull(baseSnapshot);
 
         CheckKickoffReturnFramingMath();
+        CheckReturnCameraGoalpostClearance();
         CheckPlaceKickUprightFramingMath();
         CheckLiveKickPresentationAndNextCameraHandoff(host, baseSnapshot);
         CheckKickoffHudTiming(host, baseSnapshot.Config);
@@ -183,6 +184,64 @@ internal static class KickCameraChecks
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The settled kickoff/punt return camera stays in front of the receiving goalpost for returners in the field,
+    /// keeps rear clearance for deep catches, and eases between the two without a positional jump or reorientation.
+    /// </summary>
+    private static void CheckReturnCameraGoalpostClearance()
+    {
+        var rules = new RulesetDefinition();
+        float endLine = (float)FieldDimensions.Reference.EndLineXMeters;
+        float clearX = endLine - ExhibitionKickPresentation.GoalpostClearanceMeters;
+        const float hangTime = 3.3f;
+        const float depthStep = 0.05f;
+        float settled = ExhibitionKickPresentation.StrikeSeconds + hangTime + 0.4f;
+
+        foreach (int dir in new[] { 1, -1 })
+        {
+            float line = (rules.KickoffSpotYards - 50) * (float)FootballUnits.MetersPerYard * dir;
+            FieldPoint origin = ExhibitionKickPresentation.Origin(KickKind.Kickoff, line, dir);
+            foreach (float lateral in new[] { 0f, 15f, -14.5f })
+            {
+                Vector3? previous = null;
+                for (float depth = 30f; depth <= endLine - 1.5f; depth += depthStep)
+                {
+                    var returner = new FieldPoint(depth * dir, lateral * dir, 0f);
+                    KickCameraPose pose = ExhibitionKickPresentation.SolveCameraPose(
+                        KickKind.Kickoff, dir, origin, returner, null, returner, returner, KickResultKind.Returned,
+                        settled, hangTime, 1f, rules.CrossbarHeightMeters, rules.WidthMeters * 0.5f, Aspect16x9);
+                    string stage = string.Create(CultureInfo.InvariantCulture, $"GoalpostClear_dir{dir}_z{lateral}_d{depth:F2}");
+                    float cameraDepth = pose.Position.X * dir;
+
+                    if (depth <= clearX - ExhibitionKickPresentation.GoalpostFullClearanceShortMeters)
+                    {
+                        Require(cameraDepth <= clearX + 0.01f,
+                            string.Create(CultureInfo.InvariantCulture,
+                                $"Return camera must stay in front of the receiving goalpost (x={cameraDepth:F2}) at {stage}."));
+                    }
+                    else if (depth >= clearX - ExhibitionKickPresentation.GoalpostNoClearanceShortMeters)
+                    {
+                        Require(cameraDepth > endLine + 2f,
+                            string.Create(CultureInfo.InvariantCulture,
+                                $"Deep-catch return camera must keep rear clearance behind the posts (x={cameraDepth:F2}) at {stage}."));
+                    }
+
+                    Require((cameraDepth - depth) > 11f, $"Return camera must sit behind the returner at {stage}.");
+                    RequireCameraOrientation(pose.Basis, -dir, stage);
+                    if (previous is { } prev)
+                    {
+                        float jump = prev.DistanceTo(pose.Position);
+                        Require(jump < 0.25f,
+                            string.Create(CultureInfo.InvariantCulture,
+                                $"Goalpost clearance must blend smoothly (camera moved {jump:F3} m for a {depthStep} m returner step) at {stage}."));
+                    }
+
+                    previous = pose.Position;
                 }
             }
         }

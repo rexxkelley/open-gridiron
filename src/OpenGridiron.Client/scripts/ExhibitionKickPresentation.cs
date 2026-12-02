@@ -77,6 +77,12 @@ internal sealed class ExhibitionKickPresentation
     private int _direction;
     private float _crossbarHeight = 3.048f;
     private float _goalpostHalfWidth = 2.8194f;
+
+    internal const float GoalpostClearanceMeters = 1.8f;
+    // Returner depth, in metres short of the clearance plane, over which the clearance fades out. Deeper catches
+    // (toward and into the end zone) keep the camera behind the posts instead.
+    internal const float GoalpostNoClearanceShortMeters = 9.3f;
+    internal const float GoalpostFullClearanceShortMeters = 14.3f;
     private KickCameraPose _currentCameraPose;
     private float _elapsed;
     private bool _catchPlayed;
@@ -1304,6 +1310,10 @@ internal sealed class ExhibitionKickPresentation
         {
             returnPos.X = MathF.Min(returnPos.X * dir, fieldEnd - 2f) * dir;
         }
+        else
+        {
+            returnPos = ClearReceivingGoalpost(returnPos, returnFocus, dir, returnerG.X * dir);
+        }
 
         float arcSign = landingG.Z >= 0f ? -1f : 1f;
         float arcWeight = MathF.Sin(u * MathF.PI);
@@ -1311,6 +1321,29 @@ internal sealed class ExhibitionKickPresentation
         Vector3 focus = setupFocus.Lerp(returnFocus, u);
         float fov = Mathf.Lerp(setupFov, returnFov, u);
         return BuildCameraPose(camPos, focus, fov);
+    }
+
+    /// <summary>
+    /// Keeps the settled return camera in front of the receiving end-line goalpost while the returner is in the
+    /// field of play, and behind it (rear clearance) for deep end-zone catches. The camera slides along its own sight
+    /// line, so its orientation never changes, and the clearance weight eases in over a returner-depth band instead of
+    /// switching mid-shot.
+    /// </summary>
+    internal static Vector3 ClearReceivingGoalpost(Vector3 cameraPos, Vector3 focus, int dir, float returnerDepthMeters)
+    {
+        float clearX = (float)FieldDimensions.Reference.EndLineXMeters - GoalpostClearanceMeters;
+        float overshoot = cameraPos.X * dir - clearX;
+        float towardFocus = (cameraPos.X - focus.X) * dir;
+        if (overshoot <= 0f || towardFocus <= overshoot)
+        {
+            return cameraPos;
+        }
+
+        float t = Math.Clamp(
+            (returnerDepthMeters - (clearX - GoalpostFullClearanceShortMeters)) /
+            (GoalpostFullClearanceShortMeters - GoalpostNoClearanceShortMeters), 0f, 1f);
+        float weight = 1f - t * t * (3f - 2f * t);
+        return cameraPos + (focus - cameraPos) * (weight * overshoot / towardFocus);
     }
 
     private static KickCameraPose SolveOnsideCamera(int dir, Vector3 originG, Vector3 ballG, float flightSeconds)
