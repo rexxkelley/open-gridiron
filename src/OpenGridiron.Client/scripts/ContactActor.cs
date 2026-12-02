@@ -348,6 +348,10 @@ internal sealed class ContactActor
         VisualBodyProfile profile = ComputeVisualBodyProfile(_roleLabel, CollisionRadius);
         _capsuleBody.Scale = new Vector3(profile.WidthScale, _height / 1.85f, profile.DepthScale);
         _rig?.SetDimensions(_height, CollisionRadius, profile);
+        if (_rig?.Hands is { } hands)
+        {
+            hands.Passer = _roleLabel.Trim().Equals("QB", StringComparison.OrdinalIgnoreCase);
+        }
     }
 
     internal readonly record struct VisualBodyProfile(float Build, float WidthScale, float DepthScale, float PadBoost);
@@ -1002,6 +1006,13 @@ internal sealed class ContactActor
 
     public void PlayTackleRecoil()
     {
+        if (_rig is { Playing: ContactAnimationPlan.TackleDive } diver &&
+            diver.ClipPosition > ContactAnimationPlan.TackleDiveStartSeconds + 0.12f)
+        {
+            // Already airborne or down: the dive lands and rises through the get-up instead of snapping upright.
+            return;
+        }
+
         _rig?.SetWrappingSustain(false);
         _rig?.PlayOneShot(ContactAnimationPlan.Stumble, ContactAnimationPlan.StumbleImpactSeconds, 0.06f,
             restart: true);
@@ -1027,20 +1038,46 @@ internal sealed class ContactActor
 
     public void PlayCatch(float ballHeight, CatchKind kind = CatchKind.None)
     {
-        if (kind is CatchKind.High or CatchKind.OverShoulder ||
-            kind == CatchKind.None && ballHeight > _height + 0.15f)
+        (string clip, float contact) = ContactAnimationPlan.CatchClip(ballHeight, _height, kind,
+            _rig?.HasClip("CatchLow") == true);
+        if (clip == ContactAnimationPlan.CatchElevated)
         {
             PlayCatchElevated();
         }
-        else if ((kind == CatchKind.Low || kind == CatchKind.None && ballHeight < 0.75f) &&
-            _rig?.HasClip("CatchLow") == true)
-        {
-            _rig.PlayOneShot("CatchLow", 0.53f, 0.08, earlyExitSeconds: 0.75f);
-        }
         else
         {
-            _rig?.PlayOneShot("CatchRun", 0.37f, 0.06);
+            _rig?.PlayOneShot(clip, contact, clip == "CatchLow" ? 0.08 : 0.06,
+                earlyExitSeconds: clip == "CatchLow" ? 0.75f : null);
         }
+    }
+
+    /// <summary>
+    /// Starts the reach for a committed pass before it arrives, so the clip's hands-on-ball marker lands at the
+    /// estimated arrival instead of the hands snapping to the ball on the catch tick. The later catch event keeps
+    /// the running clip when it agrees. Returns true once the reach has started. Presentation only.
+    /// </summary>
+    public bool AnticipateCatch(float secondsToArrival, float ballHeight)
+    {
+        if (_rig is not { } rig || OnGround || !float.IsFinite(secondsToArrival) || secondsToArrival < 0)
+        {
+            return false;
+        }
+
+        (string clip, float contact) = ContactAnimationPlan.CatchClip(ballHeight, _height,
+            hasLowClip: rig.HasClip("CatchLow"));
+        if (secondsToArrival > contact || !rig.HasClip(clip) ||
+            rig.ActiveOneShot is { } active && active != clip && !active.StartsWith("Catch", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (rig.ActiveOneShot != clip)
+        {
+            rig.PlayOneShot(clip, contact - secondsToArrival, 0.12,
+                earlyExitSeconds: clip == "CatchLow" ? 0.75f : null);
+        }
+
+        return true;
     }
 
     public void PlayHandoffTuck(Vector3? handoffPoint = null, bool isFake = false)
@@ -1488,8 +1525,8 @@ internal sealed class ContactActor
     public void PrepareThrow(float seconds, PassStyle style = PassStyle.Touch, string? movingClip = null)
     {
         string clip = ThrowClip(style, movingClip);
-        _rig?.PlayOneShot(clip, blend: 0.06,
-            playbackScale: Mathf.Clamp(PassAnimationPlan.ReleaseSeconds(clip) / Math.Max(seconds, 0.016f), 0.5f, 3.0f));
+        (float seek, float scale) = PassAnimationPlan.Windup(clip, seconds);
+        _rig?.PlayOneShot(clip, seek, blend: 0.1, playbackScale: scale);
     }
 
     public void ReleaseThrow(PassStyle style = PassStyle.Touch, string? movingClip = null)
@@ -2313,11 +2350,8 @@ internal sealed class ContactRig
             _oneShotExitSeconds = null;
             _oneShotAllowEarlyExit = true;
             _playing = null;
-            if (finished == ContactAnimationPlan.TackleDive && _tackleDiveSettleToGrounded)
+            if (ChainAfter(finished))
             {
-                _tackleDiveSettleToGrounded = false;
-                _stateClip = ContactAnimationPlan.Grounded;
-                PlayLoop(ContactAnimationPlan.Grounded, 0.14, playbackScale: 1f);
                 return;
             }
 
@@ -2327,6 +2361,36 @@ internal sealed class ContactRig
             }
         }
     }
+
+    /// <summary>
+    /// What follows a finished one-shot that does not end on its feet. A confirmed dive settles into the downed
+    /// loop; a dive that landed without a finish rises through the get-up instead of popping to the gait.
+    /// </summary>
+    private bool ChainAfter(string finished)
+    {
+        if (finished != ContactAnimationPlan.TackleDive)
+        {
+            return false;
+        }
+
+        if (_tackleDiveSettleToGrounded)
+        {
+            _tackleDiveSettleToGrounded = false;
+            _stateClip = ContactAnimationPlan.Grounded;
+            PlayLoop(ContactAnimationPlan.Grounded, 0.14, playbackScale: 1f);
+            return true;
+        }
+
+        if (!_clips.ContainsKey(ContactAnimationPlan.GetUp))
+        {
+            return false;
+        }
+
+        PlayOneShot(ContactAnimationPlan.GetUp, 0, 0.16, allowEarlyExit: false);
+        return true;
+    }
+
+    public double ClipPosition => _player.IsPlaying() ? _player.CurrentAnimationPosition : 0;
 
     public bool TryContinueThrow(string clip, float releaseSeconds, float earlyExitSeconds)
     {
@@ -2376,11 +2440,8 @@ internal sealed class ContactRig
                 _oneShotExitSeconds = null;
                 _oneShotAllowEarlyExit = true;
                 _playing = null;
-                if (finished == ContactAnimationPlan.TackleDive && _tackleDiveSettleToGrounded)
+                if (ChainAfter(finished))
                 {
-                    _tackleDiveSettleToGrounded = false;
-                    _stateClip = ContactAnimationPlan.Grounded;
-                    PlayLoop(ContactAnimationPlan.Grounded, 0.14, playbackScale: 1f);
                     return;
                 }
             }
@@ -2460,10 +2521,12 @@ internal sealed class ContactRig
         }
 
         _locomotion.ClearMotion();
-        _player.Play(animation, blend);
+        // The mixer advances a crossfade in scaled clip time; scale it so the blend lasts its real-time length.
+        float scale = float.IsFinite(playbackScale) && playbackScale > 0 ? playbackScale : 1;
+        _player.Play(animation, blend * scale);
         Animation? played = _player.GetAnimation(animation);
         _player.Seek(Mathf.Clamp(seekSeconds, 0, played?.Length ?? 0), update: false);
-        _player.SpeedScale = playbackScale;
+        _player.SpeedScale = scale;
         _playing = clip;
         LastStartedClip = clip;
         BodyPolish?.SetClip(PolishClipName);

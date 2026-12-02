@@ -177,6 +177,66 @@ internal static class ContactAnimationPlan
 
     public static float ContestSeekSeconds(string clip) => clip == PassBreakup ? PassBreakupSwatSeconds : CatchElevatedCatchSeconds;
 
+    // Hands-on-ball markers of the catch clips (M2 CatchRun and CatchLow, M3 CatchElevated).
+    public const float CatchRunContactSeconds = 0.37f;
+    public const float CatchLowContactSeconds = 0.53f;
+
+    /// <summary>The catch clip for a ball arriving at <paramref name="ballHeight"/>, and its hands-on-ball marker.</summary>
+    public static (string Clip, float ContactSeconds) CatchClip(float ballHeight, float athleteHeight,
+        CatchKind kind = CatchKind.None, bool hasLowClip = true)
+    {
+        if (kind is CatchKind.High or CatchKind.OverShoulder ||
+            kind == CatchKind.None && ballHeight > athleteHeight + 0.15f)
+        {
+            return (CatchElevated, CatchElevatedCatchSeconds);
+        }
+
+        return hasLowClip && (kind == CatchKind.Low || kind == CatchKind.None && ballHeight < 0.75f)
+            ? ("CatchLow", CatchLowContactSeconds)
+            : ("CatchRun", CatchRunContactSeconds);
+    }
+
+    /// <summary>
+    /// When and how high a committed pass in flight reaches its target's chest, from the snapshot ball and
+    /// receiver: the closest approach of the ballistic ball to the receiver moving at constant velocity, within
+    /// <paramref name="horizonSeconds"/>. Null when the closest approach misses by more than an arm's reach. The
+    /// estimate only times the cosmetic reach; possession is still decided by the simulation.
+    /// </summary>
+    public static (float Seconds, float BallHeight)? CatchArrival(BallSnapshot ball, PlayerSnapshot receiver,
+        float receiverHeight, float horizonSeconds = 0.8f, float reachMeters = 1.4f)
+    {
+        if (ball.Phase != BallPhase.InFlight)
+        {
+            return null;
+        }
+
+        const float step = 1f / 60f;
+        const float gravity = 9.80665f;
+        float chest = receiverHeight * 0.62f;
+        float best = float.MaxValue;
+        float bestTime = 0;
+        float bestHeight = 0;
+        for (float t = 0; t <= horizonSeconds; t += step)
+        {
+            float bx = ball.PositionMeters.X + ball.VelocityMetersPerSecond.X * t;
+            float by = ball.PositionMeters.Y + ball.VelocityMetersPerSecond.Y * t;
+            float bz = ball.PositionMeters.Z + ball.VelocityMetersPerSecond.Z * t - 0.5f * gravity * t * t;
+            float rx = receiver.PositionMeters.X + receiver.VelocityMetersPerSecond.X * t;
+            float ry = receiver.PositionMeters.Y + receiver.VelocityMetersPerSecond.Y * t;
+            float dz = Math.Max(0, Math.Abs(bz - chest) - 0.45f);
+            float gap = (bx - rx) * (bx - rx) + (by - ry) * (by - ry) + dz * dz;
+            if (gap < best)
+            {
+                best = gap;
+                bestTime = t;
+                bestHeight = bz;
+            }
+        }
+
+        // A closest approach on the last sample is still closing: wait for a later commit.
+        return best <= reachMeters * reachMeters && bestTime < horizonSeconds - step ? (bestTime, bestHeight) : null;
+    }
+
     /// <summary>
     /// A committed tackle attempt from a tackler clearly ahead of the carrier reads as a wrap; a side or
     /// trailing approach reads as a dive. This chooses a cosmetic clip only after TackleAttempted committed.

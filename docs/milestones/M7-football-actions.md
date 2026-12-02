@@ -12,9 +12,9 @@ This presentation follow-up builds on the committed carrier moves from #30, the 
 | `CarrierTruck` | 0.45 s | Drops the pads at 0.133 s and drives through at 0.233 s. |
 | `CarrierDive` | 0.567 s | One-arm reach at 0.267 s and prone landing at 0.35 s. Finishes into `Grounded` on a give-up. |
 | `CarrierSlide`, `CarrierSlideDown` | 0.50 s, 1.00 s loop | Feet-first drop with a heel plant at 0.267 s. The loop holds the settled pose after the spot commits. |
-| `ThrowBullet` | 0.80 s | Compact, rapid three-quarter delivery, release at 0.40 s. |
-| `Throw` | 1.00 s | Existing touch delivery, release at 0.60 s. |
-| `ThrowLob` | 1.10 s | Taller base and higher release at 0.60 s, with an elevated follow-through. |
+| `ThrowBullet` | 0.80 s | Compact, shorter gather and stride, lower cocked ball, release at 0.30 s. |
+| `Throw` | 1.00 s | Touch delivery: two-hand set, gather, ball cocked behind the ear, stride plant, release at 0.367 s, follow-through across the body. |
+| `ThrowLob` | 1.10 s | Taller gather leaning back with the eyes up, release at 0.433 s, lofting extension before the arm comes down. |
 | `ThrowRunLeft`, `ThrowRunRight` | 0.70 s | Right-handed releases at 0.333 s from distinct left and right stride plants. |
 | `TackleDrive` | 0.80 s | Lower shoulder and rear-leg drive for a frontal attempt with committed closing speed of at least 4 m/s. Uses the wrap's 0.25 s impact marker and existing contact fitting. |
 | `TackleMiss` | 0.567 s | Reaches at 0.167 s and takes a recovery step at 0.417 s after a committed miss. |

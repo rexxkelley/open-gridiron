@@ -418,6 +418,7 @@ internal sealed class ContactView
         }
 
         _repEnded = _current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
+        AnticipateCatch();
         ApplyContactStates(motions);
         foreach ((PlayerId id, PracticeMotion motion) in motions)
         {
@@ -1053,6 +1054,26 @@ internal sealed class ContactView
         }
     }
 
+    /// <summary>
+    /// Starts the target's reach while a committed pass is still in the air, timed to its estimated arrival (once
+    /// per flight). The catch, drop or breakup events that follow keep deciding what the receiver does with it.
+    /// </summary>
+    private void AnticipateCatch()
+    {
+        if (_current.Passing is not { Ball.Phase: BallPhase.InFlight, Diagnostics.Target: { } target } passing ||
+            _anticipatedCatch == (passing.PhaseStartedTick.Value, target) ||
+            ActorFor(target) is not { } receiver || PoseFor(_current, target) is not { } pose)
+        {
+            return;
+        }
+
+        if (ContactAnimationPlan.CatchArrival(passing.Ball, pose, receiver.Height) is { } arrival &&
+            receiver.AnticipateCatch(arrival.Seconds, arrival.BallHeight))
+        {
+            _anticipatedCatch = (passing.PhaseStartedTick.Value, target);
+        }
+    }
+
     private static PlayerId? ActiveProtector(PlayerId? player, MatchSnapshot snapshot) =>
         snapshot.Passing?.Ball.Owner == player ? player : null;
 
@@ -1236,6 +1257,7 @@ internal sealed class ContactView
     }
 
     private (SimulationTick Tick, PlayerId Player)? _gaveUp;
+    private (long FlightTick, PlayerId Target)? _anticipatedCatch;
 
     /// <summary>World-space cut direction for a carrier move: the side of travel, or forward when no side applies.</summary>
     private Vector3 CutDirection(PlayerId carrier, float side)

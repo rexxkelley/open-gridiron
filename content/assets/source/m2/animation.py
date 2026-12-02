@@ -315,87 +315,70 @@ def throw_finish():
                 foot_yaw=(9, 9), hand_R=(-.16, -.24, 1.15), hand_L=(.185, -.29, 1.19))
 
 
-def throw():
+# The simulation launches every pass from the carry point raised by 24% of the height: 0.20 m ahead of the
+# root, 0.16 m to the right and at 82% of the height (1.569 m on this rig), about chin height in front of the
+# throwing shoulder. The client fits the ball to that origin on the release frame, so the authored wrist meets
+# it with a high elbow while the hips and chest are still opening and the weight is still on the back half of
+# the stride. The rest of the motion reads as the throw: a short gather, the ball cocked behind the ear with the
+# front arm on the target, the stride plant, and a follow-through across the body.
+RELEASE_WRIST = (-.165, -.17, 1.483)
+
+
+def overhand(times, rock=1.0, stride=-.32, cock_hand=(-.31, .19, 1.60), cock_tilt=2, extend_hand=(-.08, -.50, 1.28),
+             across_hand=(.10, -.36, 1.00), head_pitch=0):
+    load, cock, release, extend, across, settle = times
     return [
         (0, pass_set()),
-        (.20, pose(pelvis=(-.035, .04, -.123), pelvis_yaw=-22, chest_yaw=-37, chest_pitch=7,
-                   foot_L=(.173, -.20, .07, -10), foot_R=(-.202, .125, 0, 0), foot_yaw=(8, -16),
-                   hand_R=(-.31, -.045, 1.48), hand_L=(.19, -.41, 1.34),
-                   elbows=((.38, 0, -.92), (-.90, .20, .03)))),
-        (.37, pose(pelvis=(-.052, .055, -.139), pelvis_yaw=-23, chest_yaw=-51, chest_pitch=8,
-                   foot_L=(.19, -.32, .04, -9), foot_R=(-.202, .125, 0, 2), foot_yaw=(10, -15),
-                   hand_R=(-.34, .15, 1.62), hand_L=(.22, -.45, 1.32),
-                   elbows=((.45, 0, -.90), (-.82, .50, .16)),
-                   palms=((-.42, 0, -.91), (.25, -.95, .18)))),
-        (.50, pose(pelvis=(-.023, -.018, -.132), pelvis_yaw=3, chest_yaw=-16, chest_pitch=12,
-                   foot_L=(.19, -.35, 0, 0), foot_R=(-.202, .125, 0, 20), foot_yaw=(13, -5),
-                   hand_R=(-.37, -.15, 1.76), hand_L=(.18, -.34, 1.29),
-                   elbows=((.45, .04, -.89), (-.86, -.30, .08)),
-                   palms=((-.88, -.06, -.46), (-.05, -.76, -.56)))),
-        (.60, pose(pelvis=(.026, .029, -.136), pelvis_yaw=13, chest_pitch=9, chest_yaw=-29, chest_bank=5,
-                   foot_L=(.19, -.35, 0, 0), foot_R=(-.192, .13, 0, 31), foot_yaw=(13, 20),
-                   hand_R=(-.24, -.352, 1.67), hand_L=(.20, -.32, 1.24),
-                   elbows=((.47, .03, -.87), (-.64, -.10, -.65)),
-                   palms=((-.86, -.16, -.31), (-.23, -.10, -.97)))),
-        (.75, pose(pelvis=(.041, -.09, -.142), pelvis_yaw=28, chest_pitch=26, chest_yaw=41, chest_bank=9,
-                   foot_L=(.19, -.35, 0, 0), foot_R=(-.164, .08, .06, 25), foot_yaw=(13, 32),
-                   hand_R=(.043, -.55, 1.13), hand_L=(.17, -.26, 1.19),
-                   elbows=((.47, .03, -.87), (-.57, -.38, -.71)),
-                   palms=((-.89, -.20, -.32), (-.14, -.74, -.52)))),
+        (load, pose(pelvis=(-.025, .075 * rock, -.12), pelvis_yaw=-24, chest_pitch=5, chest_yaw=-38,
+                    chest_bank=-3, head_yaw=4, head_pitch=head_pitch * .5,
+                    foot_L=(.17, (stride - .15) * .5, .06, -8), foot_R=(-.205, .14, 0, 0), foot_yaw=(6, -22),
+                    hand_R=(-.26, .05, 1.55), hand_L=(.07, -.40, 1.40),
+                    elbows=((.40, -.10, -.90), (-.92, .30, -.10)),
+                    palms=((-.42, 0, -.91), (.25, -.95, .18)))),
+        (cock, pose(pelvis=(-.02, .13 * rock, -.145), pelvis_yaw=-6, chest_pitch=cock_tilt, chest_yaw=-46,
+                    chest_bank=-4, head_yaw=2, head_pitch=head_pitch,
+                    foot_L=(.18, stride, 0, 0), foot_R=(-.205, .16, 0, 4), foot_yaw=(10, -20),
+                    hand_R=cock_hand, hand_L=(.13, -.50, 1.42),
+                    elbows=((.45, -.20, -.85), (-.90, .30, -.15)),
+                    palms=((-.30, -.30, -.90), (.25, -.95, .18)))),
+        (release, pose(pelvis=(-.04, .11 * rock, -.14), pelvis_yaw=12, chest_pitch=4, chest_yaw=-25, chest_bank=10,
+                       head_pitch=head_pitch * .6,
+                       foot_L=(.18, stride, 0, 0), foot_R=(-.20, .17, 0, 14), foot_yaw=(12, -6),
+                       hand_R=RELEASE_WRIST, hand_L=(.20, -.30, 1.22),
+                       elbows=((.47, .05, -.87), (-.88, -.20, -.25)),
+                       palms=((-.86, -.16, -.31), (-.15, -.85, -.50)))),
+        (extend, pose(pelvis=(-.01, .03 * rock, -.15), pelvis_yaw=24, chest_pitch=14, chest_yaw=8, chest_bank=6,
+                      head_pitch=head_pitch * .3,
+                      foot_L=(.18, stride, 0, 0), foot_R=(-.19, .15, .02, 30), foot_yaw=(12, 18),
+                      hand_R=extend_hand, hand_L=(.22, -.16, 1.10),
+                      elbows=((.47, .05, -.87), (-.60, -.35, -.70)),
+                      palms=((-.89, -.20, -.32), (-.14, -.74, -.52)))),
+        (across, pose(pelvis=(.03, -.07, -.16), pelvis_yaw=30, chest_pitch=24, chest_yaw=36, chest_bank=8,
+                      foot_L=(.18, stride, 0, 0), foot_R=(-.17, .08, .07, 24), foot_yaw=(13, 30),
+                      hand_R=across_hand, hand_L=(.20, -.10, 1.05),
+                      elbows=((.47, .03, -.87), (-.57, -.38, -.71)),
+                      palms=((-.89, -.20, -.32), (-.14, -.74, -.52)))),
+        (settle, pose(pelvis=(.02, -.06, -.13), pelvis_yaw=18, chest_pitch=18, chest_yaw=18, chest_bank=4,
+                      foot_L=(.17, (stride - .28) * .5, 0, 0), foot_R=(-.19, .04, 0, 6), foot_yaw=(11, 16),
+                      hand_R=(-.06, -.30, 1.10), hand_L=(.20, -.18, 1.12))),
         (1, throw_finish()),
     ]
+
+
+def throw():
+    return overhand((.12, .25, 11 / 30, .47, .62, .80))
 
 
 def throw_bullet():
-    return [
-        (0, pass_set()),
-        (.21, pose(pelvis=(-.03, .035, -.126), pelvis_yaw=-17, chest_pitch=10, chest_yaw=-30,
-                   foot_L=(.18, -.22, .05, -9), foot_R=(-.202, .125, 0, 0), foot_yaw=(7, -16),
-                   hand_R=(-.32, .02, 1.49), hand_L=(.12, -.34, 1.29),
-                   elbows=((.44, 0, -.9), (-.9, .38, .01)))),
-        (.375, pose(pelvis=(-.025, .016, -.129), pelvis_yaw=-9, chest_pitch=12, chest_yaw=-24,
-                    foot_L=(.18, -.28, 0, 0), foot_R=(-.202, .125, 0, 7), foot_yaw=(7, -14),
-                    hand_R=(-.458, -.235, 1.65), hand_L=(.12, -.37, 1.26),
-                    elbows=((.40, .0, -.90), (-.94, -.30, .02)),
-                    palms=((-.72, -.06, -.52), (.16, -.82, -.50)))),
-        (.50, pose(pelvis=(.029, .037, -.142), pelvis_yaw=12, chest_pitch=10, chest_yaw=-31, chest_bank=6,
-                   foot_L=(.18, -.28, 0, 0), foot_R=(-.194, .13, 0, 29), foot_yaw=(7, 18),
-                   hand_R=(-.244, -.363, 1.585), hand_L=(.18, -.34, 1.22),
-                   elbows=((.40, .04, -.90), (-.44, -.22, -.85)),
-                   palms=((-.90, 0, -.37), (-.30, -.13, -.92)))),
-        (.67, pose(pelvis=(.048, -.075, -.147), pelvis_yaw=30, chest_pitch=31, chest_yaw=46, chest_bank=10,
-                   foot_L=(.18, -.28, 0, 0), foot_R=(-.171, .084, .075, 20), foot_yaw=(7, 31),
-                   hand_R=(.06, -.512, 1.08), hand_L=(.163, -.29, 1.19),
-                   elbows=((.40, .04, -.90), (-.55, -.27, -.78)),
-                   palms=((-.88, .06, -.31), (-.16, -.78, -.60)))),
-        (1, throw_finish()),
-    ]
+    # Shorter gather and stride, a lower cocked ball and a flatter, faster finish.
+    return overhand((.13, .25, 9 / 24, .48, .64, .82), rock=.8, stride=-.29, cock_hand=(-.30, .15, 1.57),
+                    cock_tilt=5, extend_hand=(-.06, -.52, 1.20), across_hand=(.12, -.34, .96))
 
 
 def throw_lob():
-    return [
-        (0, pass_set()),
-        (.23, pose(pelvis=(-.024, .047, -.105), pelvis_yaw=-18, chest_pitch=5, chest_yaw=-31, head_pitch=-6,
-                   foot_L=(.168, -.203, .047, -8), foot_R=(-.202, .125, 0, 0), foot_yaw=(5, -16),
-                   hand_R=(-.32, .06, 1.56), hand_L=(.17, -.37, 1.37),
-                   elbows=((.42, .02, -.90), (-.84, .44, .24)))),
-        (.39, pose(pelvis=(-.025, .03, -.106), pelvis_yaw=-14, chest_pitch=4, chest_yaw=-43, head_pitch=-9,
-                   foot_L=(.17, -.31, 0, 0), foot_R=(-.202, .125, 0, 4), foot_yaw=(6, -11),
-                   hand_R=(-.37, .03, 1.73), hand_L=(.19, -.41, 1.37),
-                   elbows=((.42, 0, -.90), (-.86, .20, .39)),
-                   palms=((-.60, -.13, -.65), (.06, -.88, -.29)))),
-        (18 / 33, pose(pelvis=(.018, .028, -.106), pelvis_yaw=13, chest_pitch=5, chest_yaw=-24, head_pitch=-11,
-                       foot_L=(.17, -.31, 0, 0), foot_R=(-.192, .129, 0, 28), foot_yaw=(6, 19),
-                       hand_R=(-.236, -.328, 1.817), hand_L=(.18, -.31, 1.26),
-                       elbows=((.43, 0, -.88), (-.72, -.25, .15)),
-                       palms=((-.82, 0, -.50), (-.07, -.28, -.93)))),
-        (.69, pose(pelvis=(.035, -.07, -.091), pelvis_yaw=25, chest_pitch=13, chest_yaw=36, head_pitch=-6,
-                   foot_L=(.17, -.31, 0, 0), foot_R=(-.177, .075, .059, 20), foot_yaw=(6, 31),
-                   hand_R=(-.025, -.568, 1.55), hand_L=(.19, -.27, 1.21),
-                   elbows=((.44, 0, -.89), (-.52, -.24, -.76)),
-                   palms=((-.85, 0, -.45), (-.12, -.39, -.90)))),
-        (1, throw_finish()),
-    ]
+    # A taller gather that leans back, the eyes up, and a high lofting extension before the arm comes down.
+    return overhand((.12, .26, 13 / 33, .50, .66, .83), rock=1.1, stride=-.33, cock_hand=(-.30, .17, 1.67),
+                    cock_tilt=-4, extend_hand=(-.10, -.50, 1.46), across_hand=(.05, -.42, 1.12), head_pitch=-9)
 
 
 def throw_on_run(side):
@@ -410,15 +393,15 @@ def throw_on_run(side):
         (0, pose(pelvis=(0, -.02, -.115), pelvis_yaw=side * 7, chest_pitch=20, chest_yaw=-8,
                  foot_yaw=(8, -8), hand_R=(-.21, -.24, 1.29), hand_L=(.13, -.30, 1.26),
                  **feet((.16, -.18, .145, -13), (.18, .15, 0, 17)))),
-        (5 / 21, pose(pelvis=(side * .046, -.025, -.098), pelvis_yaw=side * 13, chest_pitch=16,
-                      chest_yaw=-30 - side * 6, chest_bank=side * 10, foot_yaw=(12 + side * 7, -12 + side * 7),
-                      hand_R=(-.410, .005, 1.655), hand_L=(.19, -.41, 1.31),
+        (5 / 21, pose(pelvis=(side * .046, .03, -.098), pelvis_yaw=side * 13, chest_pitch=12,
+                      chest_yaw=-36 - side * 6, chest_bank=side * 10, foot_yaw=(12 + side * 7, -12 + side * 7),
+                      hand_R=(-.33, .12, 1.62), hand_L=(.15, -.46, 1.36),
                       elbows=((.44, 0, -.89), (-.86, .23, -.19)),
                       palms=((-.72, -.10, -.64), (.15, -.91, -.22)),
                       **feet((.27, -.31, .055, -11), (.15, .33, .06, 37)))),
-        (10 / 21, pose(pelvis=(side * .074, .033, -.132), pelvis_yaw=side * 11 + 10, chest_pitch=10,
-                       chest_yaw=-29 + side * 6, chest_bank=side * 8,
-                       foot_yaw=(13 + side * 10, -11 + side * 10), hand_R=(-.247 + side * .03, -.364, 1.63),
+        (10 / 21, pose(pelvis=(side * .06, .10, -.132), pelvis_yaw=side * 11 + 10, chest_pitch=6,
+                       chest_yaw=-24 + side * 4, chest_bank=side * 6,
+                       foot_yaw=(13 + side * 10, -11 + side * 10), hand_R=RELEASE_WRIST,
                        hand_L=(.23 + side * .04, -.325, 1.24),
                        elbows=((.42, 0, -.90), (-.65, -.13, -.65)),
                        palms=((-.84, .0, -.49), (-.22, -.12, -.97)),
@@ -529,7 +512,7 @@ def bake_action(rig, boot_vertices, name, frame_count, cyclic):
     action = bpy.data.actions.new(name)
     action.use_fake_user = True
     action.use_cyclic = cyclic
-    release_frames = {"Throw": 19, "ThrowBullet": 13, "ThrowLob": 19, "ThrowRunLeft": 11, "ThrowRunRight": 11}
+    release_frames = {"Throw": 12, "ThrowBullet": 10, "ThrowLob": 14, "ThrowRunLeft": 11, "ThrowRunRight": 11}
     fit_limbs = name in release_frames
     if fit_limbs:
         action.pose_markers.new("Release").frame = release_frames[name]

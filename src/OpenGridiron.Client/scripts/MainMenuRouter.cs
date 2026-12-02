@@ -80,6 +80,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--animation-review", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(LaunchAnimationReview));
+            return;
+        }
+
         string? finalReviewDir = ReadOption(args, "--review-final-capture");
         if (!string.IsNullOrWhiteSpace(finalReviewDir))
         {
@@ -276,6 +282,12 @@ public sealed partial class MainMenuRouter : Node3D
     private void LaunchLocomotionReview()
     {
         GetTree().Root.AddChild(new LocomotionReview { Name = "LocomotionReview" });
+        QueueFree();
+    }
+
+    private void LaunchAnimationReview()
+    {
+        GetTree().Root.AddChild(new AnimationReview { Name = "AnimationReview" });
         QueueFree();
     }
 

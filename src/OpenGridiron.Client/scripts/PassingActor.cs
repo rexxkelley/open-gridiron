@@ -256,7 +256,10 @@ internal sealed class PassingActor
             case SimulationEventKind.PassPreparing when simulationEvent.PlayerId.Value == 1:
                 string throwClip = _rig.ThrowClip(passing?.Diagnostics.Style ?? PassStyle.Touch,
                     PassAnimationPlan.MovingClip(snapshot, PlayerId));
-                _rig.PlayOneShot(throwClip, SpeedUntil(passing, tick, stepSeconds, PassAnimationPlan.ReleaseSeconds(throwClip)));
+                float window = PassAnimationPlan.ReleaseSeconds(throwClip) /
+                    SpeedUntil(passing, tick, stepSeconds, PassAnimationPlan.ReleaseSeconds(throwClip));
+                (float windupSeek, float windupScale) = PassAnimationPlan.Windup(throwClip, window);
+                _rig.PlayOneShot(throwClip, windupScale, windupSeek);
                 break;
             case SimulationEventKind.PassReleased when simulationEvent.PlayerId.Value == 1:
                 _rig.ReleaseThrow(passing?.Diagnostics.Style ?? PassStyle.Touch,
@@ -341,20 +344,38 @@ internal static class PassAnimationPlan
 
     public static bool IsThrow(string? clip) => clip is Touch or Bullet or Lob or RunLeft or RunRight;
 
+    /// <summary>Authored Release marker (content/assets/source/m2/animation.py), in seconds from the clip start.</summary>
     public static float ReleaseSeconds(string? clip) => clip switch
     {
-        Bullet => 0.40f,
+        Bullet => 9f / 30f,
+        Lob => 13f / 30f,
         RunLeft or RunRight => 10f / 30f,
-        _ => 0.60f
+        _ => 11f / 30f
     };
 
     public static float ExitSeconds(string clip) => clip switch
     {
-        Bullet => 0.68f,
-        Lob => 0.96f,
+        Bullet => 0.62f,
+        Lob => 0.86f,
         RunLeft or RunRight => 0.56f,
-        _ => 0.86f
+        _ => 0.76f
     };
+
+    /// <summary>Fastest the authored windup may play to meet the committed release tick.</summary>
+    public const float MaximumWindupScale = 1.8f;
+
+    /// <summary>
+    /// Where the windup starts and how fast it plays so its Release marker lands on the committed release tick,
+    /// <paramref name="windowSeconds"/> after PassPreparing. A window shorter than the authored windup at the
+    /// maximum speed skips the start of the gather instead of jumping at release.
+    /// </summary>
+    public static (float SeekSeconds, float PlaybackScale) Windup(string clip, float windowSeconds)
+    {
+        float release = ReleaseSeconds(clip);
+        float window = float.IsFinite(windowSeconds) ? Math.Max(windowSeconds, 1f / 60f) : release;
+        float seek = Math.Max(0f, release - window * MaximumWindupScale);
+        return (seek, Math.Clamp((release - seek) / window, 0.5f, MaximumWindupScale));
+    }
 
     public static string? MovingClip(MatchSnapshot snapshot, PlayerId throwerId)
     {
@@ -381,6 +402,17 @@ internal static class PassAnimationPlan
             {
                 lane = toTarget.Normalized();
             }
+        }
+
+        return MovingClip(travel, lane);
+    }
+
+    /// <summary>The moving delivery for planar travel (m/s) relative to the unit throwing lane, or null.</summary>
+    public static string? MovingClip(Vector2 travel, Vector2 lane)
+    {
+        if (travel.LengthSquared() < 2.5f * 2.5f)
+        {
+            return null;
         }
 
         float lateral = lane.Cross(travel);

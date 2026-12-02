@@ -76,6 +76,9 @@ internal sealed class LocomotionPlayback
 
     public static bool IsGait(string clip) => NominalSpeeds.ContainsKey(clip);
 
+    /// <summary>A gait loop or one of the authored plant and cut transitions between them.</summary>
+    public static bool IsLocomotion(string? clip) => clip is null || IsGait(clip) || clip is BrakeClip or "CutLeft" or "CutRight";
+
     public static double CrossfadeSeconds(string? from, string to)
     {
         if (from is null)
@@ -85,8 +88,10 @@ internal sealed class LocomotionPlayback
 
         if (!IsGait(from))
         {
-            // Coming out of stance or contact into movement.
-            return 0.18;
+            // Coming out of stance or contact into movement. A hand-down stance rises through its get-off
+            // instead of popping upright.
+            return from is ContactAnimationPlan.OffensiveLineStance or ContactAnimationPlan.DefensiveLineStance or
+                ContactAnimationPlan.TightEndStance ? 0.3 : 0.18;
         }
 
         if (from == "Idle" || to == "Idle")
