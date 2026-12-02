@@ -583,7 +583,8 @@ internal sealed class PlayRuntime
             }
         }
 
-        ContactState contact = _contact.Advance(state.Contact, previous, players, tick, action, contacts, events, defenseInputs);
+        ContactState contact = _contact.Advance(state.Contact, previous, players, tick, action, contacts, events,
+            defenseInputs, state.QuarterbackCrossedLineOfScrimmage, state.ForwardPassThrown);
         DecisionTrace decision = state.Decision;
 
         if (events.Exists(static fact => fact.Kind == SimulationEventKind.PassPreparing) &&

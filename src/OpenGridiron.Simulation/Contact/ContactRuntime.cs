@@ -451,7 +451,8 @@ internal sealed class ContactRuntime(
     public ContactState Advance(
         ContactState state, MatchSnapshot previous, PlayerSnapshot[] players, SimulationTick tick,
         BallIntent ballAction, ReadOnlySpan<ContactIntent> contactIntents, List<SimulationEvent> events,
-        PlayDefenseInputs defenseInputs = default)
+        PlayDefenseInputs defenseInputs = default, bool quarterbackCrossedLineOfScrimmage = false,
+        bool forwardPassThrown = false)
     {
         if (state.RepEndTick >= 0)
         {
@@ -675,7 +676,7 @@ internal sealed class ContactRuntime(
 
         BallAdvance advance = AdvanceBall(state, previous, players, statuses, balances, ballAction, contactIntents, events, tick,
             carrierIntensity, carrierContactExists ? carrierContact : null, ref rng, ref diagnostics,
-            endedBeforeBall, defenseInputs);
+            endedBeforeBall, defenseInputs, quarterbackCrossedLineOfScrimmage, forwardPassThrown);
         if (stripBeforeDown && advance.Ball.Phase != BallPhase.Loose)
         {
             RuleDown();
@@ -1535,7 +1536,8 @@ internal sealed class ContactRuntime(
     private BallAdvance AdvanceBall(ContactState state, MatchSnapshot previous, PlayerSnapshot[] players,
         ContactStatus[] statuses, float[] balances, BallIntent action, ReadOnlySpan<ContactIntent> intents,
         List<SimulationEvent> events, SimulationTick tick, float carrierIntensity, ContactBody? carrierContact,
-        ref SplitMix64 rng, ref ContactDiagnostics diagnostics, bool repEnded, PlayDefenseInputs defenseInputs)
+        ref SplitMix64 rng, ref ContactDiagnostics diagnostics, bool repEnded, PlayDefenseInputs defenseInputs,
+        bool quarterbackCrossedLineOfScrimmage, bool forwardPassThrown)
     {
         BallSnapshot ball = state.Ball;
         PassDiagnostics passDiag = state.PassDiag;
@@ -1605,6 +1607,16 @@ internal sealed class ContactRuntime(
                     default, 0, passDiag, caughtFromPass, tipSlot, tipUntil, false);
             case BallPhase.Preparing when !repEnded && tick.Value >= state.Deadline:
                 {
+                    if (!CanReleaseForwardPass(players[ownerSlot], quarterbackCrossedLineOfScrimmage, forwardPassThrown))
+                    {
+                        // D-058(b): recheck the crossing latch and final QB pose at release. Crossing during the
+                        // windup cancels the pending pass and keeps the ball in the passer's hands.
+                        return new BallAdvance(
+                            Possession.Attach(ball, players[ownerSlot], roster[ownerSlot].PhysicalProperties.HeightMeters,
+                                BallPhase.Possessed),
+                            default, 0, passDiag, caughtFromPass, tipSlot, tipUntil, false);
+                    }
+
                     BallSnapshot releasedBall = Release(state, players, events, tick, ref rng, carrierIntensity,
                         carrierContact, ref diagnostics, ref passDiag);
                     return new BallAdvance(releasedBall, state.Pending, state.Deadline, passDiag, false, -1, -1, false);
@@ -1650,6 +1662,25 @@ internal sealed class ContactRuntime(
             default:
                 return new BallAdvance(ball, state.Pending, state.Deadline, passDiag, caughtFromPass, tipSlot, tipUntil, false);
         }
+    }
+
+    private bool CanReleaseForwardPass(PlayerSnapshot passer, bool quarterbackCrossedLineOfScrimmage,
+        bool forwardPassThrown)
+    {
+        if (playOffense is null)
+        {
+            return true;
+        }
+
+        if (quarterbackCrossedLineOfScrimmage || forwardPassThrown)
+        {
+            return false;
+        }
+
+        float los = scrimmage?.LineOfScrimmage ?? 0f;
+        int attackSign = scrimmage?.AttackSign ?? 1;
+        float advance = (passer.PositionMeters.X - los) * attackSign;
+        return advance <= ForwardPassEligibility.LineOfScrimmageCrossingEpsilonMeters;
     }
 
     private BallSnapshot Release(ContactState state, PlayerSnapshot[] players, List<SimulationEvent> events,
