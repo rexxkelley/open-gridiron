@@ -47,4 +47,63 @@ The seven fixes:
 
 ## P1-C — Golden instrumentation + corpus v2 (D-038, D-039, D-041, D-042, D-043 C# part); runs after P1-D
 
-This ticket will be issued after P1-D lands, because it edits draw call sites across the same files.
+P1-D has landed (`9d54c01`), so this ticket is now issued.
+
+**Paths:**
+- `src/OpenGridiron.Simulation/**`, limited to diagnostic hooks and draw call-site edits; no behavior change
+- `src/OpenGridiron.Cli/Golden*`
+- `tests/OpenGridiron.Tests/Golden/**`
+- `playlab/goldens/**`
+- `docs/golden-format.md`
+
+Don't touch `playlab/crates`. You may commit, with message prefix `phase1:`, staging by explicit path.
+
+1. **Semantic draw sites + actor (D-039).**
+   - Add `internal enum DrawSite` with descriptive names for **every** draw in the play path. Pass-play, contact, catching, fumble, tackle, shed, QB dispersion and route-variation draws are the minimum; grep `SplitMix64` usages.
+   - Change `Next`/`NextUnitInterval` to take `(DrawSite site, int actor)`. `actor` is a PlayerId value, or `-1` when there is no actor.
+   - Helpers such as `BoundedNormal` receive the site from their caller. QB dispersion's yaw, pitch and speed must be **distinct** sites.
+   - Keep caller file:line as a secondary diagnostic field.
+   - Out-of-scope paths (exhibition, kicking, strategy) may use a generic site per file, but must still compile.
+   - **No behavior change:** the state hashes of every existing test must be identical. Prove it with a test that compares old vs new hashes on 5 cases, using the committed manifest hashes only as a cross-check (they will change because the draw-log format changes). Also show that `dotnet test` is fully green.
+2. **Predicate margins (D-038).**
+   - Add an optional margin observer of the same style as the locomotion observer: null on every sim path, a null check only.
+   - Instrument at least: sprint alignment ≥ 0.8; plant cosine thresholds (0.995/0.87); the turn limit `|offset| > turn`; reverse/neutral speed thresholds in `VelocityChange` (0.75, −0.05); catch envelope distance, alignment and relative speed; tackle/wrap range; contact manifold fraction ties (equal fractions → record 0 margin); shed margin `RushMargin > 0.06`; `SpeedEpsilon` comparisons.
+   - Record `(tick, site, actor, value, threshold)`. Per case, report the minimum relative margin `|v - t| / max(|t|, 1e-6)` and its site.
+3. **Trace changes.**
+   - Each draw entry is `{site, actor, value, file, line}`.
+   - Remove the per-tick `committedSnapshot` duplication from `latent` (D-042).
+   - Mark defense-policy diagnostic fields in `latent` as exempt via a documented field list (D-041), not by deleting them.
+   - Default diagnostic catch flags to false for non-play backends (D-043).
+4. **Corpus v2** (`playlab/goldens/corpus.v2.json`; keep v1 for history).
+   - **Matrix:** 8 offense concepts × 8 coverages × 2 seeds, drawn from `content/base/plays`.
+     - Offense: a 5-receiver dropback progression, a quick game, a deep shot, play action, `shotgun-rb-screen`, an RPO, inside zone and outside zone or power.
+     - Coverages: Cover 0, Cover 1, Cover 2, Cover 3, quarters, two-man, split-field and a 5-man pressure.
+     - Use both attack signs and include a red-zone LOS.
+   - **Targeted outcomes:** extend `golden` with `--search <play> <coverage> <outcome> [--max-seeds N]` to find seeds producing each required outcome:
+     - interception
+     - pass breakup / incompletion
+     - forced fumble with recovery
+     - sack
+     - QB scramble run
+     - carrier out of bounds
+     - broken tackle
+     - TD
+     - 5th-read completion
+     - screen completion to the RB
+     - play-action completion
+     - safety or touchback if reachable
+
+     Add the hits to the corpus with `notes` naming the outcome. Report any outcome not found within 2,000 seeds.
+   - **Rejection:** drop any case whose minimum margin is < 1e-4 and take the next seed (keeping the same matrix cell), logging how many were rejected.
+   - **Generator test:** asserts each required outcome kind (other than those reported unreachable) appears at least once in corpus v2.
+5. **Publish safety (D-043).**
+   - Write the per-case files under a generation directory, then atomically replace `manifest.v2.json` last.
+   - `--source-commit` must be a clean HEAD. The generator refuses a dirty tree, detected via a `--tree-clean` argument computed by the caller script, since the CLI must not shell out; `--allow-dirty` overrides.
+   - Provide `playlab/goldens/generate.ps1`, which computes HEAD and cleanliness and runs the whole generation in Release.
+6. **Docs.** Update `docs/golden-format.md`: format v2, the draw sites, the margin rule, the exempt-field list, an outcome-coverage table for corpus v2, and how to search seeds. Re-run `--bench` 3× and report the median and spread.
+
+**Acceptance:**
+- `dotnet build` passes and the full `dotnet test` is green.
+- Generation from a clean committed tree produces `manifest.v2.json`, and its hashes reproduce on a second run.
+- The outcome-coverage test passes.
+- Report rejected-case counts and unreachable outcomes.
