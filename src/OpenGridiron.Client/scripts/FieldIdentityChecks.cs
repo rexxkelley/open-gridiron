@@ -29,8 +29,11 @@ internal static class FieldIdentityChecks
         CheckKickoffLandingZoneAndCatchProjection(host, baseSnapshot);
         CheckScrimmageMarkersAndPlayClock(host, baseSnapshot);
         CheckRosterIdentityCatchSwitchAndTurnover(host, baseSnapshot.Config);
+        CheckDownPlateAndChainCrew(host);
+        CheckPlayerCardGate();
 
-        GD.Print("OPENGRIDIRON_FIELD_IDENTITY_CHECKS_OK kickoff_lz=True los_ltg_clock=True roster_identity=True");
+        GD.Print("OPENGRIDIRON_FIELD_IDENTITY_CHECKS_OK kickoff_lz=True los_ltg_clock=True roster_identity=True " +
+            "down_plate=True chain_crew=True player_card=True");
     }
 
     private static void CheckKickoffLandingZoneAndCatchProjection(Node3D host, ExhibitionSnapshot baseSnapshot)
@@ -305,6 +308,129 @@ internal static class FieldIdentityChecks
                 child.QueueFree();
             }
         }
+    }
+
+    private static void CheckDownPlateAndChainCrew(Node3D host)
+    {
+        var markers = new FieldScrimmageMarkers(host, FieldDimensions.Reference);
+        try
+        {
+            markers.SetTeamColors(new Color("#1f9d55"), new Color("#c0392b"));
+            foreach (int sign in new[] { 1, -1 })
+            {
+                // GF-11: the plate mirrors the scorebug's down and distance and the play clock before the snap.
+                var first = new DownDistanceState(1, 10f, 35f, 45f, IsGoalToGo: false, sign, IsTryAttempt: false, IsKickoff: false);
+                var clock = new PlayClockState(25 * 60, Running: true, ResetSeconds: 40);
+                markers.Update(first, ExhibitionPhase.PreSnap, clock, TeamSide.Away);
+                Require(markers.Plate.Visible && markers.Plate.DownText == "1ST & 10" && markers.Plate.ClockText == ":25",
+                    $"Pre-snap plate must read '1ST & 10' and ':25', got '{markers.Plate.DownText}' '{markers.Plate.ClockText}'.");
+                Require(SituationDisplayFormatter.FormatDownDistance(first).StartsWith(markers.Plate.DownText, StringComparison.Ordinal),
+                    "The plate must match the scorebug down and distance.");
+                Require(MathF.Abs(markers.Plate.WorldX - (markers.LosWorldX - sign * 2.6f)) < 0.01f,
+                    "The plate must sit just behind the line of scrimmage.");
+                Require(markers.Plate.TeamColor.IsEqualApprox(new Color("#c0392b")),
+                    "The plate must take the possessing team's colour.");
+                markers.Update(first, ExhibitionPhase.PreSnap, clock, TeamSide.Home);
+                Require(markers.Plate.TeamColor.IsEqualApprox(new Color("#1f9d55")),
+                    "The plate must follow possession to the home colour.");
+
+                var inchesGoal = new DownDistanceState(4, 0.4f, 99.6f, 100f, IsGoalToGo: true, sign, IsTryAttempt: false, IsKickoff: false);
+                markers.Update(inchesGoal, ExhibitionPhase.PreSnap, clock, TeamSide.Home);
+                Require(markers.Plate.DownText == "4TH & GOAL",
+                    $"Goal-to-go plate must read '4TH & GOAL', got '{markers.Plate.DownText}'.");
+
+                foreach (ExhibitionPhase hidden in new[]
+                {
+                    ExhibitionPhase.LivePlay, ExhibitionPhase.DeadBall, ExhibitionPhase.Halftime, ExhibitionPhase.Final
+                })
+                {
+                    markers.Update(first, hidden, clock, TeamSide.Home);
+                    Require(!markers.Plate.Visible, $"The plate must be hidden in {hidden}.");
+                }
+
+                var kickoff = new DownDistanceState(1, 10f, 35f, 45f, IsGoalToGo: false, sign, IsTryAttempt: false, IsKickoff: true);
+                markers.Update(kickoff, ExhibitionPhase.PreSnap, clock, TeamSide.Home);
+                Require(!markers.Plate.Visible, "The plate must be hidden for kickoffs.");
+
+                // GF-12: crew figures stand at the line to gain after every first down and walk there.
+                markers.Update(first, ExhibitionPhase.PreSnap, clock, TeamSide.Home);
+                ChainCrew crew = markers.Crew;
+                Require(crew.BoxHolderVisible && crew.PoleHoldersVisible && crew.ChainVisible,
+                    "A normal down must show the box holder, both pole holders and the chain.");
+                crew.SnapToTargets();
+                float behind = sign < 0 ? 0.55f : -0.55f;
+                Require(MathF.Abs(crew.PoleNearPosition.X - (markers.LtgWorldX + behind)) < 0.01f &&
+                        MathF.Abs(crew.PoleFarPosition.X - (markers.LtgWorldX + behind)) < 0.01f &&
+                        MathF.Abs(crew.BoxHolderPosition.X - (markers.LosWorldX + behind)) < 0.01f,
+                    $"Crew must stand at the LOS and line to gain (sign={sign}).");
+
+                var firstDown = new DownDistanceState(1, 10f, 45f, 55f, IsGoalToGo: false, sign, IsTryAttempt: false, IsKickoff: false);
+                markers.Update(firstDown, ExhibitionPhase.BetweenPlays, clock, TeamSide.Home);
+                float before = crew.PoleNearPosition.X;
+                crew.Step(0.1);
+                float moved = MathF.Abs(crew.PoleNearPosition.X - before);
+                Require(!crew.Settled && moved > 0.1f && moved <= ChainCrew.WalkSpeed * 0.1f + 0.001f,
+                    "After a first down the crew must walk toward the new line, not teleport.");
+                for (int i = 0; i < 60 && !crew.Settled; i++)
+                {
+                    crew.Step(0.25);
+                }
+
+                Require(crew.Settled &&
+                        MathF.Abs(crew.PoleNearPosition.X - (markers.LtgWorldX + behind)) < 0.01f &&
+                        MathF.Abs(crew.BoxHolderPosition.X - (markers.LosWorldX + behind)) < 0.01f,
+                    "The crew must settle on the new line to gain after a first down.");
+
+                // Goal-to-go: no line to gain, so no pole holders or chain; the box holder stays.
+                markers.Update(inchesGoal, ExhibitionPhase.PreSnap, clock, TeamSide.Home);
+                Require(crew.BoxHolderVisible && !crew.PoleHoldersVisible && !crew.ChainVisible,
+                    "Goal-to-go must keep only the box holder.");
+                markers.Update(kickoff, ExhibitionPhase.PreSnap, clock, TeamSide.Home);
+                Require(!crew.BoxHolderVisible && !crew.PoleHoldersVisible && !crew.ChainVisible,
+                    "Kickoffs must clear the crew.");
+            }
+        }
+        finally
+        {
+            Node? child = host.GetNodeOrNull("ScrimmageMarkers");
+            if (child is not null)
+            {
+                host.RemoveChild(child);
+                child.QueueFree();
+            }
+        }
+    }
+
+    private static void CheckPlayerCardGate()
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        RosterPlayerDefinition a = catalog.Teams[0].Roster[0];
+        RosterPlayerDefinition b = catalog.Teams[0].Roster[1];
+        ActorRosterIdentity Identity(int slot, RosterPlayerDefinition player, PlayerConditionBand band) =>
+            new(new PlayerId(slot), player, "QB", band == PlayerConditionBand.Fresh ? 1f : 0.4f, ConditionBand: band);
+
+        var gate = new PlayerCardGate();
+        Require(!gate.Observe(null, 0.016) && !gate.Visible, "No controlled player means no card.");
+        Require(gate.Observe(Identity(1, a, PlayerConditionBand.Fresh), 0.016),
+            "The card must show when control first lands on a player.");
+        Require(gate.Observe(Identity(1, a, PlayerConditionBand.Fresh), 2.4),
+            "The card must still be up just before 2.5 seconds.");
+        Require(!gate.Observe(Identity(1, a, PlayerConditionBand.Fresh), 0.2) && !gate.Visible,
+            "The card must fade out after 2.5 seconds with no new reason.");
+        Require(!gate.Observe(Identity(1, a, PlayerConditionBand.Active), 1.0),
+            "Active (not winded) must not bring the card back.");
+        Require(gate.Observe(Identity(1, a, PlayerConditionBand.Winded), 0.016),
+            "The card must show when the controlled player becomes winded.");
+        gate.Observe(Identity(1, a, PlayerConditionBand.Winded), 3.0);
+        Require(!gate.Visible, "A player who stays winded must not keep the card up.");
+        Require(gate.Observe(Identity(2, b, PlayerConditionBand.Fresh), 0.016),
+            "A control switch must show the card.");
+        gate.Observe(Identity(2, b, PlayerConditionBand.Fresh), 5.0);
+        Require(!gate.Visible, "The card must be hidden when nothing has changed.");
+        gate.Request();
+        Require(gate.Visible && gate.Alpha >= 0.99f, "An explicit request must show the card at full opacity.");
+        gate.Observe(Identity(2, b, PlayerConditionBand.Fresh), PlayerCardGate.HoldSeconds - 0.2);
+        Require(gate.Visible && gate.Alpha is > 0f and < 1f, "The card must fade over its last moments.");
     }
 
     private static void CheckRosterIdentityCatchSwitchAndTurnover(Node3D host, ExhibitionConfig baseConfig)

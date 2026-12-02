@@ -293,6 +293,16 @@ internal static class PlayAssignmentArtChecks
             int checks = CheckPreSnapArt(view, currentSnapshot);
             checks += CheckReceiverBadges(view, current, rosterReceiver);
             checks += CheckInspectText(view, current, currentSnapshot, motions, rosterMike);
+
+            // GF-11 follow-up: cutaway cameras hide every floating identity label and restore them untouched.
+            bool labelBefore = receiverActor.IdentityVisible;
+            view.SetIdentityLabelsVisible(false);
+            Require(!view.IdentityLabelsVisible && !receiverActor.IdentityVisible && !mikeActor.IdentityVisible,
+                "SetIdentityLabelsVisible(false) must hide every floating identity label.");
+            view.SetIdentityLabelsVisible(true);
+            Require(view.IdentityLabelsVisible && receiverActor.IdentityVisible == labelBefore,
+                "SetIdentityLabelsVisible(true) must restore the label state it hid.");
+            checks++;
             view.GamepadReceiverPrompts = PracticeInput.ReceiverPromptDevice(
                 new InputEventJoypadButton { Pressed = true, ButtonIndex = JoyButton.A });
             PresentPreSnap(view, current, currentSnapshot, motions, selectedTarget: new PlayerId(3));

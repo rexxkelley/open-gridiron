@@ -90,6 +90,7 @@ internal sealed class PlayView
     private Color _midPlayBannerBorder = TargetGold;
     private Color _midPlayBannerBg = new("#2b210ee6");
     private bool _assignmentLabelsDirty = true;
+    private bool _identityLabelsVisible = true;
     private bool _filmMeshDirty = true;
     private long _filmMeshTick = -1;
     private string _lastStatusText = string.Empty;
@@ -509,6 +510,21 @@ internal sealed class PlayView
         _hasHumanControl = hasHumanControl;
         UpdatePlayArtVisibility();
     }
+
+    /// <summary>
+    /// Shows or hides every floating identity label (player names, receiver badges, pass cue). Cutaway cameras
+    /// hide them because the labels render large and blurred above the stands. Presentation only.
+    /// </summary>
+    public void SetIdentityLabelsVisible(bool visible)
+    {
+        _identityLabelsVisible = visible;
+        foreach (ContactActor actor in _world.Actors.Values)
+        {
+            actor.SetIdentitySuppressed(!visible);
+        }
+    }
+
+    internal bool IdentityLabelsVisible => _identityLabelsVisible;
 
     public void SetPlayArtInspect(bool inspecting)
     {
@@ -1110,7 +1126,7 @@ internal sealed class PlayView
 
         // 3. Authoritative receiver icon badges: driven directly by ForwardPassEligibility.
         // Clears immediately when QB crosses LOS (in either direction), throws, hands off, or becomes a runner.
-        bool showBadges = _feel.ShowReceiverBadges && !FilmVisible && showPassPrompts;
+        bool showBadges = _identityLabelsVisible && _feel.ShowReceiverBadges && !FilmVisible && showPassPrompts;
         bool gamepadConnected = GamepadReceiverPrompts ?? PracticeInput.IsJoypadConnected;
         PlayerId? selected = _frame?.SelectedTarget;
         for (int index = 0; index < _receiverBadges.Count; index++)
@@ -1266,6 +1282,7 @@ internal sealed class PlayView
             }
         }
 
+        showProfileCue &= _identityLabelsVisible;
         if (_passProfileCue.Visible != showProfileCue)
         {
             _passProfileCue.Visible = showProfileCue;
