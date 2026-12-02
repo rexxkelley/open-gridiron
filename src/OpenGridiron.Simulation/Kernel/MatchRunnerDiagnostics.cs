@@ -16,6 +16,12 @@ internal sealed record DiagnosticState(
 internal readonly record struct DiagnosticIntent(
     int Slot, PlayerId PlayerId, MoveIntent Move, ContactIntent Contact, bool Commanded, bool Catch);
 
+internal readonly record struct DiagnosticRead(int Tick, PlayerId Target, int ReadNumber)
+{
+    [ThreadStatic]
+    internal static Action<DiagnosticRead>? Observer;
+}
+
 internal sealed record DiagnosticTick(
     DiagnosticState State, ImmutableArray<DiagnosticIntent> Intents, BallIntent BallAction,
     IReadOnlyList<SimulationEvent> Events, IReadOnlyList<CommandEnvelope> AppliedCommands,

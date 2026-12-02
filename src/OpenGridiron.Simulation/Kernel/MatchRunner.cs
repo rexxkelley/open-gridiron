@@ -185,8 +185,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             int sign = i % 2 == 0 ? 1 : -1;
             int id = i + 1;
             var position = new Vector3(
-                (float)(-sign * field.GoalLineXMeters * (0.1 + 0.05 * random.NextUnitInterval())),
-                (float)(field.SidelineYMeters * ((i / 2 - 5) * 0.15 + 0.04 * random.NextUnitInterval())),
+                (float)(-sign * field.GoalLineXMeters * (0.1 + 0.05 * random.NextUnitInterval(DrawSite.WorldGenerationX, i + 1))),
+                (float)(field.SidelineYMeters * ((i / 2 - 5) * 0.15 + 0.04 * random.NextUnitInterval(DrawSite.WorldGenerationY, i + 1))),
                 0);
             var pose = new PlayerSnapshot(
                 new EntityId(id), new PlayerId(id), new TeamId(i % 2 + 1), position, Vector3.Zero, sign > 0 ? 0 : -Math.PI);
@@ -282,7 +282,8 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         _playState?.Contact ?? _contactState,
         _playState is { Diagnostics.IsDefault: true } play ? play with { Diagnostics = [] } : _playState);
 
-    internal DiagnosticTick AdvanceDiagnosticTick()
+    internal DiagnosticTick AdvanceDiagnosticTick(Action<PredicateMargin>? observeMargin = null,
+        Action<DiagnosticRead>? observeRead = null)
     {
         EnterExclusive();
         List<RandomDraw>? previous = SplitMix64.Recorder;
@@ -292,7 +293,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
             var plan = new DiagnosticPlan();
             var draws = new List<RandomDraw>();
             SplitMix64.Recorder = draws;
-            StepResult step = AdvanceLiveTick(NextTick(), plan);
+            StepResult step = AdvanceObservedTick(NextTick(), observeMargin, observeRead, plan);
             return new DiagnosticTick(BuildDiagnosticState(), plan.Intents, plan.BallAction,
                 step.Events, step.AppliedCommands, [.. draws]);
         }
@@ -300,6 +301,42 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         {
             SplitMix64.Recorder = previous;
             ExitExclusive();
+        }
+    }
+
+    internal StepResult AdvanceDiagnosticObservationTick(Action<PredicateMargin> observeMargin,
+        Action<DiagnosticRead> observeRead)
+    {
+        EnterExclusive();
+        try
+        {
+            RequireLiveMode();
+            return AdvanceObservedTick(NextTick(), observeMargin, observeRead);
+        }
+        finally
+        {
+            ExitExclusive();
+        }
+    }
+
+    private StepResult AdvanceObservedTick(SimulationTick tick, Action<PredicateMargin>? observer,
+        Action<DiagnosticRead>? observeRead, DiagnosticPlan? plan = null)
+    {
+        Action<DiagnosticRead>? previousRead = DiagnosticRead.Observer;
+        Action<PredicateMargin>? previous = PredicateMargins.Observer;
+        long previousTick = PredicateMargins.Tick;
+        try
+        {
+            DiagnosticRead.Observer = observeRead;
+            PredicateMargins.Observer = observer;
+            PredicateMargins.Tick = tick.Value;
+            return AdvanceLiveTick(tick, plan);
+        }
+        finally
+        {
+            DiagnosticRead.Observer = previousRead;
+            PredicateMargins.Observer = previous;
+            PredicateMargins.Tick = previousTick;
         }
     }
 
@@ -565,7 +602,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
                 for (int slot = 0; slot < _roster.Length; slot++)
                 {
                     intents.Add(new DiagnosticIntent(slot, _roster[slot].Pose.PlayerId, _intents[slot],
-                        _contactIntents[slot], _commanded[slot], _catchIntents[slot]));
+                        _contactIntents[slot], _commanded[slot], _play is not null && _catchIntents[slot]));
                 }
 
                 diagnosticPlan.Intents = intents.MoveToImmutable();

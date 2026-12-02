@@ -324,7 +324,7 @@ public static class RosterGenerator
     {
         for (int attempt = 0; attempt < 512; attempt++)
         {
-            int index = nameBlockBase + (int)(random.Next() % 1024UL);
+            int index = nameBlockBase + (int)(random.Next(DrawSite.RosterGeneration, -1) % 1024UL);
             string first = FirstNames[index % 64];
             string last = LastNames[(index / 64) % 64];
             string name = first + " " + last;
@@ -529,7 +529,7 @@ public static class RosterGenerator
     };
 
     private static float Jitter(ref SplitMix64 random, float amplitude) =>
-        (((float)random.NextUnitInterval() * 2f) - 1f) * amplitude;
+        (((float)random.NextUnitInterval(DrawSite.RosterGeneration, -1) * 2f) - 1f) * amplitude;
 
     private static float Norm(float value) => Round3(Math.Clamp(value, 0f, 1f));
 

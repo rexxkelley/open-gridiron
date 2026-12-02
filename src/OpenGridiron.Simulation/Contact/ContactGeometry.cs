@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Numerics;
+using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Simulation.Contact;
@@ -104,7 +105,7 @@ internal static class ContactGeometry
         Vector2 firstEnd = firstStart + ContactValidation.Planar(first.VelocityMetersPerSecond) * dt;
         Vector2 secondEnd = secondStart + ContactValidation.Planar(second.VelocityMetersPerSecond) * dt;
         float radius = first.CollisionRadiusMeters + second.CollisionRadiusMeters;
-        return FirstTouchFraction(firstStart - secondStart, firstEnd - secondEnd, radius);
+        return FirstTouchFraction(firstStart - secondStart, firstEnd - secondEnd, radius, first.Player.Value);
     }
 
     private static bool TryCreateManifold(
@@ -119,7 +120,7 @@ internal static class ContactGeometry
         Vector2 startDelta = firstStart - secondStart;
         Vector2 endDelta = firstEnd - secondEnd;
         float radius = first.CollisionRadiusMeters + second.CollisionRadiusMeters;
-        float fraction = FirstTouchFraction(startDelta, endDelta, radius);
+        float fraction = FirstTouchFraction(startDelta, endDelta, radius, first.Player.Value);
         if (fraction < 0)
         {
             manifold = default;
@@ -150,9 +151,10 @@ internal static class ContactGeometry
     /// calculation is exact for a constant-velocity tick and therefore cannot tunnel at any supported M1
     /// speed.
     /// </summary>
-    private static float FirstTouchFraction(Vector2 startDelta, Vector2 endDelta, float radius)
+    private static float FirstTouchFraction(Vector2 startDelta, Vector2 endDelta, float radius, int actor)
     {
         float constant = startDelta.LengthSquared() - radius * radius;
+        PredicateMargins.Observe(MarginSite.ContactStartsOverlapping, actor, constant, 0);
         if (constant <= 0)
         {
             return 0;
@@ -221,6 +223,7 @@ internal static class ContactGeometry
 
     private static int Compare(in ContactManifold first, in ContactManifold second)
     {
+        PredicateMargins.ObserveContactFractions(first.Fraction, second.Fraction);
         int comparison = first.Fraction.CompareTo(second.Fraction);
         if (comparison != 0)
         {

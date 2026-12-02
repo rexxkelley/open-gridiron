@@ -206,7 +206,7 @@ internal static class KickReturnSimulation
         return length <= distance ? target : position + offset * (distance / length);
     }
 
-    internal static float Unit(ref SplitMix64 random) => (float)random.NextUnitInterval();
+    internal static float Unit(ref SplitMix64 random) => (float)random.NextUnitInterval(DrawSite.KickReturnSimulation, -1);
 
     private readonly record struct CoveragePlayer(Vector2 Position, float Speed, float ReleaseSeconds, Vector2 Velocity = default);
 }

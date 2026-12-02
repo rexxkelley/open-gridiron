@@ -190,7 +190,7 @@ internal static class Fumbles
 
         // Exactly one draw above the threshold, including the pathological chance-zero and chance-capped
         // cases, so outcome-stream alignment never depends on the attributes.
-        double roll = random.NextUnitInterval();
+        double roll = random.NextUnitInterval(DrawSite.ContactStrip, carrier.Player.Value);
         if (roll >= chance)
         {
             return FumbleDecision.None;
@@ -298,7 +298,7 @@ internal static class Fumbles
             0f,
             MaximumContactChance);
 
-        double roll = random.NextUnitInterval();
+        double roll = random.NextUnitInterval(DrawSite.ThrowHitStrip, quarterback.Player.Value);
         if (roll >= chance)
         {
             return FumbleDecision.None;
@@ -442,7 +442,7 @@ internal static class Fumbles
                 MinimumRecoveryChance,
                 MaximumRecoveryChance);
 
-            double roll = random.NextUnitInterval();
+            double roll = random.NextUnitInterval(DrawSite.FumbleRecovery, candidate.Player.Value);
             if (roll < chance)
             {
                 return new RecoveryResolution(true, candidate.Slot, candidate.Player);

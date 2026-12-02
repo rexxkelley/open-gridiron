@@ -26,7 +26,16 @@ internal struct SplitMix64(ulong seed)
 
     internal static ulong StateAfter(ulong seed, ulong draws) => unchecked(seed + Increment * draws);
 
-    internal ulong Next([CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    internal ulong Next(DrawSite site, int actor,
+        [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
+    {
+        ulong value = Next();
+        Recorder?.Add(new RandomDraw(site, actor, value, RelativeFile(file), line));
+        return value;
+    }
+
+    // Raw draws are used by fixtures that exercise the generator independently of a simulation site.
+    internal ulong Next()
     {
         unchecked
         {
@@ -35,15 +44,17 @@ internal struct SplitMix64(ulong seed)
             value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9UL;
             value = (value ^ (value >> 27)) * 0x94D049BB133111EBUL;
             value ^= value >> 31;
-            Recorder?.Add(new RandomDraw(RelativeSite(file, line), value));
             return value;
         }
     }
 
-    internal double NextUnitInterval([CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
-        (Next(file, line) >> 11) * (1.0 / (1UL << 53));
+    internal double NextUnitInterval(DrawSite site, int actor,
+        [CallerFilePath] string file = "", [CallerLineNumber] int line = 0) =>
+        (Next(site, actor, file, line) >> 11) * (1.0 / (1UL << 53));
 
-    private static string RelativeSite(string file, int line)
+    internal double NextUnitInterval() => (Next() >> 11) * (1.0 / (1UL << 53));
+
+    private static string RelativeFile(string file)
     {
         string path = file.Replace('\\', '/');
         int start = path.LastIndexOf("/src/", StringComparison.Ordinal);
@@ -52,8 +63,35 @@ internal struct SplitMix64(ulong seed)
             start = path.LastIndexOf("/tests/", StringComparison.Ordinal);
         }
 
-        return FormattableString.Invariant($"{path[(start + 1)..]}:{line}");
+        return path[(start + 1)..];
     }
 }
 
-internal readonly record struct RandomDraw(string Site, ulong Value);
+internal enum DrawSite
+{
+    QbDispersionYaw,
+    QbDispersionPitch,
+    QbDispersionSpeed,
+    CatchExecution,
+    ContestedCatchExecution,
+    TackleAttempt,
+    SustainWrap,
+    CarrierMoveCounter,
+    ContactStrip,
+    ThrowHitStrip,
+    FumbleRecovery,
+    WorldGenerationX,
+    WorldGenerationY,
+    RosterGeneration,
+    ExhibitionProgression,
+    ExhibitionKicking,
+    ExhibitionMatch,
+    KickingPhysics,
+    LiveKickPlay,
+    LiveKickoff,
+    LivePlaceKick,
+    KickReturnSimulation,
+    SituationalCoach
+}
+
+internal readonly record struct RandomDraw(DrawSite Site, int Actor, ulong Value, string File, int Line);

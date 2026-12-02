@@ -23,9 +23,9 @@ internal static class KickingPhysics
     {
         // Draw separate seeds so future flight or rush sampling cannot shift return or recovery behavior.
         var random = new SplitMix64(context.Seed);
-        var launchRandom = new SplitMix64(random.Next());
-        var rushRandom = new SplitMix64(random.Next());
-        ulong returnSeed = random.Next();
+        var launchRandom = new SplitMix64(random.Next(DrawSite.KickingPhysics, -1));
+        var rushRandom = new SplitMix64(random.Next(DrawSite.KickingPhysics, -1));
+        ulong returnSeed = random.Next(DrawSite.KickingPhysics, -1);
         int direction = context.KickingAttackSign;
         KickIntent intent = context.Intent;
         float line = ScrimmageSpots.WorldX(intent.Kind is KickKind.Kickoff or KickKind.OnsideKick
@@ -191,8 +191,8 @@ internal static class KickingPhysics
 
     private static float Normal(ref SplitMix64 random)
     {
-        double radius = Math.Sqrt(-2 * Math.Log(1 - random.NextUnitInterval()));
-        return (float)(radius * Math.Cos(Math.Tau * random.NextUnitInterval()));
+        double radius = Math.Sqrt(-2 * Math.Log(1 - random.NextUnitInterval(DrawSite.KickingPhysics, -1)));
+        return (float)(radius * Math.Cos(Math.Tau * random.NextUnitInterval(DrawSite.KickingPhysics, -1)));
     }
 
     private static KickOutcomeSnapshot ResolvePlaceKick(ref KickFlight flight, KickKind kind, int direction, float line,

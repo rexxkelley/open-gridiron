@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Kernel;
 
@@ -192,7 +193,7 @@ internal static class Quarterback
         float orientationPenalty = OrientationPenalty(quarterback.HeadingRadians, origin, aim);
         float aimDistance = HorizontalDistance(origin, aim);
         velocity = Disperse(velocity, skill, movement, orientationPenalty, aimDistance, style, ref random,
-            pressureFactor, fullFieldDispersionScale);
+            pressureFactor, fullFieldDispersionScale, quarterback.PlayerId.Value);
         velocity = ClampSpeed(velocity, SkillSpeedBudget(skill, movement, orientationPenalty));
         if (!IsFinite(velocity))
         {
@@ -608,8 +609,9 @@ internal static class Quarterback
         float distanceMeters,
         PassStyle style,
         ref SplitMix64 random,
-        float pressureFactor = 0f,
-        float fullFieldDispersionScale = 1f)
+        float pressureFactor,
+        float fullFieldDispersionScale,
+        int actor)
     {
         float speed = velocity.Length();
         if (speed <= 0.0001f)
@@ -635,10 +637,10 @@ internal static class Quarterback
         float sigma = ((baseSigma + movementSigma + orientationSigma + distanceSigma) * fullFieldDispersionScale +
             pressureSigma) * styleFactor;
 
-        float yaw = BoundedNormal(ref random) * sigma;
-        float pitch = BoundedNormal(ref random) * sigma * 0.56f;
+        float yaw = BoundedNormal(ref random, DrawSite.QbDispersionYaw, actor) * sigma;
+        float pitch = BoundedNormal(ref random, DrawSite.QbDispersionPitch, actor) * sigma * 0.56f;
         float movingSpeedSigma = MathF.Min(movement, 1.5f) * (1 - skill.MovingAccuracy) * 0.012f;
-        float speedError = BoundedNormal(ref random) * (0.005f + 0.018f * (1 - skill.Mechanics) + movingSpeedSigma);
+        float speedError = BoundedNormal(ref random, DrawSite.QbDispersionSpeed, actor) * (0.005f + 0.018f * (1 - skill.Mechanics) + movingSpeedSigma);
 
         float yawCosine = MathF.Cos(yaw);
         float yawSine = MathF.Sin(yaw);
@@ -663,9 +665,11 @@ internal static class Quarterback
     }
 
     /// <summary>Three bounded uniforms form a zero-mean, approximately normal draw in [-3, 3].</summary>
-    private static float BoundedNormal(ref SplitMix64 random)
+    private static float BoundedNormal(ref SplitMix64 random, DrawSite site, int actor,
+        [CallerFilePath] string file = "", [CallerLineNumber] int line = 0)
     {
-        double sum = random.NextUnitInterval() + random.NextUnitInterval() + random.NextUnitInterval();
+        double sum = random.NextUnitInterval(site, actor, file, line) +
+            random.NextUnitInterval(site, actor, file, line) + random.NextUnitInterval(site, actor, file, line);
         return (float)((sum - 1.5) * 2);
     }
 

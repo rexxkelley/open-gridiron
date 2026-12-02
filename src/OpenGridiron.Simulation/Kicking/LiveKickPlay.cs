@@ -2238,12 +2238,12 @@ public sealed partial class LiveKickPlay : IDisposable
 
     private static float ClampX(float x) => Math.Clamp(x, -EndLine + 0.5f, EndLine - 0.5f);
 
-    private static float Unit(ref SplitMix64 random) => (float)random.NextUnitInterval();
+    private static float Unit(ref SplitMix64 random) => (float)random.NextUnitInterval(DrawSite.LiveKickPlay, -1);
 
     private static float Normal(ref SplitMix64 random)
     {
-        double radius = Math.Sqrt(-2 * Math.Log(1 - random.NextUnitInterval()));
-        return (float)(radius * Math.Cos(Math.Tau * random.NextUnitInterval()));
+        double radius = Math.Sqrt(-2 * Math.Log(1 - random.NextUnitInterval(DrawSite.LiveKickPlay, -1)));
+        return (float)(radius * Math.Cos(Math.Tau * random.NextUnitInterval(DrawSite.LiveKickPlay, -1)));
     }
 
     private enum LiveRole : byte

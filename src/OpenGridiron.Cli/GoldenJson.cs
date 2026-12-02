@@ -56,7 +56,7 @@ internal static class GoldenJson
         {
             // Contact is emitted separately as latent.contact, including for a play runner.
             if ((componentsOnly && property.AttributeProvider is not FieldInfo) ||
-                (info.Type == typeof(PlayState) && property.Name == "contact"))
+                (info.Type == typeof(PlayState) && property.Name is "contact" or "committedSnapshot"))
             {
                 continue;
             }

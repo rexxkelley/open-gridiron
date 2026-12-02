@@ -3,6 +3,7 @@
 using System.Collections.Immutable;
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
 
@@ -98,7 +99,7 @@ public sealed partial class ExhibitionMatch
             return;
         }
 
-        ulong seed = _kickRandom.Next();
+        ulong seed = _kickRandom.Next(DrawSite.ExhibitionKicking, -1);
         var context = new KickResolutionContext(Snapshot, kicking, kickingDirection, intent, seed);
         KickoffSequence? kickoff = intent.Kind == KickKind.Kickoff && _specialTeams is SpecialTeamsResolver resolver
             ? resolver.PlanKickoff(context, _tick)
@@ -182,7 +183,7 @@ public sealed partial class ExhibitionMatch
         PlayDefinition? liveLook = kickLookSelected ? defenseCall : resolver.PlaceKickDefense(defenseCall);
         ReturnVariant? returnCall = intent.Kind is KickKind.Kickoff or KickKind.Punt ? _returnCall : null;
         var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
-            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(), _tick,
+            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(DrawSite.ExhibitionKicking, -1), _tick,
             liveLook, returnCall);
         ClearPlay();
         _playNumber++;

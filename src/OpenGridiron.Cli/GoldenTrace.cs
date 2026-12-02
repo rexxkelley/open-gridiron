@@ -22,7 +22,7 @@ internal static class GoldenTrace
         using var writer = new Utf8JsonWriter(destination);
         writer.WriteStartObject();
         writer.WriteString("format", "opengridiron.golden");
-        writer.WriteNumber("schemaVersion", 1);
+        writer.WriteNumber("schemaVersion", 2);
         WriteProperty(writer, "case", play.Case);
         WriteProperty(writer, "metadata", runner.Metadata);
         PlayOptions frozen = PlayDrill.Freeze(options);
@@ -43,10 +43,14 @@ internal static class GoldenTrace
         });
         WriteProperty(writer, "initial", Projection(initial));
         writer.WriteStartArray("ticks");
+        var margins = new GoldenMargins();
+        Action<PredicateMargin> observe = margins.Observe;
+        var reads = new List<DiagnosticRead>();
+        Action<DiagnosticRead> observeRead = reads.Add;
         DiagnosticTick tick;
         do
         {
-            tick = runner.AdvanceDiagnosticTick();
+            tick = runner.AdvanceDiagnosticTick(observe, observeRead);
             history.Add(tick.State.Snapshot);
             events.AddRange(tick.Events);
             JsonSerializer.Serialize(writer, new
@@ -54,6 +58,8 @@ internal static class GoldenTrace
                 state = Projection(tick.State),
                 plannedIntents = tick.Intents,
                 plannedBallAction = tick.BallAction,
+                progressionRead = reads.Count > 0 && reads[^1].Tick == tick.State.Snapshot.Tick.Value
+                    ? reads[^1] : (DiagnosticRead?)null,
                 tick.Events,
                 tick.AppliedCommands,
                 tick.Draws
@@ -62,7 +68,7 @@ internal static class GoldenTrace
         while (!Ended(tick.Events) && tick.State.Snapshot.Tick.Value < MaximumTicks);
 
         RequireTerminal(play, tick.Events);
-        GoldenOutcome outcome = Classify(history, events, tick, options);
+        GoldenOutcome outcome = Classify(history, events, tick.Events, options, margins, reads);
         writer.WriteEndArray();
         WriteProperty(writer, "outcome", outcome);
         writer.WriteEndObject();
@@ -84,6 +90,28 @@ internal static class GoldenTrace
         return step.Snapshot.Tick.Value;
     }
 
+    internal static GoldenOutcome Inspect(GoldenPlay play)
+    {
+        using MatchRunner runner = PlayDrill.Create(play.Options);
+        var history = new List<MatchSnapshot> { runner.Snapshot };
+        var events = new List<SimulationEvent>();
+        var margins = new GoldenMargins();
+        Action<PredicateMargin> observe = margins.Observe;
+        var reads = new List<DiagnosticRead>();
+        Action<DiagnosticRead> observeRead = reads.Add;
+        StepResult step;
+        do
+        {
+            step = runner.AdvanceDiagnosticObservationTick(observe, observeRead);
+            history.Add(step.Snapshot);
+            events.AddRange(step.Events);
+        }
+        while (!Ended(step.Events) && step.Snapshot.Tick.Value < MaximumTicks);
+
+        RequireTerminal(play, step.Events);
+        return Classify(history, events, step.Events, play.Options, margins, reads);
+    }
+
     private static bool Ended(IReadOnlyList<SimulationEvent> events) =>
         events.Any(static fact => fact.Kind == SimulationEventKind.PracticeRepEnded);
 
@@ -91,14 +119,14 @@ internal static class GoldenTrace
     {
         if (!Ended(events))
         {
-            throw new GoldenTickLimitException(play.Case.Id);
+            throw new GoldenTickLimitException(play.Case.Id, play.Case.Seed);
         }
     }
 
     private static GoldenOutcome Classify(List<MatchSnapshot> history, List<SimulationEvent> events,
-        DiagnosticTick terminal, PlayOptions options)
+        IReadOnlyList<SimulationEvent> terminalEvents, PlayOptions options, GoldenMargins margins, IReadOnlyList<DiagnosticRead> reads)
     {
-        SimulationEventKind kind = terminal.Events.LastOrDefault(static fact => fact.Kind is
+        SimulationEventKind kind = terminalEvents.LastOrDefault(static fact => fact.Kind is
             SimulationEventKind.CarrierDowned or SimulationEventKind.QuarterbackSacked or
             SimulationEventKind.Touchdown or SimulationEventKind.Safety or SimulationEventKind.BallOut or
             SimulationEventKind.BallGrounded or SimulationEventKind.CatchFailed or SimulationEventKind.BallRecovered or
@@ -110,9 +138,10 @@ internal static class GoldenTrace
             options.AttackSign, false, false);
         PlayRuling ruling = PlayOfficiating.Rule(history, events, RulesetCatalog.Pro2025, down, TeamSide.Home,
             new GameClockState(1, false, 0, 54000, false, false, 54000));
-        MatchSnapshot snapshot = terminal.State.Snapshot;
+        MatchSnapshot snapshot = history[^1];
         return new GoldenOutcome(kind, ruling.YardsGained, snapshot.Passing!.Ball.Owner?.Value,
-            snapshot.Tick.Value, ruling.DeadBallReason, ruling.NextPossessionTeam);
+            snapshot.Tick.Value, ruling.DeadBallReason, ruling.NextPossessionTeam, margins.Minimum, margins.BySite(),
+            GoldenOutcomes.Classify(history, events, options, ruling, reads));
     }
 
     private static object Projection(DiagnosticState capture)
@@ -153,7 +182,45 @@ internal static class GoldenTrace
 }
 
 internal sealed record GoldenOutcome(SimulationEventKind EventKind, float YardsFromLos, int? BallPossessor,
-    long TickCount, DeadBallReason DeadBallReason, TeamSide NextPossessionTeam);
+    long TickCount, DeadBallReason DeadBallReason, TeamSide NextPossessionTeam,
+    GoldenMinimumMargin? MinimumMargin, GoldenMinimumMargin[] MarginsBySite, GoldenOutcomeKind[] Outcomes);
 
-internal sealed class GoldenTickLimitException(string id)
-    : Exception($"Case '{id}' had no PracticeRepEnded event within {GoldenTrace.MaximumTicks} ticks.");
+internal sealed record GoldenMinimumMargin(long Tick, MarginSite Site, int Actor, double Value, double Threshold,
+    double Relative);
+
+internal sealed class GoldenMargins
+{
+    internal const double RequiredMinimum = 1e-4;
+
+    private readonly GoldenMinimumMargin?[] _bySite = new GoldenMinimumMargin[Enum.GetValues<MarginSite>().Length];
+
+    internal GoldenMinimumMargin? Minimum { get; private set; }
+
+    internal static bool IsRejectionSite(MarginSite site) => site is not
+        (MarginSite.ContactFractionTieOverlap or MarginSite.PlantStartCosine or MarginSite.PlantFullCosine);
+
+    internal GoldenMinimumMargin[] BySite() => [.. _bySite.OfType<GoldenMinimumMargin>()];
+
+    internal void Observe(PredicateMargin observation)
+    {
+        double relative = Math.Abs(observation.Value - observation.Threshold) /
+            Math.Max(Math.Abs(observation.Threshold), 1e-6);
+        int index = (int)observation.Site;
+        if (_bySite[index] is { } prior && relative >= prior.Relative)
+        {
+            return;
+        }
+
+        var margin = new GoldenMinimumMargin(observation.Tick, observation.Site, observation.Actor,
+            observation.Value, observation.Threshold, relative);
+        _bySite[index] = margin;
+        if (IsRejectionSite(observation.Site) &&
+            (Minimum is null || relative < Minimum.Relative))
+        {
+            Minimum = margin;
+        }
+    }
+}
+
+internal sealed class GoldenTickLimitException(string id, ulong seed)
+    : Exception($"Case '{id}' seed {seed} had no PracticeRepEnded event within {GoldenTrace.MaximumTicks} ticks.");

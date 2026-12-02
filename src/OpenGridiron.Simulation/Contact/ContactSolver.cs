@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Numerics;
+using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Simulation.Contact;
@@ -334,6 +335,7 @@ internal sealed class ContactSolver
 
     private static int Compare(in ContactManifold first, in ContactManifold second)
     {
+        PredicateMargins.ObserveContactFractions(first.Fraction, second.Fraction);
         int comparison = first.Fraction.CompareTo(second.Fraction);
         if (comparison != 0)
         {

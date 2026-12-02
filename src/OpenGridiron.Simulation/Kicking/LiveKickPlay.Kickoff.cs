@@ -17,7 +17,7 @@ public sealed partial class LiveKickPlay
     internal static KickIntent PlanDynamicKickoff(KickerAttributes kicker, RulesetDefinition rules, ref SplitMix64 random)
     {
         const float elevation = 0.76f;
-        int lane = (int)(random.Next() % 3) - 1;
+        int lane = (int)(random.Next(DrawSite.LiveKickoff, -1) % 3) - 1;
         float aim = lane * 0.16f + (Unit(ref random) - 0.5f) * 0.045f;
         float target = ScrimmageSpots.WorldX(rules.KickoffLandingZoneEndYards *
             (0.40f + Unit(ref random) * 0.20f), -1);

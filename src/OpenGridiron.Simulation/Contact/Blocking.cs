@@ -236,6 +236,7 @@ internal static class Blocking
                     side, engagementSeconds);
             }
 
+            PredicateMargins.Observe(MarginSite.ShedRushMargin, defender.Player.Value, margin, ShedThreshold);
             bool shed = margin > ShedThreshold;
             float rushScale = MaximumRushSpeedMetersPerSecond * dt;
             if (shed)

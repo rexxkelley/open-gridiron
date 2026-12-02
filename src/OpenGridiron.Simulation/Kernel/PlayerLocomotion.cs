@@ -64,6 +64,8 @@ internal static class PlayerLocomotion
         var velocity = new Vector2(previous.VelocityMetersPerSecond.X, previous.VelocityMetersPerSecond.Y);
         float inputLength = input.Length();
         float speed = velocity.Length();
+        int actor = previous.PlayerId.Value;
+        PredicateMargins.Observe(MarginSite.InputSpeedEpsilon, actor, inputLength, SpeedEpsilon);
         if (inputLength <= SpeedEpsilon && velocity == Vector2.Zero)
         {
             observe?.Invoke(LocomotionBranch.Rest);
@@ -80,7 +82,10 @@ internal static class PlayerLocomotion
         if (inputLength > SpeedEpsilon)
         {
             Vector2 desired = input / inputLength;
+            PredicateMargins.Observe(MarginSite.PlantPivotSpeed, actor, speed, PivotSpeed);
             float cosine = speed > PivotSpeed ? Vector2.Dot(velocity / speed, desired) : 1f;
+            PredicateMargins.Observe(MarginSite.PlantStartCosine, actor, cosine, PlantStartCosine);
+            PredicateMargins.Observe(MarginSite.PlantFullCosine, actor, cosine, PlantFullCosine);
             plant = Plant(cosine);
             observe?.Invoke(plant == 0 ? LocomotionBranch.NoPlant :
                 plant == 1 ? LocomotionBranch.FullPlant : LocomotionBranch.PartialPlant);
@@ -90,6 +95,10 @@ internal static class PlayerLocomotion
                 float carve = 1 - (1 - HeadingSteeringAtFullSpeed) * speedFraction;
                 float steer = MathF.Max(carve, carve + (PlantHeadingSteering - carve) * plant);
                 float turn = physical.TurnRateRadiansPerSecond * steer * stepSeconds;
+                if (PredicateMargins.Observer is not null)
+                {
+                    PredicateMargins.Observe(MarginSite.TurnLimit, actor, Math.Abs(offset), turn);
+                }
                 observe?.Invoke(Math.Abs(offset) > turn ? LocomotionBranch.TurnLimited : LocomotionBranch.TurnReached);
                 heading = FieldCoordinates.NormalizeHeadingRadians(heading + Math.Clamp(offset, -turn, turn));
             }
@@ -100,6 +109,10 @@ internal static class PlayerLocomotion
 
             var facing = new Vector2((float)Math.Cos(heading), (float)Math.Sin(heading));
             float alignment = Math.Clamp(Vector2.Dot(facing, desired), -1, 1);
+            if (intent.Sprint)
+            {
+                PredicateMargins.Observe(MarginSite.SprintAlignment, actor, alignment, SprintForwardAlignment);
+            }
             if (intent.Sprint && alignment >= SprintForwardAlignment)
             {
                 forwardCap = physical.MaxSprintSpeedMetersPerSecond;
@@ -119,7 +132,7 @@ internal static class PlayerLocomotion
         }
 
         velocity += VelocityChange(velocity, speed, target, physical, stepSeconds, steering,
-            accelerationScale, plant, observe);
+            accelerationScale, plant, actor, observe);
         // Existing sprint momentum survives a reduced cap. Steering cannot add speed above it.
         float maximumSpeed = MathF.Min(physical.MaxSprintSpeedMetersPerSecond, MathF.Max(speed, forwardCap));
         float nextSpeed = velocity.Length();
@@ -154,11 +167,12 @@ internal static class PlayerLocomotion
 
     private static Vector2 VelocityChange(Vector2 velocity, float speed, Vector2 target,
         PlayerPhysicalProperties physical, float stepSeconds, float steering, float accelerationScale, float plant,
-        Action<LocomotionBranch>? observe)
+        int actor, Action<LocomotionBranch>? observe)
     {
         float acceleration = physical.AccelerationMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
         float braking = physical.BrakingMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
         Vector2 difference = target - velocity;
+        PredicateMargins.Observe(MarginSite.VelocitySpeedEpsilon, actor, speed, SpeedEpsilon);
         if (speed <= SpeedEpsilon)
         {
             observe?.Invoke(LocomotionBranch.NearRest);
@@ -177,7 +191,8 @@ internal static class PlayerLocomotion
         float agility = Agility(physical);
         float planting = 1 + PlantGrip * agility * plant;
         float planted = braking * planting;
-        if (speed > PivotSpeed && targetAlongTravel < SharpCutAlignment * target.Length())
+        PredicateMargins.Observe(MarginSite.ReversePivotSpeed, actor, speed, PivotSpeed);
+        if (speed > PivotSpeed && targetAlongTravel < ReverseThreshold(target, targetAlongTravel, actor))
         {
             observe?.Invoke(speed <= planted ? LocomotionBranch.ReversalToRest : LocomotionBranch.Reversal);
             return speed <= planted ? -velocity : -travel * planted;
@@ -216,6 +231,13 @@ internal static class PlayerLocomotion
         }
 
         return line * (planted * slowUse) + gripUse * grip;
+    }
+
+    private static float ReverseThreshold(Vector2 target, float targetAlongTravel, int actor)
+    {
+        float threshold = SharpCutAlignment * target.Length();
+        PredicateMargins.Observe(MarginSite.ReverseAlignment, actor, targetAlongTravel, threshold);
+        return threshold;
     }
 
     /// <summary>Lateral and plant authority relative to the reference agility, from the athlete's turn rate.</summary>

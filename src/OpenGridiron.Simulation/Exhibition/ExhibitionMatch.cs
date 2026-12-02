@@ -884,7 +884,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             case ExhibitionPhase.PlaySelection:
                 if (_down.IsTryAttempt && _offenseId is null && _tryOption == TryOption.TwoPoint &&
                     Control(_possession) == ControlMode.Ai && _specialTeams is not null &&
-                    _coach?.SelectTry(Snapshot, _possession, _coachRandom.Next()) == TryOption.ExtraPoint)
+                    _coach?.SelectTry(Snapshot, _possession, _coachRandom.Next(DrawSite.ExhibitionMatch, -1)) == TryOption.ExtraPoint)
                 {
                     SetTryOption(TryOption.ExtraPoint);
                 }
@@ -904,7 +904,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                         Control(_possession) == ControlMode.Ai &&
                         Control(ScrimmageSpots.Other(_possession)) == ControlMode.Ai &&
                         _specialTeams is not null &&
-                        _coach?.SelectKick(Snapshot, _possession, _coachRandom.Next()) is { } planned &&
+                        _coach?.SelectKick(Snapshot, _possession, _coachRandom.Next(DrawSite.ExhibitionMatch, -1)) is { } planned &&
                         planned.IsValid() && CanKick(_possession, planned.Kind))
                     {
                         _plannedAiKick = planned;
@@ -1055,7 +1055,7 @@ public sealed partial class ExhibitionMatch : IDisposable
 
     private string AiChoice(TeamSide team, bool offense, ImmutableArray<string> choices)
     {
-        ulong seed = _coachRandom.Next();
+        ulong seed = _coachRandom.Next(DrawSite.ExhibitionMatch, -1);
         string? id = _coach?.SelectPlay(Snapshot, team, offense, choices, seed);
         return id is not null && choices.Contains(id, StringComparer.Ordinal) ? id : choices[(int)(seed % (ulong)choices.Length)];
     }
@@ -1237,7 +1237,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
 
         overrides = ApplyDifficulty(overrides);
-        var options = new PlayOptions(offensePlay, defensePlay, Seed: _playsRandom.Next(),
+        var options = new PlayOptions(offensePlay, defensePlay, Seed: _playsRandom.Next(DrawSite.ExhibitionMatch, -1),
             ScriptedQuarterback: Control(_possession) == ControlMode.Ai,
             AbilityOverrides: overrides, LineOfScrimmageXMeters: los,
             AttackSign: _down.AttackSign, FullField: true)
@@ -1350,7 +1350,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             ResolveKick(plannedKick);
         }
         else if (_specialTeams is not null && Control(kicking) == ControlMode.Ai &&
-            _coach?.SelectKick(Snapshot, kicking, _coachRandom.Next()) is { } choice && choice.IsValid() &&
+            _coach?.SelectKick(Snapshot, kicking, _coachRandom.Next(DrawSite.ExhibitionMatch, -1)) is { } choice && choice.IsValid() &&
             CanKick(kicking, choice.Kind))
         {
             ResolveKick(choice);

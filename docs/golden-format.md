@@ -1,49 +1,82 @@
 # PlayLab C# goldens
 
-The v1 exporter drives an AI-controlled, full-field 11v11 `PlayDrill` at 60 Hz. It captures the existing C# behavior from initialization through the first committed `PracticeRepEnded` event. The simulation and its existing replay hashes use the same tick path with or without capture.
+The exporter drives an AI-controlled, full-field 11v11 `PlayDrill` at 60 Hz. It captures the existing C# behavior from initialization through the first committed `PracticeRepEnded` event. The simulation and its existing replay hashes use the same tick path with or without capture.
 
-## Regenerate
+## Regenerate v2
 
 Run these PowerShell commands from the repository root with the pinned .NET SDK.
 
 ```powershell
 dotnet build
 dotnet test
-dotnet run -c Release --project src/OpenGridiron.Cli -- golden --corpus playlab/goldens/corpus.v1.json --out playlab/goldens/out --source-commit (git rev-parse HEAD)
-Copy-Item playlab/goldens/out/manifest.json playlab/goldens/manifest.v1.json
+./playlab/goldens/generate.ps1
+./playlab/goldens/generate.ps1 -Out playlab/goldens/out/reproduction
 
+dotnet run -c Release --project src/OpenGridiron.Cli -- golden --bench --corpus playlab/goldens/corpus.v2.json
+```
+
+Commit all changes that feed the exporter before running the script. It resolves HEAD and checks `git status --porcelain -- src content tests 'playlab/goldens/corpus*.json' Directory.Build.props Directory.Packages.props global.json`. An empty result permits it to pass `--tree-clean` and the full source commit to the Release CLI. The scope permits concurrent Rust edits under `playlab/crates` (D-054). The CLI trusts the caller's cleanliness check and performs no Git or shell calls. `--allow-dirty` is available for standalone local exports and records `treeClean: false` when `--tree-clean` is absent. The CLI accepts `--plays-root` for standalone exports, searches, and benchmarks. The script uses the repository's committed playbooks.
+
+Compare the ordered `id`, `seed` and `sha256` fields of both generated manifests on the same environment before archiving one as `playlab/goldens/manifest.v2.json`. Each run creates a unique generation directory alongside its manifest. Locate a trace at `<output>/<generation>/<cases[i].file>`. The archived manifest retains the generation name from the producing run. The gzip files are generated artifacts under ignored `out/`. The CLI publishes the manifest by atomic replacement after installing all of the generation's files. Readers can finish reading a previous generation while a new run publishes. Interrupted runs can leave an unreferenced directory. A selected play that reaches 900 ticks without a terminal event aborts export before publication.
+
+Keep `corpus.v1.json`, `manifest.v1.json` and the Tier 1 vectors for history. The v1 manifest records a source commit that predates the exporter because it was made with the original uncommitted exporter patch. Its hashes are hashes of v1 trace JSON. The state-hash fixture `p1-c-state-hashes.txt` was captured at `70d3ad2` on Windows x64 with .NET 10.0.3 and FMA. It hashes the ordered binary sequence of existing `ComputeStateHash()` digests from tick zero through the terminal tick for the first five v1 cases. The regression test checks state hashes tick by tick with diagnostic capture on and off on every environment, and additionally checks the pre-instrumentation digest on the recorded environment.
+
+To regenerate the Tier 1 vector files:
+
+```powershell
 $env:OPENGRIDIRON_EXPORT_GOLDEN_VECTORS = '1'
 dotnet test -c Release --filter FullyQualifiedName~TierOneVectorsCoverDeclaredBranches
 Remove-Item Env:OPENGRIDIRON_EXPORT_GOLDEN_VECTORS
-
-dotnet test --filter FullyQualifiedName~FiveCorpusCasesProduceIdenticalGoldenBytes
-dotnet run -c Release --project src/OpenGridiron.Cli -- golden --bench --corpus playlab/goldens/corpus.v1.json
 ```
-
-The CLI accepts `--plays-root` to locate the same content from a different working directory. Use a known source checkout or preserve its local patch together with the build identity. The regeneration command invokes Git and passes the object ID to the CLI. The initial v1 manifest was generated in the P1-A worktree with the exporter patch applied to the stated source commit.
 
 ## Corpus and manifest
 
-`corpus.v1.json` has `schemaVersion: 1` and a `cases` array. Each case has a unique lowercase slug `id`, `offense` and `defense` playbook IDs, a u64 `seed`, `losXMeters`, `attackSign` (+1 or −1), and `notes`. `strengthCall` accepts `Auto` or `Flip` and defaults to `Auto`. Coordinates are read as f64 and the LOS is narrowed to the engine's f32 after validation. The exporter always sets `FullField`, including at midfield. It uses the roster profiles resolved from the called plays and their strength alignment.
+`corpus.v2.json` has `schemaVersion: 2` and a `cases` array. Each case has a unique lowercase slug `id`, `offense` and `defense` playbook IDs, a u64 starting `seed`, `losXMeters`, `attackSign` (+1 or ?1), and `notes`. `strengthCall` accepts `Auto` or `Flip` and defaults to `Auto`. Coordinates are read as f64 and the LOS is narrowed to the engine's f32 after validation. The CLI uses `FullField` and resolves roster profiles and strength from the play call. `ballSpotYMeters` is optional requested lateral metadata. The simulation anchors plays at center, recorded as `resolved.ballSpotYMeters: 0`.
 
-`ballSpotYMeters` is optional metadata for the intended lateral hash/ball spot. The corpus pins the center and both pro hashes (±2.8194 m) as requests. `PlayOptions` and `ScrimmageFrame` have no lateral spot input. The engine anchors every case at the center, which the trace records as `resolved.ballSpotYMeters: 0`. The actual held ball can sit off that anchor at its hand socket. Treat these cases as center-spot runs when grouping outcomes. Empty Choice exercises a five-receiver authored concept with the existing four-read policy cap.
+The matrix crosses 8 concepts with 8 coverages at two seeds per cell. The positive attack starts at midfield, or at the opponent's 35-yard line for four Two-man matchups whose midfield geometry began with bodies exactly touching. The negative attack starts at the opponent's 10-yard line. Outcome-targeted rows name a verified outcome in `notes` and pin it with `targetOutcome`.
 
-The exporter writes one gzip file per case. `manifest.json` lists the format version, source commit, build ID and configuration, environment ID, OS, architecture, runtime and hardware feature indicators. It records the SHA-256 of the input corpus bytes and the SHA-256 of each **uncompressed** UTF-8 trace. Compare environment metadata before comparing manifest hashes. The gzip files are generated artifacts under ignored `out/`. Keep the corpus, `manifest.v1.json` and the vector files in Git.
+The selector examines consecutive seeds from the requested seed, advancing the seed for any sub-threshold case while keeping the play call and geometry. It preserves distinct matrix seeds within each matchup and requires a targeted row's outcome to occur. The manifest records each row's `requestedSeed` and selected `seed`, the source commit, SHA-256 of the corpus file bytes, build and environment identities, rejection counts, and SHA-256 of each **uncompressed** UTF-8 trace. Rejection counts by site count each rejected seed once per failing site, so they may overlap. Compare the manifest's OS, architecture, runtime and hardware indicators before comparing trace hashes.
 
-A play that reaches 900 ticks without a terminal event causes a nonzero exit and appears by case ID on stderr. The exporter stages files before publication and issues a new manifest only after all cases pass. The 51 v1 cases ended in 83–325 ticks.
+## Outcome coverage and seed search
 
-## Trace v1
+```powershell
+dotnet run -c Release --project src/OpenGridiron.Cli -- golden --search empty-choice cover2 fifth-read-completion --max-seeds 2000
+dotnet run -c Release --project src/OpenGridiron.Cli -- golden --search singleback-play-action cover3-blitz safety --los-x -45
+```
 
-Each case file contains one compact JSON object with `format: "opengridiron.golden"` and `schemaVersion: 1`.
+Search scans seeds from 0 through `N-1` in order and returns the first terminating hit that passes the margin rule. `--max-seeds` defaults to 2,000. `--los-x` and `--attack-sign` default to 0 m and +1. Output includes the inspected count, timeouts, rejection counts by site, the selected case JSON for the corpus, and its outcome evidence. A miss exits with verification failure. `targetOutcome` uses enum names in corpus JSON and kebab-case names on the command line.
+
+| Search outcome | Targeted fixture | Seed |
+| --- | --- | ---: |
+| `interception` | Shotgun Slants vs. Cover 2 | 15 |
+| `pass-breakup` | Empty Choice vs. Cover 1 | 52 |
+| `incompletion` | Empty Choice vs. Cover 1 | 0 |
+| `forced-fumble-recovery` | Shotgun Outside Zone vs. Cover 1 | 185 |
+| `sack` | Shotgun Verticals vs. Cover 3 Blitz | 0 |
+| `quarterback-scramble-run` | No qualifying run in the bounded searches | |
+| `carrier-out-of-bounds` | Two-Minute Out vs. Cover 3 | 182 |
+| `broken-tackle` | Shotgun Inside Zone vs. Cover 3 | 23 |
+| `touchdown` | Shotgun Inside Zone vs. Dime Quarters, LOS 44.8 m | 0 |
+| `fifth-read-completion` | Empty Choice vs. Cover 2 | 170 |
+| `screen-running-back-completion` | Shotgun RB Screen vs. Cover 1 Blitz | 1 |
+| `play-action-completion` | Singleback Play Action vs. Cover 3 | 5 |
+| `safety` | Singleback Play Action vs. Cover 3 Blitz, LOS ?45 m | 0 |
+| `touchback` | Shotgun Verticals vs. Dime Two-Man, LOS 40 m | 45 |
+
+The fifth-read result requires a fifth primary read selected on the committed pass-preparation tick and a completion to that receiver. A defensive breakup requires a pass-defense event followed by an incomplete ruling. A recovered forced fumble requires a recovery event after the forced fumble. A scramble run requires a committed scramble with QB possession and no subsequent throw, handoff or sack. Searches of seeds 0?1999 found no such run for Empty Choice against Cover 1 and Dime Two-Man, Shotgun Dagger against Nickel Split-Field, and Shotgun Verticals against Dime Quarters and Cover 4 Prevent. The Cover 4 Prevent search had one 900-tick timeout. Thirteen additional short searches varied concepts, coverages, field position and attack sign.
+
+## Trace v2
+
+Each case file contains one compact JSON object with `format: "opengridiron.golden"` and `schemaVersion: 2`.
 
 | Field | Meaning |
 | --- | --- |
-| `case` | Original corpus fields, including the requested lateral ball spot. |
-| `metadata` | Existing runner replay metadata, including content digest, backend, tick configuration and seeds. The manifest identifies the actual exporter build and environment. |
-| `resolved` | Full-field flag, effective LOS, attack sign, lateral anchor, strength selection, frozen play definitions, resolved player slots, assignments and physical, contact, catch, QB and intelligence ratings. Also includes football and practice-bound parameters. |
+| `case` | Selected case fields, including the final seed and requested lateral ball spot. |
+| `metadata` | Runner replay metadata, including content digest, backend, tick configuration and seeds. The manifest identifies the exporter build and environment. |
+| `resolved` | Full-field flag, effective LOS, attack sign, lateral anchor, strength selection, frozen play definitions, resolved slots, assignments and ability ratings. Also includes football and practice-bound parameters. For scripted defense initialization use `initial.players[11..21]` and `resolved.ratings`, which contain the strength-aligned positions. |
 | `initial` | Detached state at tick zero. |
 | `ticks[]` | Every committed tick, in ascending order, including the terminal tick. |
-| `outcome` | Last recognized dead-ball-related event kind on the terminal tick, or `PracticeRepEnded` when no specific event appears. `yardsFromLos` and `nextPossessionTeam` come from the existing pro scrimmage officiator using first-and-ten or goal-to-go and a neutral clock. `ballPossessor` is the committed player's ID or null. `deadBallReason` and `tickCount` are also included. Home and Away map to the original offense and defense respectively. |
+| `outcome` | Terminal event kind and officiator ruling from first-and-ten or goal-to-go with a neutral clock, plus outcome labels and predicate margin evidence. Home and Away map to the original offense and defense respectively. |
 
 Each tick holds the following fields.
 
@@ -53,14 +86,51 @@ Each tick holds the following fields.
 | `state.players[]` | In player-ID order. Player and entity IDs are positive. Team 1 is offense and team 2 defense. Position and velocity components are f32 in m and m/s. Heading is an f64 in radians in [−π, π). |
 | `state.ball` | Ball ID, phase, nullable owner, f32 world position, velocity, local-to-world quaternion and angular velocity. The quaternion maps the long axis from local +X. |
 | `state.rng` | Committed u64 states of the outcomes, intelligence and world-generation streams. The latter two stay at their play initialization values. |
-| `state.latent` | Internal committed `passing`, `contact` and `play` substates, with null for inactive backends. Full-field plays use the contact runtime for the ball. Nested `PlayState.Contact` appears once at `latent.contact`. This is a diagnostic projection. Treat the contents as versioned with the exporter. |
-| `plannedIntents[]` | A row for each slot immediately after Plan and before the carrier stamina sprint gate and locomotion. Slot is zero-based and `playerId.value` is the corresponding player ID. `move` uses world-relative axes, sprint and optional `keepFacing` (default false). `contact` carries action kind, target and aggressiveness. `commanded` and `catch` are the manual override and catch flags. Script defender rows (slots 11–21) into the Rust port. |
+| `state.latent` | Internal committed `passing`, `contact` and `play` substates, with null for inactive backends. Full-field plays use the contact runtime for the ball. The play's contact state appears at `latent.contact`. V2 omits the duplicate `latent.play.committedSnapshot`. The gameplay fields are normative, subject to the named defense diagnostic exemptions below. |
+| `plannedIntents[]` | A row for each slot immediately after Plan and before the carrier stamina sprint gate and locomotion. Slot is zero-based and `playerId.value` is the corresponding player ID. `move` uses world-relative axes, sprint and optional `keepFacing` (default false). `contact` carries action kind, target and aggressiveness. `commanded` and `catch` are the manual override and catch flags. Non-play captures default `catch` to false. Script defender rows (slots 11–21) into the Rust port. |
 | `plannedBallAction` | Effective ball intent after arbitration between the submitted and policy actions. |
-| `appliedCommands[]` | Admitted, normalized external commands in player order. The v1 scripted corpus submits none. |
+| `progressionRead` | Selected primary read on this tick, or null. Includes tick, target ID and one-based read number. |
+| `appliedCommands[]` | Admitted, normalized external commands in player order. The scripted corpus submits none. |
 | `events[]` | Committed events in ordinal order, with event kind, tick and player ID. |
-| `draws[]` | Ordered RNG calls on the committed tick. `site` is a repo-relative C# path and source line at the producing revision, using forward slashes. `value` is the raw u64 draw, including for `NextUnitInterval`. Three draws on one line produce three entries. D-030's v1 hook exposes site and value. D-008 actor attribution requires actor context from the callers and is currently unavailable. |
+| `draws[]` | Ordered raw RNG draws for the tick. Each entry has `site`, `actor`, `value`, `file` and `line`. The semantic site is an enum name and actor is the player ID, or ?1 for a draw without one. The path and line are secondary C# diagnostics. The u64 `value` is the generator output before conversion by `NextUnitInterval`. |
 
 Coordinates follow ADR-019. The engine rotates play-frame offsets into world space for the pinned attack sign. Each floating field is a shortest round-trip JSON number followed by its raw IEEE-754 bits in a sibling with suffix `b`, for example `"x":1.25,"xb":"3fa00000"`. A scalar float array uses rows with `value` and `valueb`. Hex is lowercase, eight digits for f32 and sixteen for f64. Nonfinite Tier-1 edges are JSON strings (`"NaN"`, `"Infinity"`, `"-Infinity"`) with actual bits alongside. Parse u64 values as integers with full range, especially in JavaScript tooling.
+
+### Semantic draw sites
+
+| Sites | Actor |
+| --- | --- |
+| `QbDispersionYaw`, `QbDispersionPitch`, `QbDispersionSpeed` | Passing QB. Each site consumes three uniforms in their existing order. |
+| `CatchExecution`, `ContestedCatchExecution` | Catch candidate, including a defender attempting an interception. |
+| `TackleAttempt`, `SustainWrap` | Tackler. |
+| `CarrierMoveCounter`, `ContactStrip`, `ThrowHitStrip` | Ball carrier or throwing QB. |
+| `FumbleRecovery` | Player attempting recovery. |
+| `WorldGenerationX`, `WorldGenerationY` | Player whose initial pose is being generated by the generic kernel fixture. |
+
+The play's route and progression variation reads fixed seed bits directly. Blocking's shed comparison is deterministic and defense's rush-technique selection uses a stateless seed hash. Neither advances a SplitMix64 stream. Exhibition, kicking, strategy and roster generation use generic per-file sites outside the full-field play trace.
+
+### Predicate margins
+
+The collector receives `(tick, site, actor, value, threshold)` for an evaluated predicate and computes `abs(value - threshold) / max(abs(threshold), 1e-6)`. `outcome.marginsBySite` retains the first minimum observation per site, including exempt sites. `outcome.minimumMargin` is the first minimum across eligible observations. A case is rejected when this relative margin is strictly below `1e-4`.
+
+| Family | Sites and comparisons |
+| --- | --- |
+| Locomotion | `InputSpeedEpsilon`, `VelocitySpeedEpsilon` compare input magnitude and speed to 1e-5. `PlantPivotSpeed` and `ReversePivotSpeed` compare speed to 0.75 m/s. `ReverseAlignment` compares the component of target velocity along travel to ?0.05 ? target speed. `SprintAlignment` compares the facing alignment to 0.8 when sprint is requested. `TurnLimit` compares the absolute heading offset to the tick's turn allowance. |
+| Catch eligibility | `CatchReach`, `CatchAlignment`, `CatchRelativeSpeed` compare geometry against the catch envelope. Alignment and speed are observed when the earlier eligibility checks allow them to decide the result. |
+| Contact | `TackleReach` compares separation to reach plus closure when a manifold hasn't already established contact. `WrapReach` compares separation to the wrap retention range. `ShedRushMargin` compares rush margin to 0.06. `ContactStartsOverlapping` compares the original squared-distance-minus-squared-radius expression to zero. `ContactManifoldFraction` compares fractions during canonical ordering. Equal positive fractions report a zero margin and are rejected. |
+
+| Exempt margin sites | Reason |
+| --- | --- |
+| `ContactFractionTieOverlap` | Both fractions are clamped to zero and slot order breaks the tie exactly (D-054). The preceding overlap test is eligible for rejection. |
+| `PlantStartCosine` (0.995), `PlantFullCosine` (0.87) | These clamp `t` for the C1-continuous smoothstep `t*t*(3-2*t)`, with zero derivative at both ends (D-055). Searching all uses of `plant` in `src/OpenGridiron.Simulation` found only heading steer, braking/planting and grip as gameplay consumers, all continuous at these endpoints. The `plant == 0` and `plant == 1` checks label the test-only locomotion observer, and no gameplay code branches on the plant value or clamped argument. |
+
+### Defense-policy parity exemptions
+
+| Field | Exemption |
+| --- | --- |
+| `state.latent.play.diagnostics[*]` for player IDs 12?22, including the initial projection | Defender `reason` (including rush-move labels), `targetPlayer`, `aimPointMeters`, `score`, `pressureMeters` and `separationMeters`, plus their float bit siblings, describe the reference defense AI. D-011 and D-041 replay the defender's planned intents into Rust. V1 also duplicated these rows under `latent.play.committedSnapshot.intelligence.diagnostics[*]`. V2 emits the kept rows once. |
+
+Phase 2 maps the remaining latent fields module by module and names any further exemptions with their reasons. Gameplay state, events, decisions, applied commands, RNG state, and ordered draw `site`, `actor` and `value` are parity inputs. Draw `file` and `line` identify the C# source location for diagnosis.
 
 ## Three-tier comparison
 
@@ -78,7 +148,7 @@ The rules below apply the [port plan](port-plan.md). For finite scalar values, c
 | Yards from LOS | 2e-5 + 2e-6 × magnitude | 2e-4 + 2e-6 × magnitude |
 
 1. **Unit vectors are tight.** Integer, RNG, and branch outputs match exactly. Float outputs use the Tier 1 tolerances. Every table lists the exercised branches. The exporter test verifies the selected branches, including observed locomotion control flow and the ball contact results. Advance each sample independently. Specialize the table for any future modules with distinct scales.
-2. **Scenario traces require lockstep through the terminal tick.** Apply the Tier 2 tolerances to continuous state. Events, decisions, possession, commands, RNG states, and ordered draw sites and values match exactly. Compare each committed tick with zero re-syncs. A re-sync is for diagnosing a later divergence. Replay the captured C# defender intents as inputs. A predicate within 1e-4 of its threshold is a reason to flag and replace the case under D-004. Near-boundary qualification still requires predicate-margin instrumentation or review.
+2. **Scenario traces require lockstep through the terminal tick.** Apply the Tier 2 tolerances to continuous state. Events, decisions, possession, commands, RNG states, and ordered draw sites, actors and values match exactly. Compare each committed tick with zero re-syncs. A re-sync is for diagnosing a later divergence. Replay the captured C# defender intents as inputs. An eligible predicate with a relative margin below 1e-4 triggers case replacement under D-004 and D-038.
 3. **Outcome distributions require practical equivalence.** Use paired seeds and predeclared TOST margins per outcome metric. Stratify by matchup, actual hash and attack side. Size N from pilot variance, with at least 2,000 pairs for interception and sack metrics. Insufficient precision is inconclusive. Coverage v2 defense uses this tier for C# comparison.
 
 Rust native and wasm use identical canonical trace bytes for their separate determinism gate.

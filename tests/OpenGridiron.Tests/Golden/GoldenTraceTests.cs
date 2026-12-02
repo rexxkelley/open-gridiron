@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using OpenGridiron.Cli;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Passing;
 using OpenGridiron.Tests.Cli;
 using Xunit;
 
@@ -20,19 +22,27 @@ public sealed class GoldenTraceTests
     public void FiveCorpusCasesProduceIdenticalGoldenBytes()
     {
         GoldenPlay[] plays = Corpus();
+        using JsonDocument v1 = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(GoldensDirectory, "manifest.v1.json")));
+        var archived = v1.RootElement.GetProperty("cases").EnumerateArray()
+            .ToDictionary(static item => item.GetProperty("id").GetString()!, static item => item.GetProperty("sha256").GetString());
         Assert.True(plays.Length >= 5);
         foreach (GoldenPlay play in plays.Take(5))
         {
             using var first = new MemoryStream();
             using var second = new MemoryStream();
             GoldenOutcome outcome = GoldenTrace.Write(play, first);
-            Assert.Equal(outcome, GoldenTrace.Write(play, second));
+            GoldenTrace.Write(play, second);
             bool identical = first.GetBuffer().AsSpan(0, checked((int)first.Length))
                 .SequenceEqual(second.GetBuffer().AsSpan(0, checked((int)second.Length)));
             Assert.True(identical, $"Case {play.Case.Id} changed between runs.");
 
             using JsonDocument document = JsonDocument.Parse(first.GetBuffer().AsMemory(0, checked((int)first.Length)));
             JsonElement root = document.RootElement;
+            Assert.Equal(2, root.GetProperty("schemaVersion").GetInt32());
+            Assert.NotEqual(archived[play.Case.Id], Convert.ToHexStringLower(SHA256.HashData(
+                first.GetBuffer().AsSpan(0, checked((int)first.Length)))));
+            Assert.False(root.GetProperty("initial").GetProperty("latent").GetProperty("play")
+                .TryGetProperty("committedSnapshot", out _));
             Assert.True(root.GetProperty("resolved").GetProperty("usesFullField").GetBoolean());
             JsonElement ticks = root.GetProperty("ticks");
             Assert.Equal(outcome.TickCount, ticks.GetArrayLength());
@@ -40,6 +50,16 @@ public sealed class GoldenTraceTests
                 static evt => evt.GetProperty("kind").GetString() == "PracticeRepEnded");
             Assert.All(ticks.EnumerateArray(), static tick =>
                 Assert.Equal(22, tick.GetProperty("plannedIntents").GetArrayLength()));
+            JsonElement[] draws = ticks.EnumerateArray()
+                .SelectMany(static tick => tick.GetProperty("draws").EnumerateArray()).ToArray();
+            bool released = ticks.EnumerateArray().Any(static tick =>
+                tick.GetProperty("events").EnumerateArray().Any(static evt => evt.GetProperty("kind").GetString() == "PassReleased"));
+            foreach (DrawSite site in new[] { DrawSite.QbDispersionYaw, DrawSite.QbDispersionPitch, DrawSite.QbDispersionSpeed })
+            {
+                JsonElement[] group = draws.Where(draw => draw.GetProperty("site").GetString() == site.ToString()).ToArray();
+                Assert.Equal(released ? 3 : 0, group.Length);
+                Assert.All(group, static draw => Assert.Equal(1, draw.GetProperty("actor").GetInt32()));
+            }
             JsonElement player = ticks[0].GetProperty("state").GetProperty("players")[0];
             Assert.Equal(GoldenJson.Bits(player.GetProperty("heading").GetDouble()), player.GetProperty("headingb").GetString());
         }
@@ -95,9 +115,12 @@ public sealed class GoldenTraceTests
             SplitMix64.Recorder = recorder;
             var rng = new SplitMix64(0);
             int callerLine = Line() + 1;
-            double interval = rng.NextUnitInterval();
+            double interval = rng.NextUnitInterval(DrawSite.QbDispersionYaw, 17);
             RandomDraw draw = Assert.Single(recorder);
-            Assert.Equal(FormattableString.Invariant($"tests/OpenGridiron.Tests/Golden/GoldenTraceTests.cs:{callerLine}"), draw.Site);
+            Assert.Equal(DrawSite.QbDispersionYaw, draw.Site);
+            Assert.Equal(17, draw.Actor);
+            Assert.Equal("tests/OpenGridiron.Tests/Golden/GoldenTraceTests.cs", draw.File);
+            Assert.Equal(callerLine, draw.Line);
             Assert.Equal(expected, draw.Value);
             Assert.Equal((expected >> 11) * (1.0 / (1UL << 53)), interval);
             Assert.Equal(reference.State, rng.State);
@@ -106,6 +129,36 @@ public sealed class GoldenTraceTests
         {
             SplitMix64.Recorder = previous;
         }
+    }
+
+    [Fact]
+    public void NonPlayCaptureDefaultsCatchFlagsToFalse()
+    {
+        using MatchRunner runner = PassingDrill.Create();
+        DiagnosticTick tick = runner.AdvanceDiagnosticTick();
+        Assert.NotEmpty(tick.Intents);
+        Assert.All(tick.Intents, static intent => Assert.False(intent.Catch));
+    }
+
+    [Fact]
+    public void ExemptMarginsStayVisibleAndSweptTiesReject()
+    {
+        var margins = new GoldenMargins();
+        margins.Observe(new PredicateMargin(1, MarginSite.ContactFractionTieOverlap, -1, 0, 0));
+        margins.Observe(new PredicateMargin(1, MarginSite.PlantStartCosine, 1, 0.995, 0.995));
+        Assert.Null(margins.Minimum);
+        Assert.Equal(2, margins.BySite().Length);
+        margins.Observe(new PredicateMargin(2, MarginSite.ContactManifoldFraction, -1, 0.5, 0.5));
+        Assert.Equal(MarginSite.ContactManifoldFraction, margins.Minimum!.Site);
+        Assert.Equal(0, margins.Minimum.Relative);
+    }
+
+    [Fact]
+    public void ExportRequiresCallerCleanlinessBeforeOpeningOutput()
+    {
+        Assert.Throws<CliUsageException>(() => GoldenCli.Run(
+            ["--corpus", "unused.json", "--out", "unused", "--source-commit", new string('0', 40)],
+            TextWriter.Null, TextWriter.Null));
     }
 
     [Theory]

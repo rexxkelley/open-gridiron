@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Passing;
 
 namespace OpenGridiron.Simulation.Intelligence;
@@ -260,6 +261,7 @@ internal static class OffenseCoordination
 
         PlayerSnapshot? bestTarget = null;
         PlayAssignment? bestAssignment = null;
+        int bestReadNumber = 0;
         float bestScore = float.NegativeInfinity;
         float bestRank = float.NegativeInfinity;
         float bestSeparation = 0f;
@@ -309,6 +311,7 @@ internal static class OffenseCoordination
                 ReceiverTrust(catches, slotIndex, meanQuality);
             if (rank > bestRank && score >= minWindowScore)
             {
+                bestReadNumber = readIdx + 1;
                 bestRank = rank;
                 bestScore = score;
                 bestTarget = receiver;
@@ -325,6 +328,7 @@ internal static class OffenseCoordination
 
         if (bestTarget is not null && bestAssignment is not null)
         {
+            DiagnosticRead.Observer?.Invoke(new DiagnosticRead(tick, bestTarget.PlayerId, bestReadNumber));
             decision = DecisionTrace.Throw;
             diagnostic = new PlayerDecisionDiagnostic(
                 qb.PlayerId, bestReason, bestTarget.PlayerId, Planar(bestTarget),

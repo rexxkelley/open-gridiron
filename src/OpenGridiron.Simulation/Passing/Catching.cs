@@ -118,6 +118,8 @@ internal static class Catching
 
         float maximumRelativeSpeed = BaseCatchSpeedMetersPerSecond + CatchSpeedPerTracking * tracking;
         CatchReason reason = CatchReason.None;
+        int actor = current.PlayerId.Value;
+        PredicateMargins.Observe(MarginSite.CatchReach, actor, horizontalDistance, reach);
         if (horizontalDistance > reach)
         {
             reason = CatchReason.OutsideReach;
@@ -130,13 +132,21 @@ internal static class Catching
         {
             reason = CatchReason.AboveReach;
         }
-        else if (alignment < MinimumAlignmentCosine)
+        else
         {
-            reason = CatchReason.PoorAlignment;
-        }
-        else if (relativeSpeed > maximumRelativeSpeed)
-        {
-            reason = CatchReason.TooFast;
+            PredicateMargins.Observe(MarginSite.CatchAlignment, actor, alignment, MinimumAlignmentCosine);
+            if (alignment < MinimumAlignmentCosine)
+            {
+                reason = CatchReason.PoorAlignment;
+            }
+            else
+            {
+                PredicateMargins.Observe(MarginSite.CatchRelativeSpeed, actor, relativeSpeed, maximumRelativeSpeed);
+                if (relativeSpeed > maximumRelativeSpeed)
+                {
+                    reason = CatchReason.TooFast;
+                }
+            }
         }
 
         bool eligible = reason == CatchReason.None;
@@ -168,7 +178,7 @@ internal static class Catching
     }
 
     /// <summary>Executes one eligible catch attempt. The outcome stream advances by one draw.</summary>
-    internal static bool Resolve(CatchOpportunity opportunity, CatchAttributes skill, ref SplitMix64 random)
+    internal static bool Resolve(CatchOpportunity opportunity, CatchAttributes skill, ref SplitMix64 random, int actor = -1)
     {
         ArgumentNullException.ThrowIfNull(skill);
         if (!opportunity.Eligible)
@@ -184,7 +194,7 @@ internal static class Catching
         float chance = ExecutionChance(hands, tracking, quality);
         // Consume exactly one draw for every eligible attempt, including a certain success or a
         // zero-hands failure, so the stream stays aligned with the number of executed attempts.
-        double roll = random.NextUnitInterval();
+        double roll = random.NextUnitInterval(DrawSite.CatchExecution, actor);
         return roll < chance;
     }
 

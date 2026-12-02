@@ -296,7 +296,7 @@ internal sealed class PassingRuntime(
     {
         var rng = new SplitMix64(state.OutcomeRandomState);
         Add(events, tick, SimulationEventKind.CatchOpportunity, receiver.PlayerId);
-        bool caught = Catching.Resolve(chance, _catching, ref rng);
+        bool caught = Catching.Resolve(chance, _catching, ref rng, receiver.PlayerId.Value);
         Vector3 contact = Vector3.Lerp(step.SweepStart, step.SweepEnd, chance.Fraction);
         BallSnapshot ball = caught
             ? Possession.Attach(original with { Phase = BallPhase.Loose }, receiver, physical.HeightMeters, BallPhase.Possessed)

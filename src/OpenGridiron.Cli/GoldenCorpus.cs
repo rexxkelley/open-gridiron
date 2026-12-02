@@ -9,14 +9,19 @@ namespace OpenGridiron.Cli;
 
 internal sealed record GoldenCase(string Id, string Offense, string Defense, ulong Seed,
     double LosXMeters, int AttackSign, string Notes, double? BallSpotYMeters = null,
-    DefensiveStrengthCall? StrengthCall = null);
+    DefensiveStrengthCall? StrengthCall = null, GoldenOutcomeKind? TargetOutcome = null);
 
 internal sealed record GoldenCorpus(int SchemaVersion, GoldenCase[] Cases)
 {
     private static readonly JsonSerializerOptions Input = new(CliJson.InputOptions)
     {
-        Converters = { new JsonStringEnumConverter<DefensiveStrengthCall>(allowIntegerValues: false) }
+        Converters = { new JsonStringEnumConverter<DefensiveStrengthCall>(allowIntegerValues: false),
+            new JsonStringEnumConverter<GoldenOutcomeKind>(allowIntegerValues: false) }
     };
+
+    internal static byte[] Encode(GoldenCorpus corpus) => JsonSerializer.SerializeToUtf8Bytes(corpus, Input);
+
+    internal static string EncodeCase(GoldenCase entry) => JsonSerializer.Serialize(entry, Input);
 
     internal static GoldenCorpus Read(byte[] bytes)
     {
@@ -30,9 +35,9 @@ internal sealed record GoldenCorpus(int SchemaVersion, GoldenCase[] Cases)
             throw new CliMalformedInputException($"Invalid golden corpus: {error.Message}", error);
         }
 
-        if (corpus is not { SchemaVersion: 1, Cases.Length: > 0 and <= 256 })
+        if (corpus is not { SchemaVersion: 1 or 2, Cases.Length: > 0 and <= 256 })
         {
-            throw new CliMalformedInputException("Golden corpus v1 must have 1 to 256 cases.");
+            throw new CliMalformedInputException("Golden corpus v1 or v2 must have 1 to 256 cases.");
         }
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
@@ -95,9 +100,61 @@ internal sealed record GoldenCorpus(int SchemaVersion, GoldenCase[] Cases)
         }
     }
 
+    internal static GoldenSelection[] Select(GoldenPlay[] plays, GoldenRejections rejections)
+    {
+        var selected = new List<GoldenSelection>(plays.Length);
+        var seedsByCell = new Dictionary<(string Offense, string Defense), HashSet<ulong>>();
+        foreach (GoldenPlay requested in plays)
+        {
+            var cell = (requested.Case.Offense, requested.Case.Defense);
+            if (!seedsByCell.TryGetValue(cell, out HashSet<ulong>? usedSeeds))
+            {
+                usedSeeds = [];
+                seedsByCell.Add(cell, usedSeeds);
+            }
+
+            GoldenSelection selection = SelectCase(requested, usedSeeds, rejections);
+            selected.Add(selection);
+            if (requested.Case.TargetOutcome is null)
+            {
+                usedSeeds.Add(selection.Play.Case.Seed);
+            }
+        }
+        return [.. selected];
+    }
+
+    private static GoldenSelection SelectCase(GoldenPlay requested, HashSet<ulong> usedSeeds, GoldenRejections rejections)
+    {
+        GoldenOutcomeKind? target = requested.Case.TargetOutcome;
+        ulong seed = requested.Case.Seed;
+        for (int attempt = 0; attempt < GoldenSearch.DefaultMaximumSeeds; attempt++)
+        {
+            if (target.HasValue || !usedSeeds.Contains(seed))
+            {
+                GoldenPlay candidate = GoldenSearch.WithSeed(requested, seed);
+                GoldenOutcome result = GoldenTrace.Inspect(candidate);
+                bool hit = target is null || result.Outcomes.Contains(target.Value);
+                if (!rejections.Reject(result, target.HasValue && hit) && hit)
+                {
+                    return new GoldenSelection(candidate, requested.Case.Seed, result);
+                }
+            }
+            if (seed == ulong.MaxValue)
+            {
+                break;
+            }
+            seed++;
+        }
+        throw new GoldenSeedLimitException($"GOLDEN case={requested.Case.Id} exhausted the seed limit. {rejections}");
+    }
+
     private static bool IsSlug(string? value) => value is { Length: > 0 and <= 100 } &&
         char.IsAsciiLetterOrDigit(value[0]) &&
         value.All(static c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
 }
 
 internal sealed record GoldenPlay(GoldenCase Case, PlayOptions Options);
+
+internal sealed record GoldenSelection(GoldenPlay Play, ulong RequestedSeed, GoldenOutcome Outcome);
+
+internal sealed class GoldenSeedLimitException(string message) : Exception(message);

@@ -265,7 +265,7 @@ public sealed partial class LiveKickPlay
             FindRosterPlayer(_start.KickingTeamDefinition, _actors[_placeKickerIndex].OriginalPlayerId)];
         KickerAttributes attributes = kicker.Kicker ?? KickerAttributes.Reference;
         _placeBall = KickingPhysics.LaunchPlaceKick(_start.Intent, _start.KickingAttackSign,
-            _start.LineOfScrimmageX, attributes, _random.Next(), out _launchSpeed, out _launchAngle);
+            _start.LineOfScrimmageX, attributes, _random.Next(DrawSite.LivePlaceKick, -1), out _launchSpeed, out _launchAngle);
         _placeHoldX = _placeBall.PositionMeters.X;
         _placeBallHeight = _placeBall.PositionMeters.Z;
         _launchVelocity = _placeBall.VelocityMetersPerSecond;

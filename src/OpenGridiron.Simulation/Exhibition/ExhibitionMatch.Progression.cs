@@ -81,16 +81,16 @@ public sealed partial class ExhibitionMatch
         _down = _progression.StartSeries(25, 1);
 
         var seeds = new SplitMix64(_config.Seed);
-        _administrationRandom = new SplitMix64(seeds.Next());
-        _playsRandom = new SplitMix64(seeds.Next());
-        _coachRandom = new SplitMix64(seeds.Next());
-        _kickRandom = new SplitMix64(seeds.Next());
+        _administrationRandom = new SplitMix64(seeds.Next(DrawSite.ExhibitionProgression, -1));
+        _playsRandom = new SplitMix64(seeds.Next(DrawSite.ExhibitionProgression, -1));
+        _coachRandom = new SplitMix64(seeds.Next(DrawSite.ExhibitionProgression, -1));
+        _kickRandom = new SplitMix64(seeds.Next(DrawSite.ExhibitionProgression, -1));
     }
 
     private void ResolveToss(CoinTossCall call, CoinTossChoice choice)
     {
         bool overtime = _phase == ExhibitionPhase.OvertimeCoinToss;
-        CoinTossCall result = (CoinTossCall)(_administrationRandom.Next() & 1);
+        CoinTossCall result = (CoinTossCall)(_administrationRandom.Next(DrawSite.ExhibitionProgression, -1) & 1);
         TeamSide winner = result == call ? TeamSide.Away : TeamSide.Home;
         CoinTossChoice decision = winner == TeamSide.Away ? choice : CoinTossChoice.Receive;
         TeamSide receiver = decision == CoinTossChoice.Receive ? winner : ScrimmageSpots.Other(winner);

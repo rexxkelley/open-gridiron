@@ -860,7 +860,7 @@ internal sealed class ContactRuntime(
         ContactActionKind kind = _move.Kind;
         float chance = CarrierMoves.CounterChance(kind, carrier, tackler, eligibility.ApproachAngleRadians,
             (int)(tick.Value - _move.StartTick), (int)(_move.EndTick - _move.StartTick));
-        double roll = rng.NextUnitInterval();
+        double roll = rng.NextUnitInterval(DrawSite.CarrierMoveCounter, carrier.Player.Value);
         int carrierSlot = carrier.Slot;
         bool power = kind is ContactActionKind.StiffArm or ContactActionKind.Truck;
         if (roll < chance)
@@ -996,8 +996,10 @@ internal sealed class ContactRuntime(
             float reach = _attributes[wrap.TacklerSlot].TackleReachMeters +
                 _attributes[wrap.TacklerSlot].CollisionRadiusMeters +
                 _attributes[wrap.CarrierSlot].CollisionRadiusMeters + 0.55f;
-            if (Vector3.Distance(players[wrap.TacklerSlot].PositionMeters,
-                    players[wrap.CarrierSlot].PositionMeters) > reach)
+            float separation = Vector3.Distance(players[wrap.TacklerSlot].PositionMeters,
+                players[wrap.CarrierSlot].PositionMeters);
+            PredicateMargins.Observe(MarginSite.WrapReach, players[wrap.TacklerSlot].PlayerId.Value, separation, reach);
+            if (separation > reach)
             {
                 if (statuses[wrap.TacklerSlot] != ContactStatus.Downed)
                 {

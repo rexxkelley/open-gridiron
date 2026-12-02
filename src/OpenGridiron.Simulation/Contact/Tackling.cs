@@ -141,7 +141,12 @@ internal static class Tackling
 
         float reach = TackleReach(in tackler, in carrier);
         float closingThisTick = MathF.Max(0f, closingSpeed) * dt;
-        if (!manifoldThisTick && separation > reach + closingThisTick)
+        float tackleRange = reach + closingThisTick;
+        if (!manifoldThisTick)
+        {
+            PredicateMargins.Observe(MarginSite.TackleReach, tackler.Player.Value, separation, tackleRange);
+        }
+        if (!manifoldThisTick && separation > tackleRange)
         {
             float openingSpeed = -closingSpeed;
             TackleReason reason = openingSpeed > MaximumSeparationSpeedMetersPerSecond
@@ -224,7 +229,7 @@ internal static class Tackling
         bool assisted = establishedWrap && wrap.CarrierSlot == carrier.Slot && wrap.TacklerSlot != tackler.Slot;
         ContactFacts facts = ManifoldFacts(in tackler, in carrier, in manifold);
         TackleTechnique style = dive ? TackleTechnique.Dive : StyleFor(intent.Aggressiveness);
-        double roll = random.NextUnitInterval();
+        double roll = random.NextUnitInterval(DrawSite.TackleAttempt, tackler.Player.Value);
 
         if (assisted && !dive)
         {
@@ -285,7 +290,7 @@ internal static class Tackling
                 0f, 0f, Vector3.Zero, Vector3.Zero, false);
         }
 
-        double roll = random.NextUnitInterval();
+        double roll = random.NextUnitInterval(DrawSite.SustainWrap, tackler.Player.Value);
         float carrierSpeed = PlanarSpeed(carrier.VelocityMetersPerSecond);
         float effectiveGrip = MathF.Max(
             0f, wrap.GripTension - GripDecayPerSecond(in carrier, carrierSpeed) * dt);

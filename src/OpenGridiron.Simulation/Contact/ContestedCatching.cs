@@ -215,7 +215,7 @@ internal static class ContestedCatching
             CatchAttributes skill = skills[participantIndex];
             float chance = ContestChance(candidate, skill);
 
-            double roll = random.NextUnitInterval();
+            double roll = random.NextUnitInterval(DrawSite.ContestedCatchExecution, candidate.Player.Value);
             if (roll < chance)
             {
                 if (simultaneousCatchToOffense)

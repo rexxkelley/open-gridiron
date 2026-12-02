@@ -202,7 +202,7 @@ public sealed partial class SituationalCoach : ISituationalAiCoach
 
             if (situation.ShouldAttemptOnsideKick)
             {
-                float aimSign = (rng.Next() & 1) == 0 ? 1f : -1f;
+                float aimSign = (rng.Next(DrawSite.SituationalCoach, -1) & 1) == 0 ? 1f : -1f;
                 var onside = new KickIntent(KickKind.OnsideKick, 0.96f, aimSign * 0.11f, 0.16f);
                 RecordTrace(snapshot, situation, "Kickoff", "OnsideKick", "late-trailing-onside");
                 return onside;
@@ -954,7 +954,7 @@ public sealed partial class SituationalCoach : ISituationalAiCoach
             elevation = 1.04f;
         }
 
-        float aim = (float)((rng.NextUnitInterval() - 0.5) * 0.14);
+        float aim = (float)((rng.NextUnitInterval(DrawSite.SituationalCoach, -1) - 0.5) * 0.14);
         return new KickIntent(KickKind.Punt, power, aim, elevation);
     }
 
@@ -988,10 +988,10 @@ public sealed partial class SituationalCoach : ISituationalAiCoach
         var rng = new SplitMix64(seed);
         if (total <= 0)
         {
-            return candidates[(int)(rng.Next() % (ulong)candidates.Count)].Id;
+            return candidates[(int)(rng.Next(DrawSite.SituationalCoach, -1) % (ulong)candidates.Count)].Id;
         }
 
-        double draw = rng.NextUnitInterval() * total;
+        double draw = rng.NextUnitInterval(DrawSite.SituationalCoach, -1) * total;
         double cumulative = 0;
         for (int i = 0; i < candidates.Count; i++)
         {
