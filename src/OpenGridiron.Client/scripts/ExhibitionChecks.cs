@@ -230,7 +230,8 @@ internal static class ExhibitionChecks
             HomeControl: ControlMode.Ai,
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
-            Seed: 78,
+            // This matchup seed produces a paired finish and a live break under Coverage v2.
+            Seed: 81,
             QuarterLengthSeconds: 120,
             OvertimeEnabled: false);
 
@@ -330,7 +331,9 @@ internal static class ExhibitionChecks
             Require(finalSnap.Phase == ExhibitionPhase.Final,
                 $"AI-vs-AI match did not reach Final within {maxTicks} ticks (stopped at {finalSnap.Phase} Q{finalSnap.GameClock.Quarter}).");
             Require(aiController.Hud.IsPostgameVisible, "Postgame Box Score modal must be visible at Final.");
-            Require(sawTackleFinish && sawLiveBreak, "A seeded exhibition must show a paired tackle finish and a live break.");
+            Require(sawTackleFinish && sawLiveBreak,
+                $"The seeded exhibition must show a paired tackle finish and a live break " +
+                $"(paired_finish={sawTackleFinish}, live_break={sawLiveBreak}, broken={brokenTackles}).");
             GD.Print($"OPENGRIDIRON_EXHIBITION_TACKLE_PRESENTATION_OK paired_finish={sawTackleFinish} live_break={sawLiveBreak} broken={brokenTackles}");
 
             MatchId previousMatchId = finalSnap.MatchId;
