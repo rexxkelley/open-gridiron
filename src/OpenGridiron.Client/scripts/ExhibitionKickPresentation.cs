@@ -42,6 +42,8 @@ internal sealed class ExhibitionKickPresentation
     private readonly ContactActor[] _actors = new ContactActor[22];
     private readonly PlayerSnapshot[] _poses = new PlayerSnapshot[22];
     private readonly PassingBallVisual _ball;
+    private ContactActor? _liveCarrier;
+    private PassingSnapshot? _heldBall;
     private readonly ExhibitionKickLeg? _leg;
     private readonly Node3D _landingZoneRoot;
     private readonly MeshInstance3D _landingZoneFill;
@@ -245,6 +247,14 @@ internal sealed class ExhibitionKickPresentation
     internal KickLiveSnapshot? LiveSnapshotForCheck => _liveCurrent;
     internal KickLiveSnapshot? LastLiveSnapshotForCheck { get; private set; }
     internal Vector3 BallPositionForCheck => _ball.Root.Position;
+    internal Vector3 BallWorldForCheck => _ball.Root.GlobalPosition;
+
+    /// <summary>
+    /// The live returner's actor in the play world. While he carries the committed ball it is drawn in his
+    /// high-and-tight tuck, like any other carrier, instead of at the authority's body-centre carry point.
+    /// </summary>
+    public void SetLiveCarrier(ContactActor? carrier) => _liveCarrier = carrier;
+
     internal bool LandingZoneVisibleForCheck => _landingZoneRoot.Visible;
     internal KickoffLandingZoneBounds LandingZoneBoundsForCheck => _landingZoneBounds;
     internal bool CatchCueVisibleForCheck => _catchCueRoot.Visible;
@@ -589,6 +599,8 @@ internal sealed class ExhibitionKickPresentation
     public void EndKickoff()
     {
         HideAimGuide();
+        _liveCarrier = null;
+        ReleaseHeldBall();
         _kickoff = null;
         _committedGroundPoint = null;
         _live = false;
@@ -607,6 +619,8 @@ internal sealed class ExhibitionKickPresentation
         ArgumentNullException.ThrowIfNull(live);
         live.Validate();
         Preview(before, kind);
+        _liveCarrier = null;
+        ReleaseHeldBall();
         _live = true;
         _liveCurrent = live;
         _liveReceivingTeam = new TeamId((before.KickingTeam ?? before.Possession) == TeamSide.Home ? 2 : 1);
@@ -743,6 +757,8 @@ internal sealed class ExhibitionKickPresentation
     {
         _root.Hide();
         HideAimGuide();
+        _liveCarrier = null;
+        ReleaseHeldBall();
         _kick = null;
         _kickoff = null;
         _live = false;
@@ -1091,6 +1107,20 @@ internal sealed class ExhibitionKickPresentation
     private void PresentLiveBall(KickLiveSnapshot current)
     {
         KickBallSnapshot snapshot = current.Ball;
+        if (snapshot.Carrier is not null && _liveCarrier is { Hands: { } hands } carrier &&
+            GodotObject.IsInstanceValid(carrier.Root))
+        {
+            // Possessed: the production grip follows the carrier's arm through every frame of his clips.
+            var held = new PassingSnapshot(new BallSnapshot(new FootballId(1), BallPhase.Possessed, carrier.PlayerId,
+                snapshot.PositionMeters, snapshot.VelocityMetersPerSecond, System.Numerics.Quaternion.Identity,
+                FieldPoint.Zero), new SimulationTick(Math.Max(1, current.ElapsedTicks)), default);
+            _ball.Update(_heldBall ?? held, held, held.PhaseStartedTick, 1, 1.0 / ExhibitionMatch.TickRateHz, hands,
+                carrier.PlayingClip, carrier.Height, showLandingReticle: false);
+            _heldBall = held;
+            return;
+        }
+
+        ReleaseHeldBall();
         FieldPoint ball = snapshot.PositionMeters;
         Quaternion rotation = Quaternion.FromEuler(LiveBallRotation(snapshot));
         int ticks = current.ElapsedTicks;
@@ -1134,6 +1164,20 @@ internal sealed class ExhibitionKickPresentation
 
         _ball.Root.Position = PracticeField.Point(ball);
         _ball.Root.Quaternion = rotation;
+    }
+
+    /// <summary>Unbinds a carried ball from the returner's hands so the next owner or flight draws it.</summary>
+    private void ReleaseHeldBall()
+    {
+        if (_heldBall is null)
+        {
+            return;
+        }
+
+        _heldBall = null;
+        bool visible = _ball.Root.Visible;
+        _ball.Reset();
+        _ball.Root.Visible = visible;
     }
 
     /// <summary>

@@ -53,7 +53,37 @@ dotnet build src/OpenGridiron.Client
 
 The contact check prints `OPENGRIDIRON_GAIT_BLEND_OK`. It covers continuous cadence, a weave without shuffles, cleats sliding along the travel and a reversal that plants and drives off. Rebuild and check the source with the [M1 commands](M1-character.md#reproduce) and the [motion audit](M7-animation-polish.md#reproduce) (`--max-elbow-step 10` passes).
 
+## Ball-carrier cuts and the carried ball
+
+Three presentation faults made a carrier skate through direction changes:
+
+- Any hard plant (yaw above 4 rad/s while the facing pulled away from the travel) started the in-place `Brake` clip, which fades out the stepping gait and switches off foot planting, so both feet slid with the root. Its hand-back waited for a re-acceleration above 0.5 m/s², so a carrier who left a cut at a steady speed glided in the finished plant pose. The plant now starts only for a reversal whose remaining stopping distance fits under the set feet (0.45 m). It hands back to the gait as soon as it is set and the athlete stops shedding speed. A 90° cut keeps stepping through the phase-locked gait.
+- The cosmetic body lean rotated the whole model about its ground origin. That pushed the front foot 6–8 cm through the turf, so it landed about a tenth of a stride before the plant window and skated into it. The gait now keeps the legs upright and gives the lean to the torso above the waist.
+- `FootPlantModifier` pinned only the ankle, only inside the authored stance window, and released its lock in turns and across gait changes. It now pins whichever stud (heel or toe) is on the turf from touchdown until the sole lifts 4 cm, re-anchors where the cleat is drawn so nothing pops, gives way only past a 0.25 m reach, and eases its correction out instead of dropping it. Brake holds whichever sole is down.
+
+Live kick returns drew the committed ball at the authority's carry point: the returner's root at 0.95 m, inside the hips and poking out behind him. The special-teams view now draws a carried ball through the same skeletal grip as a scrimmage carrier, the high-and-tight forearm tuck.
+
+`--locomotion-review --carry-check` runs a carrier script (sprint, a 90° cut each way, a 135° cut-back, a weave and a 180° reversal) with the ball in his hands. After every final skeleton pose it measures the ball against the carrying forearm and the torso, and the lowest heel or toe of each foot. Add `--capture <dir>` (not headless) for frames through every cut and a contact sheet. `--review-final-capture <dir> --group 7` frames live kick returns and scrimmage carries from an AI-vs-AI game from the carrying side and checks that the running carry keeps the ball in front of the chest.
+
+| Measure at 60 FPS (fixed) | Before | After |
+|---|---:|---:|
+| Worst planted-stud skid in one contact: 90° cut / ease-off cut / 135° cut / weave | 2.06 / 1.22 / 0.58 / 3.43 m | 0.001 / 0.000 / 0.075 / 0.038 m |
+| Planted-stud speed p90 over the same cuts | 4.7–9.7 m/s | 0.00–0.01 m/s |
+| Longest running gap between alternate-foot touchdowns | 0.65 s | 0.45 s |
+| Kick-return ball ahead of the carrier root / height share | 0.00 m / 0.51 | 0.13–0.23 m / 0.56–0.61 |
+
+The check gates each 90° or sharper cut at 0.10 m of skid per contact and 0.5 m/s p90 planted speed. It gates alternate-foot touchdowns at 0.5 s while running, the ball at 0.10 m from the forearm and 0.20 m from the palm, and the ball centre at least 2 cm in front of the chest plane. It passes at 30, 60 and 120 FPS.
+
+```powershell
+& $ogGodot --headless --fixed-fps 60 --path src/OpenGridiron.Client -- --locomotion-review --carry-check
+& $ogGodot --fixed-fps 60 --resolution 1280x720 --path src/OpenGridiron.Client -- --locomotion-review --carry-check --capture TestResults/carry-review/cuts
+& $ogGodot --fixed-fps 60 --resolution 1280x720 --path src/OpenGridiron.Client -- --review-final-capture TestResults/carry-review/game --group 7
+```
+
 ## Limitations
+
+- The 180° reversal still ends in the in-place Brake plant. While it crossfades from a gait whose hips were turned toward the travel, a planted cleat moves up to about 0.6 m. The carry check reports this slide but does not gate it.
+- Starting from a stop, the minimum walk cadence (0.55 strides/s) out-steps the athlete below about 1 m/s, so a planted cleat creeps at up to about 1.2 m/s for a few frames.
 
 - After a hard 90° cut at sprint speed, the sim keeps the facing about 80° ahead of the velocity for nearly a second as the athlete slows through 5.3 m/s. That is inside the strafe range, so the athlete shuffles briefly. Closing that gap is a simulation tuning question.
 - Walk and Jog have different support patterns, so the blend between 1.5 and 3.4 m/s mixes a double-support walk with a jog flight phase. Foot planting covers the small residual slide.

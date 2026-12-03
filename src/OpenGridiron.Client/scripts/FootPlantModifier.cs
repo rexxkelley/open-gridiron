@@ -7,23 +7,28 @@ namespace OpenGridiron.Client;
 /// <summary>Stabilizes planted cleats after the gait mixer has evaluated the pose.</summary>
 internal sealed partial class FootPlantModifier : SkeletonModifier3D
 {
-    private const float MaximumCorrectionMeters = 0.15f;
-    private const float EdgePhase = 0.055f;
-    private const float TransitionBlendDurationSeconds = 0.12f;
+    private const float MaximumCorrectionMeters = 0.25f;
+    private static readonly Vector3 HeelStud = new(0, -0.110f, -0.012f);
+    private static readonly Vector3 ToeStud = new(0, -0.110f, 0.180f);
+    // A sole within a centimetre of the turf takes weight and stays planted until it lifts four.
+    private const float ContactHeightMeters = 0.01f;
+    private const float ReleaseHeightMeters = 0.04f;
+    // Share of a stride either side of the authored stance in which a touching sole may still plant.
+    private const float ContactSlackPhase = 0.12f;
+    private const float ReleaseRatePerSecond = 24f;
     private AnimationPlayer _player = null!;
     private Node3D _playerRoot = null!;
     private Leg _left;
     private Leg _right;
     private float _stanceFraction;
-    private float _yawRate;
-    private float _transitionElapsed = TransitionBlendDurationSeconds;
 
     private struct Leg(Skeleton3D skeleton, int thigh, int shin, int foot)
     {
         public readonly TwoBonePose Chain = new(skeleton, thigh, shin, foot);
         public readonly Basis RestFoot = skeleton.GetBoneGlobalRest(foot).Basis.Inverse();
         public Vector3? Anchor;
-        public float PreviousPhase;
+        public Vector3 Offset;
+        public bool HeelDown;
     }
 
     public static FootPlantModifier? Attach(Node3D model, AnimationPlayer player)
@@ -66,19 +71,21 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
             "Run" => 0.28f,
             "Sprint" => 0.22f,
             "StrafeLeft" or "StrafeRight" or "Backpedal" => 0.55f,
+            // The authored plant is not cyclic: whichever sole is on the turf holds it.
+            "Brake" => 1f,
             _ => 0f
         };
-        if (_stanceFraction == stanceFraction)
-        {
-            return;
-        }
-
+        // Leaving the gaits, the planted corrections ease away before the modifier switches off.
         _stanceFraction = stanceFraction;
-        Active = stanceFraction > 0;
-        if (!Active)
-        {
-            ResetAnchors();
-        }
+        Active |= stanceFraction > 0;
+    }
+
+    /// <summary>A one-shot or contact clip takes over the legs at once.</summary>
+    public void Release()
+    {
+        _stanceFraction = 0;
+        Active = false;
+        Clear();
     }
 
     /// <summary>Stance share of the phase-locked forward gait blend.</summary>
@@ -91,109 +98,94 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
         }
     }
 
-    public void SetMotion(float yawRateRadiansPerSecond) =>
-        _yawRate = float.IsFinite(yawRateRadiansPerSecond) ? MathF.Abs(yawRateRadiansPerSecond) : 0f;
-
-    public void NotifyGaitTransition(string? from, string to, bool snap)
+    /// <summary>
+    /// A snap starts the feet fresh. Crossfades keep the anchors: a planted cleat stays put while the clips trade
+    /// the pose above it, and gives way only at the leg's reach.
+    /// </summary>
+    public void NotifyGaitTransition(bool snap)
     {
         if (snap)
         {
-            _transitionElapsed = TransitionBlendDurationSeconds;
-            ResetAnchors();
-            return;
-        }
-
-        if (from is not null && from != to && from != "Idle" && to != "Idle")
-        {
-            // Ease horizontal lock briefly across gait crossfades so cuts do not pop or drag planted feet.
-            _transitionElapsed = 0f;
-            ResetAnchors();
+            Clear();
         }
     }
 
-    public void ResetAnchors()
+    private void Clear()
     {
         _left.Anchor = null;
         _right.Anchor = null;
+        _left.Offset = Vector3.Zero;
+        _right.Offset = Vector3.Zero;
     }
 
     public override void _ProcessModificationWithDelta(double delta)
     {
         if (!_player.Active || !_player.IsPlaying() || !IsVisibleInTree() || GetSkeleton() is not { } skeleton)
         {
-            ResetAnchors();
+            Clear();
             return;
         }
 
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
-        if (_transitionElapsed < TransitionBlendDurationSeconds)
-        {
-            _transitionElapsed = MathF.Min(TransitionBlendDurationSeconds, _transitionElapsed + dt);
-        }
-
-        float transitionBlend = Mathf.SmoothStep(0f, TransitionBlendDurationSeconds, _transitionElapsed);
-        // Relax horizontal foot pinning during sharp pivots/cuts while keeping vertical floor contact intact.
-        float turnBlend = 1f - Mathf.SmoothStep(3.2f, 7.5f, _yawRate);
-        float horizontalWeight = transitionBlend * turnBlend;
-
         float phase = (float)(_player.CurrentAnimationPosition / _player.CurrentAnimationLength);
         Transform3D world = skeleton.GlobalTransform;
         Transform3D local = world.AffineInverse();
         float floor = _playerRoot.GlobalPosition.Y;
-        Plant(skeleton, world, local, floor, horizontalWeight, dt, ref _left, phase % 1f);
-        Plant(skeleton, world, local, floor, horizontalWeight, dt, ref _right, (phase + 0.5f) % 1f);
+        Plant(skeleton, world, local, floor, dt, ref _left, phase % 1f);
+        Plant(skeleton, world, local, floor, dt, ref _right, (phase + 0.5f) % 1f);
+        if (_stanceFraction <= 0 && _left.Offset.LengthSquared() < 1e-6f && _right.Offset.LengthSquared() < 1e-6f)
+        {
+            Active = false;
+            Clear();
+        }
     }
 
-    private void Plant(Skeleton3D skeleton, Transform3D world, Transform3D local, float floor,
-        float horizontalWeight, float dt, ref Leg leg, float phase)
+    private void Plant(Skeleton3D skeleton, Transform3D world, Transform3D local, float floor, float dt, ref Leg leg,
+        float phase)
     {
-        if (phase < leg.PreviousPhase || phase >= _stanceFraction)
-        {
-            leg.Anchor = null;
-        }
-
-        leg.PreviousPhase = phase;
-        if (phase >= _stanceFraction)
-        {
-            return;
-        }
-
         Transform3D animatedFoot = skeleton.GetBoneGlobalPose(leg.Chain.End);
         Transform3D worldFoot = world * animatedFoot;
         Vector3 ankle = worldFoot.Origin;
-        if (leg.Anchor is not { } anchor)
+        // Approximate the sole with the heel and forefoot studs in the reference rig's rest space; the lower one
+        // carries the weight, so the plant pins that stud and the foot rolls from heel to toe about it.
+        Basis sole = worldFoot.Basis * leg.RestFoot;
+        Vector3 heel = sole * HeelStud;
+        Vector3 toe = sole * ToeStud;
+        bool heelDown = heel.Y <= toe.Y;
+        Vector3 stud = ankle + (heelDown ? heel : toe);
+        float height = stud.Y - floor;
+        // The gait phase says when a foot may bear weight; the animated sole says when it actually reaches the turf,
+        // which a lean or a cut can move a little either side of the authored window.
+        bool mayBear = _stanceFraction > 0 &&
+            (phase < _stanceFraction + ContactSlackPhase || phase > 1f - ContactSlackPhase);
+        bool contact = mayBear && height <= (leg.Anchor.HasValue ? ReleaseHeightMeters : ContactHeightMeters);
+        Vector3 offset;
+        if (contact)
         {
-            anchor = ankle;
-            leg.Anchor = anchor;
+            Vector3 drawn = stud + leg.Offset;
+            if (leg.Anchor is not { } anchor || leg.HeelDown != heelDown)
+            {
+                // Touchdown, or the roll onto the other stud: pin it where it is drawn now so nothing pops.
+                anchor = new Vector3(drawn.X, floor, drawn.Z);
+                leg.HeelDown = heelDown;
+            }
+
+            offset = new Vector3(anchor.X - stud.X, floor - stud.Y, anchor.Z - stud.Z)
+                .LimitLength(MaximumCorrectionMeters);
+            // The anchor stays where the cleat is drawn: past the leg's reach it gives way instead of being dragged
+            // back later.
+            leg.Anchor = new Vector3(stud.X + offset.X, floor, stud.Z + offset.Z);
         }
         else
         {
-            float horizSq = (anchor.X - ankle.X) * (anchor.X - ankle.X) +
-                            (anchor.Z - ankle.Z) * (anchor.Z - ankle.Z);
-            if (horizSq > 0.36f)
-            {
-                anchor = ankle;
-                leg.Anchor = anchor;
-            }
-            else if (horizSq > 0.0324f || horizontalWeight < 0.7f)
-            {
-                // Softly yield the anchor on large drift or sharp cuts instead of snapping later.
-                float relax = 1f - Mathf.Exp(-14f * MathF.Max(dt, 0.016f));
-                anchor = anchor.Lerp(ankle, relax * (1f - horizontalWeight * 0.65f));
-                leg.Anchor = anchor;
-            }
+            leg.Anchor = null;
+            // Lifting off, the correction eases away; a swinging foot never dips through the turf.
+            offset = leg.Offset * Mathf.Exp(-ReleaseRatePerSecond * dt);
+            offset.Y = MathF.Max(offset.Y, floor - stud.Y);
+            offset = offset.LimitLength(MaximumCorrectionMeters);
         }
 
-        // Approximate the sole with the heel and forefoot studs in the reference rig's rest space.
-        Basis sole = worldFoot.Basis * leg.RestFoot;
-        float heel = (sole * new Vector3(0, -0.110f, -0.012f)).Y;
-        float toe = (sole * new Vector3(0, -0.110f, 0.180f)).Y;
-        Vector3 correction = new(
-            (anchor.X - ankle.X) * horizontalWeight,
-            floor - ankle.Y - Mathf.Min(heel, toe),
-            (anchor.Z - ankle.Z) * horizontalWeight);
-        float fade = Mathf.SmoothStep(0, EdgePhase, Mathf.Min(phase, _stanceFraction - phase));
-        Vector3 offset = correction.LimitLength(MaximumCorrectionMeters) * fade;
+        leg.Offset = offset;
         if (offset.LengthSquared() < 0.000001f)
         {
             return;

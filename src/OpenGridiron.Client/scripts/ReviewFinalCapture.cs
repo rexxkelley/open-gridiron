@@ -50,6 +50,9 @@ public sealed partial class MainMenuRouter
                 case "6":
                     await CaptureSpecialTeams();
                     break;
+                case "7":
+                    await CaptureBallCarriers();
+                    break;
                 default:
                     throw new ArgumentException($"Unknown review group '{group}'.");
             }
@@ -930,5 +933,105 @@ public sealed partial class MainMenuRouter
 
         public DownDistanceState NextDown(DownDistanceState previous, PlayRuling ruling) =>
             _baseline.NextDown(previous, ruling);
+    }
+
+    /// <summary>
+    /// Group 7: ball carriers from an AI-vs-AI game in real time (dead time fast-forwards). For the first two live
+    /// kick returns and the first two scrimmage carries it frames the carrier from his carrying side every 0.1 s
+    /// for a second and writes a contact sheet of each, and checks the drawn football stays in front of him at
+    /// chest height instead of at the authority's body-centre carry point.
+    /// </summary>
+    private async Task CaptureBallCarriers()
+    {
+        ExhibitionController c = StartReview(ControlMode.Ai, ControlMode.Ai, 42, quarterSeconds: 300);
+        var camera = new Camera3D { Name = "ReviewCarrierCamera", Fov = 34f, Near = 0.05f, Far = 400f };
+        c.AddChild(camera);
+        var sheets = new Dictionary<string, List<Image>>(StringComparer.Ordinal);
+        int returns = 0;
+        int runs = 0;
+        string? active = null;
+        ContactActor? lastCarrier = null;
+        Vector3 lastRoot = Vector3.Zero;
+        c.SetProcess(true);
+        try
+        {
+            for (int frame = 0; frame < 400_000 && (returns < 2 || runs < 2 || active is not null); frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (c.Match.Snapshot.Phase == ExhibitionPhase.Final)
+                {
+                    break;
+                }
+
+                if (c.BallCarrierForCheck is not { } carrier || c.Match.Snapshot.Phase != ExhibitionPhase.LivePlay)
+                {
+                    // The carry ended (tackle, score, out of bounds) before ten frames: keep what it showed.
+                    if (active is not null && sheets[active].Count > 0)
+                    {
+                        LocomotionReview.SaveSheet(sheets[active], Path.Combine(_reviewDir, active + "_sheet.png"));
+                    }
+
+                    Engine.TimeScale = 6;
+                    lastCarrier = null;
+                    active = null;
+                    continue;
+                }
+
+                Engine.TimeScale = 1;
+                ContactActor actor = carrier.Actor;
+                Vector3 root = actor.Root.GlobalPosition;
+                float speed = lastCarrier == actor ? new Vector2(root.X - lastRoot.X, root.Z - lastRoot.Z).Length() * 60 : 0;
+                lastCarrier = actor;
+                lastRoot = root;
+                bool running = LocomotionPlayback.IsLocomotion(actor.PlayingClip);
+                if (active is null && running && speed is > 4f and < 12f && (carrier.KickReturn ? returns < 2 : runs < 2))
+                {
+                    active = carrier.KickReturn ? $"return_{++returns}" : $"run_{++runs}";
+                    sheets[active] = [];
+                }
+
+                if (active is null || frame % 6 != 0)
+                {
+                    continue;
+                }
+
+                List<Image> shots = sheets[active];
+                Basis facing = actor.Root.GlobalBasis.Orthonormalized();
+                Vector3 relative = carrier.Ball - root;
+                float ahead = relative.Dot(facing.Z);
+                float height = relative.Y / actor.Height;
+                _reviewLog.Add(string.Create(CultureInfo.InvariantCulture,
+                    $"{active}_{shots.Count:00}: player={actor.PlayerId.Value} clip={actor.PlayingClip} speed={speed:F1} ball_ahead_m={ahead:F3} ball_side_m={relative.Dot(facing.X):F3} ball_height_share={height:F2}"));
+                // Catches, carrier moves and contact own their authored ball poses; the running carry is the tuck.
+                Require(!running || ahead > 0.05f && height is > 0.45f and < 0.75f,
+                    $"{active}: the carried ball must be tucked in front of the carrier at chest height " +
+                    $"(ahead {ahead:F3} m, height share {height:F2}, clip {actor.PlayingClip}).");
+                // From the carrying (right) side, slightly ahead, at chest height.
+                Vector3 eye = root - facing.X * 3.4f + facing.Z * 1.2f + Vector3.Up * 1.5f;
+                c.SetProcess(false);
+                Camera3D? previous = GetViewport().GetCamera3D();
+                camera.LookAtFromPosition(eye, root + Vector3.Up * 1.0f, Vector3.Up);
+                camera.MakeCurrent();
+                await WaitFramesAsync(2);
+                Image image = GetViewport().GetTexture().GetImage();
+                image.SavePng(Path.Combine(_reviewDir, $"{active}_{shots.Count:00}.png"));
+                shots.Add(image);
+                previous?.MakeCurrent();
+                c.SetProcess(true);
+                if (shots.Count >= 10)
+                {
+                    LocomotionReview.SaveSheet(shots, Path.Combine(_reviewDir, active + "_sheet.png"));
+                    active = null;
+                }
+            }
+        }
+        finally
+        {
+            Engine.TimeScale = 1;
+            c.SetProcess(false);
+            camera.QueueFree();
+        }
+
+        Require(returns >= 1 && runs >= 1, $"Carrier capture saw only {returns} returns and {runs} runs.");
     }
 }

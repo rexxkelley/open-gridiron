@@ -265,6 +265,27 @@ public sealed partial class ExhibitionController : Node3D
     internal ExhibitionKickPresentation? KickPresentationForCheck => _kickPresentation;
     internal FieldScrimmageMarkers ScrimmageMarkersForCheck => _scrimmageMarkers;
     internal IReadOnlyDictionary<PlayerId, ContactActor> ActivePlayActorsForCheck => _activePlayActors;
+
+    /// <summary>The live ball carrier and the drawn football, on scrimmage downs and live kick returns.</summary>
+    internal (ContactActor Actor, Vector3 Ball, bool KickReturn)? BallCarrierForCheck
+    {
+        get
+        {
+            if (_previousLiveKick is { Ball.Carrier: { } entity } live && _kickPresentation is { } kick)
+            {
+                PlayerSnapshot? carrier = live.Players.Players.FirstOrDefault(player => player.EntityId == entity);
+                return carrier is not null && _activePlayActors.TryGetValue(carrier.PlayerId, out ContactActor? returner)
+                    ? (returner, kick.BallWorldForCheck, true)
+                    : null;
+            }
+
+            return _currentPlaySnapshot?.Passing?.Ball is { Owner: { } owner, Phase: BallPhase.Possessed } &&
+                _playView is { } view && _activePlayActors.TryGetValue(owner, out ContactActor? actor)
+                ? (actor, view.BallVisualPosition, false)
+                : null;
+        }
+    }
+
     internal IReadOnlyList<SimulationEvent> LastStepEventsForCheck => _lastStepEventsForCheck;
     internal IReadOnlyDictionary<PlayerId, ActorRosterIdentity> ActiveRosterIdentitiesForCheck => _activeRosterIdentities;
     internal IReadOnlyList<ExhibitionResultCue> ResultCueHistoryForCheck => _resultCueHistoryForCheck;
@@ -1661,6 +1682,14 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
+    /// <summary>The play-world actor carrying the live kick ball, if any.</summary>
+    private ContactActor? LiveKickCarrier(KickLiveSnapshot live) =>
+        live.Ball.Carrier is { } entity &&
+        live.Players.Players.FirstOrDefault(player => player.EntityId == entity) is { } carrier &&
+        _activePlayActors.TryGetValue(carrier.PlayerId, out ContactActor? actor)
+            ? actor
+            : null;
+
     private void PresentLiveKick(ExhibitionCommit commit, KickLiveSnapshot live)
     {
         if (_previousLiveKick is null)
@@ -1713,6 +1742,7 @@ public sealed partial class ExhibitionController : Node3D
             _playView?.SetPaused(false);
             _playView?.CommitLiveKick(live, live);
             HandOffAlignedActors(aligned);
+            view.SetLiveCarrier(LiveKickCarrier(live));
             view.PresentLive(live, live, 1.0 / ExhibitionMatch.TickRateHz);
         }
         else
@@ -1725,6 +1755,7 @@ public sealed partial class ExhibitionController : Node3D
             }
 
             _playView?.CommitLiveKick(live, previous);
+            _kickPresentation?.SetLiveCarrier(LiveKickCarrier(live));
             _kickPresentation?.PresentLive(live, previous, 1.0 / ExhibitionMatch.TickRateHz);
         }
 

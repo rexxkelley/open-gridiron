@@ -871,7 +871,9 @@ the ball, the kicking foot meets the committed ball at the launch tick, and the 
 The place-kick ball stands point-down under the holder's finger with the laces out, and the punter
 drops the ball onto his foot. `--special-teams-check` runs these checks on their own (the exhibition
 suite runs them too); `--review-final-capture <dir> --group 6` saves close-ups of the kicker, holder
-and returner from an AI-vs-AI game.
+and returner from an AI-vs-AI game. A live returner carries the kick ball in the same skeletal
+high-and-tight tuck as a scrimmage carrier; `--review-final-capture <dir> --group 7` frames returns and
+scrimmage carries from the carrying side.
 
 ## M1 rig staging and check
 

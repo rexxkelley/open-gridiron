@@ -23,6 +23,7 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     private static readonly ConditionalWeakTable<Animation, Cycle> Cycles = new();
 
     private AnimationPlayer _player = null!;
+    private Node3D _model = null!;
     private readonly Cycle?[] _cycles = new Cycle?[ForwardGaits.Length];
     private readonly float[] _weights = new float[ForwardGaits.Length];
     private int[] _bones = [];
@@ -35,6 +36,7 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     private float _fadeSeconds = 0.15f;
     private float _targetWarp;
     private float _warp;
+    private Basis _legLean = Basis.Identity;
 
     /// <summary>Cyclic gait poses sampled once per clip and shared by every actor that plays it.</summary>
     private sealed class Cycle
@@ -67,6 +69,7 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
             Active = true,
             Influence = 0f,
             _player = player,
+            _model = model,
             _pelvis = pelvis,
             _chest = chest
         };
@@ -141,6 +144,12 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     /// <summary>Angle from facing to travel, positive toward model-left; the legs follow it within limits.</summary>
     public void SetTravelOffset(float radians) =>
         _targetWarp = float.IsFinite(radians) ? Mathf.Clamp(radians, -MaximumWarpRadians, MaximumWarpRadians) : 0;
+
+    /// <summary>
+    /// Model-space rotation that undoes the cosmetic body lean (applied to the whole model about its ground origin).
+    /// The legs take it so they stay upright under the hips; the chest keeps the lean.
+    /// </summary>
+    public void SetLegLean(Basis unlean) => _legLean = unlean.Orthonormalized();
 
     public void Release(bool immediate)
     {
@@ -229,6 +238,32 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
         }
 
         ApplyWarp(skeleton);
+        UnleanLegs(skeleton);
+    }
+
+    private void UnleanLegs(Skeleton3D skeleton)
+    {
+        if (_legLean.IsEqualApprox(Basis.Identity))
+        {
+            return;
+        }
+
+        // Model space to skeleton space; the lean pivots about the model origin on the ground.
+        Transform3D toSkeleton = (_model.GlobalTransform.AffineInverse() * skeleton.GlobalTransform).AffineInverse();
+        Basis axes = toSkeleton.Basis.Orthonormalized();
+        Basis unlean = axes * _legLean * axes.Inverse();
+        Vector3 ground = toSkeleton.Origin;
+        Transform3D chest = skeleton.GetBoneGlobalPose(_chest);
+        Transform3D pelvis = skeleton.GetBoneGlobalPose(_pelvis);
+        int parent = skeleton.GetBoneParent(_pelvis);
+        Transform3D parentPose = parent >= 0 ? skeleton.GetBoneGlobalPose(parent) : Transform3D.Identity;
+        Transform3D local = parentPose.AffineInverse() *
+            new Transform3D(unlean * pelvis.Basis, ground + unlean * (pelvis.Origin - ground));
+        skeleton.SetBonePosePosition(_pelvis, local.Origin);
+        skeleton.SetBonePoseRotation(_pelvis, local.Basis.GetRotationQuaternion());
+        // Give the lean back to the torso above the waist.
+        Basis waist = skeleton.GetBoneGlobalPose(_pelvis).Basis;
+        skeleton.SetBonePoseRotation(_chest, (waist.Inverse() * chest.Basis).GetRotationQuaternion());
     }
 
     private void ApplyWarp(Skeleton3D skeleton)

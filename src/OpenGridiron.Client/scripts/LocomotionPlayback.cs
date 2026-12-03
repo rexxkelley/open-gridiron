@@ -38,6 +38,8 @@ internal sealed class LocomotionPlayback
     // Committed ticks arrive at the default 60 Hz; a cut keeps reading as a cut for about a third of a second.
     private const float CarveDecayPerTick = 1f / (0.35f * SimulationConfiguration.DefaultTickRateHz);
     private const string BrakeClip = "Brake";
+    // Ground the authored plant covers with its feet set: the stopping distance left when it may start.
+    private const float PlantReachMeters = 0.45f;
     private double _fadeSeconds = 0.15;
     private float _carving;
     private bool _braking;
@@ -112,10 +114,16 @@ internal sealed class LocomotionPlayback
     public string? Play(PracticeMotion motion, string? current, bool snap)
     {
         _targetLean = motion.Lean;
-        _feet?.SetMotion(motion.YawRateRadiansPerSecond);
         // The facing swings back and forth through a weave; remember the turn so the runner does not drop into
         // a shuffle each time the facing reverses.
         _carving = snap ? motion.Carving : MathF.Max(motion.Carving, _carving - CarveDecayPerTick);
+        if (!snap && IsForwardGait(current) && Reversing(motion))
+        {
+            // Slowing into a reversal the facing spins past the travel; the runner keeps stepping forward into the
+            // plant rather than breaking into a shuffle.
+            _carving = 1;
+        }
+
         string gait = motion.SelectGait(snap ? null : current, _carving);
         if (!snap && clips.TryGetValue(BrakeClip, out StringName? brake) && Brake(motion, current, brake))
         {
@@ -147,7 +155,7 @@ internal sealed class LocomotionPlayback
             double blend = snap ? 0 : CrossfadeSeconds(current, gait);
             _fadeSeconds = Math.Max(blend, 0.05);
             player.Play(animation, blend);
-            _feet?.NotifyGaitTransition(current, gait, snap);
+            _feet?.NotifyGaitTransition(snap);
             _feet?.SetGait(gait);
             if (matchPhase)
             {
@@ -199,20 +207,17 @@ internal sealed class LocomotionPlayback
     private bool Brake(PracticeMotion motion, string? current, StringName animation)
     {
         float rigSpeed = motion.Speed / MathF.Max(model.Scale.Z, 0.01f);
-        // Collisions and boundaries produce velocity spikes outside the athlete's braking range; ignore them.
-        bool decelerating = motion.SpeedChangePerSecond < -3.5f &&
-            motion.SpeedChangePerSecond > -motion.PlantLimitMetersPerSecondSquared - 0.5f;
         if (_braking && current == BrakeClip)
         {
-            // A finished plant holds its recovered stance until the athlete moves off.
             double progress = player.IsPlaying()
                 ? player.CurrentAnimationPosition / Math.Max(player.CurrentAnimationLength, 0.01)
                 : 1;
-            // Hold the plant until the feet are set, then hand back once the athlete drives off the way it faces.
+            // Hold the plant until the feet are set and the athlete has stopped shedding speed, then hand straight
+            // back to the stepping gait. The in-place clip has no steps, so a plant held while the athlete keeps
+            // moving skates both feet until the next acceleration.
             bool planted = progress >= 0.45;
-            bool drivingOff = motion.SpeedChangePerSecond > 0.5f && (motion.ForwardShare > 0.7f || rigSpeed > 1.2f);
-            bool leaving = drivingOff || rigSpeed < 0.15f;
-            if (!planted || !leaving)
+            bool stopping = player.IsPlaying() && motion.SpeedChangePerSecond < -1f && rigSpeed > 0.15f;
+            if (!planted || stopping)
             {
                 return true;
             }
@@ -222,15 +227,15 @@ internal sealed class LocomotionPlayback
         }
 
         _braking = false;
-        if (!IsForwardGait(current) || !decelerating)
+        if (!IsForwardGait(current) || !Reversing(motion))
         {
             return false;
         }
 
-        // Slowing through a cut or out of a sprint also brakes, but there the travel turns with the facing. A
-        // reversal keeps the travel straight while the facing spins away from it.
-        bool reversing = MathF.Abs(motion.YawRateRadiansPerSecond) > 4f && motion.AlignmentRateRadiansPerSecond < -3.5f;
-        if (!reversing || rigSpeed < 3f)
+        // The plant is in place: start it only once the rest of the stop fits under the set feet. Until then the
+        // gait keeps stepping while it slows, and a cut that keeps its speed steps through without planting.
+        float stoppingDistance = rigSpeed * rigSpeed / (2 * -motion.SpeedChangePerSecond);
+        if (stoppingDistance > PlantReachMeters)
         {
             return false;
         }
@@ -241,12 +246,21 @@ internal sealed class LocomotionPlayback
         // Stretch the plant over the time the sim takes to stop at this deceleration.
         player.SpeedScale = Mathf.Clamp(
             (float)player.CurrentAnimationLength * -motion.SpeedChangePerSecond / rigSpeed, 0.7f, 1.4f);
-        _feet?.NotifyGaitTransition(current, BrakeClip, snap: false);
         _feet?.SetGait(BrakeClip);
         _blend?.SetBlend(_weights, 0, forward: false, 0.12f);
         _blend?.SetTravelOffset(0);
         return true;
     }
+
+    /// <summary>
+    /// Braking while the facing spins away from a travel that stays straight. Slowing through a cut or out of a
+    /// sprint also sheds speed, but there the travel turns with the facing.
+    /// </summary>
+    private static bool Reversing(PracticeMotion motion) =>
+        // Collisions and boundaries produce velocity spikes outside the athlete's braking range; ignore them.
+        motion.SpeedChangePerSecond < -3.5f &&
+        motion.SpeedChangePerSecond > -motion.PlantLimitMetersPerSecondSquared - 0.5f &&
+        MathF.Abs(motion.YawRateRadiansPerSecond) > 4f && motion.AlignmentRateRadiansPerSecond < -3.5f;
 
     /// <summary>Angle from the facing to the direction of travel, positive toward the athlete's left.</summary>
     private static float TravelOffset(PracticeMotion motion)
@@ -268,8 +282,7 @@ internal sealed class LocomotionPlayback
     {
         _blend?.Release(immediate: false);
         _targetLean = Vector2.Zero;
-        _feet?.SetMotion(0f);
-        _feet?.SetGait("Idle");
+        _feet?.Release();
     }
 
     public void ResetMotion()
@@ -282,6 +295,7 @@ internal sealed class LocomotionPlayback
         _targetVisualYaw = 0f;
         _visualYaw = 0f;
         model.Rotation = _restRotation;
+        _blend?.SetLegLean(Basis.Identity);
     }
 
     public void AdvanceLean(double seconds)
@@ -308,5 +322,9 @@ internal sealed class LocomotionPlayback
         }
 
         model.Rotation = _restRotation + new Vector3(_lean.X, _visualYaw, _lean.Y);
+        // The lean pivots the whole model at the ground, which would push the front foot through the turf so it
+        // lands early and skates; the gait keeps the legs upright and leans the torso instead.
+        _blend?.SetLegLean(Basis.FromEuler(model.Rotation).Inverse() *
+            Basis.FromEuler(_restRotation + new Vector3(0, _visualYaw, 0)));
     }
 }
