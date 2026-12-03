@@ -6,5 +6,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OpenGridiron.Contracts\OpenGridiron.Contracts.csproj" />
+    <EmbeddedResource Include="../../playlab/content/coverages/*.json" LogicalName="CoverageV2.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

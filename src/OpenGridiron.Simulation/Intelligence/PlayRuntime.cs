@@ -30,7 +30,7 @@ internal sealed record PlayState(
 /// geometry; the runtime maps defensive local slots onto the shared 0-21 roster, resolves role capabilities,
 /// classifies quarterback sacks, and optionally publishes structured decision diagnostics without altering hashes.
 /// </summary>
-internal sealed class PlayRuntime
+internal sealed partial class PlayRuntime
 {
     private const int OffenseCount = 11;
     private const int QuarterbackSlot = 0;
@@ -56,6 +56,7 @@ internal sealed class PlayRuntime
     private readonly PlayerAssignmentSnapshot[] _assignmentRows;
     private readonly int[] _routeCursorsScratch;
     private readonly PlayerDecisionDiagnostic[] _diagnosticsScratch;
+    private readonly LiveCoverage? _coverage;
 
     public PlayRuntime(PlayOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate)
     {
@@ -102,6 +103,7 @@ internal sealed class PlayRuntime
             catchSkills: resolved.Catches,
             quarterbackAttributes: resolved.Quarterback,
             scrimmage: _frame);
+        _coverage = InitializeCoverage();
     }
 
     private static (float MinY, float MaxY)?[]? ResolveDeepZoneLanes(PlayDefinition defense)
@@ -240,6 +242,7 @@ internal sealed class PlayRuntime
         bool carryAssistReleased = state.CarryAssistReleased;
         PlayerId handler = state.Contact.Ball.Owner ?? new PlayerId(QuarterbackSlot + 1);
         ContactState contact = state.Contact;
+        MatchSnapshot worldSnapshot = previous;
         ImmutableArray<int>.Builder? routes = null;
         BallSnapshot ball = contact.Ball;
         bool tippedPass = ball.Phase == BallPhase.InFlight && contact.TipCooldownPlayerSlot >= 0;
@@ -249,6 +252,7 @@ internal sealed class PlayRuntime
             ball = playFrame.ToPlay(ball);
         }
         bool captureDiagnostics = _options.IncludeDecisionDiagnostics;
+        StageCoverage(worldSnapshot, previous, contact, tick);
 
         for (int i = 0; i < contact.RouteCursors.Length && i < _routeCursorsScratch.Length; i++)
         {
@@ -442,12 +446,23 @@ internal sealed class PlayRuntime
             {
                 // Diagnostic only: retags this defender's tape entries; inactive without a math recorder.
                 using var defenseStage = new SimMath.StageScope(MathStage.PlanDefense);
-                DefenseIntent plan = DefenseCoordination.PlanForPlay(
-                    _rosterAssignments[slot], _rosterSlots[slot], _rosterSlots, _rosterAssignments,
-                    _initialOffenseAlignments, previous, slot, _effectiveShell,
-                    (int)tick.Value, _options.Seed, _physicals[slot], _intelligence[slot], _dt,
-                    out PlayerDecisionDiagnostic defDiag, fullField: _frame.HasValue,
-                    deepZoneLane: _deepZoneLanes?[slot - OffenseCount], tippedPass: tippedPass);
+                bool liveCoverage = TryCoverageDecision(slot, tippedPass, out var coverage);
+                DefenseIntent plan = default;
+                PlayerDecisionDiagnostic defDiag = default;
+                if (!liveCoverage || coverage.Rule.Kind is Coverage.CoverageRule.Rush or Coverage.CoverageRule.GreenDog)
+                {
+                    PlayAssignment assignment = _rosterAssignments[slot];
+                    if (liveCoverage && coverage.Rule.Kind == Coverage.CoverageRule.GreenDog)
+                        assignment = assignment with { Kind = AssignmentKind.Rush };
+                    plan = DefenseCoordination.PlanForPlay(
+                        assignment, _rosterSlots[slot], _rosterSlots, _rosterAssignments,
+                        _initialOffenseAlignments, previous, slot, _effectiveShell,
+                        (int)tick.Value, _options.Seed, _physicals[slot], _intelligence[slot], _dt,
+                        out defDiag, fullField: _frame.HasValue,
+                        deepZoneLane: _deepZoneLanes?[slot - OffenseCount], tippedPass: tippedPass);
+                }
+                if (liveCoverage && plan.Contact.Kind != ContactActionKind.Tackle)
+                    plan = CoverageIntent(coverage, plan.Contact, out defDiag);
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (captureDiagnostics)
@@ -717,6 +732,6 @@ internal sealed class PlayRuntime
                 carryAssistReleased = state.CarryAssistReleased
             },
             HashOptions);
-        return [.. contact, .. play];
+        return EncodeCoverage(contact, play);
     }
 }

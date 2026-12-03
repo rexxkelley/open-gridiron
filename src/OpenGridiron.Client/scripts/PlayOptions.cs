@@ -128,7 +128,7 @@ internal static class PlayOptionsParser
         bool defaultDefense = ReferenceEquals(defensePool, DefaultDefensePool);
         if (!check && rootText is null && (defaultOffense || defaultDefense))
         {
-            var (offenseCatalog, defenseCatalog) = ExhibitionFactory.LoadScrimmagePlaybooks(root);
+            var (offenseCatalog, defenseCatalog) = ExhibitionFactory.LoadScrimmagePlaybooks(root, includeCoverageV2: true);
             if (defaultOffense)
             {
                 offensePool = ExtendPool(offensePool, offenseDefinitions,
@@ -249,6 +249,8 @@ internal static class PlayOptionsParser
 
     private static PlayDefinition Load(string root, string id, string suffix)
     {
+        if (suffix == DefenseSuffix && OpenGridiron.Simulation.Intelligence.Coverage.CoveragePlaybook.Find(id) is { } call)
+            return call;
         string path = Path.Combine(root, id + suffix);
         try
         {

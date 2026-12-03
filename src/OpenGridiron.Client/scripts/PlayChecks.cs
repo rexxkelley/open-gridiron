@@ -5,6 +5,7 @@ using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
 using OpenGridiron.Simulation.Intelligence;
+using OpenGridiron.Simulation.Intelligence.Coverage;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Passing;
 
@@ -48,6 +49,12 @@ internal static class PlayChecks
 
         Transcript presentation = transcripts.FirstOrDefault(static transcript => transcript.Passes > 0) ??
             transcripts[0];
+        if (CoveragePlaybook.Find(setup.Options.Defense.Id) is not null)
+        {
+            presentation = Execute(setup.Options);
+            Require(presentation.Ended, "The selected Coverage v2 play did not finish.");
+            GD.Print($"OPENGRIDIRON_COVERAGE_V2_REP defense={setup.Options.Defense.Id} ticks={presentation.Steps.Count}");
+        }
         PresentTranscript(view, presentation);
         // Verify authoritative replay outcomes are identical with presentation/camera tracking disabled vs active.
         Transcript headlessReplay = Execute(presentation.Options);

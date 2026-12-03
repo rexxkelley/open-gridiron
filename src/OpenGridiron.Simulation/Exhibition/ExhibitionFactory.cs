@@ -3,6 +3,7 @@
 using System.Collections.Immutable;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Intelligence;
+using OpenGridiron.Simulation.Intelligence.Coverage;
 using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Stats;
 using OpenGridiron.Simulation.Strategy;
@@ -43,7 +44,8 @@ public static class ExhibitionFactory
         string? contentBaseDirectory = null,
         MatchId? matchId = null,
         bool useSituationalCoach = true,
-        IGameProgression? progression = null)
+        IGameProgression? progression = null,
+        bool includeCoverageV2 = false)
     {
         ArgumentNullException.ThrowIfNull(config);
         config.Validate();
@@ -94,7 +96,7 @@ public static class ExhibitionFactory
         var match = new ExhibitionMatch(
             config,
             offense,
-            defense,
+            includeCoverageV2 ? AddCoverageCalls(defense) : defense,
             matchId: matchId,
             progression: progression,
             specialTeams: specialTeams,
@@ -109,7 +111,7 @@ public static class ExhibitionFactory
     }
 
     public static (ImmutableArray<PlayDefinition> Offense, ImmutableArray<PlayDefinition> Defense) LoadScrimmagePlaybooks(
-        string playsDirectory)
+        string playsDirectory, bool includeCoverageV2 = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(playsDirectory);
         var offense = ImmutableArray.CreateBuilder<PlayDefinition>();
@@ -133,7 +135,16 @@ public static class ExhibitionFactory
             }
         }
 
-        return (offense.ToImmutable(), defense.ToImmutable());
+        ImmutableArray<PlayDefinition> defenseBook = defense.ToImmutable();
+        return (offense.ToImmutable(), includeCoverageV2 ? AddCoverageCalls(defenseBook) : defenseBook);
+    }
+
+    private static ImmutableArray<PlayDefinition> AddCoverageCalls(ImmutableArray<PlayDefinition> defenseBook)
+    {
+        ImmutableArray<PlayDefinition> coverage = CoveragePlaybook.Calls;
+        if (coverage.Any(call => defenseBook.Any(legacy => legacy.Id == call.Id)))
+            throw new ArgumentException("A defense playbook duplicates a built-in Coverage v2 call.");
+        return defenseBook.AddRange(coverage);
     }
 
     public static string FindDefaultContentBaseDirectory()

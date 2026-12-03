@@ -2,6 +2,8 @@
 
 Open-source American football simulation platform built with an engine-independent .NET simulation core and a Godot 4 .NET desktop client.
 
+PlayLab simulation development continues in [OpenGridiron.Simulation](src/OpenGridiron.Simulation). The [Rust port](playlab/README.md) is deprecated and retained as a reference.
+
 > **Status: M5 11v11 practice.** Choose a play, control the quarterback or a defender, and review the rep in the film view. Godot and the CLI share the fixed-tick .NET authority. [Client controls](src/OpenGridiron.Client/README.md#m5-play-selection-practice-session).
 
 ## Documentation

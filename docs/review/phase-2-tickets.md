@@ -1,5 +1,21 @@
 # Phase 2 tickets
 
+## P2-Coverage-Live — Select and run Coverage v2 in the game
+
+Connect the 13 built-in installs to practice, exhibition and the headless play command. Use the existing scrimmage play selection and typed intents. The local match runner binds the install from the final alignment, stages the planner alongside player and ball state, and commits it with the tick. Freeze the install identity in the replay digest. Existing CPU play selection keeps its established call pool.
+
+Scope covers Coverage v2 and play composition in `src/OpenGridiron.Simulation/`, the client and CLI play selectors, and corresponding tests and documentation. Verify a complete Godot practice rep, an exhibition call and snap, live human override, both attack directions, and replay hash equality. Unauthored distributions use the install's base scrimmage assignments.
+
+## P2-CSharp — Retire the Rust engine port
+
+Implement D-082 on `playlab/csharp-engine` from the PlayLab branch. Keep the .NET simulation authoritative. Carry over the shipped Coverage v2 planner and its 13 installs. Reuse the existing C# locomotion, ball, passing, contact, rules and replay code and the fixes already landed on the PlayLab branch. Close the remaining Rust port tickets.
+
+Paths are `src/OpenGridiron.Simulation/Intelligence/Coverage/`, `tests/OpenGridiron.Tests/Coverage/`, the test project's install fixture references, and the related README and decision documents. The port depends on standalone .NET, the existing movement and ball records, and the original authored installs. Its input is a host-supplied committed observation. Its output is movement, contact requests and structured decisions. The existing match runner and replay formats retain their current composition.
+
+Acceptance covers loading and exercising all 13 installs, the four worked route concepts for Cover 1, Cover 3 Match and Quarters, atomic exchanges, red-zone geometry, awareness, green-dog commitment, rejected observations and per-step allocation. Run the .NET build, test suite, and the existing headless play demo. Full-play Coverage v2 integration was pending in Rust and remains a distinct change.
+
+## Historical Rust tickets
+
 Worktree `C:\Users\rexxs\Documents\open-gridiron-playlab`, branch `playlab/phase-1` (Phase 2 work starts here while Gate 1 closes; the branch is renamed at the gate). Read `AGENTS.md`, `docs/port-plan.md`, `docs/decisions.md` and `playlab/README.md` first. The core rules apply throughout: no std math, no HashMap/HashSet, no `mul_add`, no unsafe, `#![no_std]` + alloc in core, and clippy `-D warnings`.
 
 ## P2-11 — Contact part 1 + plan-stage split (D-080)

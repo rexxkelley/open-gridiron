@@ -162,7 +162,7 @@ public sealed partial class ExhibitionController : Node3D
         _feel = feel ?? GameplayFeelConfig.Default;
         StadiumPresentation.ApplyLook(_feel);
 
-        _bundle = ExhibitionFactory.Create(config, progression: progressionForCheck);
+        _bundle = ExhibitionFactory.Create(config, progression: progressionForCheck, includeCoverageV2: true);
 
         // Stadium field with team-tinted endzones & accurate 3D yellow goalposts at both end lines.
         AddChild(PracticeField.Create(

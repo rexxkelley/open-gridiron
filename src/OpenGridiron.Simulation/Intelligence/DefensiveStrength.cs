@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence.Coverage;
 
 namespace OpenGridiron.Simulation.Intelligence;
 
@@ -147,6 +148,11 @@ public static class DefensiveStrength
     public static DefensiveStrengthState Resolve(PlayOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (CoveragePlaybook.Resolve(options.Defense.Id) is not null)
+        {
+            _ = AlignDefense(options, out DefensiveStrengthState state);
+            return state;
+        }
         return Resolve(options.Offense, options.Defense, options.DefensiveStrengthCall);
     }
 
@@ -183,9 +189,24 @@ public static class DefensiveStrength
     /// </summary>
     internal static PlayDefinition AlignDefense(PlayOptions options, out DefensiveStrengthState state)
     {
-        state = Resolve(options);
+        state = Resolve(options.Offense, options.Defense, options.DefensiveStrengthCall);
         PlayDefinition aligned;
-        if (!state.Mirrored)
+        if (CoveragePlaybook.Resolve(options.Defense.Id) is { } install)
+        {
+            PlayDefinition? coverage = CoveragePlaybook.Align(install, options, out CoverageFormation? formation);
+            if (formation is not null)
+            {
+                StrengthSide call = ToStrengthSide(formation.Call);
+                state = state with
+                {
+                    Detected = ToStrengthSide(formation.Strength), Reason = formation.StrengthReason,
+                    Applied = call, Mirrored = call != StrengthSide.Right
+                };
+            }
+            bool reflectTemplate = state.Applied == StrengthSide.Left;
+            aligned = coverage ?? (reflectTemplate ? MirrorDefense(options with { Defense = install.Call }) : install.Call);
+        }
+        else if (!state.Mirrored)
         {
             aligned = options.Defense;
         }
@@ -201,6 +222,9 @@ public static class DefensiveStrength
                 options.LineOfScrimmageXMeters, options.AttackSign)
             : aligned;
     }
+
+    private static StrengthSide ToStrengthSide(OffenseSide side) =>
+        side == OffenseSide.Left ? StrengthSide.Left : StrengthSide.Right;
 
     private static PlayDefinition MirrorDefense(PlayOptions options)
     {

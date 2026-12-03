@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence.Coverage;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Rules;
 
@@ -84,7 +85,7 @@ public static class PlayDrill
     /// The play executes from its committed pre-snap alignment: authored motion is applied before the full-field
     /// eligibility pass, so a motioned receiver is aligned, covered and targeted from its motion spot.
     /// </summary>
-    private static PlayDefinition OffenseForField(PlayOptions options)
+    internal static PlayDefinition OffenseForField(PlayOptions options)
     {
         PlayDefinition offense = PreSnapMotion.CommitAuthoredMotion(options.Offense);
         return !options.UsesFullField ? offense : offense with
@@ -124,8 +125,11 @@ public static class PlayDrill
             ? string.Create(CultureInfo.InvariantCulture,
                 $"|defender-align-v1|{alignment.PlayerId}|{alignment.AlignmentMeters.X:R}|{alignment.AlignmentMeters.Y:R}")
             : string.Empty;
+        string coverage = CoveragePlaybook.Resolve(options.Defense.Id) is { } install
+            ? "|coverage-v2-live-1|" + install.Digest
+            : string.Empty;
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength, slide, reposition)));
+            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength, slide, reposition, coverage)));
         return Convert.ToHexStringLower(bytes);
     }
 

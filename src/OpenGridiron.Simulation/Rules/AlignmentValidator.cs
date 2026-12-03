@@ -8,7 +8,7 @@ namespace OpenGridiron.Simulation.Rules;
 /// <summary>Snap alignment uses committed player centers and the declared formation roles.</summary>
 public static class AlignmentValidator
 {
-    private const float LineToleranceMeters = 0.3f;
+    internal const float LineToleranceMeters = 0.3f;
     internal const float NeutralZoneFrontMeters = 0.15f;
 
     public static ImmutableArray<PenaltyFlag> Inspect(MatchSnapshot alignment, PlayDefinition offense,

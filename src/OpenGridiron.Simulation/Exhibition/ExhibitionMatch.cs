@@ -41,6 +41,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private readonly SortedDictionary<string, PlayDefinition> _kickDefense;
     private readonly ImmutableArray<string> _offenseIds;
     private readonly ImmutableArray<string> _defenseIds;
+    private readonly ImmutableArray<string> _aiDefenseIds;
     private readonly string _catalogHash;
     private readonly IGameProgression _progression;
     private readonly ClockPolicy _clockPolicy;
@@ -174,6 +175,8 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
         _offenseIds = [.. _offense.Keys];
         _defenseIds = [.. _defense.Keys];
+        _aiDefenseIds = [.. _defenseIds.Where(id => Intelligence.Coverage.CoveragePlaybook.Find(id) is null)];
+        if (_aiDefenseIds.IsEmpty) _aiDefenseIds = _defenseIds;
         _catalogHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(
             _offense.Values.Concat(_defense.Values).Select(PlaybookLoader.ComputeDigest)))));
         _progression = progression ?? new BaselineGameProgression();
@@ -1049,7 +1052,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         TeamSide defense = ScrimmageSpots.Other(_possession);
         if (_defenseId is null && Control(defense) == ControlMode.Ai)
         {
-            SelectPlay(AiChoice(defense, false, _defenseIds), false);
+            SelectPlay(AiChoice(defense, false, _aiDefenseIds), false);
         }
     }
 

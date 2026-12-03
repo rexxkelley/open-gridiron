@@ -1,5 +1,7 @@
 # PlayLab port plan (C# → Rust)
 
+> Historical migration plan. [D-082](decisions.md) closes the Rust port and selects the existing .NET simulation for PlayLab and the game.
+
 Input: [engine-audit.md](engine-audit.md). Every item marked **DECISION** needs owner sign-off at Gate 0.
 
 ## Port scope

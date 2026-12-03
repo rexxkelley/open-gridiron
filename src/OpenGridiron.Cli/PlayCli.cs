@@ -152,7 +152,8 @@ internal static class PlayCli
         try
         {
             offense = PlaybookLoader.LoadFile(Path.Combine(root, offenseId + ".offense.json"));
-            defense = PlaybookLoader.LoadFile(Path.Combine(root, defenseId + ".defense.json"));
+            defense = OpenGridiron.Simulation.Intelligence.Coverage.CoveragePlaybook.Find(defenseId)
+                ?? PlaybookLoader.LoadFile(Path.Combine(root, defenseId + ".defense.json"));
         }
         catch (IOException error)
         {

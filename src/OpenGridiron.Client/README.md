@@ -210,6 +210,9 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 ```
 
 The first session selection mirrors the CLI play defaults: `shotgun-slants` vs `cover1`, Man, seed 42.
+The defense play menus in practice and exhibition include the 13 Coverage v2 calls, marked `(v2)`.
+For a single practice rep, launch with `--play --offense shotgun-trips-stick --defense v2-fire-zone`.
+An install uses its base scrimmage assignments when the offense lines up in an unauthored distribution.
 `--offense`/`--defense` without a pool restrict that side to the named fixture for single-play launches;
 `--shell` without `--defense` restricts the default defense pool to that shell's canonical fixture.
 `--plays-root` overrides the fixture directory. Without it the client looks for `content/base/plays`

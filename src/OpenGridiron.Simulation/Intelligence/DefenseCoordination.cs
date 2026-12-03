@@ -168,7 +168,7 @@ internal static class DefenseCoordination
             fullField, out diagnostic, deepZoneLane);
     }
 
-    private static bool IsLiveRunOrYac(
+    internal static bool IsLiveRunOrYac(
         MatchSnapshot previous, Vector2[] initialOffenseAlignments, PlayerSnapshot carrier, BallSnapshot ball, int tick)
     {
         if (ball.Phase is not (BallPhase.Possessed or BallPhase.Preparing))

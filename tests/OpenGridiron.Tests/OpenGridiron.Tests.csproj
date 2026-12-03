@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <None Update="Contracts/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../playlab/content/coverages/*.json" Link="Coverages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Kicking/Fixtures/live-kick-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

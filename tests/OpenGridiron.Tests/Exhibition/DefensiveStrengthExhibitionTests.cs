@@ -60,6 +60,25 @@ public sealed class DefensiveStrengthExhibitionTests
     }
 
     [Fact]
+    public void ExhibitionCanSelectAndSnapABuiltInCoverageCall()
+    {
+        using var fixture = new Fixture(includeCoverageV2: true);
+        TeamSide offense = fixture.Match.Snapshot.Possession;
+        TeamSide defense = ScrimmageSpots.Other(offense);
+        Assert.Contains("v2-cover-1", fixture.Match.DefensePlayIds);
+        fixture.Submit(offense, ExhibitionCommandKind.SelectOffensePlay, "shotgun-trips-stick");
+        fixture.Submit(defense, ExhibitionCommandKind.SelectDefensePlay, "v2-cover-1");
+        Assert.Equal(ExhibitionPhase.PreSnap, fixture.Match.Snapshot.Phase);
+        Assert.Equal("v2-cover-1", fixture.Match.Snapshot.SelectedDefensePlayId);
+        Assert.Contains(fixture.Match.Snapshot.ActivePlaySnapshot!.Intelligence!.Players,
+            row => row.Player.Value > 11 && row.Kind == AssignmentKind.ManCover);
+        fixture.Submit(offense, ExhibitionCommandKind.Snap);
+        Assert.Equal(ExhibitionPhase.LivePlay, fixture.Match.Snapshot.Phase);
+        for (int i = 0; i < 10; i++) fixture.Match.AdvanceOneTick();
+        Assert.True(fixture.Match.Snapshot.ActivePlaySnapshot!.Tick.Value >= 10);
+    }
+
+    [Fact]
     public void SameCommandStreamProducesTheSameStrengthAndHashes()
     {
         static (DefensiveStrengthState? State, string Hash) Run()
@@ -89,7 +108,7 @@ public sealed class DefensiveStrengthExhibitionTests
         private readonly ExhibitionSessionBundle _bundle;
         private readonly long[] _sequences = new long[2];
 
-        internal Fixture()
+        internal Fixture(bool includeCoverageV2 = false)
         {
             var config = new ExhibitionConfig(
                 "cascadia-timber", "harbor-sentinels",
@@ -98,7 +117,7 @@ public sealed class DefensiveStrengthExhibitionTests
                 Seed: 2020,
                 QuarterLengthSeconds: 360,
                 OvertimeEnabled: false);
-            _bundle = ExhibitionFactory.Create(config);
+            _bundle = ExhibitionFactory.Create(config, includeCoverageV2: includeCoverageV2);
             Match = _bundle.Match;
             for (int i = 0; i < 3000 && (Match.Snapshot.Phase != ExhibitionPhase.PlaySelection || Match.Snapshot.DownDistance.IsKickoff); i++)
             {

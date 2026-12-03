@@ -1,5 +1,7 @@
 # PlayLab (Rust)
 
+> **Deprecated.** The authoritative engine for PlayLab and the game is [OpenGridiron.Simulation](../src/OpenGridiron.Simulation). The Rust workspace and its golden tooling remain available to reproduce historical results. The [Coverage v2 port](../docs/coverage-v2.md#10-c-engine) and [D-082](../docs/decisions.md) describe the current direction.
+
 A deterministic Rust port of the OpenGridiron simulation. It is Apache-2.0; see `NOTICE`. Nothing in the C# solution or the Godot client references this directory (D-024).
 
 | Crate | What it is |

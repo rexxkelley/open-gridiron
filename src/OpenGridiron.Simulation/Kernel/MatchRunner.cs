@@ -745,6 +745,7 @@ public sealed class MatchRunner : IMatchRunner, IDisposable
         _passingState = _nextPassing;
         _contactState = _nextContact;
         _playState = _nextPlay;
+        _play?.CommitCoverage();
         Volatile.Write(ref _snapshot, step.Snapshot);
     }
 

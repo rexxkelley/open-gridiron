@@ -233,7 +233,7 @@ Check worked reps at specific ticks for receiver identity, leverage, lane or exp
 9. **Formats.** Confirm tag vocabulary, exact ruleset matching and validation bounds. D-022 and D-045 leave league/association rules, non-pro hash verification and RPO ineligible-downfield detection to Phase 4.
 10. **Legacy.** Keep schema-v1 calls for migration and scripted replays. The audited “Seam Match,” “Palms Look,” and “Robber Bracket” provide design cues. Their live behavior and special-teams paths remain governed by their existing systems.
 
-## 9. Implemented as (P2-9)
+## 9. Original implementation (P2-9)
 
 - The host binds Coverage v2 from the final admitted snap alignment. It supplies eligible entity IDs and their authored roles and on-line status, the QB and defender bindings, and the tackle-box shoulders. A backfield key uses the two-yard depth and the box shoulders. A confirmed first lateral release sets a back's outside direction. Pre-snap previews can bind again after an admitted shift, and post-snap motion keeps its frozen key.
 - Each step borrows the committed kernel and ball and returns defender movement, optional legal-contact requests, and film records. A durable owner stays with the target across confirmed breaks. A missing owner can resolve to a reachable zone window. An exposure emits one Uncovered event until the receiver is covered again. The host supplies protection, contact permissions and observable pass/run reads and retains contact, pursuit and rules authority.
@@ -241,3 +241,20 @@ Check worked reps at specific ticks for receiver identity, leverage, lane or exp
 - A complementary short-stop Drive and seam Carry share one acceptance check. A declined exchange preserves the previous owner. Once committed, a green-dog stays on the rush even if the back leaks. Bunch exchanges apply to two members of the same snap cluster, with the third retaining his existing assignment.
 - Underneath reads can meet an observed shallow crosser in an adjacent playable window. A primary back read checks the meeting point ahead of an observed swing. The Quarters 2x2 and empty checks widened their curl/flat windows and added the opposite shallow read to distribute mesh while Mike takes the late back. Sky and the fire zone use transient support for a short carry window. Cover 6 checks trips toward both the field and boundary, with quarters on the field side.
 - These are coaching fixtures for the standalone interpreter. Live use through the full match runner and Phase 4 calibration are downstream work.
+
+## 10. C# engine
+
+[D-082](decisions.md) moves the Coverage v2 planner into [OpenGridiron.Simulation](../src/OpenGridiron.Simulation/Intelligence/Coverage/). The 13 original JSON installs remain shared fixtures under [playlab/content/coverages](../playlab/content/coverages/). The C# loader validates the same schema version, ruleset, distributions, receiver reads, leverage, rush lanes and exchange requirements.
+
+Bind the planner to admitted snap alignment, eligibility, field geometry and authored defender slots. For each consecutive committed tick, the host supplies roster observations and writes decisions into its own fixed-size buffers. Receiver decisions report confirmed breaks and new exposure in frozen receiver order. Defender decisions carry movement and optional press or wall requests. The match host retains physics, pursuit and rules authority.
+
+Practice and exhibition offer the 13 built-in installs as `(v2)` calls. The CLI uses a `v2-` prefix on the authored ID. The .NET simulation assembly embeds the shared JSON and includes the selected install's digest and committed planner state in replay identity.
+
+The live match runner stages coverage decisions from the previous committed tick. Human defender input takes precedence. Press and wall requests can initiate existing contact interactions within five yards of the line. Run fits, yards after catch, loose-ball recovery and tipped-pass pursuit use the existing scrimmage policies. Formations with no authored distribution, including some strength flips, use the base scrimmage assignments for that call.
+
+Run the worked installations against C# locomotion.
+
+```powershell
+dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~OpenGridiron.Tests.Coverage
+dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense shotgun-trips-stick --defense v2-fire-zone --seed 42
+```
