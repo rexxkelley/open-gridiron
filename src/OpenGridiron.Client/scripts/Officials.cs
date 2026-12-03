@@ -34,14 +34,14 @@ public enum OfficialSignal
 public sealed partial class Officials : Node3D
 {
     private const float Yard = (float)FootballUnits.MetersPerYard;
-    private const float MaxMoveSpeedMetersPerSecond = 13.0f;
+    private const float MaxMoveSpeedMetersPerSecond = 8.0f;
     private const float RefereeBackfieldDepthMeters = 11.5f;
     private const float RefereeLiveTrailMeters = 10.5f;
     private const float RefereeLateralOffsetMeters = 9.5f;
     private const float RefereeMinCarrierLaneClearance = 6.5f;
     private const float CameraRayMinClearanceMeters = 4.5f;
-    private const float SidelineLosOffsetMeters = 0.78f;
-    private const float SidelineWingOffsetMeters = 0.85f;
+    private const float SidelineLosOffsetMeters = 1.55f;
+    private const float SidelineWingOffsetMeters = 1.65f;
     private const float WingDownfieldMeters = 15.5f;
     private const float ArmLengthMeters = 0.52f;
     private const float ShoulderHeightMeters = 1.42f;
@@ -49,10 +49,7 @@ public sealed partial class Officials : Node3D
     private static readonly Color BlackCapColor = new("#15181e");
     private static readonly Color WhiteCapColor = new("#f3f5f8");
     private static readonly Color KnickersColor = new("#14171d");
-    private static readonly Color SockWhiteColor = new("#edf0f4");
-    private static readonly Color SkinColor = new("#d2a17b");
     private static readonly Color FlagGoldColor = new("#ffd426");
-    private static readonly Color WhistleSilverColor = new("#cfd6dc");
 
     private const string StripedJerseyShaderCode = """
         shader_type spatial;
@@ -67,7 +64,24 @@ public sealed partial class Officials : Node3D
         }
         """;
 
+    private const string RigJerseyShaderCode = """
+        shader_type spatial;
+        render_mode cull_disabled;
+        void fragment() {
+            // The skinned M1 jersey already has a print chart in metres for front and back.
+            float x = UV2.x > 5.0 ? UV2.x - 10.0 : UV2.x;
+            float cycle = x / 0.070;
+            float band = fract(cycle);
+            float edge = clamp(fwidth(cycle) * 0.5, 0.01, 0.20);
+            float stripe = smoothstep(0.25 - edge, 0.25 + edge, band) *
+                (1.0 - smoothstep(0.75 - edge, 0.75 + edge, band));
+            ALBEDO = mix(vec3(0.028, 0.032, 0.038), vec3(0.85, 0.86, 0.87), stripe);
+            ROUGHNESS = 0.85;
+        }
+        """;
+
     private static Shader? _stripedShader;
+    private static ArrayMesh? _officialMesh;
 
     private readonly FieldDimensions _dimensions;
     private readonly OfficialFigure[] _crew;
@@ -89,17 +103,15 @@ public sealed partial class Officials : Node3D
         Name = "Officials";
         _dimensions = dimensions;
 
-        ShaderMaterial torsoStripeMat = CreateStripeMaterial(14f);
-        ShaderMaterial sleeveStripeMat = CreateStripeMaterial(6f);
         ShaderMaterial capsuleStripeMat = CreateStripeMaterial(12f);
 
         _crew =
         [
-            CreateOfficial(OfficialRole.Referee, whiteCap: true, torsoStripeMat, sleeveStripeMat, capsuleStripeMat),
-            CreateOfficial(OfficialRole.DownJudge, whiteCap: false, torsoStripeMat, sleeveStripeMat, capsuleStripeMat),
-            CreateOfficial(OfficialRole.LineJudge, whiteCap: false, torsoStripeMat, sleeveStripeMat, capsuleStripeMat),
-            CreateOfficial(OfficialRole.SideJudge, whiteCap: false, torsoStripeMat, sleeveStripeMat, capsuleStripeMat),
-            CreateOfficial(OfficialRole.Umpire, whiteCap: false, torsoStripeMat, sleeveStripeMat, capsuleStripeMat)
+            CreateOfficial(OfficialRole.Referee, whiteCap: true, capsuleStripeMat),
+            CreateOfficial(OfficialRole.DownJudge, whiteCap: false, capsuleStripeMat),
+            CreateOfficial(OfficialRole.LineJudge, whiteCap: false, capsuleStripeMat),
+            CreateOfficial(OfficialRole.SideJudge, whiteCap: false, capsuleStripeMat),
+            CreateOfficial(OfficialRole.Umpire, whiteCap: false, capsuleStripeMat)
         ];
 
         foreach (OfficialFigure official in _crew)
@@ -108,7 +120,7 @@ public sealed partial class Officials : Node3D
         }
     }
 
-    /// <summary>Whether the crew is currently displayed in capsule fallback mode.</summary>
+    /// <summary>Whether capsule fallback was explicitly enabled for the crew.</summary>
     public bool UseCapsuleFallback { get; private set; }
 
     /// <summary>Active signal resolved from the latest committed snapshot.</summary>
@@ -116,7 +128,7 @@ public sealed partial class Officials : Node3D
 
     internal int CrewCount => _crew.Length;
 
-    /// <summary>Toggles between procedural stylized referee meshes and simplified capsule stand-ins.</summary>
+    /// <summary>Toggles between skinned referees and simplified capsule stand-ins.</summary>
     public void SetCapsuleFallback(bool useCapsules)
     {
         UseCapsuleFallback = useCapsules;
@@ -239,6 +251,8 @@ public sealed partial class Officials : Node3D
                 targetYaw = LookYaw(targetPos, new Vector3(losX, 0f, 0f));
             }
 
+            Vector3 previousPosition = official.Root.Position;
+            float previousYaw = official.Root.Rotation.Y;
             if (snapImmediate)
             {
                 official.Root.Position = targetPos;
@@ -288,6 +302,10 @@ public sealed partial class Officials : Node3D
             }
 
             ApplySignalPose(official, roleSignal, dt, snapImmediate);
+            if (dt > 0 || !_initialized || enteringPreSnap)
+            {
+                official.UpdateRig(previousPosition, previousYaw, dt, snapImmediate);
+            }
         }
 
         _initialized = true;
@@ -303,8 +321,15 @@ public sealed partial class Officials : Node3D
     internal bool OfficialUsesCapsule(OfficialRole role)
     {
         OfficialFigure figure = GetOfficial(role);
-        return figure.CapsuleBody.Visible && !figure.StylizedBody.Visible;
+        return figure.CapsuleBody.Visible;
     }
+
+    internal string? OfficialGait(OfficialRole role) => GetOfficial(role).Rig?.Playing;
+
+    internal (Vector3 Left, Vector3 Right) OfficialAnkles(OfficialRole role) =>
+        GetOfficial(role).Rig is { } rig
+            ? (rig.BonePosition("Foot.L"), rig.BonePosition("Foot.R"))
+            : (Vector3.Zero, Vector3.Zero);
 
     internal OfficialSignal OfficialCurrentSignal(OfficialRole role) => GetOfficial(role).CurrentSignal;
 
@@ -318,6 +343,12 @@ public sealed partial class Officials : Node3D
         OfficialRole role)
     {
         OfficialFigure figure = GetOfficial(role);
+        if (!figure.CapsuleBody.Visible && figure.Rig is { } rig)
+        {
+            return (rig.BonePosition("HandSocket.L") - rig.BonePosition("UpperArm.L"),
+                rig.BonePosition("HandSocket.R") - rig.BonePosition("UpperArm.R"));
+        }
+
         Vector3 leftShoulder = figure.LeftShoulder.GlobalPosition;
         Vector3 rightShoulder = figure.RightShoulder.GlobalPosition;
         Vector3 leftHand = figure.LeftHandMarker.GlobalPosition;
@@ -896,253 +927,203 @@ public sealed partial class Officials : Node3D
         return mat;
     }
 
-    private static OfficialFigure CreateOfficial(
-        OfficialRole role,
-        bool whiteCap,
-        ShaderMaterial torsoStripeMat,
-        ShaderMaterial sleeveStripeMat,
-        ShaderMaterial capsuleStripeMat)
+    private static OfficialFigure CreateOfficial(OfficialRole role, bool whiteCap, ShaderMaterial capsuleStripeMat)
     {
         var root = new Node3D { Name = role.ToString() };
-
-        // 1. Stylized procedural referee figure (striped jersey, cap, knickers, articulated signal arms).
-        var stylized = new Node3D { Name = "StylizedBody" };
-        root.AddChild(stylized);
-
-        StandardMaterial3D knickersMat = PracticeField.Material(KnickersColor);
-        StandardMaterial3D sockMat = PracticeField.Material(SockWhiteColor);
-        StandardMaterial3D skinMat = PracticeField.Material(SkinColor);
         StandardMaterial3D capMat = PracticeField.Material(whiteCap ? WhiteCapColor : BlackCapColor);
-        StandardMaterial3D trimWhiteMat = PracticeField.Material(SockWhiteColor);
-        StandardMaterial3D flagMat = PracticeField.Material(FlagGoldColor);
-        StandardMaterial3D whistleMat = new()
-        {
-            AlbedoColor = WhistleSilverColor,
-            Metallic = 0.7f,
-            Roughness = 0.25f
-        };
+        OfficialRig? rig = OfficialRig.Attach(root, capMat);
 
-        // Torso (black-and-white striped jersey) + pelvis/belt.
-        stylized.AddChild(Part(
-            "Torso",
-            new CylinderMesh
-            {
-                TopRadius = 0.195f,
-                BottomRadius = 0.165f,
-                Height = 0.56f,
-                RadialSegments = 16,
-                Material = torsoStripeMat
-            },
-            new Vector3(0f, 1.22f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.On));
-
-        stylized.AddChild(Part(
-            "Pelvis",
-            new CylinderMesh
-            {
-                TopRadius = 0.168f,
-                BottomRadius = 0.162f,
-                Height = 0.22f,
-                RadialSegments = 14,
-                Material = knickersMat
-            },
-            new Vector3(0f, 0.87f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.On));
-
-        stylized.AddChild(Part(
-            "Belt",
-            new CylinderMesh
-            {
-                TopRadius = 0.172f,
-                BottomRadius = 0.172f,
-                Height = 0.045f,
-                RadialSegments = 14,
-                Material = PracticeField.Material(BlackCapColor)
-            },
-            new Vector3(0f, 0.96f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.Off));
-
-        stylized.AddChild(Part(
-            "Collar",
-            new CylinderMesh
-            {
-                TopRadius = 0.095f,
-                BottomRadius = 0.115f,
-                Height = 0.06f,
-                RadialSegments = 12,
-                Material = PracticeField.Material(BlackCapColor)
-            },
-            new Vector3(0f, 1.50f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.Off));
-
-        // Whistle & yellow penalty flag.
-        stylized.AddChild(Part(
-            "Whistle",
-            new BoxMesh { Size = new Vector3(0.035f, 0.035f, 0.045f), Material = whistleMat },
-            new Vector3(0f, 1.34f, 0.18f),
-            GeometryInstance3D.ShadowCastingSetting.Off));
-
-        stylized.AddChild(Part(
-            "PenaltyFlag",
-            new BoxMesh { Size = new Vector3(0.035f, 0.14f, 0.055f), Material = flagMat },
-            new Vector3(0.175f, 0.91f, 0.04f),
-            GeometryInstance3D.ShadowCastingSetting.Off));
-
-        // Legs: knickers + white side stripes + white socks + black shoes.
-        foreach (float xSign in new[] { -1f, 1f })
-        {
-            string side = xSign > 0f ? "Left" : "Right";
-            float legX = xSign * 0.095f;
-            stylized.AddChild(Part(
-                $"{side}Thigh",
-                new CylinderMesh
-                {
-                    TopRadius = 0.074f,
-                    BottomRadius = 0.062f,
-                    Height = 0.44f,
-                    RadialSegments = 10,
-                    Material = knickersMat
-                },
-                new Vector3(legX, 0.62f, 0f),
-                GeometryInstance3D.ShadowCastingSetting.On));
-
-            stylized.AddChild(Part(
-                $"{side}LegStripe",
-                new BoxMesh { Size = new Vector3(0.018f, 0.38f, 0.028f), Material = trimWhiteMat },
-                new Vector3(legX + xSign * 0.065f, 0.62f, 0f),
-                GeometryInstance3D.ShadowCastingSetting.Off));
-
-            stylized.AddChild(Part(
-                $"{side}Sock",
-                new CylinderMesh
-                {
-                    TopRadius = 0.054f,
-                    BottomRadius = 0.044f,
-                    Height = 0.34f,
-                    RadialSegments = 10,
-                    Material = sockMat
-                },
-                new Vector3(legX, 0.25f, 0f),
-                GeometryInstance3D.ShadowCastingSetting.On));
-
-            stylized.AddChild(Part(
-                $"{side}Shoe",
-                new BoxMesh { Size = new Vector3(0.095f, 0.08f, 0.20f), Material = knickersMat },
-                new Vector3(legX, 0.045f, 0.035f),
-                GeometryInstance3D.ShadowCastingSetting.Off));
-        }
-
-        // Head & cap (white cap for Referee, black cap with white piping for others).
-        stylized.AddChild(Part(
-            "Head",
-            new SphereMesh { Radius = 0.112f, Height = 0.224f, RadialSegments = 14, Rings = 8, Material = skinMat },
-            new Vector3(0f, 1.63f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.On));
-
-        MeshInstance3D capCrown = Part(
-            "CapCrown",
-            new SphereMesh { Radius = 0.120f, Height = 0.16f, RadialSegments = 14, Rings = 8, Material = capMat },
-            new Vector3(0f, 1.70f, -0.008f),
-            GeometryInstance3D.ShadowCastingSetting.On);
-        capCrown.Scale = new Vector3(1f, 0.85f, 1.06f);
-        stylized.AddChild(capCrown);
-
-        stylized.AddChild(Part(
-            "CapVisor",
-            new BoxMesh { Size = new Vector3(0.15f, 0.025f, 0.12f), Material = capMat },
-            new Vector3(0f, 1.69f, 0.115f),
-            GeometryInstance3D.ShadowCastingSetting.Off));
-
-        if (!whiteCap)
-        {
-            stylized.AddChild(Part(
-                "CapPiping",
-                new BoxMesh { Size = new Vector3(0.145f, 0.015f, 0.02f), Material = trimWhiteMat },
-                new Vector3(0f, 1.705f, 0.105f),
-                GeometryInstance3D.ShadowCastingSetting.Off));
-        }
-
-        // Articulated arms for signals.
-        (Node3D leftShoulder, Node3D leftHandMarker) = BuildArticulatedArm(
-            "LeftShoulderPivot", new Vector3(0.245f, ShoulderHeightMeters, 0f), sleeveStripeMat, skinMat, trimWhiteMat);
-        (Node3D rightShoulder, Node3D rightHandMarker) = BuildArticulatedArm(
-            "RightShoulderPivot", new Vector3(-0.245f, ShoulderHeightMeters, 0f), sleeveStripeMat, skinMat, trimWhiteMat);
-        stylized.AddChild(leftShoulder);
-        stylized.AddChild(rightShoulder);
-
-        // 2. Capsule fallback stand-in (hidden by default; preserves striped identity, cap color & signal arms).
-        var capsule = new Node3D { Name = "CapsuleBody", Visible = false };
+        var capsule = new Node3D { Name = "CapsuleBody", Visible = rig is null };
         root.AddChild(capsule);
-
         capsule.AddChild(Part(
             "CapsuleTorso",
             new CapsuleMesh { Radius = 0.20f, Height = 1.64f, RadialSegments = 12, Material = capsuleStripeMat },
             new Vector3(0f, 0.82f, 0f),
             GeometryInstance3D.ShadowCastingSetting.On));
-
         capsule.AddChild(Part(
             "CapsuleVisor",
             new BoxMesh { Size = new Vector3(0.18f, 0.09f, 0.18f), Material = capMat },
             new Vector3(0f, 1.56f, 0.16f),
             GeometryInstance3D.ShadowCastingSetting.Off));
 
-        (Node3D capLeftArm, _) = BuildCapsuleArm(
+        (Node3D leftArm, Node3D leftHand) = BuildCapsuleArm(
             "CapsuleLeftArm", new Vector3(0.245f, ShoulderHeightMeters, 0f), capsuleStripeMat);
-        (Node3D capRightArm, _) = BuildCapsuleArm(
+        (Node3D rightArm, Node3D rightHand) = BuildCapsuleArm(
             "CapsuleRightArm", new Vector3(-0.245f, ShoulderHeightMeters, 0f), capsuleStripeMat);
-        capsule.AddChild(capLeftArm);
-        capsule.AddChild(capRightArm);
-
-        return new OfficialFigure(
-            role,
-            root,
-            stylized,
-            capsule,
-            leftShoulder,
-            rightShoulder,
-            leftHandMarker,
-            rightHandMarker,
-            capLeftArm,
-            capRightArm);
+        capsule.AddChild(leftArm);
+        capsule.AddChild(rightArm);
+        return new OfficialFigure(role, root, rig, capsule, leftArm, rightArm, leftHand, rightHand);
     }
 
-    private static (Node3D ShoulderPivot, Node3D HandMarker) BuildArticulatedArm(
-        string name,
-        Vector3 pivotPos,
-        ShaderMaterial sleeveStripeMat,
-        StandardMaterial3D skinMat,
-        StandardMaterial3D cuffMat)
+    private sealed class OfficialRig(PracticeRig rig, Skeleton3D skeleton, int chest,
+        int leftUpper, int leftForearm, int rightUpper, int rightForearm)
     {
-        var pivot = new Node3D { Name = name, Position = pivotPos };
-        pivot.AddChild(Part(
-            "ShoulderCap",
-            new SphereMesh { Radius = 0.068f, Height = 0.136f, RadialSegments = 10, Rings = 6, Material = sleeveStripeMat },
-            Vector3.Zero,
-            GeometryInstance3D.ShadowCastingSetting.On));
-        pivot.AddChild(Part(
-            "UpperSleeve",
-            new CylinderMesh { TopRadius = 0.056f, BottomRadius = 0.048f, Height = 0.22f, RadialSegments = 10, Material = sleeveStripeMat },
-            new Vector3(0f, -0.11f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.On));
-        pivot.AddChild(Part(
-            "Forearm",
-            new CylinderMesh { TopRadius = 0.044f, BottomRadius = 0.036f, Height = 0.24f, RadialSegments = 10, Material = skinMat },
-            new Vector3(0f, -0.34f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.On));
-        pivot.AddChild(Part(
-            "Cuff",
-            new CylinderMesh { TopRadius = 0.040f, BottomRadius = 0.040f, Height = 0.045f, RadialSegments = 10, Material = cuffMat },
-            new Vector3(0f, -0.45f, 0f),
-            GeometryInstance3D.ShadowCastingSetting.Off));
-        pivot.AddChild(Part(
-            "Hand",
-            new SphereMesh { Radius = 0.046f, Height = 0.092f, RadialSegments = 8, Rings = 6, Material = skinMat },
-            new Vector3(0f, -ArmLengthMeters, 0f),
-            GeometryInstance3D.ShadowCastingSetting.Off));
+        private const float SprintSpeed = 6.8f;
+        private float _armPoseWeight;
+        private Vector3 _leftSignal;
+        private Vector3 _rightSignal;
 
-        var handMarker = new Node3D { Name = "HandMarker", Position = new Vector3(0f, -ArmLengthMeters, 0f) };
-        pivot.AddChild(handMarker);
-        return (pivot, handMarker);
+        public string? Playing => rig.Playing;
+
+        public bool Visible { set => rig.Visible = value; }
+
+        public Vector3 BonePosition(string bone) =>
+            skeleton.ToGlobal(skeleton.GetBoneGlobalPose(skeleton.FindBone(bone)).Origin);
+
+        public static OfficialRig? Attach(Node3D parent, StandardMaterial3D capMat)
+        {
+            if (PracticeRig.Attach(parent, teamColor: null) is not { } rig)
+            {
+                return null;
+            }
+
+            Skeleton3D skeleton = rig.Model.FindChildren("*", "Skeleton3D", owned: false)
+                .OfType<Skeleton3D>().First();
+            int chest = skeleton.FindBone("Chest");
+            int leftUpper = skeleton.FindBone("UpperArm.L");
+            int leftForearm = skeleton.FindBone("Forearm.L");
+            int rightUpper = skeleton.FindBone("UpperArm.R");
+            int rightForearm = skeleton.FindBone("Forearm.R");
+            int capSocket = skeleton.FindBone("HelmetSocket");
+            if (chest < 0 || leftUpper < 0 || leftForearm < 0 || rightUpper < 0 || rightForearm < 0 ||
+                capSocket < 0 || skeleton.FindBone("HandSocket.L") < 0 || skeleton.FindBone("HandSocket.R") < 0)
+            {
+                rig.Model.Free();
+                return null;
+            }
+
+            if (rig.Model.FindChildren("*", "MeshInstance3D", owned: false).FirstOrDefault()
+                    is not MeshInstance3D { Mesh: ArrayMesh playerMesh } mesh)
+            {
+                rig.Model.Free();
+                return null;
+            }
+
+            _officialMesh ??= DressRig(playerMesh);
+            mesh.Mesh = _officialMesh;
+            var cap = new BoneAttachment3D { Name = "RefereeCap", BoneName = "HelmetSocket" };
+            skeleton.AddChild(cap);
+            var crown = Part("Crown", new SphereMesh
+            {
+                Radius = 0.110f, Height = 0.113f, RadialSegments = 20, Rings = 10, Material = capMat
+            }, new Vector3(0f, -0.024f, 0.053f), GeometryInstance3D.ShadowCastingSetting.On);
+            crown.Scale = new Vector3(1f, 1f, 1.12f);
+            cap.AddChild(crown);
+            var visor = Part("Visor", new CylinderMesh
+            {
+                TopRadius = 0.086f, BottomRadius = 0.086f, Height = 0.014f, RadialSegments = 20, Material = capMat
+            }, new Vector3(0f, -0.061f, 0.169f), GeometryInstance3D.ShadowCastingSetting.On);
+            visor.Scale = new Vector3(1f, 1f, 0.83f);
+            cap.AddChild(visor);
+
+            var flag = new BoneAttachment3D { Name = "FlagSocket", BoneName = "Pelvis" };
+            skeleton.AddChild(flag);
+            flag.AddChild(Part("PenaltyFlag", new BoxMesh
+            {
+                Size = new Vector3(0.029f, 0.082f, 0.046f), Material = PracticeField.Material(FlagGoldColor)
+            }, new Vector3(0.155f, 0.12f, 0.067f), GeometryInstance3D.ShadowCastingSetting.Off));
+
+            rig.SetHeight(1.80f);
+            rig.UseManualPlayback();
+            return new OfficialRig(rig, skeleton, chest, leftUpper, leftForearm, rightUpper, rightForearm);
+        }
+
+        private static ArrayMesh DressRig(ArrayMesh playerMesh)
+        {
+            var officialMesh = new ArrayMesh { ResourceName = "RefereeUniform" };
+            var jersey = new ShaderMaterial { Shader = new Shader { Code = RigJerseyShaderCode } };
+            var pants = PracticeField.Material(KnickersColor);
+            for (int surface = 0; surface < playerMesh.GetSurfaceCount(); surface++)
+            {
+                Material material = playerMesh.SurfaceGetMaterial(surface);
+                string garment = material.ResourceName.ToString();
+                if (garment is "Helmet" or "Facemask" or "Markings")
+                {
+                    continue;
+                }
+
+                Godot.Collections.Array arrays = playerMesh.SurfaceGetArrays(surface);
+                if (garment is "Graphite" or "JerseyTrim")
+                {
+                    RemoveHelmetFittings(arrays, keepEyes: garment == "Graphite");
+                }
+
+                officialMesh.AddSurfaceFromArrays(playerMesh.SurfaceGetPrimitiveType(surface), arrays);
+                officialMesh.SurfaceSetMaterial(officialMesh.GetSurfaceCount() - 1, garment switch
+                {
+                    "Jersey" => jersey,
+                    "Pants" => pants,
+                    _ => material
+                });
+            }
+
+            return officialMesh;
+        }
+
+        private static void RemoveHelmetFittings(Godot.Collections.Array arrays, bool keepEyes)
+        {
+            // The shared export combines small helmet fittings with these clothing surfaces.
+            // Remove their bind-pose triangles before skinning so they stay hidden in every pose.
+            var vertices = (Vector3[])arrays[(int)Mesh.ArrayType.Vertex];
+            var indices = (int[])arrays[(int)Mesh.ArrayType.Index];
+            List<int> clothing = new(indices.Length);
+            float garmentTop = keepEyes ? 1.58f : 1.62f;
+            for (int i = 0; i < indices.Length; i += 3)
+            {
+                Vector3 center = (vertices[indices[i]] + vertices[indices[i + 1]] + vertices[indices[i + 2]]) / 3f;
+                bool eyeArea = MathF.Abs(center.X) < 0.071f && center.Y < 1.79f && center.Z < 0.182f;
+                if (center.Y <= garmentTop || keepEyes && eyeArea)
+                {
+                    clothing.Add(indices[i]);
+                    clothing.Add(indices[i + 1]);
+                    clothing.Add(indices[i + 2]);
+                }
+            }
+
+            arrays[(int)Mesh.ArrayType.Index] = clothing.ToArray();
+        }
+
+        public void Update(Vector3 velocity, float yaw, float speedChange, float yawRate, double dt, bool snap,
+            bool signaling, Vector3 leftDegrees, Vector3 rightDegrees)
+        {
+            float speed = velocity.Length();
+            Vector3 local = velocity.Rotated(Vector3.Up, -yaw);
+            var motion = new PracticeMotion(speed, speedChange, speed > 0 ? local.Z / speed : 0,
+                speed > 0 ? local.X / speed : 0, SprintSpeed, Vector2.Zero, yawRate);
+            rig.Update(motion, snap);
+            bool poseArms = signaling || rig.Playing == "Idle";
+            float target = poseArms ? 1f : 0f;
+            _armPoseWeight = snap ? target : Mathf.MoveToward(_armPoseWeight, target, (float)dt * 7f);
+            if (poseArms)
+            {
+                _leftSignal = leftDegrees;
+                _rightSignal = rightDegrees;
+            }
+
+            rig.AdvanceAnimation(dt, applyGaitBlend: _armPoseWeight == 0f);
+            if (_armPoseWeight > 0f)
+            {
+                PoseArm(leftUpper, leftForearm, _leftSignal);
+                PoseArm(rightUpper, rightForearm, _rightSignal);
+            }
+        }
+
+        private void PoseArm(int upper, int forearm, Vector3 degrees)
+        {
+            Vector3 aim = Basis.FromEuler(degrees * (Mathf.Pi / 180f)) * Vector3.Down;
+            AimBone(upper, chest, aim);
+            AimBone(forearm, upper, aim);
+        }
+
+        private void AimBone(int bone, int parent, Vector3 aim)
+        {
+            Basis from = skeleton.GetBoneGlobalPose(bone).Basis.Orthonormalized();
+            Basis parentPose = skeleton.GetBoneGlobalPose(parent).Basis.Orthonormalized();
+            Basis target = new Basis(new Quaternion(from.Y, aim)) * from;
+            Quaternion rotation = (parentPose.Inverse() * target).GetRotationQuaternion();
+            Quaternion current = skeleton.GetBonePoseRotation(bone).Normalized();
+            skeleton.SetBonePoseRotation(bone, current.Slerp(rotation, _armPoseWeight).Normalized());
+        }
     }
 
     private static (Node3D ShoulderPivot, Node3D HandMarker) BuildCapsuleArm(
@@ -1177,41 +1158,55 @@ public sealed partial class Officials : Node3D
     private sealed class OfficialFigure(
         OfficialRole role,
         Node3D root,
-        Node3D stylizedBody,
+        OfficialRig? rig,
         Node3D capsuleBody,
         Node3D leftShoulder,
         Node3D rightShoulder,
         Node3D leftHandMarker,
-        Node3D rightHandMarker,
-        Node3D capsuleLeftArm,
-        Node3D capsuleRightArm)
+        Node3D rightHandMarker)
     {
+        private float _previousSpeed;
+
         public OfficialRole Role { get; } = role;
         public Node3D Root { get; } = root;
-        public Node3D StylizedBody { get; } = stylizedBody;
+        public OfficialRig? Rig { get; } = rig;
         public Node3D CapsuleBody { get; } = capsuleBody;
         public Node3D LeftShoulder { get; } = leftShoulder;
         public Node3D RightShoulder { get; } = rightShoulder;
         public Node3D LeftHandMarker { get; } = leftHandMarker;
         public Node3D RightHandMarker { get; } = rightHandMarker;
-        public Node3D CapsuleLeftArm { get; } = capsuleLeftArm;
-        public Node3D CapsuleRightArm { get; } = capsuleRightArm;
         public Vector3 TargetPosition { get; set; }
         public float SpeedMetersPerSecond { get; set; }
         public OfficialSignal CurrentSignal { get; set; }
 
         public void SetCapsuleFallback(bool useCapsules)
         {
-            StylizedBody.Visible = !useCapsules;
-            CapsuleBody.Visible = useCapsules;
+            CapsuleBody.Visible = useCapsules || Rig is null;
+            if (Rig is { } rig)
+            {
+                rig.Visible = !useCapsules;
+            }
         }
 
         public void SetArmRotationsDegrees(Vector3 leftDeg, Vector3 rightDeg)
         {
             LeftShoulder.RotationDegrees = leftDeg;
             RightShoulder.RotationDegrees = rightDeg;
-            CapsuleLeftArm.RotationDegrees = leftDeg;
-            CapsuleRightArm.RotationDegrees = rightDeg;
+        }
+
+        public void UpdateRig(Vector3 previousPosition, float previousYaw, double dt, bool snap)
+        {
+            if (Rig is { } rig && !CapsuleBody.Visible)
+            {
+                Vector3 velocity = snap ? Vector3.Zero : (Root.Position - previousPosition) / (float)dt;
+                float speedChange = snap ? 0f : (SpeedMetersPerSecond - _previousSpeed) / (float)dt;
+                float yaw = Root.Rotation.Y;
+                float yawRate = snap ? 0f : Mathf.Wrap(yaw - previousYaw, -Mathf.Pi, Mathf.Pi) / (float)dt;
+                rig.Update(velocity, yaw, speedChange, yawRate, dt, snap, CurrentSignal != OfficialSignal.None,
+                    LeftShoulder.RotationDegrees, RightShoulder.RotationDegrees);
+            }
+
+            _previousSpeed = SpeedMetersPerSecond;
         }
     }
 }

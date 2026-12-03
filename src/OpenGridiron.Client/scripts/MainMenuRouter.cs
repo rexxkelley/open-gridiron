@@ -68,6 +68,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--officials-check", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(RunOfficialsChecks));
+            return;
+        }
+
         if (args.Contains("--after-play-check", StringComparer.Ordinal))
         {
             CallDeferred(nameof(RunAfterPlayChecks));
@@ -881,6 +887,20 @@ public sealed partial class MainMenuRouter : Node3D
         catch (Exception error)
         {
             GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private void RunOfficialsChecks()
+    {
+        try
+        {
+            StadiumChecks.RunOfficials(this);
+            GetTree().Quit();
+        }
+        catch (Exception ex)
+        {
+            GD.PushError($"OPENGRIDIRON_OFFICIALS_CHECK_FAIL {ex}");
             GetTree().Quit(1);
         }
     }

@@ -941,3 +941,14 @@ The artist may import calibration exports only in a disposable, self-contained G
 The special-teams check also drives a live field goal through the exhibition controller. It checks
 that the good cue appears while the ball is above the bar, points publish on the next authority
 tick, and the drawn ball keeps moving through turf contact and a rebound before the next setup.
+
+### Officials
+
+The exhibition crew uses the shared M1 player skeleton and locomotion clips. Black trousers,
+striped jerseys, caps and penalty flags distinguish the officials from players. The lead
+referee wears a white cap. The client keeps the cue and placement driven by committed match
+snapshots and uses capsules if the staged player rig is unavailable. The uniform reuses the
+[m1.practice-player asset and attribution](../../LICENSES/PROVENANCE.md#repository-assets).
+
+Run `--officials-check` in headless Godot to check skinned steps, hand signals, capsule fallback,
+camera clearance and matching authority hashes with and without the crew.

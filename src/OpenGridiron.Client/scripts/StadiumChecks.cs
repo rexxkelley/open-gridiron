@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
@@ -463,6 +464,12 @@ internal static class StadiumChecks
         }
     }
 
+    internal static void RunOfficials(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        CheckOfficials(host, catalog.Teams[1], catalog.Teams[0]);
+    }
+
     private static void CheckOfficials(Node3D host, TeamDefinition homeTeam, TeamDefinition awayTeam)
     {
         var aiConfig = new ExhibitionConfig(
@@ -484,11 +491,11 @@ internal static class StadiumChecks
         try
         {
             Require(officials.CrewCount == 5, $"Officials crew must contain 5 figures, found {officials.CrewCount}.");
-            Require(!officials.UseCapsuleFallback, "Officials must start in stylized procedural mesh mode.");
+            Require(!officials.UseCapsuleFallback, "Officials must start with skinned player models.");
             foreach (OfficialRole role in Enum.GetValues<OfficialRole>())
             {
                 Require(!officials.OfficialUsesCapsule(role),
-                    $"{role} must start with stylized procedural geometry active.");
+                    $"{role} must start with the player rig visible.");
             }
 
             const double dt = 1.0 / ExhibitionMatch.TickRateHz;
@@ -499,6 +506,8 @@ internal static class StadiumChecks
             bool sawPreSnap = false;
             bool sawLivePlay = false;
             bool sawDrift = false;
+            float maxAnkleMotion = 0f;
+            (Vector3 Left, Vector3 Right)? previousAnkles = null;
             float maxBallMoveX = 0f;
             Vector3 initialDownJudgePreSnap = Vector3.Zero;
             Vector3 initialLiveRef = Vector3.Zero;
@@ -508,6 +517,8 @@ internal static class StadiumChecks
             MatchSnapshot? samplePlaySnap = null;
             var observedRealSignals = new HashSet<OfficialSignal>();
 
+            long liveSyncTicks = 0;
+            int liveSyncCount = 0;
             const int maxTicks = 12_000;
             for (int tick = 0; tick < maxTicks && bundle.Match.Snapshot.Phase != ExhibitionPhase.Final; tick++)
             {
@@ -519,7 +530,13 @@ internal static class StadiumChecks
                 Require(string.Equals(snap.StateHash, baseSnap.StateHash, StringComparison.Ordinal),
                     $"Officials must have zero effect on simulation hashes (mismatch at tick {tick}: {snap.StateHash} != {baseSnap.StateHash}).");
 
+                long syncStart = Stopwatch.GetTimestamp();
                 officials.Sync(snap, snap.ActivePlaySnapshot, dt);
+                if (snap.Phase == ExhibitionPhase.LivePlay)
+                {
+                    liveSyncTicks += Stopwatch.GetTimestamp() - syncStart;
+                    liveSyncCount++;
+                }
 
                 if (snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or
                     ExhibitionPhase.DeadBall or ExhibitionPhase.BetweenPlays)
@@ -589,6 +606,18 @@ internal static class StadiumChecks
                         initialLiveRef = officials.OfficialPosition(OfficialRole.Referee);
                     }
 
+                    if (officials.OfficialGait(OfficialRole.Referee) is { } gait && gait != "Idle")
+                    {
+                        var ankles = officials.OfficialAnkles(OfficialRole.Referee);
+                        Vector3 split = ankles.Left - ankles.Right;
+                        if (previousAnkles is { } before)
+                        {
+                            maxAnkleMotion = MathF.Max(maxAnkleMotion, MathF.Abs(split.Y - (before.Left - before.Right).Y));
+                        }
+
+                        previousAnkles = ankles;
+                    }
+
                     float ballAdvance = MathF.Abs(carrierOrBall.X - losX);
                     maxBallMoveX = MathF.Max(maxBallMoveX, ballAdvance);
                     if (ballAdvance > 4.0f)
@@ -605,9 +634,13 @@ internal static class StadiumChecks
                     float clearance = Officials.MinimumCameraRayClearance(officials, camPose.Position, carrierOrBall);
                     float refClearance = officials.OfficialCameraRayClearance(OfficialRole.Referee, camPose.Position, carrierOrBall);
                     minCameraClearance = MathF.Min(minCameraClearance, clearance);
-                    Require(!officials.WouldOccludeCameraRay(camPose.Position, carrierOrBall, clearanceRadiusMeters: 1.5f) &&
-                            refClearance >= 3.5f,
-                        $"Officials must never occlude live camera-to-carrier ray (minClearance={clearance}, refClearance={refClearance}, phase={snap.Phase}).");
+                    if (officials.WouldOccludeCameraRay(camPose.Position, carrierOrBall, clearanceRadiusMeters: 1.5f)
+                        || refClearance < 3.5f)
+                    {
+                        string crew = string.Join(", ", Enum.GetValues<OfficialRole>().Select(role =>
+                            $"{role}={officials.OfficialPosition(role)}:{officials.OfficialCameraRayClearance(role, camPose.Position, carrierOrBall):F2}"));
+                        Require(false, $"Officials must keep the live camera ray clear (cam={camPose.Position}, carrier={carrierOrBall}, {crew}).");
+                    }
                 }
 
                 if (sawPreSnap && sawLivePlay && sawDrift && tick > 1800 && observedRealSignals.Count >= 2)
@@ -622,6 +655,8 @@ internal static class StadiumChecks
                 "CheckOfficials must observe live scrimmage play ball movement.");
             Require(sawDrift,
                 "Officials must drift smoothly with live play along sidelines and backfield.");
+            Require(maxAnkleMotion > 0.02f,
+                $"Officials must use a skinned gait with moving ankles (max change {maxAnkleMotion:F3} m).");
 
             // Adversarial sideline-sweep check: carrier running directly toward +Z and -Z sidelines must stay unoccluded.
             foreach (float sweepZ in new[] { 14f, -14f })
@@ -766,20 +801,26 @@ internal static class StadiumChecks
                     $"{role} must switch to capsule fallback when SetCapsuleFallback(true) is called.");
             }
 
-            officials.Sync(tdSnap, samplePlaySnap, dt);
-            Require(officials.ActiveSignal == OfficialSignal.Touchdown,
-                "Signals must remain active in capsule fallback mode.");
+            for (int step = 0; step < 30; step++)
+            {
+                officials.Sync(tdSnap, samplePlaySnap, dt);
+            }
+
+            (Vector3 capsuleLeft, Vector3 capsuleRight) = officials.OfficialHandOffsets(OfficialRole.Referee);
+            Require(officials.ActiveSignal == OfficialSignal.Touchdown && capsuleLeft.Y > 0.35f && capsuleRight.Y > 0.35f,
+                "Capsule fallback must still show the touchdown signal.");
 
             officials.SetCapsuleFallback(false);
-            Require(!officials.UseCapsuleFallback, "SetCapsuleFallback(false) must restore stylized geometry.");
+            Require(!officials.UseCapsuleFallback, "SetCapsuleFallback(false) must restore the player rigs.");
             foreach (OfficialRole role in Enum.GetValues<OfficialRole>())
             {
                 Require(!officials.OfficialUsesCapsule(role),
-                    $"{role} must restore stylized procedural geometry when SetCapsuleFallback(false) is called.");
+                    $"{role} must restore the player rig when SetCapsuleFallback(false) is called.");
             }
 
+            double liveSyncMicroseconds = liveSyncTicks * 1_000_000.0 / (Stopwatch.Frequency * (double)liveSyncCount);
             GD.Print(string.Create(CultureInfo.InvariantCulture,
-                $"OPENGRIDIRON_OFFICIALS_CHECK_OK crew={officials.CrewCount} min_cam_clearance={minCameraClearance:F2} max_ball_dx={maxBallMoveX:F2} real_signals={observedRealSignals.Count}"));
+                $"OPENGRIDIRON_OFFICIALS_CHECK_OK crew={officials.CrewCount} min_cam_clearance={minCameraClearance:F2} max_ball_dx={maxBallMoveX:F2} real_signals={observedRealSignals.Count} ankle_change_m={maxAnkleMotion:F3} crew_sync_us={liveSyncMicroseconds:F1}"));
         }
         finally
         {

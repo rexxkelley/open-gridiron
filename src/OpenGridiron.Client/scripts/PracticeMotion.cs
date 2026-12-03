@@ -166,11 +166,12 @@ internal sealed class PracticeRig
     }
 
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
+    internal Node3D Model => _model;
     public string? Playing => _playing;
 
     public void SetHeight(float heightMeters) => _model.Scale = Vector3.One * (heightMeters / 1.914f);
 
-    public static PracticeRig? Attach(Node3D parent, Color teamColor)
+    public static PracticeRig? Attach(Node3D parent, Color? teamColor)
     {
         const string path = "res://assets/m1/player.glb";
         if (!ResourceLoader.Exists(path) || GD.Load<PackedScene>(path) is not { } scene)
@@ -203,7 +204,10 @@ internal sealed class PracticeRig
             return null;
         }
 
-        TintUniform(rig, teamColor);
+        if (teamColor is { } color)
+        {
+            TintUniform(rig, color);
+        }
         parent.AddChild(rig);
         return new PracticeRig(rig, player, clips);
     }
@@ -243,6 +247,21 @@ internal sealed class PracticeRig
     public void SetPaused(bool paused) => _player.Active = !paused;
 
     public void AdvanceLean(double seconds) => _locomotion.AdvanceLean(seconds);
+
+    internal void UseManualPlayback() =>
+        _player.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
+
+    internal void AdvanceAnimation(double seconds, bool applyGaitBlend)
+    {
+        // During a signal the animation player still drives the legs, while the official poses the arms.
+        if (_locomotion.Blend is { } blend)
+        {
+            blend.Active = applyGaitBlend;
+        }
+
+        _player.Advance(seconds);
+        AdvanceLean(seconds);
+    }
 
     private static bool IsTransition(string clip) => clip is "Brake" or "CutLeft" or "CutRight";
 }
