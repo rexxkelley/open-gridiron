@@ -71,8 +71,9 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
             "Run" => 0.28f,
             "Sprint" => 0.22f,
             "StrafeLeft" or "StrafeRight" or "Backpedal" => 0.55f,
-            // The authored plant is not cyclic: whichever sole is on the turf holds it.
-            "Brake" => 1f,
+            // The authored plant and the standing idle are not cyclic: whichever sole is on the turf holds it, so a
+            // plant settling into a stand does not slide its feet back under the hips.
+            "Brake" or "Idle" => 1f,
             _ => 0f
         };
         // Leaving the gaits, the planted corrections ease away before the modifier switches off.

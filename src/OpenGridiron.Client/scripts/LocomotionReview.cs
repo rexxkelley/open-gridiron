@@ -72,7 +72,9 @@ internal sealed partial class LocomotionReview : Node3D
     private Segment[] _script = Script;
     private bool _carryCheck;
     private string? _captureDir;
+    private const double CheckStepSeconds = 1.0 / 60;
     private PassingBallVisual? _ball;
+    private AnimationPlayer? _animation;
     private Skeleton3D? _skeleton;
     private readonly List<string> _failures = [];
     private readonly List<(int Window, float Speed)> _cutSlides = [];
@@ -161,6 +163,11 @@ internal sealed partial class LocomotionReview : Node3D
             _worstStepGap = new double[_script.Length];
             _ball = new PassingBallVisual(this);
             _skeleton = _actor.Hands?.Skeleton ?? throw new InvalidOperationException("The carry check needs the rig.");
+            // The check steps its own clock: one fixed 60 Hz step per rendered frame, whatever the frame timing,
+            // so the animation, the modifiers and the measurements repeat exactly run to run.
+            _animation = (AnimationPlayer)_actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+            _animation.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
+            _skeleton.ModifierCallbackModeProcess = Skeleton3D.ModifierCallbackModeProcessEnum.Manual;
             double start = 0;
             foreach (Segment segment in _script)
             {
@@ -179,7 +186,7 @@ internal sealed partial class LocomotionReview : Node3D
 
     public override void _Process(double delta)
     {
-        double step = Math.Min(delta, 0.1);
+        double step = _carryCheck ? CheckStepSeconds : Math.Min(delta, 0.1);
         _elapsed += step;
         (Segment segment, double local) = SegmentAt(_elapsed);
         if (segment.Label.Length == 0)
@@ -199,6 +206,8 @@ internal sealed partial class LocomotionReview : Node3D
         if (_ball is not null)
         {
             HoldBall(to, step);
+            _animation!.Advance(step);
+            _skeleton!.Advance(step);
         }
 
         float speed = new Vector2(to.VelocityMetersPerSecond.X, to.VelocityMetersPerSecond.Y).Length();
