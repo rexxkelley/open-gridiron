@@ -853,13 +853,15 @@ The field dimensions follow ADR-019. Five-yard lines and professional inbounds h
 ## Exhibition after the whistle
 
 Scrimmage players finish their stride, rise from tackles, and start moving toward their next setup.
-On a touchdown, nearby teammates can join the scorer before the camera moves to the next setup.
+On a touchdown, a moving receiver continues the stride into the end zone and nearby teammates can
+join the scorer. A tackled scorer rises before celebrating. Players far from a long score peel off
+toward the next setup. Dead passes continue visually from the ruled point and bounce on the turf.
 Press Enter, Space, or gamepad A to skip the sequence. The exhibition's authoritative rules still
 award points, set the spot, and choose the next phase.
 
 The standalone `--after-play-check` runs the same check as the exhibition suite. It samples
-incomplete-pass, tackle, and touchdown motion at 60 Hz, and drives a seeded exhibition through
-get-up, huddle handoff, and keyboard and gamepad skips.
+incomplete-pass, tackle, and touchdown motion at 60 Hz and drives a seeded exhibition through a
+scoring catch, a pass that leaves the field in the air, get-ups, huddle handoff, and input skips.
 
 ## Special-teams presentation
 

@@ -291,6 +291,7 @@ public sealed partial class ExhibitionController : Node3D
     internal IReadOnlyList<ExhibitionResultCue> ResultCueHistoryForCheck => _resultCueHistoryForCheck;
     internal AfterPlayChoreography? AfterPlayForCheck => _afterPlay;
     internal MatchSnapshot? AfterPlayPoseForCheck => _afterPlayPose;
+    internal Vector3? BallVisualPositionForCheck => _playView?.BallVisualPosition;
     internal bool IsHuddleGatherForCheck => _huddle is { Breaking: false };
     internal MatchSnapshot? HuddlePoseForCheck => _huddlePose;
     internal bool IsAfterPlayCameraGlideForCheck => _afterPlayCameraGlideStart >= 0;
@@ -1059,8 +1060,11 @@ public sealed partial class ExhibitionController : Node3D
             _pendingGather = false;
         }
 
+        // A failed scrimmage try can schedule a kickoff while its dead pass is still falling.
+        bool finishingPassBeforeKickoff = after.Phase == ExhibitionPhase.BetweenPlays &&
+            _afterPlay is { Skipped: false, BallStillMoving: true };
         if (after.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
-            ExhibitionPhase.OvertimeCoinToss || after.DownDistance.IsKickoff)
+            ExhibitionPhase.OvertimeCoinToss || after.DownDistance.IsKickoff && !finishingPassBeforeKickoff)
         {
             _pendingGather = false;
             _huddle = null;
@@ -2416,7 +2420,8 @@ public sealed partial class ExhibitionController : Node3D
             Last(SimulationEventKind.PassDefended),
             interception,
             grounded,
-            Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)commit.After.PlayNumber));
+            Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)commit.After.PlayNumber),
+            Previous: _previousPlaySnapshot);
         _afterPlay = new AfterPlayChoreography(setup);
         if (_cutaway.TryBegin(outcome, possessionChanged, yardsGained, hero, possessionChanged ? -sign : sign) &&
             OS.HasFeature("movie"))
@@ -2462,9 +2467,9 @@ public sealed partial class ExhibitionController : Node3D
 
         float remaining = (float)Math.Max(AfterPlayMinimumHoldSeconds,
             Math.Max(_phaseHoldSeconds, _afterPlay.SettledSeconds - _afterPlay.ElapsedSeconds));
-        // Keep the follow shot on the touchdown group, then glide into the next setup over the final beat.
-        _afterPlayCameraGlideSeconds = _afterPlay.Outcome == AfterPlayOutcome.Touchdown
-            ? AfterPlayMinimumHoldSeconds : remaining;
+        // Keep the follow shot on the touchdown group or dead ball until the final beat.
+        bool holdFollowShot = _afterPlay.Outcome == AfterPlayOutcome.Touchdown || _afterPlay.HasDeadBallMotion;
+        _afterPlayCameraGlideSeconds = holdFollowShot ? AfterPlayMinimumHoldSeconds : remaining;
         _afterPlayCameraGlideStart = _afterPlay.ElapsedSeconds + remaining - _afterPlayCameraGlideSeconds;
     }
 

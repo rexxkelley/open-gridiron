@@ -54,7 +54,8 @@ internal sealed record AfterPlaySetup(
     PlayerId? PassDefender,
     bool Interception,
     IReadOnlyCollection<PlayerId> Grounded,
-    ulong Seed);
+    ulong Seed,
+    MatchSnapshot? Previous = null);
 
 /// <summary>
 /// Presentation-only motion between the whistle and the huddle. Seeded from the last committed play snapshot, it
@@ -80,7 +81,9 @@ internal sealed class AfterPlayChoreography
     private const float CelebrateTeamSeconds = 1.8f;
     private const float CelebrateTurnoverSeconds = 1.9f;
     private const float MinimumTeamReactionSeconds = 1.3f;
-    private const float ScoreReactionDelay = 1.65f;
+    private const float ScoreReactionDelay = 0.65f;
+    private const float LongTouchdownYards = 30f;
+    private const float LongTouchdownJoinDistance = 7f;
     private const int MaxPilePlayers = 4;
     private const float MaxPileCoastSeconds = 0.65f;
     private const float PileCoastDeceleration = 13f;
@@ -89,6 +92,7 @@ internal sealed class AfterPlayChoreography
     private readonly Dictionary<PlayerId, int> _index = [];
     private readonly List<AfterPlayCue> _cues = [];
     private readonly MatchSnapshot _whistle;
+    private readonly DeadBallMotion? _deadBall;
 
     public AfterPlayChoreography(AfterPlaySetup setup)
     {
@@ -103,6 +107,7 @@ internal sealed class AfterPlayChoreography
         }
 
         Outcome = setup.Outcome;
+        _deadBall = PlanDeadBall(setup);
         PlanPile(setup);
         PlanCoasts(setup);
         PlanGetUps(setup);
@@ -149,15 +154,18 @@ internal sealed class AfterPlayChoreography
             : a.Player.Value != b.Player.Value ? a.Player.Value.CompareTo(b.Player.Value)
             : a.Kind != b.Kind ? a.Kind.CompareTo(b.Kind)
             : a.Reaction.CompareTo(b.Reaction));
-        SettledSeconds = MathF.Min(settle + 0.1f,
+        float playerSettle = MathF.Min(settle + 0.1f,
             Outcome == AfterPlayOutcome.Touchdown ? MaxTouchdownSeconds : MaxSettleSeconds);
+        SettledSeconds = MathF.Max(playerSettle, _deadBall?.DurationSeconds ?? 0f);
     }
 
     public AfterPlayOutcome Outcome { get; }
     public float ElapsedSeconds { get; private set; }
-    /// <summary>When every downed player is back on his feet and every runner has pulled up.</summary>
+    /// <summary>When the runners, reactions and any dead-ball motion are ready for the next setup.</summary>
     public float SettledSeconds { get; }
     public bool Settled => ElapsedSeconds >= SettledSeconds;
+    public bool HasDeadBallMotion => _deadBall is not null;
+    public bool BallStillMoving => _deadBall is not null && ElapsedSeconds < _deadBall.DurationSeconds;
     public bool Skipped { get; private set; }
     public IReadOnlyList<AfterPlayCue> Cues => _cues;
     public MatchSnapshot Whistle => _whistle;
@@ -245,8 +253,33 @@ internal sealed class AfterPlayChoreography
             players[i] = _tracks[i].Sample(Math.Max(0, seconds));
         }
 
-        return new MatchSnapshot(_whistle.MatchId, _whistle.Tick, players, _whistle.Passing, _whistle.Contact,
+        PassingSnapshot? passing = _whistle.Passing;
+        if (_deadBall is not null && passing is not null)
+        {
+            passing = passing with { Ball = _deadBall.Sample(MathF.Max(0, seconds)) };
+        }
+
+        return new MatchSnapshot(_whistle.MatchId, _whistle.Tick, players, passing, _whistle.Contact,
             _whistle.Intelligence);
+    }
+
+    private static DeadBallMotion? PlanDeadBall(AfterPlaySetup setup)
+    {
+        if (setup.Outcome != AfterPlayOutcome.Incomplete ||
+            setup.Whistle.Passing?.Ball is not { Phase: BallPhase.Dead, Owner: null } dead ||
+            setup.Previous?.Passing?.Ball is not { Phase: BallPhase.InFlight or BallPhase.Loose, Owner: null } live)
+        {
+            return null;
+        }
+
+        // The rulings for ball out and grounded incompletions zero velocity on the terminal frame.
+        // Resume visually from the exact ruled position using the final live momentum.
+        bool startsAtImpact = dead.PositionMeters.Z <= FootballProperties.Reference.RadiusMeters + 0.001f;
+        return new DeadBallMotion(dead with
+        {
+            VelocityMetersPerSecond = live.VelocityMetersPerSecond,
+            AngularVelocityRadiansPerSecond = live.AngularVelocityRadiansPerSecond
+        }, startsAtImpact);
     }
 
     /// <summary>
@@ -374,7 +407,17 @@ internal sealed class AfterPlayChoreography
                 continue;
             }
 
-            FieldVector velocity = new(track.Whistle.VelocityMetersPerSecond.X, track.Whistle.VelocityMetersPerSecond.Y);
+            FieldVector velocity = Flat(track.Whistle.VelocityMetersPerSecond);
+            if (setup.Outcome == AfterPlayOutcome.Touchdown && setup.BallCarrier == track.Whistle.PlayerId &&
+                setup.Previous?.Passing?.Ball is { Phase: BallPhase.InFlight or BallPhase.Loose } &&
+                velocity.LengthSquared() < 0.09f &&
+                setup.Previous.Players.FirstOrDefault(player => player.PlayerId == track.Whistle.PlayerId) is { } approach)
+            {
+                // A catch that scores in the same tick publishes a stopped receiver. Keep the stride that
+                // led into the catch, starting at the committed scoring point.
+                velocity = Flat(approach.VelocityMetersPerSecond);
+            }
+
             float speed = velocity.Length();
             if (!float.IsFinite(speed) || speed < 0.3f)
             {
@@ -597,7 +640,11 @@ internal sealed class AfterPlayChoreography
         {
             int id = track.Whistle.PlayerId.Value;
             bool scoringTeam = (id <= setup.OffenseSlots) == scorerOnOffense;
-            if (scoringTeam && scorer is not null && joined < 3 && PlanScorerApproach(setup.Seed, track, scorer, focus))
+            bool withinReach = setup.YardsGained < LongTouchdownYards ||
+                FieldVector.DistanceSquared(Flat(track.StopPoint), Flat(focus)) <=
+                LongTouchdownJoinDistance * LongTouchdownJoinDistance;
+            if (scoringTeam && scorer is not null && joined < 3 && withinReach &&
+                PlanScorerApproach(setup.Seed, track, scorer, focus))
             {
                 joined++;
             }

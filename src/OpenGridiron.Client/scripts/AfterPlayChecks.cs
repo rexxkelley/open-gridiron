@@ -25,6 +25,7 @@ internal static class AfterPlayChecks
     {
         ArgumentNullException.ThrowIfNull(host);
         float incompleteDrop = CheckIncompletion();
+        CheckGroundedPassBounce();
         float tackleDrop = CheckTackle();
         float pileDrop = CheckRunPlayPile();
         float turnoverDrop = CheckTurnoverChoreography();
@@ -37,6 +38,41 @@ internal static class AfterPlayChecks
         CheckTurnoverAndReactions(host);
         CheckPositionBodyTypes(host);
         CheckExhibitionHandOff(host);
+    }
+
+    private static void CheckGroundedPassBounce()
+    {
+        MatchSnapshot players = Whistle(static (_, p) => p);
+        float turf = FootballProperties.Reference.RadiusMeters;
+        BallSnapshot live = new(new FootballId(1), BallPhase.InFlight, null,
+            new FieldPoint(10f, 0, turf + 0.08f), new FieldPoint(16f, 1f, -9f),
+            System.Numerics.Quaternion.Identity, new FieldPoint(32f, 0, 0));
+        BallSnapshot dead = live with
+        {
+            Phase = BallPhase.Dead,
+            PositionMeters = new FieldPoint(10.1f, 0, turf),
+            VelocityMetersPerSecond = FieldPoint.Zero,
+            AngularVelocityRadiansPerSecond = FieldPoint.Zero
+        };
+        var whistle = new MatchSnapshot(players.MatchId, players.Tick, players.Players,
+            new PassingSnapshot(dead, players.Tick, default(PassDiagnostics) with { Outcome = PassOutcome.Incomplete }));
+        var priorTick = new SimulationTick(whistle.Tick.Value - 1);
+        var previous = new MatchSnapshot(whistle.MatchId, priorTick, players.Players,
+            new PassingSnapshot(live, priorTick, default));
+        var plan = new AfterPlayChoreography(Setup(whistle, AfterPlayOutcome.Incomplete, grounded: [],
+            carrier: null, receiver: null, defender: null) with { Previous = previous });
+
+        BallSnapshot impact = plan.SampleAt(0f).Passing!.Ball;
+        BallSnapshot rebound = plan.SampleAt(0.2f).Passing!.Ball;
+        BallSnapshot rest = plan.SampleAt(plan.SettledSeconds + Frame).Passing!.Ball;
+        Require(impact.PositionMeters == dead.PositionMeters && impact.VelocityMetersPerSecond.Z > 0 &&
+            rebound.PositionMeters.X > impact.PositionMeters.X && rebound.PositionMeters.Z > turf + 0.3f &&
+            rebound.Orientation != impact.Orientation && rest.Phase == BallPhase.Dead &&
+            rest.VelocityMetersPerSecond == FieldPoint.Zero && MathF.Abs(rest.PositionMeters.Z - turf) < 0.001f &&
+            whistle.Passing!.Ball == dead,
+            "A grounded incompletion must rebound and settle from the committed impact point.");
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"OPENGRIDIRON_GROUNDED_PASS_BOUNCE_OK rebound_m={rebound.PositionMeters.Z - turf:F2}"));
     }
 
     private static float CheckIncompletion()
@@ -537,6 +573,16 @@ internal static class AfterPlayChecks
         Require(teammateCue.AtSeconds > scorerCue.AtSeconds && teammateCue.HoldSeconds >= 1.3f &&
             teammateCue.AtSeconds + teammateCue.HoldSeconds <= plan.SettledSeconds,
             "The scorer leads the celebration and the teammate's reaction fits before the next setup.");
+        var longScore = new AfterPlayChoreography(setup with { YardsGained = 55 });
+        Require(longScore.ReactionFor(new PlayerId(3)) == AfterPlayReaction.None,
+            "A distant teammate must not sprint to the scorer after a long touchdown.");
+        var tackledScore = new AfterPlayChoreography(setup with { Grounded = [new PlayerId(2)] });
+        AfterPlayCue tackledReaction = tackledScore.Cues.Single(static cue =>
+            cue.Player.Value == 2 && cue.Reaction == AfterPlayReaction.CelebrateScore);
+        Require(tackledScore.IsInitiallyGrounded(new PlayerId(2)) &&
+            FieldPoint.Distance(Pose(tackledScore.SampleAt(0.4f), 2).PositionMeters, Pose(whistle, 2).PositionMeters) < 0.01f &&
+            tackledReaction.AtSeconds >= tackledScore.GetUpAt(new PlayerId(2)) + AfterPlayChoreography.GetUpSeconds,
+            "A tackled scorer stays down, gets up in place, then celebrates.");
         int dejected = Enumerable.Range(12, 11).Count(id => plan.ReactionFor(new PlayerId(id)) == AfterPlayReaction.Dejected);
         Require(dejected == 3, $"The three nearest defenders must react to the score (found {dejected}).");
         return drop;
@@ -578,9 +624,12 @@ internal static class AfterPlayChecks
             bool flowed = false;
             bool keyboardSkip = false;
             bool gamepadSkip = false;
+            bool scoringCatch = false;
+            bool outOfBounds = false;
             int rose = 0;
             float maxRootDrop = 0;
-            for (int tick = 0; tick < 40000 && !(flowed && keyboardSkip && gamepadSkip); tick++)
+            for (int tick = 0; tick < 40000 &&
+                !(flowed && keyboardSkip && gamepadSkip && scoringCatch && outOfBounds); tick++)
             {
                 ExhibitionSnapshot snap = controller.Match.Snapshot;
                 if (snap.Phase == ExhibitionPhase.Final)
@@ -615,6 +664,25 @@ internal static class AfterPlayChecks
                     continue;
                 }
 
+                if (!scoringCatch && afterPlay.Outcome == AfterPlayOutcome.Touchdown &&
+                    afterPlay.Whistle.Passing?.Ball.Owner is { } scorer && !afterPlay.IsInitiallyGrounded(scorer) &&
+                    snap.ActivePlaySnapshot?.Passing?.Ball.Phase == BallPhase.InFlight &&
+                    Speed(Pose(snap.ActivePlaySnapshot, scorer.Value)) > 2f)
+                {
+                    VerifyScoringCatch(controller, afterPlay, scorer);
+                    scoringCatch = true;
+                    continue;
+                }
+
+                PassOutcome passOutcome = afterPlay.Whistle.Passing?.Diagnostics.Outcome ?? PassOutcome.None;
+                if (!outOfBounds && passOutcome == PassOutcome.OutOfBounds &&
+                    afterPlay.Whistle.Passing!.Ball.PositionMeters.Z > 1f)
+                {
+                    VerifyOutOfBoundsPass(controller, afterPlay);
+                    outOfBounds = true;
+                    continue;
+                }
+
                 bool tackle = afterPlay.Cues.Any(static cue => cue.Kind == AfterPlayCueKind.GetUp);
                 if (!flowed && tackle)
                 {
@@ -631,6 +699,9 @@ internal static class AfterPlayChecks
                 }
             }
 
+            Require(scoringCatch && outOfBounds,
+                $"Seeded exhibition must present a scoring catch and an airborne out-of-bounds pass " +
+                $"(score={scoringCatch}, out={outOfBounds}).");
             Require(flowed, "A seeded exhibition must present a tackle after-play that flows into the huddle.");
             Require(keyboardSkip && gamepadSkip, "The after-play must support Enter at the whistle and A during the hold.");
             GD.Print(string.Create(CultureInfo.InvariantCulture,
@@ -641,6 +712,68 @@ internal static class AfterPlayChecks
             host.RemoveChild(controller);
             controller.QueueFree();
         }
+    }
+
+    private static void VerifyScoringCatch(ExhibitionController controller, AfterPlayChoreography plan, PlayerId scorer)
+    {
+        ContactActor actor = controller.ActivePlayActorsForCheck[scorer];
+        Require(Speed(Pose(plan.Whistle, scorer.Value)) < 0.05f,
+            "The scoring catch fixture must exercise the committed velocity reset.");
+        Vector3 start = actor.Root.Position;
+        for (int frame = 0; frame < 24; frame++)
+        {
+            controller._Process(Frame);
+        }
+
+        float carry = actor.Root.Position.DistanceTo(start);
+        Require(carry > 0.6f && controller.Match.Snapshot.Phase == ExhibitionPhase.DeadBall &&
+            controller.AfterPlayForCheck == plan,
+            $"An upright receiver must finish the scoring stride in the presented whistle ({carry:F2} m).");
+        bool celebrated = false;
+        for (int frame = 0; frame < 360 && !plan.Settled; frame++)
+        {
+            controller._Process(Frame);
+            celebrated |= actor.LastStartedClip == ContactAnimationPlan.CelebrateScore;
+        }
+
+        Require(celebrated && plan.Settled && controller.Match.Snapshot.DownDistance.IsTryAttempt &&
+            controller.Match.Snapshot.LastRuling?.ScoringKind == ScoringKind.Touchdown,
+            "The scored play must celebrate through the try transition with the authoritative touchdown ruling.");
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"OPENGRIDIRON_SCORE_FOLLOW_THROUGH_OK coast_m={carry:F2} settled_s={plan.ElapsedSeconds:F2}"));
+    }
+
+    private static void VerifyOutOfBoundsPass(ExhibitionController controller, AfterPlayChoreography plan)
+    {
+        BallSnapshot ruled = plan.Whistle.Passing!.Ball;
+        float turf = FootballProperties.Reference.RadiusMeters;
+        Vector3 initial = controller.BallVisualPositionForCheck ?? throw new InvalidOperationException("No ball visual.");
+        Require(ruled.Phase == BallPhase.Dead && ruled.VelocityMetersPerSecond == FieldPoint.Zero &&
+            initial.DistanceTo(PracticeField.Point(ruled.PositionMeters)) < 0.01f && plan.BallStillMoving,
+            "The ball continuation must start at the exact authoritative dead-ball point.");
+        bool reachedTurf = false;
+        float rise = 0f;
+        Vector3 last = initial;
+        for (int frame = 0; frame < 370 && plan.BallStillMoving; frame++)
+        {
+            controller._Process(Frame);
+            Vector3 current = controller.BallVisualPositionForCheck ?? last;
+            Require(controller.AfterPlayForCheck == plan && current.Y >= turf - 0.001f &&
+                current.DistanceTo(last) < 1f, "The presentation must advance the ball without a jump or sinking below turf.");
+            reachedTurf |= current.Y < turf + 0.045f;
+            if (reachedTurf)
+            {
+                rise = MathF.Max(rise, current.Y - turf);
+            }
+
+            last = current;
+        }
+
+        Require(reachedTurf && rise > 0.08f && !plan.BallStillMoving && last.Y < turf + 0.01f &&
+            plan.ElapsedSeconds <= 6.1f && plan.Whistle.Passing.Ball == ruled,
+            $"The dead ball must land, rebound and settle while the ruling stays fixed (bounce={rise:F2} m).");
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"OPENGRIDIRON_OUT_OF_BOUNDS_PASS_BOUNCE_OK start_m={initial.Y:F2} bounce_m={rise:F2} settle_s={plan.ElapsedSeconds:F2}"));
     }
 
     /// <summary>
