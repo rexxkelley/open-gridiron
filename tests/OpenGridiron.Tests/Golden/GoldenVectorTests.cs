@@ -28,7 +28,11 @@ public sealed partial class GoldenVectorTests
             ("ball", BallVectors()),
             ("quarterback", QuarterbackVectors()),
             ("catching", CatchingVectors()),
-            ("possession", PossessionVectors())
+            ("possession", PossessionVectors()),
+            ("contact-geometry", ContactGeometryVectors()),
+            ("contact-solver", ContactSolverVectors()),
+            ("contested-catching", ContestedCatchingVectors()),
+            ("fumbles", FumbleVectors())
         };
         if (Environment.GetEnvironmentVariable("OPENGRIDIRON_EXPORT_GOLDEN_VECTORS") != "1")
         {
