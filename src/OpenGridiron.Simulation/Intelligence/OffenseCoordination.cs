@@ -18,6 +18,8 @@ internal static class OffenseCoordination
 {
     private const float SidelineAvoidanceMeters = 22.2f;
     private const int DrawSellTicks = 14;
+    private const double PlayFakeReadMaxHeadingRadians = Math.PI / 3;
+    private const float PlayFakeResetThrottle = 0.05f;
     private const float BasePressureAlertMeters = 2.85f;
     private const float HeavyPressureMeters = 1.75f;
     private const float FreeRusherScanMeters = 9f;
@@ -240,6 +242,11 @@ internal static class OffenseCoordination
                 qb.PlayerId, DecisionReason.DropbackTiming, null, new Vector2(-dropDepth, qbPos.Y),
                 0f, pressureDist, 0f);
             return new PlayIntent(drop, default, default);
+        }
+
+        if (!scrambling && offense.Concept == PlayConcept.PlayAction && NeedsPlayFakeReset(qb))
+        {
+            return PlanPlayFakeReset(qb, out decision, out diagnostic);
         }
 
         // Compute pocket presence step (climb up vs slide away from interior/edge pressure)
@@ -958,6 +965,11 @@ internal static class OffenseCoordination
             return new PlayIntent(QuarterbackExchangeMove(offense, qbPos), default, default);
         }
 
+        if (NeedsPlayFakeReset(qb))
+        {
+            return PlanPlayFakeReset(qb, out decision, out diagnostic);
+        }
+
         Vector2 rollDelta = landmark - qbPos;
         if (rollDelta.Length() > 0.6f && qbPos.X < 0.2f)
         {
@@ -1142,6 +1154,20 @@ internal static class OffenseCoordination
         }
 
         return -1;
+    }
+
+    // Under-center exchange footwork turns the QB toward the back. Dropbacks and boot rolls lock heading,
+    // so take a short reset step toward the field before reading. The movement kernel owns the turn rate.
+    private static bool NeedsPlayFakeReset(PlayerSnapshot quarterback) =>
+        Math.Abs(quarterback.HeadingRadians) > PlayFakeReadMaxHeadingRadians;
+
+    private static PlayIntent PlanPlayFakeReset(
+        PlayerSnapshot quarterback, out DecisionTrace decision, out PlayerDecisionDiagnostic diagnostic)
+    {
+        decision = DecisionTrace.Read;
+        diagnostic = new PlayerDecisionDiagnostic(
+            quarterback.PlayerId, DecisionReason.PocketClimb, null, Planar(quarterback) + Vector2.UnitX);
+        return new PlayIntent(new MoveIntent(PlayFakeResetThrottle, 0f, Sprint: false), default);
     }
 
     private static float BootSide(PlayDefinition offense)

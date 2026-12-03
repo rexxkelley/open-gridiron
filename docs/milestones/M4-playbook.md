@@ -185,6 +185,9 @@ Executed on this branch: 776 passed, 0 failed (719 pre-existing tests plus 57 pl
 - every throw initiates while the authority still reports `CanThrowForwardPass` behind the line of scrimmage;
 - play-action sells at least ten fake-handoff diagnostic ticks before the throw, and the bootleg rolls at least
   1.5 m outside the pocket before releasing;
+- AI quarterbacks on under-center play action and bootlegs take a short reset step after the mesh to face
+  within 60 degrees of downfield before reading. Full-field cases check heading at windup and release
+  for both attack directions;
 - twin runs of the same seed produce identical decisions, events and per-tick hashes;
 - the existing play defaults stay `Standard` with no read target, and `ExhibitionFactory` still loads the full
   catalog including every pre-#13 ID.

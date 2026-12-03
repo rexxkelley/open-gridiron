@@ -260,6 +260,31 @@ public sealed class PlayActionRpoTests
         Assert.Equal(DecisionTrace.Throw, rep.FinalDecision);
     }
 
+    [Theory]
+    [InlineData(PlayActionId, 1)]
+    [InlineData("strong-i-play-action-post", -1)]
+    [InlineData("singleback-pa-boot", 1)]
+    public void AiFacesDownfieldBeforeThrowingAfterTheFake(string playId, int attackSign)
+    {
+        PlayOptions options = Options(playId, "cover2", GiveSeed) with
+        {
+            AttackSign = attackSign,
+            FullField = true
+        };
+        Observation rep = Run(options);
+
+        int preparation = rep.FindEventTick(SimulationEventKind.PassPreparing);
+        int release = rep.FindEventTick(SimulationEventKind.PassReleased);
+        Assert.True(preparation >= 0 && release >= 0, "The quarterback never released a pass after the fake.");
+
+        PlayerSnapshot beforeWindup = rep.Snapshots[preparation].Players[0];
+        PlayerSnapshot atRelease = rep.Snapshots[release + 1].Players[0];
+        Assert.True(attackSign * Math.Cos(beforeWindup.HeadingRadians) >= 0.5,
+            $"The quarterback began the pass facing {beforeWindup.HeadingRadians:F2} rad (attack sign {attackSign}).");
+        Assert.True(attackSign * Math.Cos(atRelease.HeadingRadians) >= 0.5,
+            $"The quarterback released facing {atRelease.HeadingRadians:F2} rad (attack sign {attackSign}).");
+    }
+
     [Fact]
     public void BootlegCommittedKeepPlansTheQuarterbackCarry()
     {
