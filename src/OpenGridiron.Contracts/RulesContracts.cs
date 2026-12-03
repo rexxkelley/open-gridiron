@@ -2,6 +2,7 @@
 
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
 
@@ -22,9 +23,30 @@ public sealed record RulesetDefinition(
 {
     public static double EndLineXMeters => FieldDimensions.Reference.EndLineXMeters;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ScrimmageFieldFormat FieldFormat { get; init; }
+
+    /// <summary>Maximum distance beyond the line of scrimmage an ineligible receiver may occupy at pass release (NFL 2025 Rule 8 §3 Art. 1: 1 yd; NFHS: 2 yd; NCAA: 3 yd).</summary>
+    public float IneligibleDownfieldLimitYards { get; init; } = 1f;
+
+    /// <summary>When false (NFL 2025 Rule 8 §3 Art. 1), ineligible-downfield applies to any legal forward pass; when true (NCAA/NFHS), only when the forward pass crosses the line of scrimmage.</summary>
+    public bool IneligibleDownfieldRequiresCrossingLineOfScrimmage { get; init; }
+
+    /// <summary>When true (NFL 2025 Rule 8 §3 Art. 1 Item 1), continuous legal contact initiated within the downfield limit exempts an ineligible blocker driven past it.</summary>
+    public bool IneligibleDownfieldAllowsContinuousBlock { get; init; } = true;
+
+    /// <summary>When true (NFL 2025 Rule 8 §3 Art. 1 Item 2), an ineligible player who separated after a legal initial block beyond the limit stays exempt if they stop, move laterally, or retreat before release.</summary>
+    public bool IneligibleDownfieldAllowsStopAfterSeparation { get; init; } = true;
+
+    /// <summary>When true (2025 NCAA Rule 7-3-10), a legal untargeted throwaway beyond a sideline does not draw an ineligible-downfield foul.</summary>
+    public bool IneligibleDownfieldExemptsSidelineThrowaway { get; init; }
+
+    /// <summary>Yardage enforced from the previous spot for an ineligible receiver downfield foul.</summary>
+    public int IneligibleDownfieldPenaltyYards { get; init; } = 5;
+
     public void Validate()
     {
-        if (SchemaVersion != 1 || !ExhibitionValidation.IsId(Id) ||
+        if (SchemaVersion != 1 || !ExhibitionValidation.IsId(Id) || !Enum.IsDefined(FieldFormat) ||
             !ExhibitionValidation.IsLabel(Name) || !ExhibitionValidation.IsLabel(ReferenceRulebookEdition) ||
             QuarterLengthSeconds is < 120 or > 900 || StandardPlayClockSeconds is < 1 or > 60 ||
             AdministrativePlayClockSeconds < 1 || AdministrativePlayClockSeconds > StandardPlayClockSeconds ||
@@ -38,7 +60,9 @@ public sealed record RulesetDefinition(
             !(WidthMeters is >= 1 and <= 15 && CrossbarHeightMeters is >= 1 and <= 10) ||
             TwoMinuteWarningSeconds < 1 || TwoMinuteWarningSeconds > QuarterLengthSeconds ||
             FirstHalfOutOfBoundsSeconds < 0 || FirstHalfOutOfBoundsSeconds > 900 ||
-            SecondHalfOutOfBoundsSeconds < 0 || SecondHalfOutOfBoundsSeconds > 900)
+            SecondHalfOutOfBoundsSeconds < 0 || SecondHalfOutOfBoundsSeconds > 900 ||
+            !(float.IsFinite(IneligibleDownfieldLimitYards) && IneligibleDownfieldLimitYards is >= 0f and <= 10f) ||
+            IneligibleDownfieldPenaltyYards is < 1 or > 15)
         {
             throw new ArgumentException("Invalid exhibition ruleset.", nameof(RulesetDefinition));
         }
@@ -51,7 +75,8 @@ public sealed record RulesetDefinition(
 public enum PenaltyKind
 {
     None, FalseStart, Offside, DelayOfGame, IllegalFormation, OffensiveHolding, DefensiveHolding,
-    DefensivePassInterference, IllegalForwardPass, IntentionalGrounding, KickoffOutOfBounds, KickoffShortOfLandingZone
+    DefensivePassInterference, IllegalForwardPass, IntentionalGrounding, KickoffOutOfBounds, KickoffShortOfLandingZone,
+    IneligibleReceiverDownfield
 }
 
 public enum PenaltyEnforcementSpot { PreviousSpot, SpotOfFoul, SucceedingSpot, EndOfRun }

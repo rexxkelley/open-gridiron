@@ -1,5 +1,11 @@
 # Phase 2 tickets
 
+## P2-CSharp-Gameplay — Carry forward the PlayLab gameplay work
+
+Build on `playlab/csharp-engine` in `playlab/csharp-gameplay`. P2-Hash owns lateral spots and game presentation, P2-Screen-RPO owns play and rules behavior, P2-Coverage-Matrix owns coverage installs and worked scenarios, and P2-Matchup-Report owns C# batch measurements and reproducible replays. Shared changes go through the integration owner. Use the existing single-writer match runner, fixed tick, rulesets and content loader.
+
+P2-Calibration owns the full-field passing and carrier tuning in `ContactRuntime`. Measure an exhibition baseline first and compare the same seeds after tuning. Record completion rate, sacks, yards after catch and run production. Freeze the calibration values as named engine parameters and test all integrated changes through the CLI and game client.
+
 ## P2-Coverage-Live — Select and run Coverage v2 in the game
 
 Connect the 13 built-in installs to practice, exhibition and the headless play command. Use the existing scrimmage play selection and typed intents. The local match runner binds the install from the final alignment, stages the planner alongside player and ball state, and commits it with the tick. Freeze the install identity in the replay digest. Existing CPU play selection keeps its established call pool.

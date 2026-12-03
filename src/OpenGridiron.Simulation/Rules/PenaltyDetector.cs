@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Passing;
 using OpenGridiron.Simulation.Kernel;
 
@@ -11,6 +13,9 @@ namespace OpenGridiron.Simulation.Rules;
 /// <summary>Converts observed play clock, alignment and physical contact facts into flags.</summary>
 public static class PenaltyDetector
 {
+    private const float SeparationAdvanceToleranceMeters = 0.15f;
+    private const float SeparationForwardSpeedThresholdMetersPerSecond = 0.5f;
+    private const float SeparationForwardAdvanceEpsilonMeters = 0.05f;
     public static PenaltyFlag? CheckDelayOfGame(PlayClockState clock, SimulationTick tick, TeamSide offense, float los) =>
         clock.Running && clock.RemainingTicks <= 0
             ? Flag(tick, PenaltyKind.DelayOfGame, offense, null, 5, los, "Play clock expired before snap.", dead: true)
@@ -41,12 +46,15 @@ public static class PenaltyDetector
     /// <summary>Inspects tick-ordered play history. Flag ticks use the exhibition clock when an offset is supplied.</summary>
     public static ImmutableArray<PenaltyFlag> InspectLivePlay(IReadOnlyList<MatchSnapshot> history,
         IReadOnlyList<SimulationEvent> events, PlayDefinition offense, DownDistanceState down, TeamSide possessingTeam,
-        long tickOffset = 0)
+        long tickOffset = 0, RulesetDefinition? rules = null)
     {
         ArgumentNullException.ThrowIfNull(history);
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(offense);
-        PlaySlot[] offenseSlots = offense.Slots.OrderBy(static slot => slot.Slot).ToArray();
+        RulesetDefinition activeRules = rules ?? RulesetCatalog.Pro2025;
+        activeRules.Validate();
+        PlayDefinition effectiveOffense = PreSnapMotion.CommitAuthoredMotion(offense);
+        PlaySlot[] offenseSlots = effectiveOffense.Slots.OrderBy(static slot => slot.Slot).ToArray();
         var flags = ImmutableArray.CreateBuilder<PenaltyFlag>();
         var seen = new HashSet<(PenaltyKind Kind, PlayerId Player)>();
         float los = ScrimmageSpots.WorldX(down.LineOfScrimmageYardsFromOwnGoal, down.AttackSign);
@@ -55,6 +63,7 @@ public static class PenaltyDetector
         for (int index = 0; index < history.Count; index++)
         {
             MatchSnapshot frame = history[index];
+            var tick = new SimulationTick(tickOffset + frame.Tick.Value);
             while (eventIndex < events.Count && events[eventIndex].Tick.Value <= frame.Tick.Value)
             {
                 SimulationEvent fact = events[eventIndex++];
@@ -63,30 +72,40 @@ public static class PenaltyDetector
                     passTouched = false;
                 }
                 else if (fact.Kind is SimulationEventKind.PassDefended or SimulationEventKind.CatchCompleted or
-                         SimulationEventKind.Interception or SimulationEventKind.CatchFailed or
-                         SimulationEventKind.BallGrounded or SimulationEventKind.BallOut)
+                         SimulationEventKind.SimultaneousCatch or SimulationEventKind.Interception or
+                         SimulationEventKind.CatchFailed or SimulationEventKind.BallGrounded or SimulationEventKind.BallOut)
                 {
                     // A contact in the same commit as a ball touch cannot prove that it preceded the touch.
                     passTouched = true;
                 }
 
                 if (fact.Tick == frame.Tick && fact.Kind == SimulationEventKind.PassReleased &&
-                    frame.Passing is { Diagnostics: var pass } && pass.ReleaseVelocityMetersPerSecond.X * down.AttackSign > 0 &&
-                    Find(frame, fact.PlayerId) is { } passer &&
-                    (passer.PositionMeters.X - los) * down.AttackSign > 0.3f &&
-                    seen.Add((PenaltyKind.IllegalForwardPass, fact.PlayerId)))
+                    frame.Passing is { Diagnostics: var pass } && pass.ReleaseVelocityMetersPerSecond.X * down.AttackSign > 0)
                 {
-                    flags.Add(Flag(new SimulationTick(tickOffset + frame.Tick.Value), PenaltyKind.IllegalForwardPass,
-                        possessingTeam, fact.PlayerId, 5, passer.PositionMeters.X,
-                        "Passer released a forward pass more than 0.3 m across the line.", loss: true,
-                        spot: PenaltyEnforcementSpot.SpotOfFoul));
+                    PlayerSnapshot? passer = Find(frame, fact.PlayerId);
+                    bool illegalBeyondLine = passer is not null &&
+                        (passer.PositionMeters.X - los) * down.AttackSign > 0.3f;
+                    if (illegalBeyondLine)
+                    {
+                        if (seen.Add((PenaltyKind.IllegalForwardPass, fact.PlayerId)))
+                        {
+                            flags.Add(Flag(tick, PenaltyKind.IllegalForwardPass,
+                                possessingTeam, fact.PlayerId, 5, passer!.PositionMeters.X,
+                                "Passer released a forward pass more than 0.3 m across the line.", loss: true,
+                                spot: PenaltyEnforcementSpot.SpotOfFoul));
+                        }
+                    }
+                    else
+                    {
+                        InspectIneligibleReceiverDownfield(history, events, index, effectiveOffense, offenseSlots,
+                            down.AttackSign, los, possessingTeam, fact.PlayerId, pass, activeRules, tick, seen, flags);
+                    }
                 }
             }
 
-            var tick = new SimulationTick(tickOffset + frame.Tick.Value);
             if (!passTouched && index > 0 && frame.Contact is not null)
             {
-                InspectPassRestriction(history[index - 1], frame, offense, offenseSlots, down.AttackSign, los,
+                InspectPassRestriction(history[index - 1], frame, effectiveOffense, offenseSlots, down.AttackSign, los,
                     possessingTeam, tick, seen, flags);
             }
 
@@ -256,6 +275,321 @@ public static class PenaltyDetector
         return Vector2.DistanceSquared(predicted, Planar(arrivingBall)) <= reach * reach &&
             arrivingBall.Z is >= 0.18f and <= 2.8f && MathF.Abs(arrivingBall.Y) < ScrimmageSpots.Sideline &&
             MathF.Abs(arrivingBall.X) < (float)FieldDimensions.Reference.EndLineXMeters;
+    }
+
+    private static void InspectIneligibleReceiverDownfield(
+        IReadOnlyList<MatchSnapshot> history,
+        IReadOnlyList<SimulationEvent> events,
+        int releaseFrameIndex,
+        PlayDefinition offense,
+        PlaySlot[] slots,
+        int attackSign,
+        float los,
+        TeamSide possessingTeam,
+        PlayerId passerId,
+        PassDiagnostics pass,
+        RulesetDefinition rules,
+        SimulationTick tick,
+        HashSet<(PenaltyKind Kind, PlayerId Player)> seen,
+        ImmutableArray<PenaltyFlag>.Builder flags)
+    {
+        if (rules.IneligibleDownfieldRequiresCrossingLineOfScrimmage &&
+            !DidForwardPassCrossLineOfScrimmage(history, events, releaseFrameIndex, los, attackSign, pass))
+        {
+            return;
+        }
+
+        if (rules.IneligibleDownfieldExemptsSidelineThrowaway &&
+            IsLegalSidelineThrowaway(history, events, releaseFrameIndex, los, attackSign, pass))
+        {
+            return;
+        }
+
+        MatchSnapshot releaseFrame = history[releaseFrameIndex];
+        float limitMeters = rules.IneligibleDownfieldLimitYards * ScrimmageSpots.Yard;
+        PlayerId? deepestOffender = null;
+        float deepestAdvance = float.NegativeInfinity;
+
+        for (int i = 0; i < slots.Length; i++)
+        {
+            PlaySlot slot = slots[i];
+            var playerId = new PlayerId(slot.Slot + 1);
+            // Check interior linemen and explicitly ineligible slots (excluding the passer). Legacy base plays
+            // author 8-on-the-line formations with an eligible-flagged TE running a route; covered-TE enforcement
+            // stays out of downfield checks until those base formations move the outside receiver off the line.
+            if (playerId == passerId || (slot.Eligible && !AlignmentValidator.IsLineman(slot.Role)))
+            {
+                continue;
+            }
+
+            PlayerSnapshot? atRelease = Find(releaseFrame, playerId);
+            if (atRelease is null || atRelease.TeamId.Value != 1)
+            {
+                continue;
+            }
+
+            float releaseAdvance = (atRelease.PositionMeters.X - los) * attackSign;
+            if (releaseAdvance <= limitMeters)
+            {
+                continue;
+            }
+
+            if (IsIneligibleDownfieldExempt(history, releaseFrameIndex, playerId, los, attackSign, limitMeters, rules))
+            {
+                continue;
+            }
+
+            if (releaseAdvance > deepestAdvance)
+            {
+                deepestAdvance = releaseAdvance;
+                deepestOffender = playerId;
+            }
+        }
+
+        if (deepestOffender is { } offender && seen.Add((PenaltyKind.IneligibleReceiverDownfield, offender)))
+        {
+            string reason = string.Create(CultureInfo.InvariantCulture,
+                $"Ineligible receiver was more than {rules.IneligibleDownfieldLimitYards:0.##} yd downfield when a legal forward pass was released.");
+            flags.Add(Flag(tick, PenaltyKind.IneligibleReceiverDownfield, possessingTeam, offender,
+                rules.IneligibleDownfieldPenaltyYards, los, reason, spot: PenaltyEnforcementSpot.PreviousSpot));
+        }
+    }
+
+    private static bool DidForwardPassCrossLineOfScrimmage(
+        IReadOnlyList<MatchSnapshot> history,
+        IReadOnlyList<SimulationEvent> events,
+        int releaseFrameIndex,
+        float los,
+        int attackSign,
+        PassDiagnostics pass)
+    {
+        long releaseTick = history[releaseFrameIndex].Tick.Value;
+        bool flightResolved = false;
+
+        for (int i = releaseFrameIndex; i < history.Count; i++)
+        {
+            MatchSnapshot frame = history[i];
+            if (frame.Passing is not { } passing)
+            {
+                break;
+            }
+
+            if ((passing.Ball.PositionMeters.X - los) * attackSign > 0f)
+            {
+                return true;
+            }
+
+            bool terminated = HasPassTerminationEvent(events, frame.Tick.Value);
+            if (i > releaseFrameIndex && (passing.Ball.Phase != BallPhase.InFlight || terminated))
+            {
+                flightResolved = true;
+                break;
+            }
+
+            if (i == releaseFrameIndex && terminated && frame.Tick.Value == releaseTick)
+            {
+                flightResolved = true;
+                break;
+            }
+        }
+
+        return !flightResolved && (pass.AimMeters.X - los) * attackSign > 0f;
+    }
+
+    private static bool IsLegalSidelineThrowaway(
+        IReadOnlyList<MatchSnapshot> history,
+        IReadOnlyList<SimulationEvent> events,
+        int releaseFrameIndex,
+        float los,
+        int attackSign,
+        PassDiagnostics pass)
+    {
+        if (pass.Target.HasValue || MathF.Abs(pass.AimMeters.Y) < ScrimmageSpots.Sideline ||
+            (pass.AimMeters.X - los) * attackSign < 0f)
+        {
+            return false;
+        }
+
+        long releaseTick = history[releaseFrameIndex].Tick.Value;
+        bool flightResolved = false;
+        for (int i = releaseFrameIndex; i < history.Count; i++)
+        {
+            MatchSnapshot frame = history[i];
+            if (frame.Passing is not { } passing)
+            {
+                break;
+            }
+
+            for (int e = 0; e < events.Count; e++)
+            {
+                SimulationEvent ev = events[e];
+                if (ev.Tick.Value != frame.Tick.Value || ev.Tick.Value < releaseTick)
+                {
+                    continue;
+                }
+
+                if (ev.Kind == SimulationEventKind.BallOut)
+                {
+                    return true;
+                }
+
+                if (ev.Kind is SimulationEventKind.PassDefended or SimulationEventKind.CatchCompleted or
+                    SimulationEventKind.SimultaneousCatch or SimulationEventKind.Interception or
+                    SimulationEventKind.CatchFailed or SimulationEventKind.BallGrounded)
+                {
+                    return false;
+                }
+            }
+
+            if (passing.Diagnostics.Outcome == PassOutcome.OutOfBounds)
+            {
+                return true;
+            }
+
+            if (i > releaseFrameIndex && passing.Ball.Phase != BallPhase.InFlight)
+            {
+                flightResolved = true;
+                break;
+            }
+        }
+
+        return !flightResolved;
+    }
+
+    private static bool HasPassTerminationEvent(IReadOnlyList<SimulationEvent> events, long tick)
+    {
+        for (int i = 0; i < events.Count; i++)
+        {
+            SimulationEvent ev = events[i];
+            if (ev.Tick.Value == tick &&
+                ev.Kind is SimulationEventKind.PassDefended or SimulationEventKind.CatchCompleted or
+                    SimulationEventKind.SimultaneousCatch or SimulationEventKind.Interception or
+                    SimulationEventKind.CatchFailed or SimulationEventKind.BallGrounded or
+                    SimulationEventKind.BallOut)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsIneligibleDownfieldExempt(
+        IReadOnlyList<MatchSnapshot> history,
+        int releaseFrameIndex,
+        PlayerId playerId,
+        float los,
+        int attackSign,
+        float limitMeters,
+        RulesetDefinition rules)
+    {
+        if (!rules.IneligibleDownfieldAllowsContinuousBlock)
+        {
+            return false;
+        }
+
+        var legalBlockDefenders = new HashSet<PlayerId>();
+        var currentDefenders = new HashSet<PlayerId>();
+        bool legallyAdvancedViaBlock = false;
+        bool separatedBeyondLimit = false;
+        bool continuedDownfieldAfterSeparation = false;
+        float separationAdvance = 0f;
+
+        for (int i = 0; i <= releaseFrameIndex; i++)
+        {
+            MatchSnapshot frame = history[i];
+            PlayerSnapshot? player = Find(frame, playerId);
+            if (player is null)
+            {
+                continue;
+            }
+
+            float advance = (player.PositionMeters.X - los) * attackSign;
+            float forwardSpeed = player.VelocityMetersPerSecond.X * attackSign;
+            CollectEngagedOpponents(frame, player, currentDefenders);
+
+            if (advance <= limitMeters)
+            {
+                legallyAdvancedViaBlock = false;
+                separatedBeyondLimit = false;
+                continuedDownfieldAfterSeparation = false;
+                legalBlockDefenders.Clear();
+                foreach (PlayerId opponent in currentDefenders)
+                {
+                    legalBlockDefenders.Add(opponent);
+                }
+
+                continue;
+            }
+
+            legalBlockDefenders.IntersectWith(currentDefenders);
+            if (legalBlockDefenders.Count > 0)
+            {
+                legallyAdvancedViaBlock = true;
+                separatedBeyondLimit = false;
+                continue;
+            }
+
+            if (!legallyAdvancedViaBlock)
+            {
+                continue;
+            }
+
+            if (!separatedBeyondLimit)
+            {
+                separatedBeyondLimit = true;
+                separationAdvance = advance;
+            }
+            else if (!continuedDownfieldAfterSeparation)
+            {
+                if (advance < separationAdvance)
+                {
+                    separationAdvance = advance;
+                }
+                else if (advance > separationAdvance + SeparationAdvanceToleranceMeters ||
+                    (forwardSpeed > SeparationForwardSpeedThresholdMetersPerSecond &&
+                     advance > separationAdvance + SeparationForwardAdvanceEpsilonMeters))
+                {
+                    continuedDownfieldAfterSeparation = true;
+                }
+            }
+        }
+
+        if (legalBlockDefenders.Count > 0)
+        {
+            return true;
+        }
+
+        return rules.IneligibleDownfieldAllowsStopAfterSeparation &&
+            legallyAdvancedViaBlock &&
+            separatedBeyondLimit &&
+            !continuedDownfieldAfterSeparation;
+    }
+
+    private static void CollectEngagedOpponents(MatchSnapshot frame, PlayerSnapshot player, HashSet<PlayerId> opponents)
+    {
+        opponents.Clear();
+        if (frame.Contact is not { Engagements.Count: > 0 } contact)
+        {
+            return;
+        }
+
+        for (int i = 0; i < contact.Engagements.Count; i++)
+        {
+            EngagementSnapshot engagement = contact.Engagements[i];
+            if (engagement.Blocker == player.PlayerId &&
+                Find(frame, engagement.Defender) is { } defender &&
+                defender.TeamId != player.TeamId)
+            {
+                opponents.Add(defender.PlayerId);
+            }
+            else if (engagement.Defender == player.PlayerId &&
+                Find(frame, engagement.Blocker) is { } blocker &&
+                blocker.TeamId != player.TeamId)
+            {
+                opponents.Add(blocker.PlayerId);
+            }
+        }
     }
 
     private static Vector2 Planar(Vector3 value) => new(value.X, value.Y);

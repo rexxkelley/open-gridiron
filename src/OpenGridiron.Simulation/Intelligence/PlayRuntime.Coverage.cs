@@ -24,7 +24,7 @@ internal sealed partial class PlayRuntime
 
     private LiveCoverage? InitializeCoverage()
     {
-        if (CoveragePlaybook.Resolve(_options.Defense.Id) is not { } install) return null;
+        if (CoveragePlaybook.Resolve(_options.Defense.Id, _options.FieldFormat) is not { } install) return null;
 
         var poses = new CoveragePlayer[_roster.Length];
         Span<DefenderBinding> defenders = stackalloc DefenderBinding[OffenseCount];

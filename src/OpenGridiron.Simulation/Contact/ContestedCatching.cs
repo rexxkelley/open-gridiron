@@ -2,6 +2,7 @@
 
 using System.Numerics;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Kernel;
 using OpenGridiron.Simulation.Passing;
 
@@ -15,7 +16,6 @@ namespace OpenGridiron.Simulation.Contact;
 internal static class ContestedCatching
 {
     private const float SimultaneousWindow = 0.0001f;
-    private const float OpenCatchMissExponent = 1.6f;
     private const float TightWindowMeters = 2.5f;
     private const float TightestWindowMeters = 0.5f;
     private const float TightWindowPenalty = 0.45f;
@@ -417,9 +417,16 @@ internal static class ContestedCatching
             // decides the rest.
             return hasDefenderContester
                 ? chance * 0.50f
-                : (1f - SimMath.Pow(1f - chance, OpenCatchMissExponent)) *
+                : (1f - SimMath.Pow(1f - chance, OpenCatchMissExponent(throwDistanceMeters))) *
                     TightWindowFactor(nearestDefenderMeters, throwDistanceMeters);
         }
+    }
+
+    private static float OpenCatchMissExponent(float throwDistanceMeters)
+    {
+        float depth = Math.Clamp((throwDistanceMeters - ShortThrowMeters) / (LongThrowMeters - ShortThrowMeters), 0f, 1f);
+        return ScrimmageCalibration.ShortOpenCatchMissExponent +
+            (ScrimmageCalibration.DeepOpenCatchMissExponent - ScrimmageCalibration.ShortOpenCatchMissExponent) * depth;
     }
 
     private static float AnyCatchChance(float earlierChance, float chance) =>

@@ -5,14 +5,20 @@ using OpenGridiron.Contracts;
 
 namespace OpenGridiron.Simulation.Intelligence;
 
-/// <summary>A play-local translation and half-turn. Only the policy view uses the play frame.</summary>
-internal readonly record struct ScrimmageFrame(float LineOfScrimmage, int AttackSign)
+/// <summary>
+/// A play-local translation to the snapped ball (line of scrimmage, lateral ball spot) and half-turn. Only the policy
+/// view uses the play frame.
+/// </summary>
+internal readonly record struct ScrimmageFrame(float LineOfScrimmage, int AttackSign, float BallY = 0f)
 {
+    internal static ScrimmageFrame For(PlayOptions options) =>
+        new(options.LineOfScrimmageXMeters, options.AttackSign, options.BallSpotYMeters);
+
     internal Vector3 ToPlay(Vector3 point) =>
-        new(AttackSign * (point.X - LineOfScrimmage), AttackSign * point.Y, point.Z);
+        new(AttackSign * (point.X - LineOfScrimmage), AttackSign * (point.Y - BallY), point.Z);
 
     internal Vector3 ToWorld(Vector3 point) =>
-        new(LineOfScrimmage + AttackSign * point.X, AttackSign * point.Y, point.Z);
+        new(LineOfScrimmage + AttackSign * point.X, BallY + AttackSign * point.Y, point.Z);
 
     internal Vector3 Direction(Vector3 direction) =>
         new(AttackSign * direction.X, AttackSign * direction.Y, direction.Z);

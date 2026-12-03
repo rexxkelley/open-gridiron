@@ -969,6 +969,7 @@ internal static class ExhibitionResultCueProjector
         PenaltyKind.DefensiveHolding => "DEFENSIVE HOLDING",
         PenaltyKind.DefensivePassInterference => "PASS INTERFERENCE",
         PenaltyKind.IllegalForwardPass => "ILLEGAL FORWARD PASS",
+        PenaltyKind.IneligibleReceiverDownfield => "INELIGIBLE DOWNFIELD",
         PenaltyKind.IntentionalGrounding => "INTENTIONAL GROUNDING",
         PenaltyKind.KickoffOutOfBounds => "KICKOFF OOB",
         PenaltyKind.KickoffShortOfLandingZone => "SHORT KICKOFF",

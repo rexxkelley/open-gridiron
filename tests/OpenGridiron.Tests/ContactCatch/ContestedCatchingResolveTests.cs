@@ -39,6 +39,39 @@ public sealed class ContestedCatchingResolveTests
     }
 
     [Fact]
+    public void FullFieldOpenShortCatchGetsMoreHelpThanADeepCatch()
+    {
+        ContactBody[] participants = [ContestScenario.Receiver(0, velocity: RunningBallVelocity)];
+        CatchAttributes[] skills = [ContestScenario.ContestHands];
+        CatchCandidate[] candidates = ContestScenario.Collect(participants, skills, [false], From, To, RunningBallVelocity);
+        Assert.Single(candidates);
+        BallSnapshot ball = ContestScenario.Ball(From, RunningBallVelocity);
+
+        int extraShortCatches = 0;
+        for (ulong seed = 0; seed < 256; seed++)
+        {
+            var shortRandom = new SplitMix64(seed);
+            var deepRandom = new SplitMix64(seed);
+            ContestResolution shortPass = ContestedCatching.Resolve(candidates, participants, skills, ball, [false],
+                ref shortRandom, fullFieldContest: true, throwDistanceMeters: 12f);
+            ContestResolution deepPass = ContestedCatching.Resolve(candidates, participants, skills, ball, [false],
+                ref deepRandom, fullFieldContest: true, throwDistanceMeters: 32f);
+
+            Assert.Equal(shortRandom.State, deepRandom.State);
+            if (deepPass.Outcome == ContestOutcome.UncontestedCatch)
+            {
+                Assert.Equal(ContestOutcome.UncontestedCatch, shortPass.Outcome);
+            }
+            else if (shortPass.Outcome == ContestOutcome.UncontestedCatch)
+            {
+                extraShortCatches++;
+            }
+        }
+
+        Assert.True(extraShortCatches > 0);
+    }
+
+    [Fact]
     public void Resolve_ContestedCatchUsesTheEarliestCandidate()
     {
         ContactBody receiver = ContestScenario.Receiver(0, position: Vector3.Zero, velocity: RunningBallVelocity);

@@ -49,7 +49,8 @@ public static class PreSnapReposition
     /// beyond the end line.
     /// </summary>
     public static bool TryValidate(PlayDefinition offense, PlayDefinition defense, DefensiveStrengthCall call,
-        int playerId, Vector2 alignmentMeters, float lineOfScrimmageXMeters, int attackSign, out string reason)
+        int playerId, Vector2 alignmentMeters, float lineOfScrimmageXMeters, int attackSign, out string reason,
+        float ballSpotYMeters = 0f)
     {
         ArgumentNullException.ThrowIfNull(offense);
         ArgumentNullException.ThrowIfNull(defense);
@@ -68,7 +69,7 @@ public static class PreSnapReposition
         PlayDefinition aligned = DefensiveStrength.AlignDefense(
             new PlayOptions(offense, defense) { DefensiveStrengthCall = call }, out _);
         return TryValidate(offense, aligned, new DefenderAlignmentOverride(playerId, alignmentMeters),
-            lineOfScrimmageXMeters, attackSign, out reason);
+            lineOfScrimmageXMeters, attackSign, out reason, ballSpotYMeters);
     }
 
     /// <summary>
@@ -85,7 +86,8 @@ public static class PreSnapReposition
     /// spot and direction.
     /// </summary>
     public static bool TryValidate(PlayDefinition offense, PlayDefinition defense,
-        DefenderAlignmentOverride reposition, float lineOfScrimmageXMeters, int attackSign, out string reason)
+        DefenderAlignmentOverride reposition, float lineOfScrimmageXMeters, int attackSign, out string reason,
+        float ballSpotYMeters = 0f)
     {
         ArgumentNullException.ThrowIfNull(offense);
         ArgumentNullException.ThrowIfNull(defense);
@@ -118,7 +120,8 @@ public static class PreSnapReposition
         }
 
         float worldX = lineOfScrimmageXMeters + attackSign * target.X;
-        if (worldX > endLineLimit || worldX < -endLineLimit || MathF.Abs(target.Y) > sidelineLimit)
+        float worldY = ballSpotYMeters + attackSign * target.Y;
+        if (worldX > endLineLimit || worldX < -endLineLimit || MathF.Abs(worldY) > sidelineLimit)
         {
             reason = "A defender must align inside the field.";
             return false;
@@ -149,10 +152,12 @@ public static class PreSnapReposition
     /// every assignment is preserved by reference semantics; the authored definition is never mutated.
     /// </summary>
     public static PlayDefinition Apply(PlayDefinition offense, PlayDefinition defense,
-        DefenderAlignmentOverride reposition, float lineOfScrimmageXMeters = 0f, int attackSign = 1)
+        DefenderAlignmentOverride reposition, float lineOfScrimmageXMeters = 0f, int attackSign = 1,
+        float ballSpotYMeters = 0f)
     {
         ArgumentNullException.ThrowIfNull(reposition);
-        if (!TryValidate(offense, defense, reposition, lineOfScrimmageXMeters, attackSign, out string reason))
+        if (!TryValidate(offense, defense, reposition, lineOfScrimmageXMeters, attackSign, out string reason,
+            ballSpotYMeters))
         {
             throw new ArgumentException(reason, nameof(reposition));
         }

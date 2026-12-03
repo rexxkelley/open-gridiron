@@ -109,7 +109,53 @@ internal sealed partial class CoveragePlanner
                     }
                     break;
                 }
+                case BunchRotate rotate:
+                    Rotate(ref t, rotate, ordinal);
+                    break;
             }
+        }
+    }
+
+    private void Rotate(ref Tick t, BunchRotate rotate, int ordinal)
+    {
+        int outside = rotate.OutsideSlot, point = rotate.PointSlot, inside = rotate.InsideSlot;
+        int a = Index(rotate.OutsideReceiver), b = Index(rotate.PointReceiver), c = Index(rotate.InsideReceiver);
+        int mask = (1 << a) | (1 << b) | (1 << c);
+        if (_defenders[outside].Claim?.Target != a || _defenders[point].Claim?.Target != b ||
+            _defenders[inside].Claim?.Target != c || (t.Exchanged & mask) != 0 ||
+            !Flag(_formation.Bunch[a], b) || !Flag(_formation.Bunch[a], c) || !Flag(_formation.Bunch[b], c))
+            return;
+
+        // Each defender reads his own direction after his reaction delay; both breaks must declare.
+        int first = -1, last = -1;
+        foreach (int r in (ReadOnlySpan<int>)[a, b, c])
+        {
+            ReceiverKey key = _formation.Keys[r];
+            if (Reads(t, outside, new RouteRead(key, RouteCue.Flat)) || Reads(t, outside, new RouteRead(key, RouteCue.Out)))
+                first = first < 0 ? r : -2;
+            if (Reads(t, inside, new RouteRead(key, RouteCue.Under)) || Reads(t, inside, new RouteRead(key, RouteCue.In)))
+                last = last < 0 ? r : -2;
+        }
+        if (first < 0 || last < 0 || first == last) return;
+        int middle = a + b + c - first - last;
+        if (first == a && last == c) return;
+
+        if (ExchangeWindow(t, outside, Target(t, first).Position) && ExchangeWindow(t, point, Target(t, middle).Position) &&
+            ExchangeWindow(t, inside, Target(t, last).Position))
+        {
+            _defenders[outside].Claim = ExchangeClaim(outside, first);
+            _defenders[point].Claim = ExchangeClaim(point, middle);
+            _defenders[inside].Claim = ExchangeClaim(inside, last);
+            t.Exchanged |= mask;
+            _notes[outside] = new Note(new(CoverageRule.Swap, ordinal, RelatedSlot: point), first);
+            _notes[point] = new Note(new(CoverageRule.Swap, ordinal, RelatedSlot: inside), middle);
+            _notes[inside] = new Note(new(CoverageRule.Swap, ordinal, RelatedSlot: outside), last);
+        }
+        else
+        {
+            _notes[outside] = new Note(new(CoverageRule.ExchangeDeclined, ordinal), a);
+            _notes[point] = new Note(new(CoverageRule.ExchangeDeclined, ordinal), b);
+            _notes[inside] = new Note(new(CoverageRule.ExchangeDeclined, ordinal), c);
         }
     }
 

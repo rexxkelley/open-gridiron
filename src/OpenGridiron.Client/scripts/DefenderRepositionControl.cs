@@ -71,10 +71,11 @@ internal static class DefenderRepositionControl
     /// identified by the quarterback's team so the projection never assumes a fixed home/away mapping.
     /// </summary>
     internal static bool TryCommittedAlignment(ExhibitionSnapshot snapshot, PlayerId playerId, out Vector2 alignment) =>
-        TryCommittedAlignment(snapshot.ActivePlaySnapshot, snapshot.DownDistance, playerId, out alignment);
+        TryCommittedAlignment(snapshot.ActivePlaySnapshot, snapshot.DownDistance, playerId, out alignment,
+            snapshot.BallSpotYMeters);
 
     internal static bool TryCommittedAlignment(MatchSnapshot? play, DownDistanceState down, PlayerId playerId,
-        out Vector2 alignment)
+        out Vector2 alignment, float ballSpotYMeters = 0f)
     {
         alignment = default;
         if (play is null || play.Players.Count == 0)
@@ -96,7 +97,8 @@ internal static class DefenderRepositionControl
             return false;
         }
 
-        alignment = new Vector2((selected.PositionMeters.X - line) * attackSign, selected.PositionMeters.Y * attackSign);
+        alignment = new Vector2((selected.PositionMeters.X - line) * attackSign,
+            (selected.PositionMeters.Y - ballSpotYMeters) * attackSign);
         return float.IsFinite(alignment.X) && float.IsFinite(alignment.Y);
     }
 
@@ -173,7 +175,8 @@ internal static class DefenderRepositionControl
         float endLineLimit = (float)FieldDimensions.Reference.EndLineXMeters - FieldLimitMarginMeters;
         float sidelineLimit = (float)FieldDimensions.Reference.SidelineYMeters - FieldLimitMarginMeters;
         float worldX = line + attackSign * target.X;
-        if (worldX > endLineLimit || worldX < -endLineLimit || MathF.Abs(target.Y) > sidelineLimit)
+        float worldY = snapshot.BallSpotYMeters + attackSign * target.Y;
+        if (worldX > endLineLimit || worldX < -endLineLimit || MathF.Abs(worldY) > sidelineLimit)
         {
             return "A defender must align inside the field.";
         }
@@ -202,7 +205,7 @@ internal static class DefenderRepositionControl
                     }
 
                     var offensiveAlignment = new Vector2((player.PositionMeters.X - line) * attackSign,
-                        player.PositionMeters.Y * attackSign);
+                        (player.PositionMeters.Y - snapshot.BallSpotYMeters) * attackSign);
                     if (Vector2.Distance(offensiveAlignment, target) <
                         PreSnapReposition.MinimumOffensiveSpacingMeters)
                     {

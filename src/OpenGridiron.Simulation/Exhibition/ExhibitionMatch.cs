@@ -77,6 +77,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private PlayClockState _playClock;
     private ScoreState _score = new(0, 0, [0, 0, 0, 0], [0, 0, 0, 0], 0, 0);
     private DownDistanceState _down;
+    private float _ballSpotY;
     private string? _offenseId;
     private string? _defenseId;
     private PlayMotion? _manualMotion;
@@ -669,7 +670,7 @@ public sealed partial class ExhibitionMatch : IDisposable
                 PreSnapReposition.TryValidate(CalledOffense(), _defense[_defenseId], _strengthCall,
                     defenderId, defenderAlignment,
                     ScrimmageSpots.WorldX(_down.LineOfScrimmageYardsFromOwnGoal, _down.AttackSign),
-                    _down.AttackSign, out _),
+                    _down.AttackSign, out _, _ballSpotY),
             ExhibitionCommandKind.ReturnCall => CanCallReturn(command),
             _ => false
         };
@@ -1245,6 +1246,8 @@ public sealed partial class ExhibitionMatch : IDisposable
             AbilityOverrides: overrides, LineOfScrimmageXMeters: los,
             AttackSign: _down.AttackSign, FullField: true)
         {
+            BallSpotYMeters = _ballSpotY,
+            FieldFormat = _config.Ruleset.FieldFormat,
             DefensiveStrengthCall = _strengthCall,
             ProtectionSlide = _protectionSlide,
             DefenderAlignmentOverride = reposition
@@ -1424,7 +1427,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         }
 
         ImmutableArray<PenaltyFlag> live = PenaltyDetector.InspectLivePlay(_history, _simulationEvents,
-            PreparedOffense(_offenseId!), _down, _possession, _playTickOffset);
+            PreparedOffense(_offenseId!), _down, _possession, _playTickOffset, _config.Ruleset);
         SetPendingRuling(PlayOfficiating.Rule(_history, _simulationEvents, _config.Ruleset,
             _down, _possession, _gameClock, _pendingFlags.AddRange(live)), _pendingFlags.Length);
     }
@@ -1632,6 +1635,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             KickLive = _liveKickPlay?.Snapshot,
             DefensiveStrength = _defensiveStrength,
             ProtectionSlide = _protectionSlide,
+            BallSpotYMeters = _ballSpotY,
             HotRoute = _hotRoute,
             ReturnCall = _returnCall,
             OffenseFlip = _offenseFlipped && _offenseId is { } flippedId && _offense.ContainsKey(flippedId)

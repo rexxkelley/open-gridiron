@@ -577,8 +577,21 @@ public sealed record PlayOptions(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ProtectionSlide ProtectionSlide { get; init; }
 
+    /// <summary>
+    /// Authoritative lateral world Y of the snapped ball (P2-Hash). Additive: omitted at its default center spot so
+    /// existing drill options, content digests and play hashes keep their serialized shape. A nonzero spot implies a
+    /// full-field scrimmage and must lie between the hash marks.
+    /// </summary>
+    [JsonPropertyName("ballSpotYMeters")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float BallSpotYMeters { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ScrimmageFieldFormat FieldFormat { get; init; }
+
     [JsonIgnore]
-    public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1;
+    public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1 || BallSpotYMeters != 0 ||
+        FieldFormat != ScrimmageFieldFormat.Professional;
 
     public void Validate()
     {
@@ -617,6 +630,12 @@ public sealed record PlayOptions(
             MathF.Abs(LineOfScrimmageXMeters) >= (float)FieldDimensions.Reference.GoalLineXMeters)
         {
             throw new ArgumentException("Scrimmage requires a legal yard line and attack sign.");
+        }
+
+        if (!float.IsFinite(BallSpotYMeters) ||
+            MathF.Abs(BallSpotYMeters) > FieldLayout.ForScrimmage(FieldFormat).BallSpotHashYMeters + 0.0001f)
+        {
+            throw new ArgumentException("The ball must be spotted on or between the hash marks.");
         }
 
         if (Offense.Slots.Count != Defense.Slots.Count)

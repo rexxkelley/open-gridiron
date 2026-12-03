@@ -259,6 +259,13 @@ public sealed record ExhibitionSnapshot(
     public ProtectionSlide ProtectionSlide { get; init; }
 
     /// <summary>
+    /// Authoritative lateral world Y of the next or current snap (P2-Hash). Additive: omitted at the center spot so
+    /// legacy snapshots keep their serialized shape and hashes.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float BallSpotYMeters { get; init; }
+
+    /// <summary>
     /// Committed hot-route adjustment for one eligible receiver on the prepared play. Null when the called routes
     /// are unchanged; omitted from serialization when null.
     /// </summary>

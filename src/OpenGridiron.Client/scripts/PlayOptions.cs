@@ -146,6 +146,14 @@ internal static class PlayOptionsParser
             ScriptedQuarterback: check || args.Contains("--auto-qb", StringComparer.Ordinal));
         try
         {
+            // --hash left|middle|right spots the practice ball on a hash (a midfield full-field scrimmage).
+            ScrimmageFieldFormat format = FieldLayout.ParseScrimmageFormat(values.GetValueOrDefault("--format") ?? "pro");
+            options = options with
+            {
+                BallSpotYMeters = FieldLayout.ForScrimmage(format).HashSpotYMeters(
+                    values.TryGetValue("--hash", out string? hashText) ? hashText : "middle"),
+                FieldFormat = format
+            };
             options.Validate();
         }
         catch (ArgumentException error)
@@ -168,7 +176,7 @@ internal static class PlayOptionsParser
 
     public static bool IsValueOption(string option) => option is
         "--offense" or "--defense" or "--shell" or "--seed" or "--plays-root" or "--debug" or
-        "--plays" or "--offense-pool" or "--defense-pool" or "--feel-config";
+        "--plays" or "--offense-pool" or "--defense-pool" or "--feel-config" or "--hash" or "--format";
 
     public static PlayDebug NextDebug(PlayDebug debug) => debug switch
     {

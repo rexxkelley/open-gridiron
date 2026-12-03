@@ -29,14 +29,44 @@ public static class CoveragePlaybook
 
     internal sealed record Install(CoverageDocument Document, PlayDefinition Call, string Digest);
     private static readonly Lazy<ImmutableDictionary<string, Install>> Installs = new(Load);
+    private static readonly Lazy<ImmutableDictionary<string, Install>> CollegeInstalls =
+        new(() => WithFieldFormat(ScrimmageFieldFormat.College, CoverageFormat.College11));
+    private static readonly Lazy<ImmutableDictionary<string, Install>> HighSchoolInstalls =
+        new(() => WithFieldFormat(ScrimmageFieldFormat.HighSchool, CoverageFormat.HighSchool11));
 
     public static ImmutableArray<PlayDefinition> Calls =>
         [.. Installs.Value.Values.OrderBy(static install => install.Call.Id, StringComparer.Ordinal).Select(static install => install.Call)];
 
     public static PlayDefinition? Find(string id) => Resolve(id)?.Call;
 
-    internal static Install? Resolve(string id) =>
-        id.StartsWith(IdPrefix, StringComparison.Ordinal) && Installs.Value.TryGetValue(id, out Install? install) ? install : null;
+    internal static Install? Resolve(string id, ScrimmageFieldFormat format = ScrimmageFieldFormat.Professional)
+    {
+        if (!id.StartsWith(IdPrefix, StringComparison.Ordinal)) return null;
+        ImmutableDictionary<string, Install> catalog = format switch
+        {
+            ScrimmageFieldFormat.Professional => Installs.Value,
+            ScrimmageFieldFormat.College => CollegeInstalls.Value,
+            ScrimmageFieldFormat.HighSchool => HighSchoolInstalls.Value,
+            _ => throw new ArgumentOutOfRangeException(nameof(format))
+        };
+        return catalog.GetValueOrDefault(id);
+    }
+
+    private static ImmutableDictionary<string, Install> WithFieldFormat(ScrimmageFieldFormat format, CoverageFormat coverageFormat)
+    {
+        var rules = Rules with { HashInsetFromSidelineMeters = FieldLayout.ForScrimmage(format).HashInsetFromSidelineMeters };
+        var installs = ImmutableDictionary.CreateBuilder<string, Install>(StringComparer.Ordinal);
+        foreach ((string id, Install install) in Installs.Value)
+        {
+            CoverageDocument document = install.Document with
+            {
+                Applicability = install.Document.Applicability with { Ruleset = rules, Format = coverageFormat }
+            };
+            CoverageLoader.Validate(document);
+            installs.Add(id, install with { Document = document });
+        }
+        return installs.ToImmutable();
+    }
 
     private static ImmutableDictionary<string, Install> Load()
     {
@@ -108,7 +138,7 @@ public static class CoveragePlaybook
 
     internal static PlayDefinition? Align(Install install, PlayOptions options, out CoverageFormation? formation)
     {
-        var frame = new ScrimmageFrame(options.LineOfScrimmageXMeters, options.AttackSign);
+        var frame = ScrimmageFrame.For(options);
         PlaySlot[] offense = [.. PlayDrill.OffenseForField(options).Slots.OrderBy(static slot => slot.Slot)];
         formation = null;
         if (offense.Length != 11) return null;

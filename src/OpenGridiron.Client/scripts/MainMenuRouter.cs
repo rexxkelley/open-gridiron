@@ -264,8 +264,19 @@ public sealed partial class MainMenuRouter : Node3D
             ? parsedSeed
             : 42;
 
-        var config = new ExhibitionConfig(homeId, awayId, homeControl, awayControl, RulesetCatalog.Pro2025,
-            seed, quarterSeconds, OvertimeEnabled: true);
+        RulesetDefinition rules;
+        try
+        {
+            rules = RulesetCatalog.ForScrimmage(FieldLayout.ParseScrimmageFormat(ReadOption(args, "--format") ?? "pro"));
+        }
+        catch (ArgumentException error)
+        {
+            GD.PushError(error.Message);
+            GetTree().Quit(2);
+            return;
+        }
+        var config = new ExhibitionConfig(homeId, awayId, homeControl, awayControl, rules, seed, quarterSeconds,
+            OvertimeEnabled: true);
         StartExhibition(config, _feel);
     }
 

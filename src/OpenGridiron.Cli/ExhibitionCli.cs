@@ -70,7 +70,7 @@ internal static class ExhibitionCli
             new HashSet<string>(StringComparer.Ordinal)
             {
                 "--home", "--away", "--seed", "--quarter-seconds", "--json", "--coach", "--difficulty",
-                "--home-difficulty", "--away-difficulty"
+                "--home-difficulty", "--away-difficulty", "--format"
             },
             new HashSet<string>(StringComparer.Ordinal) { "--no-ot", "--summary" });
         if (args.Positionals.Count != 0)
@@ -87,8 +87,18 @@ internal static class ExhibitionCli
         string coachMode = CoachMode(args.Optional("--coach"));
         ISituationalAiCoach? coach = CreateCoach(coachMode, home, away);
         Difficulty difficulty = Difficulties(args);
+        RulesetDefinition rules;
+        try
+        {
+            rules = RulesetCatalog.ForScrimmage(FieldLayout.ParseScrimmageFormat(args.Optional("--format") ?? "pro"));
+        }
+        catch (ArgumentException error)
+        {
+            throw new CliUsageException(error.Message);
+        }
 
-        GameRun run = RunGame(0, home, away, seed, quarterSeconds, overtime, coach, difficulty, collectTicks: true);
+        GameRun run = RunGame(0, home, away, seed, quarterSeconds, overtime, coach, difficulty, collectTicks: true,
+            ruleset: rules);
         if (!run.Completed || run.Error is not null)
         {
             string detail = run.Bundle is { } stuck
@@ -295,7 +305,7 @@ internal static class ExhibitionCli
         Justification = "One failed batch game is recorded and reported without hiding other completed games.")]
     private static GameRun RunGame(int index, string home, string away, ulong seed, int quarterSeconds,
         bool overtime, ISituationalAiCoach? coach, Difficulty difficulty, bool collectTicks,
-        bool collectSnaps = false)
+        bool collectSnaps = false, RulesetDefinition? ruleset = null)
     {
         var histogram = new LiveTickHistogram();
         var fieldGoals = new List<FieldGoalAttempt>();
@@ -304,7 +314,7 @@ internal static class ExhibitionCli
         try
         {
             var config = new ExhibitionConfig(home, away, ControlMode.Ai, ControlMode.Ai,
-                RulesetCatalog.Pro2025, seed, quarterSeconds, overtime)
+                ruleset ?? RulesetCatalog.Pro2025, seed, quarterSeconds, overtime)
             {
                 HomeDifficulty = difficulty.Home,
                 AwayDifficulty = difficulty.Away

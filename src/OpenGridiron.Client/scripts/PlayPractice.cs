@@ -197,7 +197,7 @@ public partial class PlayPractice : Node3D
         }
 
         AddChild(PracticeField.Create(Host.Configuration.Field, Host.Configuration.PracticeRunoffMeters,
-            practicePresentation: true));
+            practicePresentation: true, ruleset: OpenGridiron.Simulation.Rules.RulesetCatalog.ForScrimmage(_options.FieldFormat)));
         _view = new PlayView(this, _current, Host.Configuration, _setup, _options, HomeUniform, AwayUniform);
         _view.ApplyFeelConfig(_feel);
         _view.SetOptions(_options);

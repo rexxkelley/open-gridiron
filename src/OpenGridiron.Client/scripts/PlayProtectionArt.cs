@@ -81,7 +81,7 @@ internal static class PlayProtectionArt
                 : frame.ToWorld(new Vector3(
                     defenseSlots[index].AlignmentMeters.X, defenseSlots[index].AlignmentMeters.Y, 0f));
             float depth = (position.X - options.LineOfScrimmageXMeters) * options.AttackSign;
-            float lateral = options.AttackSign * position.Y;
+            float lateral = options.AttackSign * (position.Y - options.BallSpotYMeters);
             float relative = lateral - ballLateral;
             if (depth is < -BoxBackMeters or > BoxFrontMeters || MathF.Abs(relative) > BoxHalfWidthMeters)
             {
@@ -163,7 +163,7 @@ internal static class PlayProtectionArt
             {
                 if (player.PlayerId == centerId)
                 {
-                    return options.AttackSign * player.PositionMeters.Y;
+                    return options.AttackSign * (player.PositionMeters.Y - options.BallSpotYMeters);
                 }
             }
         }
@@ -242,7 +242,7 @@ internal static class PlayProtectionArt
             }
 
             float lateral = positions.TryGetValue(new PlayerId(slot.Slot + 1), out Vector3 committed)
-                ? options.AttackSign * committed.Y
+                ? options.AttackSign * (committed.Y - options.BallSpotYMeters)
                 : slot.AlignmentMeters.Y;
             float relative = lateral - ballLateral;
             bool onRunSide = side switch

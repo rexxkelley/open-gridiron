@@ -52,6 +52,16 @@ internal sealed partial class CoveragePlanner
             case ZoneJob zone:
                 return ZoneAim(t, slot, zone);
             case RushLane rush:
+                foreach (Stunt stunt in _check.Stunts.AsSpan())
+                {
+                    if (stunt.LooperSlot != slot) continue;
+                    var looping = new RuleDecision(CoverageRule.Rush, RelatedSlot: stunt.PenetratorSlot, Gap: rush.Gap,
+                        Contain: rush.Contain);
+                    // Hold the jab until the penetrator has crossed his face, then loop behind him.
+                    return t.Elapsed < stunt.DelayTicks
+                        ? new Aim(_field.Landmark(rush.Path[0], false), looping, Sprint: true, Square: false)
+                        : RushAim(t, slot, pose.Position, rush, looping);
+                }
                 return RushAim(t, slot, pose.Position, rush, new(CoverageRule.Rush, Gap: rush.Gap, Contain: rush.Contain));
             case SpyJob spy:
                 if (t.Signals.Read == PlayRead.Scramble)

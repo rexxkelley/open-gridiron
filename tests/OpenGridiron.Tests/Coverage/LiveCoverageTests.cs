@@ -28,6 +28,34 @@ public sealed class LiveCoverageTests
     }
 
     [Theory]
+    [InlineData("i-form-iso")]
+    [InlineData("i-form-pa-shot")]
+    [InlineData("strong-i-power")]
+    [InlineData("weak-i-counter")]
+    [InlineData("pistol-power")]
+    [InlineData("pistol-offset-boot-corner")]
+    [InlineData("shotgun-jet-motion")]
+    public void TwoBackPlaybookFormationsUseAuthoredChecksInEveryInstall(string play)
+    {
+        PlayDefinition offense = PlaybookLoader.LoadOffenseFile(Path.Combine(
+            ExhibitionFactory.FindDefaultContentBaseDirectory(), "plays", play + ".offense.json"));
+        foreach (PlayDefinition defense in CoveragePlaybook.Calls)
+        {
+            var options = new PlayOptions(offense, defense);
+            Assert.NotNull(CoveragePlaybook.Align(CoveragePlaybook.Resolve(defense.Id)!, options, out CoverageFormation? formation));
+            Assert.Equal(2, formation!.Distribution.Backfield);
+            using MatchRunner runner = PlayDrill.Create(options);
+            using MatchRunner replay = PlayDrill.Create(options);
+            for (int tick = 0; tick < 60; tick++)
+            {
+                runner.AdvanceOneTick();
+                replay.AdvanceOneTick();
+            }
+            Assert.Equal(runner.ComputeStateHash(), replay.ComputeStateHash());
+        }
+    }
+
+    [Theory]
     [InlineData(1, 22)]
     [InlineData(-1, -22)]
     public void LiveFireZoneTargetsTheHotReadAndReplaysWithHumanOverride(int attack, float los)

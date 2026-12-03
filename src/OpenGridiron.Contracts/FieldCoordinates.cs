@@ -115,6 +115,9 @@ public enum FieldRegion
     Outside
 }
 
+/// <summary>Hash geometry profiles for eleven-player scrimmage.</summary>
+public enum ScrimmageFieldFormat { Professional, College, HighSchool }
+
 /// <summary>Immutable field geometry derived from authoritative dimensions.</summary>
 public sealed class FieldLayout
 {
@@ -128,11 +131,17 @@ public sealed class FieldLayout
         70 * FootballUnits.MetersPerFoot + 9 * FootballUnits.MetersPerInch;
 
     public FieldLayout(FieldDimensions field)
+        : this(field, HashMarkInboundEdgeFromSidelineMeters)
+    {
+    }
+
+    private FieldLayout(FieldDimensions field, double hashInsetMeters)
     {
         ArgumentNullException.ThrowIfNull(field);
 
         Field = field;
-        double hashMarkInboundEdge = field.SidelineYMeters - HashMarkInboundEdgeFromSidelineMeters;
+        HashInsetFromSidelineMeters = hashInsetMeters;
+        double hashMarkInboundEdge = field.SidelineYMeters - hashInsetMeters;
         HashMarkCenterYMeters = hashMarkInboundEdge >= 0
             ? hashMarkInboundEdge + HashMarkLengthMeters / 2
             : null;
@@ -140,12 +149,58 @@ public sealed class FieldLayout
 
     /// <summary>Authoritative symmetric dimensions used by this layout.</summary>
     public FieldDimensions Field { get; }
+    public double HashInsetFromSidelineMeters { get; }
 
     /// <summary>
     /// Positive lateral center of a hash mark, or <see langword="null"/> when the field is too
     /// narrow for a complete mark between the sideline and the center line.
     /// </summary>
     public double? HashMarkCenterYMeters { get; }
+
+    /// <summary>Reference-field layout shared by scrimmage spotting.</summary>
+    public static FieldLayout Reference { get; } = new(FieldDimensions.Reference);
+
+    private static FieldLayout College { get; } = new(FieldDimensions.Reference, 60 * FootballUnits.MetersPerFoot);
+    private static FieldLayout HighSchool { get; } =
+        new(FieldDimensions.Reference, 53 * FootballUnits.MetersPerFoot + 4 * FootballUnits.MetersPerInch);
+
+    public static FieldLayout ForScrimmage(ScrimmageFieldFormat format) => format switch
+    {
+        ScrimmageFieldFormat.Professional => Reference,
+        ScrimmageFieldFormat.College => College,
+        ScrimmageFieldFormat.HighSchool => HighSchool,
+        _ => throw new ArgumentOutOfRangeException(nameof(format))
+    };
+
+    public static ScrimmageFieldFormat ParseScrimmageFormat(string format) => format switch
+    {
+        "pro" => ScrimmageFieldFormat.Professional,
+        "college" => ScrimmageFieldFormat.College,
+        "high-school" => ScrimmageFieldFormat.HighSchool,
+        _ => throw new ArgumentException("Scrimmage format must be pro, college, or high-school.", nameof(format))
+    };
+
+    /// <summary>
+    /// Lateral distance of a hash mark's inbound edge from the center line: a dead ball outside it is spotted on it.
+    /// Zero when the field has no hash marks, which keeps every spot at the center.
+    /// </summary>
+    public float BallSpotHashYMeters => HashMarkCenterYMeters is { } center ? (float)(center - HashMarkLengthMeters / 2) : 0f;
+
+    /// <summary>
+    /// World ball Y for a named spot (<c>left</c>, <c>middle</c> or <c>right</c>) as seen by an offense attacking
+    /// <paramref name="attackSign"/>.
+    /// </summary>
+    public float HashSpotYMeters(string spot, int attackSign = 1)
+    {
+        ValidateAttackSign(attackSign);
+        return attackSign * spot switch
+        {
+            "left" => BallSpotHashYMeters,
+            "middle" or "center" => 0f,
+            "right" => -BallSpotHashYMeters,
+            _ => throw new ArgumentException("A hash spot must be left, middle or right.", nameof(spot))
+        };
+    }
 
     /// <summary>Longitudinal position in yards from the starting goal line toward the goal being attacked.</summary>
     public double YardLineXMeters(double yardsFromGoalLine, int attackSign)

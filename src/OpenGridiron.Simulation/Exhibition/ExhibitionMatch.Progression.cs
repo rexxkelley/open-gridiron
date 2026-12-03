@@ -138,6 +138,7 @@ public sealed partial class ExhibitionMatch
         _offenseFlipped = false;
         _flipUsedForSelectedPlay = false;
         _down = _progression.StartSeries(_config.Ruleset.FlyTouchbackYards, Direction(_possession)) with { IsKickoff = true };
+        _ballSpotY = 0f;
         _gameClock = _gameClock with { Running = false };
         _restartOnReady = false;
     }
@@ -277,6 +278,8 @@ public sealed partial class ExhibitionMatch
 
             _down = _progression.NextDown(start, ruling);
         }
+
+        _ballSpotY = NextBallSpotY(ruling);
 
         bool wasScrimmage = !start.IsKickoff && !start.IsTryAttempt && _pendingKick is null;
         string? completedOffenseId = _offenseId;
@@ -879,6 +882,8 @@ public sealed partial class ExhibitionMatch
             _homeFatigue?.RecoverQuarterBreak();
             _awayFatigue?.RecoverQuarterBreak();
             _down = _down with { AttackSign = Direction(_possession) };
+            // Teams change ends with the ball in the same place relative to the offense.
+            _ballSpotY = -_ballSpotY;
         }
 
         EnterSelection();
@@ -942,6 +947,16 @@ public sealed partial class ExhibitionMatch
             _score.HomeScore > _score.AwayScore ? TeamSide.Home : TeamSide.Away;
         Emit(ExhibitionEventKind.GameFinal, winner);
     }
+
+    /// <summary>
+    /// Lateral spot after a ruling. Kickoffs, tries and touchbacks start at the center; an incompletion or replayed
+    /// down returns to the previous spot; otherwise the dead-ball spot moves to the nearer hash when outside them.
+    /// </summary>
+    private float NextBallSpotY(PlayRuling ruling) =>
+        _down.IsKickoff || _down.IsTryAttempt || ruling.OutcomeKind == PlayOutcomeKind.Touchback ? 0f
+        : ruling.ReplayDown || ruling.OutcomeKind is PlayOutcomeKind.IncompletePass or PlayOutcomeKind.NoPlay ? _ballSpotY
+        : ScrimmageSpots.LateralSpot(ruling.SpotMeters.Y,
+            FieldLayout.ForScrimmage(_config.Ruleset.FieldFormat).BallSpotHashYMeters);
 
     private void OpenDriveAt(float worldX)
     {

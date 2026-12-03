@@ -1207,7 +1207,7 @@ public sealed partial class ExhibitionController : Node3D
                 if (_presentationEnabled && !snap.DownDistance.IsKickoff && _huddle is null && !_kickMeter.IsActive)
                 {
                     _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-                    _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+                    _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
                     _overviewCamera.MakeCurrent();
                 }
 
@@ -2201,7 +2201,7 @@ public sealed partial class ExhibitionController : Node3D
         else
         {
             _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
         }
 
         _overviewCamera.MakeCurrent();
@@ -2247,14 +2247,15 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        MatchSnapshot target = ExhibitionHuddleTransition.Gather(from, snap.DownDistance, fromOffense != snap.Possession);
+        MatchSnapshot target = ExhibitionHuddleTransition.Gather(from, snap.DownDistance, fromOffense != snap.Possession,
+            snap.BallSpotYMeters);
         float distance = 0;
         for (int i = 0; i < from.Players.Count; i++)
         {
             distance = Math.Max(distance, FieldPosition.Distance(from.Players[i].PositionMeters, target.Players[i].PositionMeters));
         }
 
-        Transform3D stableCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+        Transform3D stableCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
         _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
         _overviewCamera.GlobalTransform = stableCamera;
         _overviewCamera.MakeCurrent();
@@ -2396,7 +2397,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        Transform3D target = ExhibitionHuddleTransition.CameraAt(after.DownDistance);
+        Transform3D target = ExhibitionHuddleTransition.CameraAt(after.DownDistance, after.BallSpotYMeters);
         if (_playView.Camera.GlobalTransform.Origin.DistanceTo(target.Origin) > 95f)
         {
             return;
@@ -2461,7 +2462,7 @@ public sealed partial class ExhibitionController : Node3D
                 (afterPlay.ElapsedSeconds - _afterPlayCameraGlideStart) / Math.Max(0.05f, _afterPlayCameraGlideSeconds),
                 0f, 1f));
             _overviewCamera.GlobalTransform = view.Camera.GlobalTransform.InterpolateWith(
-                ExhibitionHuddleTransition.CameraAt(snap.DownDistance), progress);
+                ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters), progress);
             _overviewCamera.Fov = Mathf.Lerp(view.Camera.Fov, ExhibitionHuddleTransition.BetweenPlayFovDegrees, progress);
             _overviewCamera.MakeCurrent();
         }
@@ -2566,7 +2567,9 @@ public sealed partial class ExhibitionController : Node3D
             AttackSign: snap.DownDistance.AttackSign,
             FullField: true)
         {
-            ProtectionSlide = snap.ProtectionSlide
+            ProtectionSlide = snap.ProtectionSlide,
+            BallSpotYMeters = snap.BallSpotYMeters,
+            FieldFormat = _config.Ruleset.FieldFormat
         };
 
         _activePlayOptions = options;
@@ -2600,7 +2603,8 @@ public sealed partial class ExhibitionController : Node3D
 
         TeamSide defense = OtherTeam(snap.Possession);
         if (_defenderSelectionMatch != snap.MatchId || _defenderSelectionTeam != defense ||
-            !DefenderRepositionControl.TryCommittedAlignment(activeSnap, snap.DownDistance, _controlledDefender, out _))
+            !DefenderRepositionControl.TryCommittedAlignment(activeSnap, snap.DownDistance, _controlledDefender, out _,
+                snap.BallSpotYMeters))
         {
             _controlledDefender = new PlayerId(offensePlay.Slots.Count + 1);
             _defenderSelectionMatch = snap.MatchId;
@@ -2684,7 +2688,7 @@ public sealed partial class ExhibitionController : Node3D
             _kickPresentation?.Hide();
             _playWorldRoot?.Show();
             _gatherWithKickActors = false;
-            Transform3D breakStartCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+            Transform3D breakStartCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
             float breakDuration = ExhibitionHuddleTransition.BreakDurationSeconds(snap.PlayClock, ExhibitionMatch.TickRateHz);
             _huddle = new ExhibitionHuddleTransition(start, activeSnap, breakDuration, breakStartCamera,
                 breaking: true, carryStartVelocity: carryBreakVelocity);
@@ -2786,7 +2790,7 @@ public sealed partial class ExhibitionController : Node3D
             if (snap.Phase == ExhibitionPhase.PlaySelection && !snap.DownDistance.IsKickoff)
             {
                 _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-                _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+                _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
                 _overviewCamera.MakeCurrent();
                 return;
             }
@@ -2869,7 +2873,7 @@ public sealed partial class ExhibitionController : Node3D
     private void PresentHuddle(ExhibitionSnapshot snap, double delta)
     {
         ExhibitionHuddleTransition transition = _huddle!;
-        Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance);
+        Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
         if (transition.Complete)
         {
             if (!transition.Breaking)

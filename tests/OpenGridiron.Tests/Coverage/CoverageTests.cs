@@ -25,7 +25,7 @@ public sealed class CoverageTests(ITestOutputHelper output)
     private const float Dt = 1f / 60;
     private static readonly PlayerPhysicalProperties Physical = LocomotionProfiles.WideReceiver;
 
-    public enum Concept { Verticals, Trips, Mesh, FlatWheel, BoundaryTrips }
+    public enum Concept { Verticals, Trips, Mesh, FlatWheel, BoundaryTrips, TwoBack }
 
     [Theory]
     [InlineData("cover-1")]
@@ -268,6 +268,166 @@ public sealed class CoverageTests(ITestOutputHelper output)
         }
     }
 
+    public static TheoryData<string> Installs() =>
+    [
+        "2-man", "cover-0", "cover-1", "cover-1-bracket", "cover-1-robber", "cover-2", "cover-3-cloud",
+        "cover-3-match", "cover-3-sky", "cover-6", "fire-zone", "quarters", "tampa-2"
+    ];
+
+    // Ticks (0.25 s) a released receiver may stay unowned and outside every reachable zone window.
+    private const int ExposureBudgetTicks = 15;
+
+    [Theory]
+    [MemberData(nameof(Installs))]
+    public void EveryInstallBindsSixConceptsAndBoundsUnclaimedReleases(string install)
+    {
+        foreach (Concept concept in Enum.GetValues<Concept>())
+        {
+            var rep = new Rep(install, concept);
+            if (concept == Concept.TwoBack)
+            {
+                // I-form and pistol two-back sets: field-oriented Cover 6 calls the single-receiver field side.
+                Assert.Equal(install == "cover-6" ? new Distribution(1, 2, 2) : new Distribution(2, 1, 2),
+                    rep.Distribution);
+            }
+            var exposed = new int[rep.Receivers.Length];
+            for (int tick = 0; tick <= 90; tick++)
+            {
+                rep.Offense(tick);
+                rep.Step(tick);
+                int owned = 0;
+                foreach (DefenderDecision defender in rep.Defenders)
+                {
+                    Assert.InRange(defender.Movement.Longitudinal, -1, 1);
+                    Assert.InRange(defender.Movement.Lateral, -1, 1);
+                }
+                for (int i = 0; i < rep.Receivers.Length; i++)
+                {
+                    ReceiverDecision receiver = rep.Receivers[i];
+                    if (receiver.Owner is { } slot)
+                    {
+                        Assert.Equal(0, owned & (1 << slot));
+                        owned |= 1 << slot;
+                    }
+                    if (receiver.Uncovered) exposed[i]++;
+                }
+                rep.MoveDefense();
+            }
+            for (int i = 0; i < exposed.Length; i++)
+            {
+                ReceiverKey key = rep.Receivers[i].Key;
+                // Documented teaching costs: the committed 2-Man green-dog (D-077 item 8) and the Tampa pole's checkdown.
+                bool accepted = key == B1 && (install, concept) is ("2-man", Concept.Mesh) or
+                    ("tampa-2", Concept.Verticals or Concept.Mesh);
+                Assert.True(accepted || exposed[i] <= ExposureBudgetTicks,
+                    $"{install} {concept} {key}: uncovered {exposed[i]} ticks");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BunchRotateGivesOutsideTheFirstOutAndInsideTheFirstIn(bool bunch)
+    {
+        var rep = new Rep("cover-1", Concept.Trips,
+            edit: doc => WithExchange(doc, 1, new BunchRotate(7, 8, 5, C1, C2, C3)),
+            align: points =>
+            {
+                points[6].Y = bunch ? -8 : -16;
+                points[7].Y = -7;
+                points[9].Y = -6;
+            });
+        int? rotated = null;
+        for (int tick = 0; tick <= 30; tick++)
+        {
+            rep.Set(6, rep.Players[6].Position + new Vector2(1, 4) / 60, new Vector2(1, 4));
+            rep.Set(7, rep.Players[7].Position + new Vector2(8, 0) / 60, new Vector2(8, 0));
+            rep.Set(9, rep.Players[9].Position + new Vector2(1, -4) / 60, new Vector2(1, -4));
+            rep.Step(tick);
+            if (rep.Defenders[7].Rule.Kind == CoverageRule.Swap)
+            {
+                Assert.Null(rotated);
+                rotated = tick;
+                Assert.Equal(CoverageRule.Swap, rep.Defenders[8].Rule.Kind);
+                Assert.Equal(CoverageRule.Swap, rep.Defenders[5].Rule.Kind);
+            }
+            bool after = rotated.HasValue;
+            Assert.Equal(after ? 5 : 7, rep.Read(C1).Owner);
+            Assert.Equal(8, rep.Read(C2).Owner);
+            Assert.Equal(after ? 7 : 5, rep.Read(C3).Owner);
+            rep.MoveDefense();
+        }
+        Assert.Equal(bunch, rotated.HasValue);
+    }
+
+    private static CoverageDocument WithStunt(CoverageDocument doc, int index)
+    {
+        static Landmark Spot(double depth, double offset) => new(depth, LateralAnchor.Ball, CoverageSide.Call, offset);
+        CoverageCheck check = doc.Checks[index];
+        check = check with
+        {
+            Assignments = check.Assignments
+                .SetItem(2, new DefenderAssignment(2, new RushLane(CoverageSide.Call, RushGap.Edge, true,
+                    [Spot(0.5, 1.2), Spot(-1.3716, 4.1148)])))
+                .SetItem(3, new DefenderAssignment(3, new RushLane(CoverageSide.Call, RushGap.B, false,
+                    [Spot(-1.3716, 1.8288)]))),
+            Stunts = [new Stunt(3, 2, 20)]
+        };
+        return doc with { Checks = doc.Checks.SetItem(index, check) };
+    }
+
+    [Fact]
+    public void PairedStuntHoldsTheLooperUntilThePenetratorCrosses()
+    {
+        var rep = new Rep("cover-1", Concept.Verticals, edit: doc => WithStunt(doc, 0));
+        Vector2 jab = default;
+        for (int tick = 0; tick <= 60; tick++)
+        {
+            rep.Step(tick);
+            DefenderDecision looper = rep.Defenders[2], penetrator = rep.Defenders[3];
+            Assert.Equal(new RuleDecision(CoverageRule.Rush, RelatedSlot: 3, Gap: RushGap.Edge, Contain: true), looper.Rule);
+            Assert.Equal(RushGap.B, penetrator.Rule.Gap);
+            if (tick == 0) jab = looper.Aim;
+            if (tick < 20) Assert.Equal(jab, looper.Aim);
+            if (tick == 60) Assert.True(MathF.Abs(looper.Aim.Y) > MathF.Abs(penetrator.Aim.Y) + 2 * Yard ||
+                looper.Aim == rep.Players[0].Position, $"{looper.Aim} {penetrator.Aim}");
+            rep.MoveDefense();
+        }
+    }
+
+    [Fact]
+    public void StuntAndBunchRotateReadsDoNotAllocate()
+    {
+        var rep = new Rep("cover-1", Concept.Trips,
+            edit: doc => WithExchange(WithStunt(doc, 1), 1, new BunchRotate(7, 8, 5, C1, C2, C3)),
+            align: points =>
+            {
+                points[6].Y = -8;
+                points[7].Y = -7;
+                points[9].Y = -6;
+            });
+        for (int tick = 0; tick < 5_000; tick++) rep.Step(tick);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        for (int tick = 5_000; tick < 6_000; tick++) rep.Step(tick);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - start);
+        Assert.Equal(3, rep.Defenders[2].Rule.RelatedSlot);
+    }
+
+    [Fact]
+    public void LoaderRejectsUnboundedStuntsAndSplitBunchRotations()
+    {
+        CoverageDocument doc = CoverageLoader.Load(File.ReadAllBytes(InstallPath("cover-1")));
+        CoverageCheck check = doc.Checks[1];
+        void Rejects(string code, CoverageCheck edited) => Assert.Contains(code, Assert.Throws<InvalidDataException>(() =>
+            CoverageLoader.Validate(doc with { Checks = doc.Checks.SetItem(1, edited) })).Message);
+        Rejects("InvalidStunt", check with { Stunts = [new Stunt(3, 2, 20)] }); // single-waypoint looper
+        Rejects("InvalidStunt", check with { Stunts = [new Stunt(3, 4, 20)] }); // looper is not a rusher
+        Rejects("InvalidExchange", check with { Exchanges = [new BunchRotate(7, 8, 6, C1, C2, A1)] });
+        Rejects("InvalidExchange", check with { Exchanges = [new BunchRotate(7, 8, 8, C1, C2, C3)] });
+        CoverageLoader.Validate(doc with { Checks = doc.Checks.SetItem(1, check with { Exchanges = [new BunchRotate(7, 8, 5, C1, C2, C3)] }) });
+    }
+
     private static CoverageDocument WithExchange(CoverageDocument doc, int index, CoverageExchange exchange) =>
         doc with { Checks = doc.Checks.SetItem(index, doc.Checks[index] with { Exchanges = [exchange] }) };
 
@@ -383,6 +543,7 @@ public sealed class CoverageTests(ITestOutputHelper output)
                 new(0, 16), new(0, concept == Concept.Trips ? -3.9f : concept == Concept.BoundaryTrips ? 3.9f : 6.5f),
                 new(-4, 0)
             ];
+            if (concept == Concept.TwoBack) points[7] = new(-2.5f, 0);
             align?.Invoke(points);
             for (int i = 0; i < Players.Length; i++)
             {
@@ -428,6 +589,7 @@ public sealed class CoverageTests(ITestOutputHelper output)
             Players[i] = new CoveragePlayer(snapshot, Physical.MaxSprintSpeedMetersPerSecond);
         }
 
+        internal Distribution Distribution => _planner.Distribution;
         internal ReceiverDecision Read(ReceiverKey key) => Receivers.Single(r => r.Key == key);
         internal void Step(int tick, int protecting = 0, int inactive = 0) =>
             _planner.Step(tick, Players, new CoverageSignals(_ball, PlayRead.Pass, inactive, protecting), Defenders, Receivers);
@@ -450,6 +612,9 @@ public sealed class CoverageTests(ITestOutputHelper output)
             {
                 Vector2 velocity = (Concept, i, tick) switch
                 {
+                    (Concept.TwoBack, 7, >= 6) => new(1.4f, 6.5f),
+                    (Concept.TwoBack, 10, >= 30) => new(3.5f, -5.5f),
+                    (Concept.TwoBack, 10, _) => default,
                     (Concept.Mesh, 7, >= 9) => new(1.3f, 8),
                     (Concept.Mesh, 9, >= 9) => new(1.3f, -8),
                     (Concept.FlatWheel, 7, <= 24) => new(1.2f, -8),

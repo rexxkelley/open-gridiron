@@ -252,9 +252,27 @@ Practice and exhibition offer the 13 built-in installs as `(v2)` calls. The CLI 
 
 The live match runner stages coverage decisions from the previous committed tick. Human defender input takes precedence. Press and wall requests can initiate existing contact interactions within five yards of the line. Run fits, yards after catch, loose-ball recovery and tipped-pass pursuit use the existing scrimmage policies. Formations with no authored distribution, including some strength flips, use the base scrimmage assignments for that call.
 
+**Coverage matrix (P2-Coverage-Matrix).** A survey of the 57 base offense plays against all 13 installs found one common unauthored formation: two-back sets (I-form, strong/weak I, pistol offset, jet motion) numbered 2×1 plus two backs. Every install now has a (2, 1, 2) check derived from its 2×2 check, with the Away #2 job reading B2. Field-oriented Cover 6 also has (1, 2, 2) for two backs set to the boundary, with the Call #2 job reading B2. Remaining fallbacks are flipped 1×3, 1×2+2 and 2×3 (a deliberate weak-side call, pending owner football review), kneel, spike and kicking formations.
+
+The matrix test runs all 13 installs against six concepts (verticals, trips both ways, mesh, flat-wheel, two-back). A released receiver may stay unowned outside every reachable window for at most 15 ticks (0.25 s). Two exceptions are intentional teaching costs: the committed 2-Man green-dog (D-077) and the checkdown under the Tampa 2 pole. The fixture exposed the back swinging to the trips side against 3×1 zone checks (39–58 ticks). The trips-side curl/flat (Sky S, Cloud CB-C, fire-zone S, Cover 6 boundary CB-A) or Quarters Mike now drives a reachable back flat after the #2 flat/under reads, reducing that exposure to 0–13 ticks.
+
+Two opt-in vocabulary items are validated and tested but not authored in any install, pending owner review of D-077 items 7–8. `BunchRotate` names outside, point and inside owners of three bunched receivers on one side. Once the outside defender reads exactly one out/flat release and the inside defender a different in/under release, the outside takes the out, the inside the in and the point the other. All three change together or none do. A check's `stunts` entry pairs two rushers on one side. The looper (two or more waypoints) holds his first waypoint for 1–60 ticks, then loops behind the penetrator. Both items use the existing ownership, window and film records (`Swap`/`ExchangeDeclined`, `Rush` with the partner as related slot).
+
 Run the worked installations against C# locomotion.
 
 ```powershell
 dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~OpenGridiron.Tests.Coverage
 dotnet run --project src/OpenGridiron.Cli -c Release -- play --offense shotgun-trips-stick --defense v2-fire-zone --seed 42
+```
+
+### Eleven-player field formats
+
+The shared engine supports professional, college and high-school scrimmage hash geometry. The standard 100-yard field and 11-player roster stay in use. The two additional profiles apply their hash spots and ineligible-downfield settings within the existing game flow, whose clock, kick and competition rules are still professional-style.
+
+Pass `--format pro|college|high-school` to the CLI play command, Godot practice or the direct exhibition launch. In practice, `--hash left|middle|right` picks a starting spot. The selected format participates in play-replay identity. Coverage v2 revalidates the same 11-player assignments against the selected field geometry before use.
+
+The reference hash insets are 70 ft 9 in, 60 ft, and 53 ft 4 in, respectively. The rules profiles use the 2025 editions for the scrimmage laws. [Professional rulebook](https://media.nfl.com/content/dam/communications/Official%20Playing%20Rules/2025%20Official%20Playing%20Rules.pdf) · [NCAA rulebook](https://www.sccfoa.org/docs/2025/2025%20NCAA%20Rules%20Book.pdf) · [NFHS field diagrams](https://assets.nfhs.org/umbraco/media/4294825/2025_football_field_diagrams.pdf)
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- play --format college --hash left --offense shotgun-trips-stick --defense v2-cover-6 --seed 42
 ```

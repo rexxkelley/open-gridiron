@@ -225,8 +225,9 @@ internal static class OffenseCoordination
         // A rusher coming clean is a hot read: an aware quarterback sees him early and gets the ball out before he
         // arrives. Recognition distance grows with awareness, so a slow read still ends in a sack.
         float freeRusherSeconds = FreeRusherArrivalSeconds(previous, qb);
+        float hotAwareness = fullField ? ScrimmageCalibration.HotReadAwarenessMeters : FreeRusherAwarenessMeters;
         bool hotRusher = freeRusherSeconds <
-            (FreeRusherBaseMeters + FreeRusherAwarenessMeters * qbProfile.Awareness) / FreeRusherReferenceSpeed;
+            (FreeRusherBaseMeters + hotAwareness * qbProfile.Awareness) / FreeRusherReferenceSpeed;
         bool urgentPressure = effectivePressure < HeavyPressureMeters ||
             (pressureDist < BasePressureAlertMeters && interiorThreat > 0.65f) || hotRusher;
 
@@ -1263,7 +1264,7 @@ internal static class OffenseCoordination
     /// beyond <c>DesignedCatchX &lt;= 0</c> prevents custom backfield checkdown flats from being promoted to Read #1
     /// (D-058g).
     /// </summary>
-    private static bool IsDesignedScreenPlay(PlayDefinition offense)
+    internal static bool IsDesignedScreenPlay(PlayDefinition offense)
     {
         if (offense.Kind != PlayKind.Pass || offense.Concept != PlayConcept.Standard)
         {
@@ -1284,6 +1285,65 @@ internal static class OffenseCoordination
 
         return hasSkillScreenBlocker &&
             (CallConcepts.ClassifyOffense(offense).Concepts & OffenseConcepts.Screen) != 0;
+    }
+
+    internal static bool TryGetDesignedScreenTarget(PlayDefinition offense, out int targetSlot, out float screenSide)
+    {
+        targetSlot = -1;
+        screenSide = 0f;
+        if (!IsDesignedScreenPlay(offense))
+        {
+            return false;
+        }
+
+        PlaySlot? bestSlot = null;
+        for (int i = 0; i < offense.Assignments.Count; i++)
+        {
+            PlayAssignment assignment = offense.Assignments[i];
+            if (assignment.Slot <= 0 || assignment.Kind != AssignmentKind.PassRoute ||
+                assignment.Route != RouteKind.Flat)
+            {
+                continue;
+            }
+
+            PlaySlot? slot = FindSlot(offense, assignment.Slot);
+            if (slot is null || !slot.Eligible || DesignedCatchX(slot, assignment) > 0f)
+            {
+                continue;
+            }
+
+            if (bestSlot is null || slot.Slot < bestSlot.Slot)
+            {
+                bestSlot = slot;
+            }
+        }
+
+        if (bestSlot is null)
+        {
+            return false;
+        }
+
+        targetSlot = bestSlot.Slot;
+        if (MathF.Abs(bestSlot.AlignmentMeters.Y) > 0.1f)
+        {
+            screenSide = MathF.Sign(bestSlot.AlignmentMeters.Y);
+            return true;
+        }
+
+        for (int i = 0; i < offense.Assignments.Count; i++)
+        {
+            PlayAssignment assignment = offense.Assignments[i];
+            if (assignment.Kind == AssignmentKind.RunBlock &&
+                FindSlot(offense, assignment.Slot) is { Eligible: true } blocker &&
+                MathF.Abs(blocker.AlignmentMeters.Y) > 0.1f)
+            {
+                screenSide = MathF.Sign(blocker.AlignmentMeters.Y);
+                return true;
+            }
+        }
+
+        screenSide = 1f;
+        return true;
     }
 
     private static bool IsDesignedScreenTarget(PlayDefinition offense, PlaySlot slot, PlayAssignment assignment) =>

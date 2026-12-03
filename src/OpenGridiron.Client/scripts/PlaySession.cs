@@ -15,6 +15,8 @@ internal sealed class PlaySession
     private readonly IReadOnlyDictionary<string, PlayDefinition> _offenseDefinitions;
     private readonly IReadOnlyDictionary<string, PlayDefinition> _defenseDefinitions;
     private readonly bool _scriptedQuarterback;
+    private readonly float _ballSpotY;
+    private readonly ScrimmageFieldFormat _fieldFormat;
 
     public PlaySession(PlaySetup setup, int? maxPlaysOverride = null)
     {
@@ -24,6 +26,8 @@ internal sealed class PlaySession
         _offenseDefinitions = setup.OffenseDefinitions;
         _defenseDefinitions = setup.DefenseDefinitions;
         _scriptedQuarterback = setup.Options.ScriptedQuarterback;
+        _ballSpotY = setup.Options.BallSpotYMeters;
+        _fieldFormat = setup.Options.FieldFormat;
         BaseSeed = setup.BaseSeed;
         MaxPlays = maxPlaysOverride ?? setup.MaxPlays;
         if (OffensePool.Count == 0 || DefensePool.Count == 0 ||
@@ -194,7 +198,8 @@ internal sealed class PlaySession
         }
 
         return new PlayOptions(offense, defense, defense.Shell ?? PlayOptionsParser.ShellFor(defenseId), CurrentSeed,
-            _scriptedQuarterback);
+            _scriptedQuarterback)
+        { BallSpotYMeters = _ballSpotY, FieldFormat = _fieldFormat };
     }
 
     private static int Wrap(int value, int count) => ((value % count) + count) % count;

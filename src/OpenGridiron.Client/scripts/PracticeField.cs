@@ -29,7 +29,9 @@ internal static class PracticeField
         FieldBranding? branding = null)
     {
         var root = new Node3D { Name = "Field" };
-        var layout = new FieldLayout(field);
+        FieldLayout layout = ruleset is { FieldFormat: not ScrimmageFieldFormat.Professional }
+            ? FieldLayout.ForScrimmage(ruleset.FieldFormat)
+            : new FieldLayout(field);
         double goal = field.GoalLineXMeters;
         double end = field.EndLineXMeters;
         double side = field.SidelineYMeters;

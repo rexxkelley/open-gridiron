@@ -1836,14 +1836,16 @@ internal sealed class ContactRuntime(
                 }
             }
 
-            pressureFactor = Math.Clamp((4.2f - nearestRusherDist) / 3.0f, 0f, 1f);
+            pressureFactor = Math.Clamp(
+                (ScrimmageCalibration.PressureOnsetMeters - nearestRusherDist) / ScrimmageCalibration.PressureRampMeters,
+                0f, 1f);
         }
 
         ThrowPlan plan = Quarterback.Plan(quarterback, origin, lead, target,
             state.Pending.PlacementMeters, state.Pending.Style, state.Pending.VelocityPreference,
             _quarterback, _ball, bounds, _dt, ref rng,
             pressureFactor: pressureFactor,
-            fullFieldDispersionScale: scrimmage.HasValue ? 2.28f : 1f);
+            fullFieldDispersionScale: scrimmage.HasValue ? ScrimmageCalibration.ThrowDispersionScale : 1f);
         Quaternion orientation = FootballPhysics.Align(plan.Velocity);
         Vector3 spin = Vector3.Transform(Vector3.UnitX, orientation) * _ball.SpiralRadiansPerSecond;
         passDiag = passDiag with
@@ -2660,9 +2662,9 @@ internal sealed class ContactRuntime(
                     // Post-catch YAC carriers run at ~73% of unencumbered sprint speed while securing and reading pursuit;
                     // open-field rushers past 7m run at ~85%; RBs/QBs bursting through the LOS keep full sprint speed.
                     carrierScale = ballCaughtFromPass
-                        ? 0.73f
-                        : advance >= 7.0f
-                            ? 0.85f
+                        ? ScrimmageCalibration.AfterCatchSprintScale
+                        : advance >= ScrimmageCalibration.LongRunDepthMeters
+                            ? ScrimmageCalibration.LongRunSprintScale
                             : 1.1f;
                 }
 

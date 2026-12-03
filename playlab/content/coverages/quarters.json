@@ -475,6 +475,10 @@
                 }
               },
               {
+                "when": { "receiver": {"kind": "Backfield", "number": 1}, "cue": "Flat" },
+                "action": { "kind": "Drive", "receiver": {"kind": "Backfield", "number": 1} }
+              },
+              {
                 "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 3 }, "cue": "VerticalStem" },
                 "action": {
                   "kind": "Wall",
@@ -906,6 +910,328 @@
               },
               {
                 "when": { "receiver": { "kind": "Numbered", "side": "Away", "number": 2 }, "cue": "Flat" },
+                "and": { "receiver": { "kind": "Numbered", "side": "Away", "number": 1 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Cap",
+                  "receiver": { "kind": "Numbered", "side": "Away", "number": 1 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "slot": 10,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 14.6304, "anchor": "Hash", "side": "Call", "offsetOutwardMeters": 1.8288 },
+            "halfWidthMeters": 5.4864,
+            "eyes": "RunPass",
+            "reads": [
+              {
+                "kind": "Numbered",
+                "side": "Call",
+                "number": 2
+              }
+            ],
+            "deepLane": "CallInnerQuarter",
+            "rules": [
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Wheel" },
+                "action": {
+                  "kind": "Carry",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 2 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Carry",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 2 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Under" },
+                "and": { "receiver": { "kind": "Numbered", "side": "Call", "number": 1 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Cap",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 1 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Flat" },
+                "and": { "receiver": { "kind": "Numbered", "side": "Call", "number": 1 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Cap",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 1 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "distribution": { "callSide": 2, "awaySide": 1, "backfield": 2 },
+      "assignments": [
+        {
+          "slot": 0,
+          "job": {
+            "kind": "Rush",
+            "side": "Away",
+            "gap": "Edge",
+            "contain": true,
+            "path": [
+              {
+                "depthMeters": -1.3716,
+                "anchor": "Ball",
+                "side": "Away",
+                "offsetOutwardMeters": 4.1148
+              }
+            ]
+          }
+        },
+        {
+          "slot": 1,
+          "job": {
+            "kind": "Rush",
+            "side": "Away",
+            "gap": "B",
+            "contain": false,
+            "path": [
+              {
+                "depthMeters": -1.3716,
+                "anchor": "Ball",
+                "side": "Away",
+                "offsetOutwardMeters": 1.8288
+              }
+            ]
+          }
+        },
+        {
+          "slot": 2,
+          "job": {
+            "kind": "Rush",
+            "side": "Call",
+            "gap": "B",
+            "contain": false,
+            "path": [
+              {
+                "depthMeters": -1.3716,
+                "anchor": "Ball",
+                "side": "Call",
+                "offsetOutwardMeters": 1.8288
+              }
+            ]
+          }
+        },
+        {
+          "slot": 3,
+          "job": {
+            "kind": "Rush",
+            "side": "Call",
+            "gap": "Edge",
+            "contain": true,
+            "path": [
+              {
+                "depthMeters": -1.3716,
+                "anchor": "Ball",
+                "side": "Call",
+                "offsetOutwardMeters": 4.1148
+              }
+            ]
+          }
+        },
+        {
+          "slot": 4,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Away", "offsetOutwardMeters": -4.572 },
+            "halfWidthMeters": 8.2296,
+            "eyes": "Release",
+            "reads": [],
+            "rules": [
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 2 }, "cue": "Flat" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Backfield", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Under" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 2 }, "cue": "VerticalStem" },
+                "action": {
+                  "kind": "Wall",
+                  "receiver": { "kind": "Backfield", "number": 2 }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "slot": 5,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 7.3152, "anchor": "Hash", "side": "Call", "offsetOutwardMeters": 0 },
+            "halfWidthMeters": 4.572,
+            "eyes": "Release",
+            "reads": [
+              {
+                "kind": "Backfield",
+                "number": 1
+              }
+            ],
+            "rules": [
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 1 }, "cue": "Flat" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Backfield", "number": 1 }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "slot": 6,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 15.5448, "anchor": "Numbers", "side": "Away", "offsetOutwardMeters": -1.8288 },
+            "halfWidthMeters": 5.4864,
+            "eyes": "Release",
+            "reads": [
+              {
+                "kind": "Numbered",
+                "side": "Away",
+                "number": 1
+              }
+            ],
+            "deepLane": "AwayOuterQuarter",
+            "rules": [
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Away", "number": 1 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Carry",
+                  "receiver": { "kind": "Numbered", "side": "Away", "number": 1 },
+                  "leverage": { "position": "OutsideTop" }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "slot": 7,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 15.5448, "anchor": "Numbers", "side": "Call", "offsetOutwardMeters": -1.8288 },
+            "halfWidthMeters": 5.4864,
+            "eyes": "Release",
+            "reads": [
+              {
+                "kind": "Numbered",
+                "side": "Call",
+                "number": 1
+              }
+            ],
+            "deepLane": "CallOuterQuarter",
+            "rules": [
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 1 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Carry",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 1 },
+                  "leverage": { "position": "OutsideTop" }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "slot": 8,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 6.4008, "anchor": "Numbers", "side": "Call", "offsetOutwardMeters": -4.572 },
+            "halfWidthMeters": 8.2296,
+            "eyes": "Release",
+            "reads": [],
+            "rules": [
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "Flat" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 2 }, "cue": "Under" },
+                "action": {
+                  "kind": "Drive",
+                  "receiver": { "kind": "Backfield", "number": 2 }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }, "cue": "VerticalStem" },
+                "action": {
+                  "kind": "Wall",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 2 }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "slot": 9,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 14.6304, "anchor": "Hash", "side": "Away", "offsetOutwardMeters": 1.8288 },
+            "halfWidthMeters": 5.4864,
+            "eyes": "RunPass",
+            "reads": [
+              {
+                "kind": "Backfield",
+                "number": 2
+              }
+            ],
+            "deepLane": "AwayInnerQuarter",
+            "rules": [
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 2 }, "cue": "Wheel" },
+                "action": {
+                  "kind": "Carry",
+                  "receiver": { "kind": "Backfield", "number": 2 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 2 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Carry",
+                  "receiver": { "kind": "Backfield", "number": 2 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 2 }, "cue": "Under" },
+                "and": { "receiver": { "kind": "Numbered", "side": "Away", "number": 1 }, "cue": "Vertical" },
+                "action": {
+                  "kind": "Cap",
+                  "receiver": { "kind": "Numbered", "side": "Away", "number": 1 },
+                  "leverage": { "position": "InsideTop" }
+                }
+              },
+              {
+                "when": { "receiver": { "kind": "Backfield", "number": 2 }, "cue": "Flat" },
                 "and": { "receiver": { "kind": "Numbered", "side": "Away", "number": 1 }, "cue": "Vertical" },
                 "action": {
                   "kind": "Cap",

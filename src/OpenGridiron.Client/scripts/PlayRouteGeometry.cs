@@ -17,10 +17,10 @@ namespace OpenGridiron.Client;
 internal static class PlayRouteGeometry
 {
     /// <summary>The same translation and half-turn the authority applies to play-local points.</summary>
-    internal readonly record struct Frame(float LineOfScrimmageXMeters, int AttackSign)
+    internal readonly record struct Frame(float LineOfScrimmageXMeters, int AttackSign, float BallSpotYMeters = 0f)
     {
         internal NumericsVector3 ToWorld(NumericsVector3 playLocal) => new(
-            LineOfScrimmageXMeters + AttackSign * playLocal.X, AttackSign * playLocal.Y, playLocal.Z);
+            LineOfScrimmageXMeters + AttackSign * playLocal.X, BallSpotYMeters + AttackSign * playLocal.Y, playLocal.Z);
 
         internal NumericsVector3 Offset(NumericsVector3 playLocalOffset) => new(
             AttackSign * playLocalOffset.X, AttackSign * playLocalOffset.Y, playLocalOffset.Z);
@@ -29,7 +29,7 @@ internal static class PlayRouteGeometry
     internal static Frame For(PlayOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return new Frame(options.LineOfScrimmageXMeters, options.AttackSign);
+        return new Frame(options.LineOfScrimmageXMeters, options.AttackSign, options.BallSpotYMeters);
     }
 
     /// <summary>World point of one authored play-local offset (ground elevation preserved).</summary>
@@ -212,7 +212,7 @@ internal static class PlayRouteGeometry
                     {
                         AlignmentMeters = new NumericsVector2(
                             (position.X - frame.LineOfScrimmageXMeters) * frame.AttackSign,
-                            position.Y * frame.AttackSign)
+                            (position.Y - frame.BallSpotYMeters) * frame.AttackSign)
                     }
                     : slot)]
         };

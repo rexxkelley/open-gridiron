@@ -298,6 +298,40 @@ dotnet run --project src/OpenGridiron.Cli -c Release -- exhibition-batch --games
 
 [Football fidelity calibration measured with this export](milestones/M6-football-fidelity-calibration.md).
 
+## P2 matchup report (`calibrate`)
+
+`calibrate` runs a deterministic 11v11 batch sweep across `--offense-pool` and `--defense-pool` (or all 13 built-in Coverage v2 installs via `--coverage-v2`) through `PlayDrill` and derives all metrics from committed snapshots, events, and `DiagnosticRead` observations.
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- calibrate --seeds 40 --base-seed 1000 --paired-seeds --offense-pool shotgun-slants,shotgun-verticals,shotgun-trips-stick --coverage-v2 --json
+dotnet run --project src/OpenGridiron.Cli -c Release -- calibrate --seeds 20 --paired-seeds --offense-pool shotgun-trips-stick --defense-pool v2-cover-1,v2-cover-3-match,v2-quarters --hash left --los-yards 75 --down 3 --yards-to-gain 7 --replays-dir $env:TEMP/matchup-replays --json
+```
+
+### Bounded options
+
+- `--seeds N` (`1..500`, default `40`), `--base-seed N` (default `1000`), `--paired-seeds` (reuse `[baseSeed, baseSeed + seeds - 1]` across every matchup cell; default advances per cell; total repetitions `<= 20,000`).
+- `--offense-pool a,b,...` (`1..16` play IDs), `--defense-pool x,y,...` (`1..16` legacy `.defense.json` or `v2-*` Coverage v2 install IDs), or `--coverage-v2` (all 13 built-in `v2-*` installs; mutually exclusive with `--defense-pool`).
+- `--ability-profile default|elite-offense|elite-defense|mismatch-wr-cb|weak-ol`, `--strength-call auto|flip`, `--protection-slide none|left|right|center`, `--diagnostics` (hash-neutral decision reasons).
+- Opt-in field conditioning (default preserves center/legacy behavior): `--hash center|left|right`, `--los-yards <1..99>` (enables full-field scrimmage), `--attack-sign 1|-1`, `--full-field`.
+- Situation thresholds: `--down <1..4>` (default `1`), `--yards-to-gain <1..99>` (default `10`).
+- Output: `--json`, `--output <file>`, `--replays-dir <dir>` (exports up to 3 representative `opengridiron.play-replay` v1 tapes per cell—`median`, `best-offense`, `best-defense`—verifiable via `play-verify`; bounded to `<= 384` replays).
+
+### Metrics and reproducibility
+
+- **Coverage v2 transparency**: each matchup reports `defenseSource` (`coverage-v2` or `playbook`), `coverageV2Active`, bound `coverageDistribution` (for example `3x1+1`), `coverageInstallDigest`, and `CallClassification` labels (`offenseFamily`/`offenseConcepts`, `coverageFamily`/`coverageLook`). Unauthored distributions report `coverageV2Active=false` when falling back to base scrimmage assignments.
+- **Outcomes (`outcomes`)**: `successRate` uses the film rule (`40%` of `--yards-to-gain` on 1st down, `60%` on 2nd, `100%` on 3rd/4th; offensive TDs always succeed, turnovers never do); `explosiveRate` counts non-turnover plays `>= 10` yd (run/scramble) or `>= 20` yd (completion); `negativeRate` counts turnovers, sacks, or `netYards < 0`.
+- **Target share & separation (`targetShare`)**: `byRead` aggregates throws by `DiagnosticRead` progression number (`read-1`..`read-5`), `checkdown`, or `unknown` (when no `DiagnosticRead` was emitted) with target share, completion rate, YPA, and release/arrival separation; `bySlot` adds `availableSeparationAtRelease` across all eligible offensive receivers at throw release.
+- **Timing & paired deltas**: `timeToThrow`, `timeToPressure`, `pocketDuration`, and `completionByPressure` use 60 Hz tick timings and the `2.25 m` pressure threshold. With `--paired-seeds` and multiple defenses, `pairedBaseline` reports descriptive per-seed differences against `defensePool[0]` (`netYardsDelta` distribution and rate deltas) without claiming statistical equivalence or causation.
+- **Representative replays (`representatives`)**: each matchup includes up to 3 distinct representative seeds with `finalHash`, a single-rep `calibrateCommand`, a `playCommand` (when using `play`-compatible defaults), and `replayFile` (when `--replays-dir` is supplied).
+
+## P2-Hash ball spots (`play --hash`)
+
+`play --hash left|middle|right` (also `center`) spots the ball on the inbound edge of the professional hash marks
+(`±2.8194 m`, 70'9" from each sideline, D-022) and runs a midfield full-field scrimmage. Omitting `--hash` or
+passing `middle` keeps the legacy centered drill, digest and hashes. Godot practice accepts the same `--hash`
+option. Exhibition games spot each snap authoritatively: a dead ball outside the hashes moves to the nearer hash,
+incompletions and replayed downs keep the previous spot, and kickoffs, tries and touchbacks start in the middle.
+
 ## Limitations and integration needs
 
 - The scenario can use the seeded drill or an installed authored roster. Formation changes and other football actions are future work.

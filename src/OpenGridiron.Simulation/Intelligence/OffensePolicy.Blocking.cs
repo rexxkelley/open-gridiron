@@ -17,6 +17,11 @@ internal static partial class OffensePolicy
     private const float RunDriveEffort = 0.85f;
     private const int DrawPassSetTicks = 14;
     private const int ZoneClimbTick = 19;
+    private const int ScreenTackleSellTicks = 42;
+    private const int ScreenInteriorFreeReleaseTicks = 22;
+    private const float ScreenLeadReachMeters = 13.0f;
+    private const float ScreenAlleyHalfWidthMeters = 9.0f;
+    private const float ScreenLeadSideClampMeters = 21.5f;
     internal const int CheckReleaseTicks = 42;
 
     // How long after the check window a back who has not released still picks up a delayed rusher.
@@ -57,6 +62,7 @@ internal static partial class OffensePolicy
         bool hasLead = HasLeadBack(offense);
         bool isOutsideRun = offense.Kind == PlayKind.Run && !hasLead && MathF.Abs(runLane.Y) > 2.5f;
         bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
+        ScreenContext screen = ResolveScreen(offense, previous, quarterback);
 
         Span<int> opponents = stackalloc int[OpponentCount];
         Span<Vector2> opponentPositions = stackalloc Vector2[OpponentCount];
@@ -79,6 +85,8 @@ internal static partial class OffensePolicy
         blockers.Clear();
         Span<AssignmentKind> kinds = stackalloc AssignmentKind[OffenseSlotCount];
         kinds.Clear();
+        Span<bool> screenLead = stackalloc bool[OffenseSlotCount];
+        screenLead.Clear();
 
         foreach (PlayAssignment assignment in offense.Assignments)
         {
@@ -88,9 +96,18 @@ internal static partial class OffensePolicy
             }
 
             int slot = assignment.Slot;
-            blockers[slot] = true;
-            kinds[slot] = assignment.Kind;
             PlaySlot slotDef = FindSlot(offense, slot)!;
+            if (IsScreenStagingLineman(screen, slotDef, assignment.Kind, previous, previous.Tick.Value))
+            {
+                // Designed screen OL release: slip off the rush after the brief sell and stage behind the line.
+                continue;
+            }
+
+            bool isScreenLead = IsScreenLeadBlocker(screen, slotDef, assignment.Kind);
+            bool isPreReleaseSkillScreen = IsPreReleaseSkillScreenBlocker(screen, slotDef, assignment.Kind);
+            blockers[slot] = true;
+            kinds[slot] = isScreenLead ? AssignmentKind.RunBlock : assignment.Kind;
+            screenLead[slot] = isScreenLead;
             Vector2 anchor = slotDef.AlignmentMeters;
             Vector2 position = Planar(RequirePlayer(previous, slot + 1));
             bool lead = slotDef.Role == PositionRole.Fullback && hasLead;
@@ -107,7 +124,29 @@ internal static partial class OffensePolicy
                 float distance = Vector2.Distance(position, opponent);
                 float laneOffset = MathF.Abs(anchor.Y - opponent.Y);
 
-                if (assignment.Kind == AssignmentKind.PassProtect)
+                if (isScreenLead)
+                {
+                    float alleyDist = MathF.Abs(opponent.Y - screen.AlleyY);
+                    if (distance <= ScreenLeadReachMeters &&
+                        opponent.X >= screen.TargetPosition.X - 1.5f &&
+                        opponent.X <= MathF.Max(screen.TargetPosition.X + 18f, 14f) &&
+                        alleyDist <= ScreenAlleyHalfWidthMeters)
+                    {
+                        float carrierDist = Vector2.Distance(screen.TargetPosition, opponent);
+                        float laneBias = MathF.Abs(ScreenLeadLaneY(screen, slotDef) - opponent.Y) * 0.35f;
+                        costs[slot * OpponentCount + defender] =
+                            distance + 0.45f * alleyDist + 0.35f * carrierDist + laneBias;
+                    }
+                }
+                else if (isPreReleaseSkillScreen)
+                {
+                    float alleyDist = MathF.Abs(opponent.Y - screen.AlleyY);
+                    if (distance <= 6.0f && opponent.X is >= -2.5f and <= 1.2f && alleyDist <= 3.5f)
+                    {
+                        costs[slot * OpponentCount + defender] = distance + 0.50f * alleyDist;
+                    }
+                }
+                else if (assignment.Kind == AssignmentKind.PassProtect)
                 {
                     float pressureDistance = Vector2.Distance(quarterbackPosition, opponent);
                     Vector2 toQb = quarterbackPosition - opponent;
@@ -170,15 +209,18 @@ internal static partial class OffensePolicy
                 int slot = engagement.Blocker.Value - 1;
                 int defender = opponents[..count].IndexOf(engagement.Defender.Value);
                 if (slot is > 0 and < OffenseSlotCount && blockers[slot] &&
-                    defender >= 0 && !claimed[defender] && targets[slot] == 0)
+                    defender >= 0 && !claimed[defender] && targets[slot] == 0 &&
+                    (!screenLead[slot] || float.IsFinite(costs[slot * OpponentCount + defender])))
                 {
                     targets[slot] = engagement.Defender.Value;
                     claimed[defender] = true;
                     if (!reasons.IsEmpty)
                     {
-                        reasons[slot] = kinds[slot] == AssignmentKind.PassProtect
-                            ? DecisionReason.PassSetAnchor
-                            : isOutsideRun ? DecisionReason.RunReachSeal : DecisionReason.RunDriveBlock;
+                        reasons[slot] = screenLead[slot]
+                            ? DecisionReason.RunPullLead
+                            : kinds[slot] == AssignmentKind.PassProtect
+                                ? DecisionReason.PassSetAnchor
+                                : isOutsideRun ? DecisionReason.RunReachSeal : DecisionReason.RunDriveBlock;
                     }
                 }
             }
@@ -224,9 +266,11 @@ internal static partial class OffensePolicy
             claimed[bestDefender] = true;
             if (!reasons.IsEmpty)
             {
-                reasons[bestSlot] = kinds[bestSlot] == AssignmentKind.PassProtect
-                    ? DecisionReason.PassSetAnchor
-                    : isOutsideRun ? DecisionReason.RunReachSeal : DecisionReason.RunDriveBlock;
+                reasons[bestSlot] = screenLead[bestSlot]
+                    ? DecisionReason.RunPullLead
+                    : kinds[bestSlot] == AssignmentKind.PassProtect
+                        ? DecisionReason.PassSetAnchor
+                        : isOutsideRun ? DecisionReason.RunReachSeal : DecisionReason.RunDriveBlock;
             }
         }
 
@@ -235,7 +279,7 @@ internal static partial class OffensePolicy
         // dangerous interior defender instead of standing idle!
         for (int slot = 1; slot < OffenseSlotCount; slot++)
         {
-            if (!blockers[slot] || targets[slot] != 0)
+            if (!blockers[slot] || targets[slot] != 0 || screenLead[slot])
             {
                 continue;
             }
@@ -830,7 +874,8 @@ internal static partial class OffensePolicy
         bool protection = kind == AssignmentKind.PassProtect;
         bool blitzPickup = kind == AssignmentKind.CheckRelease;
         bool isPassBlock = protection || blitzPickup;
-        Vector2 qbPos = Planar(RequirePlayer(previous, 1));
+        PlayerSnapshot quarterback = RequirePlayer(previous, 1);
+        Vector2 qbPos = Planar(quarterback);
         Vector2 carrierPos = Planar(Carrier(previous));
         Vector2 runLane = RunLane(offense);
         bool handoffRun = OffenseCoordination.HandoffSlot(offense) > 0;
@@ -841,6 +886,67 @@ internal static partial class OffensePolicy
         bool lead = slotDef.Role == PositionRole.Fullback && hasLead;
 
         PlayerSnapshot? defender = targetId > 0 ? FindPlayer(previous, targetId) : null;
+        ScreenContext screen = ResolveScreen(offense, previous, quarterback);
+        if (screen.Active)
+        {
+            if (IsScreenStagingLineman(screen, slotDef, kind, previous, tick))
+            {
+                // Stage laterally toward the screen alley behind the line of scrimmage so the OL stays within
+                // pro ineligible-downfield tolerance until the pass is released.
+                aimPoint = ScreenStagePoint(screen, slotDef);
+                reason = DecisionReason.RunPullLead;
+                MoveIntent stageMove = Seek(position, aimPoint);
+                return new PlayIntent(stageMove with { Sprint = false, KeepFacing = false }, default);
+            }
+
+            if (IsPreReleaseSkillScreenBlocker(screen, slotDef, kind))
+            {
+                if (defender is null)
+                {
+                    aimPoint = ScreenStagePoint(screen, slotDef);
+                    reason = DecisionReason.RunPullLead;
+                    MoveIntent stageMove = Seek(position, aimPoint);
+                    return new PlayIntent(stageMove with { Sprint = false, KeepFacing = false }, default);
+                }
+
+                Vector2 preOpponent = Planar(defender);
+                aimPoint = new Vector2(MathF.Min(preOpponent.X - 0.45f, 0.50f),
+                    preOpponent.Y - screen.Side * 0.35f);
+                reason = DecisionReason.RunPullLead;
+                MoveIntent preMove = Seek(position, aimPoint);
+                ContactIntent preContact = Vector2.DistanceSquared(position, preOpponent) <= BlockContactMeters * BlockContactMeters
+                    ? ContactIntent.Block(defender.PlayerId, RunDriveEffort)
+                    : default;
+                return new PlayIntent(preMove with { Sprint = false, KeepFacing = false }, preContact);
+            }
+
+            if (IsScreenLeadBlocker(screen, slotDef, kind))
+            {
+                float laneY = Math.Clamp(ScreenLeadLaneY(screen, slotDef), -ScreenLeadSideClampMeters, ScreenLeadSideClampMeters);
+                if (defender is null)
+                {
+                    aimPoint = new Vector2(MathF.Max(screen.TargetPosition.X + 4.5f, 2.5f), laneY);
+                    reason = DecisionReason.RunPullLead;
+                    MoveIntent climb = Seek(position, aimPoint);
+                    return new PlayIntent(climb with { KeepFacing = false }, default);
+                }
+
+                Vector2 leadOpponent = Planar(defender);
+                Vector2 leadOppVel = new(defender.VelocityMetersPerSecond.X, defender.VelocityMetersPerSecond.Y);
+                Vector2 intercept = leadOpponent + leadOppVel * 0.14f;
+                Vector2 fromCarrier = intercept - screen.TargetPosition;
+                Vector2 shieldDir = fromCarrier.LengthSquared() > 0.01f
+                    ? -Vector2.Normalize(fromCarrier)
+                    : -Vector2.UnitX;
+                aimPoint = intercept + shieldDir * 0.45f;
+                reason = DecisionReason.RunPullLead;
+                MoveIntent leadMove = Seek(position, aimPoint);
+                ContactIntent leadContact = Vector2.DistanceSquared(position, leadOpponent) <= BlockContactMeters * BlockContactMeters
+                    ? ContactIntent.Block(defender.PlayerId, RunDriveEffort)
+                    : default;
+                return new PlayIntent(leadMove with { KeepFacing = false }, leadContact);
+            }
+        }
 
         // Parabolic pocket set depth by OL position (creates authentic half-moon pocket!) adjusted for the slide.
         Vector2 pocketLandmark = PocketSetLandmark(slotDef, anchor);
@@ -1052,4 +1158,114 @@ internal static partial class OffensePolicy
 
         return new Vector2(0f, alignment.Y);
     }
+
+    private readonly record struct ScreenContext(
+        bool Active,
+        int TargetSlot,
+        float Side,
+        Vector2 TargetPosition,
+        float AlleyY,
+        bool BallPreparing,
+        bool BallReleased,
+        bool LeadPhaseActive);
+
+    private static ScreenContext ResolveScreen(
+        PlayDefinition offense, MatchSnapshot previous, PlayerSnapshot quarterback)
+    {
+        if (!OffenseCoordination.TryGetDesignedScreenTarget(offense, out int targetSlot, out float side))
+        {
+            return default;
+        }
+
+        var targetId = new PlayerId(targetSlot + 1);
+        PlayerSnapshot? targetPlayer = FindPlayer(previous, targetId.Value);
+        if (targetPlayer is null)
+        {
+            return default;
+        }
+
+        Vector2 targetPos = Planar(targetPlayer);
+        BallPhase phase = previous.Passing?.Ball.Phase ?? BallPhase.Possessed;
+        PlayerId? owner = previous.Passing?.Ball.Owner;
+        bool ballPreparing = phase == BallPhase.Preparing && owner == quarterback.PlayerId;
+        bool ballReleased = phase is BallPhase.InFlight or BallPhase.Loose or BallPhase.Grounded ||
+            (owner is { } holder && holder != quarterback.PlayerId);
+        bool leadPhaseActive = (phase == BallPhase.InFlight &&
+            (previous.Passing?.Diagnostics.Target is null || previous.Passing.Diagnostics.Target == targetId)) ||
+            owner == targetId;
+        float alleyY = targetPos.Y * side > 1.5f ? targetPos.Y : side * 5.2f;
+        return new ScreenContext(true, targetSlot, side, targetPos, alleyY, ballPreparing, ballReleased, leadPhaseActive);
+    }
+
+    private static bool IsScreenLeadLineman(PlaySlot slotDef, float screenSide) =>
+        slotDef.Role == PositionRole.Center ||
+        (slotDef.Role is PositionRole.Guard or PositionRole.Tackle && slotDef.AlignmentMeters.Y * screenSide > 0f);
+
+    private static bool IsScreenStagingLineman(
+        in ScreenContext screen, PlaySlot slotDef, AssignmentKind kind, MatchSnapshot previous, long tick)
+    {
+        if (!screen.Active || screen.BallReleased || kind != AssignmentKind.PassProtect ||
+            !IsScreenLeadLineman(slotDef, screen.Side))
+        {
+            return false;
+        }
+
+        if (screen.BallPreparing)
+        {
+            return true;
+        }
+
+        if (slotDef.Role == PositionRole.Tackle)
+        {
+            return tick >= ScreenTackleSellTicks;
+        }
+
+        if (tick < ScreenInteriorFreeReleaseTicks || IsEngagedBlocker(previous, slotDef.Slot))
+        {
+            return false;
+        }
+
+        Vector2 pos = Planar(RequirePlayer(previous, slotDef.Slot + 1));
+        PlayerSnapshot quarterback = RequirePlayer(previous, 1);
+        foreach (PlayerSnapshot defender in previous.Players)
+        {
+            if (defender.TeamId == quarterback.TeamId)
+            {
+                continue;
+            }
+
+            Vector2 opp = Planar(defender);
+            if (opp.X <= 2.5f && MathF.Abs(opp.Y - pos.Y) <= 1.35f && Vector2.Distance(pos, opp) <= 3.0f)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsPreReleaseSkillScreenBlocker(
+        in ScreenContext screen, PlaySlot slotDef, AssignmentKind kind) =>
+        screen.Active && !screen.BallReleased && kind == AssignmentKind.RunBlock && slotDef.Eligible;
+
+    private static bool IsScreenLeadBlocker(in ScreenContext screen, PlaySlot slotDef, AssignmentKind kind) =>
+        screen.Active && screen.LeadPhaseActive &&
+        ((kind == AssignmentKind.RunBlock && slotDef.Eligible) ||
+         (kind == AssignmentKind.PassProtect && IsScreenLeadLineman(slotDef, screen.Side)));
+
+    private static Vector2 ScreenStagePoint(in ScreenContext screen, PlaySlot slotDef) => slotDef.Role switch
+    {
+        PositionRole.Tackle => new Vector2(-0.55f, screen.Side * 5.8f),
+        PositionRole.Guard => new Vector2(-0.85f, screen.Side * 4.2f),
+        PositionRole.Center => new Vector2(-1.10f, screen.Side * 2.5f),
+        _ => new Vector2(-0.25f, screen.Side * MathF.Max(MathF.Abs(slotDef.AlignmentMeters.Y) + 0.8f, 5.8f))
+    };
+
+    private static float ScreenLeadLaneY(in ScreenContext screen, PlaySlot slotDef) => slotDef.Role switch
+    {
+        PositionRole.Tackle => screen.AlleyY + screen.Side * 0.7f,
+        PositionRole.Guard => screen.AlleyY - screen.Side * 0.5f,
+        PositionRole.Center => screen.AlleyY - screen.Side * 1.8f,
+        _ => screen.AlleyY + screen.Side * 1.8f
+    };
 }

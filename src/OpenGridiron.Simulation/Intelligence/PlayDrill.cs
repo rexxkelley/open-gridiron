@@ -113,8 +113,15 @@ public static class PlayDrill
                 DigestJsonOptions)
             : string.Empty;
         string field = options.UsesFullField
-            ? string.Create(CultureInfo.InvariantCulture, $"|scrimmage-v1|{options.LineOfScrimmageXMeters:R}|{options.AttackSign}")
+            ? string.Create(CultureInfo.InvariantCulture,
+                $"|scrimmage-v1|{options.LineOfScrimmageXMeters:R}|{options.AttackSign}|{ScrimmageCalibration.ProfileId}")
             : string.Empty;
+        string ballSpot = options.BallSpotYMeters == 0f
+            ? string.Empty
+            : string.Create(CultureInfo.InvariantCulture, $"|ball-spot-v1|{options.BallSpotYMeters:R}");
+        string fieldFormat = options.FieldFormat == ScrimmageFieldFormat.Professional
+            ? string.Empty
+            : $"|field-format-v1|{options.FieldFormat}";
         string strength = options.DefensiveStrengthCall == DefensiveStrengthCall.Auto
             ? string.Empty
             : $"|strength-call-v1|{options.DefensiveStrengthCall}";
@@ -129,7 +136,8 @@ public static class PlayDrill
             ? "|coverage-v2-live-1|" + install.Digest
             : string.Empty;
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
-            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, strength, slide, reposition, coverage)));
+            string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, ballSpot, fieldFormat,
+                strength, slide, reposition, coverage)));
         return Convert.ToHexStringLower(bytes);
     }
 
@@ -137,7 +145,7 @@ public static class PlayDrill
     {
         RoleAbilityProfiles.ResolvedRoster resolved = RoleAbilityProfiles.Resolve(options);
         int offenseCount = options.Offense.Slots.Count;
-        var frame = new ScrimmageFrame(options.LineOfScrimmageXMeters, options.AttackSign);
+        var frame = ScrimmageFrame.For(options);
         var roster = new PlayerInitialization[resolved.Slots.Length];
         for (int slot = 0; slot < roster.Length; slot++)
         {

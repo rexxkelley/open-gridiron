@@ -191,7 +191,7 @@ public static class DefensiveStrength
     {
         state = Resolve(options.Offense, options.Defense, options.DefensiveStrengthCall);
         PlayDefinition aligned;
-        if (CoveragePlaybook.Resolve(options.Defense.Id) is { } install)
+        if (CoveragePlaybook.Resolve(options.Defense.Id, options.FieldFormat) is { } install)
         {
             PlayDefinition? coverage = CoveragePlaybook.Align(install, options, out CoverageFormation? formation);
             if (formation is not null)
@@ -219,7 +219,7 @@ public static class DefensiveStrength
         // cannot be negated by a mirrored front. It changes alignment only; assignments stay authored.
         return options.DefenderAlignmentOverride is { } reposition
             ? PreSnapReposition.Apply(options.Offense, aligned, reposition,
-                options.LineOfScrimmageXMeters, options.AttackSign)
+                options.LineOfScrimmageXMeters, options.AttackSign, options.BallSpotYMeters)
             : aligned;
     }
 

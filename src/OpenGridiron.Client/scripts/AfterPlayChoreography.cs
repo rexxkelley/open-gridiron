@@ -489,6 +489,9 @@ internal sealed class AfterPlayChoreography
         float limit = (float)FieldDimensions.Reference.EndLineXMeters - 2.5f;
         float nextOffense = Math.Clamp(spot - nextSign * 6.9f, -limit, limit);
         float nextDefense = Math.Clamp(spot + nextSign * 5.0f, -limit, limit);
+        // Approximate next lateral spot (dead ball moved inside the hashes); the huddle break settles the exact one.
+        float hash = FieldLayout.Reference.BallSpotHashYMeters;
+        float lateral = float.IsFinite(setup.SpotMeters.Y) ? Math.Clamp(setup.SpotMeters.Y, -hash, hash) : 0f;
 
         var groundedTracks = _tracks.Where(static track => track.GetUpAt >= 0)
             .OrderBy(static track => track.GetUpAt)
@@ -509,7 +512,7 @@ internal sealed class AfterPlayChoreography
             int slot = playOffense ? track.Whistle.PlayerId.Value - 1 : track.Whistle.PlayerId.Value - setup.OffenseSlots - 1;
             float angle = slot * MathF.Tau / 11 + 0.4f * (Hash01(setup.Seed, track.Whistle.PlayerId.Value, 3) - 0.5f);
             float radius = 3.2f + 0.8f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 4);
-            track.Target = new FieldPoint(centerX + radius * MathF.Cos(angle), radius * MathF.Sin(angle), 0);
+            track.Target = new FieldPoint(centerX + radius * MathF.Cos(angle), lateral + radius * MathF.Sin(angle), 0);
             track.WalkSpeed = 1.25f + 0.45f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 5);
             float walkBeat = pileWalkSlots.TryGetValue(track.Whistle.PlayerId, out int rank)
                 ? 0.08f * MathF.Min(3, rank)

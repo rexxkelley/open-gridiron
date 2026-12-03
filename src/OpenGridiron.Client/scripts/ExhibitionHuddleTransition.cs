@@ -60,13 +60,14 @@ internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnaps
     public static float LineX(DownDistanceState down) =>
         (float)((down.LineOfScrimmageYardsFromOwnGoal - 50.0) * FootballUnits.MetersPerYard * down.AttackSign);
 
-    public static MatchSnapshot Gather(MatchSnapshot roster, DownDistanceState down, bool rolesSwapped)
+    public static MatchSnapshot Gather(MatchSnapshot roster, DownDistanceState down, bool rolesSwapped,
+        float ballSpotYMeters = 0f)
     {
         int direction = down.AttackSign;
         float line = LineX(down);
         float limit = (float)FieldDimensions.Reference.EndLineXMeters - 2.5f;
-        var offense = new FieldPoint(Math.Clamp(line - direction * 6.9f, -limit, limit), 0, 0);
-        var defense = new FieldPoint(Math.Clamp(line + direction * 5.0f, -limit, limit), 0, 0);
+        var offense = new FieldPoint(Math.Clamp(line - direction * 6.9f, -limit, limit), ballSpotYMeters, 0);
+        var defense = new FieldPoint(Math.Clamp(line + direction * 5.0f, -limit, limit), ballSpotYMeters, 0);
         var players = new PlayerSnapshot[roster.Players.Count];
         for (int i = 0; i < players.Length; i++)
         {
@@ -113,12 +114,13 @@ internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnaps
     /// Stable behind-offense between-play camera framing both huddles and the line of scrimmage cleanly
     /// above the bottom play-caller panel with zero orbit or lateral swing.
     /// </summary>
-    public static Transform3D CameraAt(DownDistanceState down)
+    public static Transform3D CameraAt(DownDistanceState down, float ballSpotYMeters = 0f)
     {
         int direction = down.AttackSign < 0 ? -1 : 1;
         float line = LineX(down);
-        Vector3 focus = new(line - direction * 3.8f, -1.0f, 0f);
-        Vector3 position = new(line - direction * 20.0f, 9.4f, 0f);
+        // Godot Z is negative simulation Y (ADR-019), so the shot stays behind the ball on either hash.
+        Vector3 focus = new(line - direction * 3.8f, -1.0f, -ballSpotYMeters);
+        Vector3 position = new(line - direction * 20.0f, 9.4f, -ballSpotYMeters);
         return new Transform3D(Basis.Identity, position).LookingAt(focus, Vector3.Up);
     }
 

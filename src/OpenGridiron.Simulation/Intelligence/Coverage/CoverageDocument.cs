@@ -59,7 +59,8 @@ internal sealed record CoverageCheck(
     Distribution Distribution, ImmutableArray<DefenderAssignment> Assignments,
     ImmutableArray<CoverageExchange> Exchanges = default,
     ImmutableArray<PressureReplacement> PressureReplacements = default,
-    ImmutableArray<SharedDeep> SharedDeep = default);
+    ImmutableArray<SharedDeep> SharedDeep = default,
+    ImmutableArray<Stunt> Stunts = default);
 
 internal sealed record DefenderAssignment(byte Slot, Job Job);
 
@@ -120,12 +121,22 @@ internal sealed record Drive(ReceiverKey Receiver) : MatchAction(Receiver);
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(HandOff), "HandOff")]
 [JsonDerivedType(typeof(Swap), "Swap")]
+[JsonDerivedType(typeof(BunchRotate), "BunchRotate")]
 internal abstract record CoverageExchange(RouteRead When);
 
 internal sealed record HandOff(byte FromSlot, byte ToSlot, RouteRead When) : CoverageExchange(When);
 internal sealed record Swap(
     byte FirstSlot, byte SecondSlot, ReceiverKey FirstReceiver, ReceiverKey SecondReceiver,
     RouteRead When, bool RequireBunch) : CoverageExchange(When);
+
+// Three-way bunch exchange: outside takes the first out, inside the first in, the point keeps the other.
+internal sealed record BunchRotate(
+    byte OutsideSlot, byte PointSlot, byte InsideSlot,
+    ReceiverKey OutsideReceiver, ReceiverKey PointReceiver, ReceiverKey InsideReceiver)
+    : CoverageExchange(new RouteRead(PointReceiver, RouteCue.Release));
+
+// Paired stunt: the looper jabs at his first waypoint until the delay elapses, then loops behind the penetrator.
+internal sealed record Stunt(byte PenetratorSlot, byte LooperSlot, ushort DelayTicks);
 
 internal sealed record PressureReplacement(byte BlitzerSlot, byte DropperSlot, ReceiverKey HotRead);
 internal sealed record SharedDeep(byte FirstSlot, byte SecondSlot, string Reason);

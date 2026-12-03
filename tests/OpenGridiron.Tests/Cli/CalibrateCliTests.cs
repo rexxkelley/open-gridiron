@@ -464,6 +464,327 @@ public sealed class CalibrateCliTests
         }
     }
 
+    [Fact]
+    public void Calibrate_PairedSeedsReuseIdenticalSeedWindowAndEmitBaselineDeltas()
+    {
+        CliRun run = Run(
+            "calibrate",
+            "--seeds", "3",
+            "--base-seed", "7000",
+            "--paired-seeds",
+            "--offense-pool", "shotgun-slants,shotgun-verticals",
+            "--defense-pool", "v2-cover-1,v2-quarters",
+            "--json");
+
+        Assert.Equal(CliExitCodes.Success, run.ExitCode);
+        Assert.Equal(string.Empty, run.Stderr);
+
+        JsonElement report = run.Json();
+        JsonElement request = report.GetProperty("request");
+        Assert.True(request.GetProperty("pairedSeeds").GetBoolean());
+        Assert.Equal("center", request.GetProperty("hash").GetString());
+        Assert.Equal(0.0, request.GetProperty("ballSpotYMeters").GetDouble(), 6);
+
+        JsonElement matchups = report.GetProperty("matchups");
+        Assert.Equal(4, matchups.GetArrayLength());
+        foreach (JsonElement matchup in matchups.EnumerateArray())
+        {
+            Assert.Equal(7000UL, matchup.GetProperty("seedStart").GetUInt64());
+            Assert.Equal(7002UL, matchup.GetProperty("seedEnd").GetUInt64());
+        }
+
+        Assert.False(matchups[0].TryGetProperty("pairedBaseline", out _));
+        JsonElement paired = matchups[1].GetProperty("pairedBaseline");
+        Assert.Equal("v2-cover-1", paired.GetProperty("baselineDefense").GetString());
+        Assert.Equal(3, paired.GetProperty("pairedSeeds").GetInt32());
+        Assert.Equal(3, paired.GetProperty("netYardsDelta").GetProperty("count").GetInt32());
+
+        double expectedMeanDelta =
+            matchups[1].GetProperty("summary").GetProperty("netYards").GetProperty("mean").GetDouble() -
+            matchups[0].GetProperty("summary").GetProperty("netYards").GetProperty("mean").GetDouble();
+        Assert.Equal(expectedMeanDelta, paired.GetProperty("netYardsDelta").GetProperty("mean").GetDouble(), 6);
+        Assert.Equal(2, report.GetProperty("byDefense").GetArrayLength());
+    }
+
+    [Fact]
+    public void Calibrate_CoverageV2FlagSelectsAllBuiltInInstallsAndReportsActiveBinding()
+    {
+        CliRun run = Run(
+            "calibrate",
+            "--seeds", "1",
+            "--base-seed", "5000",
+            "--offense-pool", "shotgun-trips-stick",
+            "--coverage-v2",
+            "--json");
+
+        Assert.Equal(CliExitCodes.Success, run.ExitCode);
+        Assert.Equal(string.Empty, run.Stderr);
+
+        JsonElement report = run.Json();
+        JsonElement request = report.GetProperty("request");
+        Assert.True(request.GetProperty("coverageV2Selected").GetBoolean());
+        Assert.Equal(13, request.GetProperty("defensePool").GetArrayLength());
+
+        JsonElement matchups = report.GetProperty("matchups");
+        Assert.Equal(13, matchups.GetArrayLength());
+        foreach (JsonElement matchup in matchups.EnumerateArray())
+        {
+            string defense = matchup.GetProperty("defense").GetString()!;
+            Assert.StartsWith("v2-", defense, StringComparison.Ordinal);
+            Assert.Equal("coverage-v2", matchup.GetProperty("defenseSource").GetString());
+            Assert.True(matchup.GetProperty("coverageV2Active").GetBoolean());
+            string expectedDist = defense == "v2-cover-6" ? "1x3+1" : "3x1+1";
+            Assert.Equal(expectedDist, matchup.GetProperty("coverageDistribution").GetString());
+            Assert.Equal(64, matchup.GetProperty("coverageInstallDigest").GetString()!.Length);
+            Assert.False(string.IsNullOrWhiteSpace(matchup.GetProperty("offenseFamily").GetString()));
+            Assert.False(string.IsNullOrWhiteSpace(matchup.GetProperty("coverageFamily").GetString()));
+        }
+
+        CliRun flipped = Run(
+            "calibrate",
+            "--seeds", "1",
+            "--base-seed", "5000",
+            "--offense-pool", "shotgun-trips-stick",
+            "--defense-pool", "v2-cover-3-match,v2-cover-6",
+            "--strength-call", "flip",
+            "--json");
+        Assert.Equal(CliExitCodes.Success, flipped.ExitCode);
+        JsonElement flippedMatchups = flipped.Json().GetProperty("matchups");
+        Assert.False(flippedMatchups[0].GetProperty("coverageV2Active").GetBoolean());
+        Assert.Equal("1x3+1", flippedMatchups[0].GetProperty("coverageDistribution").GetString());
+        Assert.True(flippedMatchups[1].GetProperty("coverageV2Active").GetBoolean());
+        Assert.Equal("3x1+1", flippedMatchups[1].GetProperty("coverageDistribution").GetString());
+    }
+
+    [Fact]
+    public void Calibrate_OutcomesAndTargetShareByReadAndSlotHaveConsistentDenominators()
+    {
+        CliRun run = Run(
+            "calibrate",
+            "--seeds", "4",
+            "--base-seed", "9100",
+            "--paired-seeds",
+            "--offense-pool", "shotgun-slants,shotgun-verticals",
+            "--defense-pool", "v2-cover-1,v2-cover-3-match",
+            "--down", "3",
+            "--yards-to-gain", "7",
+            "--json");
+
+        Assert.Equal(CliExitCodes.Success, run.ExitCode);
+        Assert.Equal(string.Empty, run.Stderr);
+
+        JsonElement overall = run.Json().GetProperty("overall");
+        int totalPlays = overall.GetProperty("plays").GetProperty("plays").GetInt32();
+        JsonElement outcomes = overall.GetProperty("outcomes");
+        Assert.Equal(3, outcomes.GetProperty("down").GetInt32());
+        Assert.Equal(7, outcomes.GetProperty("yardsToGain").GetInt32());
+        Assert.Equal(7.0, outcomes.GetProperty("successThresholdYards").GetDouble(), 6);
+        Assert.InRange(outcomes.GetProperty("successes").GetInt32(), 0, totalPlays);
+        Assert.InRange(outcomes.GetProperty("explosivePlays").GetInt32(), 0, totalPlays);
+        Assert.InRange(outcomes.GetProperty("negativePlays").GetInt32(), 0, totalPlays);
+        Assert.InRange(outcomes.GetProperty("successRate").GetDouble(), 0, 1);
+        Assert.InRange(outcomes.GetProperty("explosiveRate").GetDouble(), 0, 1);
+        Assert.InRange(outcomes.GetProperty("negativeRate").GetDouble(), 0, 1);
+
+        int passAttempts = overall.GetProperty("pass").GetProperty("attempts").GetInt32();
+        JsonElement targetShare = overall.GetProperty("targetShare");
+        Assert.Equal(passAttempts, targetShare.GetProperty("attempts").GetInt32());
+
+        string[] allowedReadLabels = ["read-1", "read-2", "read-3", "read-4", "read-5", "checkdown", "unknown"];
+        int readAttemptSum = 0;
+        double readShareSum = 0;
+        foreach (JsonElement read in targetShare.GetProperty("byRead").EnumerateArray())
+        {
+            Assert.Contains(read.GetProperty("read").GetString(), allowedReadLabels, StringComparer.Ordinal);
+            int attempts = read.GetProperty("attempts").GetInt32();
+            Assert.True(attempts > 0);
+            readAttemptSum += attempts;
+            readShareSum += read.GetProperty("targetShare").GetDouble();
+            Assert.InRange(read.GetProperty("completionRate").GetDouble(), 0, 1);
+            Assert.Equal(attempts, read.GetProperty("releaseSeparation").GetProperty("count").GetInt32());
+        }
+
+        Assert.Equal(passAttempts, readAttemptSum);
+        if (passAttempts > 0)
+        {
+            Assert.Equal(1.0, readShareSum, 6);
+        }
+
+        int slotAttemptSum = 0;
+        double slotShareSum = 0;
+        foreach (JsonElement slot in targetShare.GetProperty("bySlot").EnumerateArray())
+        {
+            int attempts = slot.GetProperty("attempts").GetInt32();
+            slotAttemptSum += attempts;
+            slotShareSum += slot.GetProperty("targetShare").GetDouble();
+            Assert.Equal(attempts, slot.GetProperty("releaseSeparation").GetProperty("count").GetInt32());
+            Assert.InRange(
+                slot.GetProperty("availableSeparationAtRelease").GetProperty("count").GetInt32(),
+                attempts,
+                passAttempts);
+        }
+
+        Assert.Equal(passAttempts, slotAttemptSum);
+        if (passAttempts > 0)
+        {
+            Assert.Equal(1.0, slotShareSum, 6);
+        }
+    }
+
+    [Fact]
+    public void Calibrate_OptInHashAndFieldConditioningChangeBallSpotAndDigest()
+    {
+        CliRun center = Run(
+            "calibrate",
+            "--seeds", "2",
+            "--base-seed", "4100",
+            "--offense-pool", "shotgun-trips-stick",
+            "--defense-pool", "v2-quarters",
+            "--json");
+        CliRun leftHash = Run(
+            "calibrate",
+            "--seeds", "2",
+            "--base-seed", "4100",
+            "--offense-pool", "shotgun-trips-stick",
+            "--defense-pool", "v2-quarters",
+            "--hash", "left",
+            "--json");
+        CliRun rightHash = Run(
+            "calibrate",
+            "--seeds", "2",
+            "--base-seed", "4100",
+            "--offense-pool", "shotgun-trips-stick",
+            "--defense-pool", "v2-quarters",
+            "--hash", "right",
+            "--los-yards", "85",
+            "--attack-sign", "-1",
+            "--json");
+
+        Assert.Equal(CliExitCodes.Success, center.ExitCode);
+        Assert.Equal(CliExitCodes.Success, leftHash.ExitCode);
+        Assert.Equal(CliExitCodes.Success, rightHash.ExitCode);
+
+        JsonElement centerReq = center.Json().GetProperty("request");
+        Assert.Equal("center", centerReq.GetProperty("hash").GetString());
+        Assert.False(centerReq.GetProperty("fullField").GetBoolean());
+        Assert.Equal(0.0, centerReq.GetProperty("ballSpotYMeters").GetDouble(), 6);
+
+        JsonElement leftReq = leftHash.Json().GetProperty("request");
+        Assert.Equal("left", leftReq.GetProperty("hash").GetString());
+        Assert.True(leftReq.GetProperty("fullField").GetBoolean());
+        Assert.True(leftReq.GetProperty("ballSpotYMeters").GetDouble() > 2.5);
+
+        JsonElement rightReq = rightHash.Json().GetProperty("request");
+        Assert.Equal("right", rightReq.GetProperty("hash").GetString());
+        Assert.True(rightReq.GetProperty("fullField").GetBoolean());
+        Assert.Equal(85.0, rightReq.GetProperty("lineOfScrimmageYards").GetDouble(), 6);
+        Assert.Equal(-1, rightReq.GetProperty("attackSign").GetInt32());
+        Assert.True(rightReq.GetProperty("ballSpotYMeters").GetDouble() > 2.5);
+
+        Assert.NotEqual(
+            center.Json().GetProperty("digest").GetString(),
+            leftHash.Json().GetProperty("digest").GetString());
+    }
+
+    [Fact]
+    public void Calibrate_ExportsPracticalRepresentativeReplaysVerifiedByPlayVerify()
+    {
+        string replaysDir = Path.Combine(Path.GetTempPath(), $"opengridiron-cal-replays-{Guid.NewGuid():N}");
+        try
+        {
+            CliRun defaultConditionRun = Run(
+                "calibrate",
+                "--seeds", "3",
+                "--base-seed", "6400",
+                "--paired-seeds",
+                "--offense-pool", "shotgun-slants",
+                "--defense-pool", "v2-cover-1",
+                "--json");
+            Assert.Equal(CliExitCodes.Success, defaultConditionRun.ExitCode);
+            JsonElement defaultReps = defaultConditionRun.Json().GetProperty("matchups")[0].GetProperty("representatives");
+            Assert.InRange(defaultReps.GetArrayLength(), 1, 3);
+            Assert.Equal("median", defaultReps[0].GetProperty("category").GetString());
+            Assert.Contains("play --offense shotgun-slants --defense v2-cover-1",
+                defaultReps[0].GetProperty("playCommand").GetString(), StringComparison.Ordinal);
+
+            CliRun exported = Run(
+                "calibrate",
+                "--seeds", "3",
+                "--base-seed", "6400",
+                "--paired-seeds",
+                "--offense-pool", "shotgun-slants",
+                "--defense-pool", "v2-cover-1,v2-quarters",
+                "--hash", "left",
+                "--replays-dir", replaysDir,
+                "--json");
+
+            Assert.Equal(CliExitCodes.Success, exported.ExitCode);
+            Assert.Equal(string.Empty, exported.Stderr);
+
+            foreach (JsonElement matchup in exported.Json().GetProperty("matchups").EnumerateArray())
+            {
+                JsonElement reps = matchup.GetProperty("representatives");
+                Assert.InRange(reps.GetArrayLength(), 1, 3);
+                var seenSeeds = new HashSet<ulong>();
+                foreach (JsonElement rep in reps.EnumerateArray())
+                {
+                    Assert.True(seenSeeds.Add(rep.GetProperty("seed").GetUInt64()));
+                    Assert.False(rep.TryGetProperty("playCommand", out _));
+                    Assert.Contains("calibrate --seeds 1", rep.GetProperty("calibrateCommand").GetString(),
+                        StringComparison.Ordinal);
+
+                    string finalHash = rep.GetProperty("finalHash").GetString()!;
+                    Assert.Equal(64, finalHash.Length);
+                    Assert.True(rep.GetProperty("replaySupported").GetBoolean());
+
+                    string replayFile = rep.GetProperty("replayFile").GetString()!;
+                    Assert.True(File.Exists(replayFile));
+
+                    CliRun verified = CliTestSupport.Run("play-verify", replayFile);
+                    Assert.Equal(CliExitCodes.Success, verified.ExitCode);
+                    Assert.Contains("PLAY_VERIFY_OK", verified.Stdout, StringComparison.Ordinal);
+                    Assert.Contains($"sha256={finalHash}", verified.Stdout, StringComparison.Ordinal);
+                }
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(replaysDir))
+            {
+                Directory.Delete(replaysDir, recursive: true);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("--hash", "bogus")]
+    [InlineData("--los-yards", "0")]
+    [InlineData("--los-yards", "100")]
+    [InlineData("--los-yards", "NaN")]
+    [InlineData("--attack-sign", "0")]
+    [InlineData("--strength-call", "bogus")]
+    [InlineData("--protection-slide", "bogus")]
+    [InlineData("--down", "0")]
+    [InlineData("--down", "5")]
+    [InlineData("--yards-to-gain", "0")]
+    [InlineData("--yards-to-gain", "100")]
+    public void Calibrate_RejectsInvalidMatchupOptions(string option, string value)
+    {
+        CliRun run = CliTestSupport.Run(
+            "calibrate", option, value, "--plays-root", PlaysRoot);
+        Assert.Equal(CliExitCodes.UsageError, run.ExitCode);
+        Assert.Contains(option, run.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Calibrate_RejectsCoverageV2WithDefensePool()
+    {
+        CliRun run = CliTestSupport.Run(
+            "calibrate", "--coverage-v2", "--defense-pool", "cover1", "--plays-root", PlaysRoot);
+        Assert.Equal(CliExitCodes.UsageError, run.ExitCode);
+        Assert.Contains("--coverage-v2", run.Stderr, StringComparison.Ordinal);
+    }
+
     private static CliRun Run(params string[] arguments) =>
         CliTestSupport.Run([.. arguments, "--plays-root", PlaysRoot]);
 }

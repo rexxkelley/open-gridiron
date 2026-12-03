@@ -34,6 +34,7 @@ internal sealed class PlayRoutePreview
     private MatchSnapshot? _snapshot;
     private PlayerId? _selectedTarget;
     private float _lineOfScrimmageXMeters;
+    private float _ballSpotYMeters;
     private int _attackSign;
     private IReadOnlyList<OffenseArtRow> _rows = [];
     private int _branchCount;
@@ -78,7 +79,7 @@ internal sealed class PlayRoutePreview
         ArgumentNullException.ThrowIfNull(options);
         if (ReferenceEquals(_options, options) && _selectedTarget == selectedTarget && _inspecting == inspecting &&
             ReferenceEquals(_snapshot, snapshot) && _lineOfScrimmageXMeters == options.LineOfScrimmageXMeters &&
-            _attackSign == options.AttackSign)
+            _attackSign == options.AttackSign && _ballSpotYMeters == options.BallSpotYMeters)
         {
             return;
         }
@@ -175,6 +176,7 @@ internal sealed class PlayRoutePreview
         _selectedTarget = selectedTarget;
         _lineOfScrimmageXMeters = options.LineOfScrimmageXMeters;
         _attackSign = options.AttackSign;
+        _ballSpotYMeters = options.BallSpotYMeters;
     }
 
     private int DrawRun(PlayOptions options, PlayDefinition offense, MatchSnapshot? snapshot, int usedLabels)

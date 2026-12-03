@@ -125,3 +125,24 @@ The rules left out of the coach's fit table are still not reproduced: man beater
 - Exhibition and drill hashes for a fixed seed differ from the base build, so recorded exhibition replays from earlier builds do not verify on this one.
 - No contract changed. `CallClassification` is a new public read-only facade over the existing call classification.
 - The CLI adds the opt-in `--plays-csv` option. Existing output lines are unchanged.
+
+## PlayLab full-field calibration
+
+The professional scrimmage calibration raises the awareness contribution to free-rusher recognition from 2.75 m to 3.15 m. On uncontested throws, the miss-probability exponent is 2.15 through 12 m of ball travel and tapers to 1.6 at 32 m. The original tight-window penalty, defender contest scaling, 2.28 throw dispersion scale, 0.73 post-catch sprint cap and 0.85 extended-run sprint cap are named engine parameters. A receiver with zero execution chance still has zero chance after calibration.
+
+The comparison isolates the tuning against `7607aef` before the rest of the gameplay changes. Each group used the same seeds for both builds, situational play calling, 120-second quarters and Release on Windows x64. The two builds can call different plays as drives diverge.
+
+| Seed group | Build | Completion rate | Sacks per dropback | Yards per rush | Mean YAC |
+|---|---|---:|---:|---:|---:|
+| 6000–6011 | Baseline | 55.0% | 10.2% | 4.26 | 4.60 |
+| 6000–6011 | Calibration | 53.8% | 9.6% | 3.98 | 4.55 |
+| 6200–6215 | Baseline | 49.0% | 12.1% | 4.16 | 4.38 |
+| 6200–6215 | Calibration | 54.6% | 8.7% | 4.19 | 4.81 |
+
+All 56 games finished. Sacks fell in both cohorts. Completion rate improved in the holdout and fell in the smaller tuning cohort. This sample does not establish a league-wide completion target. Yards after catch are measured from the catch spot to the committed result, as in the existing play export.
+
+```powershell
+dotnet run --project src/OpenGridiron.Cli -c Release -- exhibition-batch --games 16 --seed-start 6200 --quarter-seconds 120 --parallel 8 --coach situational --plays-csv "$env:TEMP/playlab-holdout.csv"
+```
+
+Full-field play digests include the selected calibration identity. Centered practice reps that use drill timing and contest rules retain their existing calibration.

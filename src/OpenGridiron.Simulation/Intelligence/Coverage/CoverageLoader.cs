@@ -183,9 +183,24 @@ internal static class CoverageLoader
                     d.Index(s.FirstReceiver) >= 0 && d.Index(s.SecondReceiver) >= 0 &&
                     CanOwn(JobAt(check, s.FirstSlot), s.FirstReceiver) &&
                     CanOwn(JobAt(check, s.SecondSlot), s.SecondReceiver),
+                BunchRotate r => r.OutsideSlot != r.PointSlot && r.PointSlot != r.InsideSlot && r.OutsideSlot != r.InsideSlot &&
+                    r is { OutsideReceiver: NumberedReceiver o, PointReceiver: NumberedReceiver p, InsideReceiver: NumberedReceiver i } &&
+                    o.Side == p.Side && p.Side == i.Side && o != p && p != i && o != i &&
+                    d.Index(o) >= 0 && d.Index(p) >= 0 && d.Index(i) >= 0 &&
+                    CanOwn(JobAt(check, r.OutsideSlot), o) && CanOwn(JobAt(check, r.PointSlot), p) &&
+                    CanOwn(JobAt(check, r.InsideSlot), i),
                 _ => false
             };
             Require(valid && seen.Add(exchange!), "InvalidExchange", index);
+        }
+
+        var stunting = new HashSet<byte>();
+        foreach (Stunt stunt in check.Stunts.AsSpan())
+        {
+            Require(stunt is not null && JobAt(check, stunt.PenetratorSlot) is RushLane penetrator &&
+                JobAt(check, stunt.LooperSlot) is RushLane looper && penetrator.Side == looper.Side &&
+                looper.Path.Length >= 2 && stunt.DelayTicks is >= 1 and <= 60 &&
+                stunting.Add(stunt.PenetratorSlot) && stunting.Add(stunt.LooperSlot), "InvalidStunt", index);
         }
 
         var blitzers = new HashSet<byte>();

@@ -403,6 +403,132 @@
           }
         }
       ]
+    },
+    {
+      "distribution": { "callSide": 2, "awaySide": 1, "backfield": 2 },
+      "assignments": [
+        {
+          "slot": 0,
+          "job": {
+            "kind": "Rush",
+            "side": "Away",
+            "gap": "Edge",
+            "contain": true,
+            "path": [{"depthMeters": -1.3716, "anchor": "Ball", "side": "Away", "offsetOutwardMeters": 4.1148}]
+          }
+        },
+        {
+          "slot": 1,
+          "job": {
+            "kind": "Rush",
+            "side": "Away",
+            "gap": "B",
+            "contain": false,
+            "path": [{"depthMeters": -1.3716, "anchor": "Ball", "side": "Away", "offsetOutwardMeters": 1.8288}]
+          }
+        },
+        {
+          "slot": 2,
+          "job": {
+            "kind": "Rush",
+            "side": "Call",
+            "gap": "B",
+            "contain": false,
+            "path": [{"depthMeters": -1.3716, "anchor": "Ball", "side": "Call", "offsetOutwardMeters": 1.8288}]
+          }
+        },
+        {
+          "slot": 3,
+          "job": {
+            "kind": "Rush",
+            "side": "Call",
+            "gap": "Edge",
+            "contain": true,
+            "path": [{"depthMeters": -1.3716, "anchor": "Ball", "side": "Call", "offsetOutwardMeters": 4.1148}]
+          }
+        },
+        {
+          "slot": 4,
+          "job": {
+            "kind": "Man",
+            "target": { "kind": "Backfield", "number": 2 },
+            "technique": "Off",
+            "leverage": { "position": "Outside", "helpSlot": 9 },
+            "cushionMeters": 4.572
+          }
+        },
+        {
+          "slot": 5,
+          "job": {
+            "kind": "Man",
+            "target": { "kind": "Backfield", "number": 1 },
+            "technique": "Off",
+            "leverage": { "position": "Inside", "helpSlot": 10 },
+            "cushionMeters": 4.572
+          }
+        },
+        {
+          "slot": 6,
+          "job": {
+            "kind": "Man",
+            "target": { "kind": "Numbered", "side": "Away", "number": 1 },
+            "technique": "Press",
+            "leverage": { "position": "Outside", "helpSlot": 9 },
+            "cushionMeters": 0.9144
+          }
+        },
+        {
+          "slot": 7,
+          "job": {
+            "kind": "Man",
+            "target": { "kind": "Numbered", "side": "Call", "number": 1 },
+            "technique": "Press",
+            "leverage": { "position": "OutsideTop", "helpSlot": 9 },
+            "cushionMeters": 0.4572
+          }
+        },
+        {
+          "slot": 8,
+          "job": {
+            "kind": "Man",
+            "target": { "kind": "Numbered", "side": "Call", "number": 2 },
+            "technique": "Off",
+            "leverage": { "position": "Outside", "helpSlot": 9 },
+            "cushionMeters": 4.572
+          }
+        },
+        {
+          "slot": 9,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 18.288, "anchor": "Middle", "side": "Call", "offsetOutwardMeters": 0 },
+            "halfWidthMeters": 8.2296,
+            "eyes": "Quarterback",
+            "reads": [],
+            "deepLane": "MiddleThird"
+          }
+        },
+        {
+          "slot": 10,
+          "job": {
+            "kind": "Zone",
+            "landmark": { "depthMeters": 7.3152, "anchor": "Numbers", "side": "Call", "offsetOutwardMeters": 0.0 },
+            "halfWidthMeters": 10.0584,
+            "eyes": "Release",
+            "reads": [],
+            "rules": [
+              {
+                "when": { "receiver": {"kind": "Numbered", "side": "Call", "number": 1}, "cue": "Release" },
+                "action": {
+                  "kind": "Support",
+                  "receiver": { "kind": "Numbered", "side": "Call", "number": 1 },
+                  "leverage": { "position": "InsideLow" }
+                }
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

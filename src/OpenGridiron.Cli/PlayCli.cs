@@ -20,7 +20,7 @@ internal static class PlayCli
         CliArguments args = CliArguments.Parse(arguments,
             new HashSet<string>(StringComparer.Ordinal)
             {
-                "--offense", "--defense", "--shell", "--seed", "--plays-root", "--output"
+                "--offense", "--defense", "--shell", "--seed", "--plays-root", "--output", "--hash", "--format"
             },
             new HashSet<string>(StringComparer.Ordinal) { "--json" });
         if (args.Positionals.Count != 0)
@@ -164,7 +164,21 @@ internal static class PlayCli
             throw new CliUsageException($"Invalid playbook fixture: {error.Message}");
         }
 
-        return new PlayOptions(offense, defense, shell, args.ULong("--seed", 42));
+        ScrimmageFieldFormat format;
+        float ballY;
+        try
+        {
+            format = FieldLayout.ParseScrimmageFormat(args.Optional("--format") ?? "pro");
+            ballY = FieldLayout.ForScrimmage(format).HashSpotYMeters(args.Optional("--hash") ?? "middle");
+        }
+        catch (ArgumentException error)
+        {
+            throw new CliUsageException(error.Message);
+        }
+
+        // An explicit hash spot is a midfield full-field scrimmage; the default keeps the centered drill unchanged.
+        return new PlayOptions(offense, defense, shell, args.ULong("--seed", 42))
+        { BallSpotYMeters = ballY, FieldFormat = format };
     }
 
     private static CoverageShell ReadShell(CliArguments args, string name) => args.Optional(name) switch

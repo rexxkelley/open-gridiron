@@ -79,7 +79,7 @@ internal sealed partial class PlayRuntime
         _diagnosticsScratch = new PlayerDecisionDiagnostic[roster.Length];
 
         _frame = _options.UsesFullField
-            ? new ScrimmageFrame(_options.LineOfScrimmageXMeters, _options.AttackSign)
+            ? ScrimmageFrame.For(_options)
             : null;
         _initialOffenseAlignments = new Vector2[OffenseCount];
         for (int i = 0; i < OffenseCount && i < _rosterSlots.Length; i++)
