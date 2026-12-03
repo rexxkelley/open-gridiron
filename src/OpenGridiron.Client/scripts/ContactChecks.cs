@@ -43,6 +43,7 @@ internal static class ContactChecks
         CheckLineEngagementPolish(practice);
         CheckPairedPoseSampling(riggedActor);
         CheckActivePhysicsTackle(riggedActor, view.Actors.Values.Skip(1).First());
+        CheckTackleJointLimits(riggedActor, view.Actors.Values.Skip(1).First(), view.Actors.Values.Skip(2).FirstOrDefault());
         CheckPresentationActions(riggedActor);
 
         Transcript? presentation = null;
@@ -290,6 +291,248 @@ internal static class ContactChecks
         runner.Reset();
         defender.Reset();
         GD.Print("OPENGRIDIRON_PHYSICS_TACKLE_OK scenarios=3");
+    }
+
+    /// <summary>
+    /// Runs many deterministic physics tackles (hit direction, closing speed, offsets and extra tacklers drawn from fixed
+    /// seeds, fixed 60 Hz steps), samples every presented frame of every body and requires each joint's swing–twist to
+    /// stay inside <see cref="AnatomicalJointLimits"/>, knees/elbows to hinge forward-only on one axis, and the
+    /// ragdoll-to-animation crossfade to take the short way round.
+    /// </summary>
+    private static void CheckTackleJointLimits(ContactActor runner, ContactActor defender, ContactActor? extra)
+    {
+        const float Step = 1f / 60f;
+        const int Frames = 100;
+        const int Scenarios = 36;
+        const float TolDeg = 0.75f;
+        Transform3D runnerOrig = runner.Root.Transform;
+        Transform3D defenderOrig = defender.Root.Transform;
+        Transform3D? extraOrig = extra?.Root.Transform;
+        var stats = new JointLimitStats();
+        uint rng = 0x2545F491u;
+        float Next()
+        {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            return (rng & 0xFFFFFF) / (float)0x1000000;
+        }
+
+        for (int s = 0; s < Scenarios; s++)
+        {
+            runner.Reset();
+            defender.Reset();
+            extra?.Reset();
+            float approach = Mathf.Tau * s / Scenarios + (Next() - 0.5f) * 0.3f;
+            float runSpeed = 2f + Next() * 7.5f;
+            float defSpeed = 3f + Next() * 6.5f;
+            float gap = 0.70f + Next() * 0.2f;
+            float runYaw = (Next() - 0.5f) * 0.6f;
+            bool solo = s % 9 == 8;
+            bool gangTackle = !solo && extra is not null && s % 4 == 1;
+
+            // Runner heads along +X (simulation x); the defender closes from `approach` around him.
+            var runVel = new NumVector3(runSpeed * MathF.Cos(runYaw), runSpeed * MathF.Sin(runYaw), 0f);
+            var defOffset = new NumVector3(gap * MathF.Cos(approach), gap * MathF.Sin(approach), 0f);
+            NumVector3 defVel = -NumVector3.Normalize(defOffset) * defSpeed;
+            runner.Root.Transform = new Transform3D(Basis.Identity, Vector3.Zero);
+            Vector3 defPos = PracticeField.Point(defOffset);
+            defender.Root.Transform = new Transform3D(Basis.Identity, defPos);
+
+            var runHit = new PlayerSnapshot(new EntityId(1), runner.PlayerId, new TeamId(1), NumVector3.Zero, runVel,
+                runYaw);
+            var defHit = new PlayerSnapshot(new EntityId(2), defender.PlayerId, new TeamId(2), defOffset, defVel,
+                MathF.Atan2(defVel.Y, defVel.X));
+            List<(ContactActor, PlayerSnapshot, PlayerSnapshot)>? extras = null;
+            if (gangTackle)
+            {
+                var extraOffset = new NumVector3(-defOffset.Y, defOffset.X, 0f);
+                extra!.Root.Transform = new Transform3D(Basis.Identity, PracticeField.Point(extraOffset));
+                NumVector3 extraVel = -NumVector3.Normalize(extraOffset) * (3f + Next() * 4f);
+                var extraHit = new PlayerSnapshot(new EntityId(3), extra.PlayerId, new TeamId(2), extraOffset,
+                    extraVel, 0f);
+                extras = [(extra, extraHit, extraHit)];
+            }
+
+            var tackle = solo
+                ? new TackleFollowThrough(null, runner, null, runHit, null, runHit)
+                : new TackleFollowThrough(defender, runner, defHit, runHit, defHit, runHit, extras);
+            var bodies = new List<ContactActor> { runner };
+            if (!solo)
+            {
+                bodies.Add(defender);
+            }
+
+            if (gangTackle)
+            {
+                bodies.Add(extra!);
+            }
+
+            string label = FormattableString.Invariant(
+                $"scenario {s} ({tackle.ImpactKind}, approach {Mathf.RadToDeg(approach):F0}deg, run {runSpeed:F1}m/s, def {defSpeed:F1}m/s)");
+            foreach (ContactActor body in bodies)
+            {
+                SampleJointLimits(body.Hands!.Skeleton, label + " frame 0", stats, TolDeg);
+            }
+
+            for (int f = 1; f <= Frames; f++)
+            {
+                tackle.Advance(Step);
+                foreach (ContactActor body in bodies)
+                {
+                    SampleJointLimits(body.Hands!.Skeleton, label + $" frame {f}", stats, TolDeg);
+                }
+            }
+
+            // Get-up crossfade: the animated pose underneath is stored with every quaternion sign-flipped (the same
+            // rotations); a blend that does not take the shortest arc spins limbs through a full turn mid-fade.
+            foreach (ContactActor body in bodies)
+            {
+                Skeleton3D skeleton = body.Hands!.Skeleton;
+                TackleRagdollModifier ragdoll = skeleton.GetChildren().OfType<TackleRagdollModifier>().Single();
+                var positiveBlend = new Quaternion[skeleton.GetBoneCount()];
+                foreach (float weight in new[] { 0.8f, 0.5f, 0.2f })
+                {
+                    ragdoll.SetBlendWeight(weight);
+                    for (int bone = 0; bone < skeleton.GetBoneCount(); bone++)
+                    {
+                        skeleton.SetBonePoseRotation(bone, skeleton.GetBoneRest(bone).Basis.GetRotationQuaternion());
+                    }
+
+                    ragdoll.ApplyPoseNow();
+                    for (int bone = 0; bone < skeleton.GetBoneCount(); bone++)
+                    {
+                        positiveBlend[bone] = skeleton.GetBonePoseRotation(bone);
+                    }
+
+                    for (int bone = 0; bone < skeleton.GetBoneCount(); bone++)
+                    {
+                        skeleton.SetBonePoseRotation(bone, -skeleton.GetBoneRest(bone).Basis.GetRotationQuaternion());
+                    }
+
+                    ragdoll.ApplyPoseNow();
+                    for (int bone = 0; bone < skeleton.GetBoneCount(); bone++)
+                    {
+                        float dot = Mathf.Abs(positiveBlend[bone].Dot(skeleton.GetBonePoseRotation(bone)));
+                        Require(dot > 0.9999f, "Get-up blend changed when the animation quaternion sign flipped.");
+                    }
+
+                    SampleJointLimits(skeleton, label + $" blend {weight:F1}", stats, TolDeg);
+                }
+            }
+        }
+
+        runner.Root.Transform = runnerOrig;
+        defender.Root.Transform = defenderOrig;
+        if (extra is not null)
+        {
+            extra.Root.Transform = extraOrig!.Value;
+            extra.Reset();
+        }
+
+        runner.Reset();
+        defender.Reset();
+        GD.Print(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"OPENGRIDIRON_TACKLE_JOINT_LIMITS scenarios={Scenarios} samples={stats.Samples} violations={stats.Violations} " +
+            $"knee_flex_deg=[{stats.KneeMin:F1},{stats.KneeMax:F1}] elbow_flex_deg=[{stats.ElbowMin:F1},{stats.ElbowMax:F1}] " +
+            $"hinge_off_plane_deg={stats.HingeOffPlane:F1} worst_swing_ratio={stats.WorstSwing:F2} " +
+            $"worst_twist_over_deg={stats.WorstTwistOver:F1}"));
+        Require(stats.Violations == 0,
+            $"Tackle ragdoll joints left their anatomical range {stats.Violations} times; first: {stats.First}");
+        GD.Print("OPENGRIDIRON_TACKLE_JOINT_LIMITS_OK");
+    }
+
+    private sealed class JointLimitStats
+    {
+        public int Samples;
+        public int Violations;
+        public string? First;
+        public float KneeMin = float.MaxValue;
+        public float KneeMax = float.MinValue;
+        public float ElbowMin = float.MaxValue;
+        public float ElbowMax = float.MinValue;
+        public float HingeOffPlane;
+        public float WorstSwing;
+        public float WorstTwistOver;
+
+        public void Fail(string message)
+        {
+            Violations++;
+            First ??= message;
+        }
+    }
+
+    private static void SampleJointLimits(Skeleton3D skeleton, string label, JointLimitStats stats, float tolDeg)
+    {
+        stats.Samples++;
+        foreach (JointLimit entry in AnatomicalJointLimits.Table)
+        {
+            int bone = skeleton.FindBone(entry.Bone);
+            Quaternion rest = skeleton.GetBoneRest(bone).Basis.GetRotationQuaternion();
+            JointLimit limit = AnatomicalJointLimits.Resolve(entry, rest);
+            Quaternion rel = rest.Inverse() * skeleton.GetBonePoseRotation(bone).Normalized();
+            AnatomicalJointLimits.Decompose(rel, out float x, out float z, out float twist);
+            float ratio = AnatomicalJointLimits.SwingRatio(limit, x, z);
+            if (entry.HingeSign == 0f)
+            {
+                stats.WorstSwing = Mathf.Max(stats.WorstSwing, ratio);
+                if (ratio > 1.02f)
+                {
+                    stats.Fail(FormattableString.Invariant(
+                        $"{label}: {entry.Bone} swing ({Mathf.RadToDeg(x):F0},{Mathf.RadToDeg(z):F0})deg is {ratio:F2}x its cone"));
+                }
+            }
+
+            float twistOver = Mathf.RadToDeg(Mathf.Abs(twist)) - limit.Twist;
+            stats.WorstTwistOver = Mathf.Max(stats.WorstTwistOver, twistOver);
+            if (twistOver > tolDeg)
+            {
+                stats.Fail(FormattableString.Invariant(
+                    $"{label}: {entry.Bone} twists {Mathf.RadToDeg(twist):F0}deg (limit ±{limit.Twist:F0})"));
+            }
+
+            if (entry.HingeSign != 0f)
+            {
+                // Geometric hinge test, independent of the swing–twist maths: the child segment must bend about the
+                // parent's lateral axis only, forward-flexing 0..150 degrees.
+                int parent = skeleton.GetBoneParent(bone);
+                int child = skeleton.GetBoneChildren(bone).First(c => skeleton.GetBoneName(c).Contains("Foot") ||
+                    skeleton.GetBoneName(c).Contains("HandSocket"));
+                Transform3D p = skeleton.GetBoneGlobalPose(parent);
+                Vector3 lower = (skeleton.GetBoneGlobalPose(child).Origin - skeleton.GetBoneGlobalPose(bone).Origin).Normalized();
+                Basis restBasis = p.Basis * skeleton.GetBoneRest(bone).Basis;
+                Vector3 lateral = restBasis.X.Normalized();
+                Vector3 restLower = (restBasis * skeleton.GetBonePosePosition(child)).Normalized();
+                float restLateral = restLower.Dot(lateral);
+                float lowerLateral = lower.Dot(lateral);
+                Vector3 lowerInPlane = lower - lowerLateral * lateral;
+                Vector3 restInPlane = restLower - restLateral * lateral;
+                float relativeFlex = Mathf.RadToDeg(Mathf.Atan2(
+                    restInPlane.Cross(lowerInPlane).Dot(lateral), restInPlane.Dot(lowerInPlane)));
+                float restFlex = entry.HingeSign > 0f ? limit.XNeg : limit.XPos;
+                float flex = restFlex + entry.HingeSign * relativeFlex;
+                float off = Mathf.Abs(Mathf.RadToDeg(Mathf.Asin(Mathf.Clamp(lowerLateral, -1f, 1f)) -
+                    Mathf.Asin(Mathf.Clamp(restLateral, -1f, 1f))));
+                bool knee = entry.Bone.StartsWith("Shin", StringComparison.Ordinal);
+                if (knee)
+                {
+                    stats.KneeMin = Mathf.Min(stats.KneeMin, flex);
+                    stats.KneeMax = Mathf.Max(stats.KneeMax, flex);
+                }
+                else
+                {
+                    stats.ElbowMin = Mathf.Min(stats.ElbowMin, flex);
+                    stats.ElbowMax = Mathf.Max(stats.ElbowMax, flex);
+                }
+
+                stats.HingeOffPlane = Mathf.Max(stats.HingeOffPlane, off);
+                if (flex < -1.5f || flex > AnatomicalJointLimits.HingeMaxFlexDegrees + 1.5f || off > 2.5f)
+                {
+                    stats.Fail(FormattableString.Invariant(
+                        $"{label}: {entry.Bone} hinge flex {flex:F0}deg, {off:F0}deg off its bend plane (needs 0..150, in plane)"));
+                }
+            }
+        }
     }
 
     private static void CheckImpactMotion(ContactActor actor)

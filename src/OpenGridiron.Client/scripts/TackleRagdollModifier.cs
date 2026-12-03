@@ -68,6 +68,7 @@ internal readonly struct TackleBodyPose
 internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
 {
     private Skeleton3D _skeleton = null!;
+    private readonly Dictionary<int, (Quaternion RestRotation, JointLimit Limit)> _jointLimits = new();
 
     private int _root;
     private int _pelvis;
@@ -212,6 +213,13 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
 
     private void CacheRestFrames()
     {
+        foreach (JointLimit entry in AnatomicalJointLimits.Table)
+        {
+            int bone = _skeleton.FindBone(entry.Bone);
+            Quaternion rest = _skeleton.GetBoneRest(bone).Basis.GetRotationQuaternion();
+            _jointLimits.Add(bone, (rest, AnatomicalJointLimits.Resolve(entry, rest)));
+        }
+
         Transform3D pelvisR = _skeleton.GetBoneGlobalRest(_pelvis);
         Transform3D chestR = _skeleton.GetBoneGlobalRest(_chest);
         Transform3D headR = _skeleton.GetBoneGlobalRest(_head);
@@ -479,6 +487,8 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         ApplyArm(_upperArmR, _forearmR, _upperArmRRestLocalPos, _forearmRRestLocalPos,
             shoulderR, elbowR, wristR, chestFwd, -shoulderLeft,
             _upperArmRRestBasis, _upperArmRRestFrameInv, _forearmRRestBasis, _forearmRRestFrameInv);
+        _skeleton.SetBonePoseRotation(_handSocketL, LimitRotation(_handSocketL, _skeleton.GetBonePoseRotation(_handSocketL)));
+        _skeleton.SetBonePoseRotation(_handSocketR, LimitRotation(_handSocketR, _skeleton.GetBonePoseRotation(_handSocketR)));
     }
 
     private void ApplyLeg(int thigh, int shin, int foot,
@@ -542,15 +552,22 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
     private void SetGlobalRotation(int bone, int parentBone, Basis desiredGlobal)
     {
         Basis parentGlobal = _skeleton.GetBoneGlobalPose(parentBone).Basis;
-        Quaternion local = (parentGlobal.Inverse() * desiredGlobal).Orthonormalized().GetRotationQuaternion();
+        Quaternion local = LimitRotation(bone, (parentGlobal.Inverse() * desiredGlobal)
+            .Orthonormalized().GetRotationQuaternion());
         if (_blendWeight < 0.999f)
         {
-            Quaternion current = _skeleton.GetBonePoseRotation(bone);
-            local = current.Slerp(local, _blendWeight).Normalized();
+            Quaternion current = _skeleton.GetBonePoseRotation(bone).Normalized();
+            // Godot Slerp chooses the shortest arc. Clamp the result since that arc can leave the swing cone.
+            local = LimitRotation(bone, current.Slerp(local, _blendWeight).Normalized());
         }
 
         _skeleton.SetBonePoseRotation(bone, local);
     }
+
+    private Quaternion LimitRotation(int bone, Quaternion local) =>
+        _jointLimits.TryGetValue(bone, out var joint)
+            ? AnatomicalJointLimits.Clamp(joint.Limit, joint.RestRotation, local)
+            : local;
 
     private static Basis MakeFrame(Vector3 up, Vector3 leftHint, Vector3 forwardHint)
     {
@@ -596,5 +613,122 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
     {
         float lenSq = v.LengthSquared();
         return lenSq > 1e-8f && float.IsFinite(lenSq) ? v / Mathf.Sqrt(lenSq) : fallback;
+    }
+}
+
+/// <summary>
+/// Rest-relative anatomical range of one PracticeHumanoid bone, in degrees. On this rig every limb/spine bone's local
+/// +Y runs along the bone and local +X is the lateral hinge axis (skeleton +X = the player's left, +Z = forward), so
+/// swing about X is flexion/extension and swing about Z is ab/adduction or side bend. <see cref="HingeSign"/> marks a
+/// one-axis hinge (knee/elbow): the sign of an X rotation that flexes it; its range is anatomical 0..max flexion.
+/// </summary>
+internal readonly record struct JointLimit(string Bone, float XPos, float XNeg, float ZPos, float ZNeg, float Twist,
+    float HingeSign = 0f);
+
+/// <summary>Anatomical joint ranges for the ragdoll/blend output, enforced as swing–twist about the rest pose.</summary>
+internal static class AnatomicalJointLimits
+{
+    public const float HingeMaxFlexDegrees = 150f;
+
+    // +X on the thighs, shins and arms swings the bone tip backward; +Z swings it toward skeleton -X (the player's
+    // right), so the .L/.R ab/adduction columns mirror. Spine/neck: +X bends forward, +Z bends toward the right side.
+    public static readonly JointLimit[] Table =
+    [
+        new("Chest", XPos: 45, XNeg: 25, ZPos: 30, ZNeg: 30, Twist: 35),
+        new("Head", XPos: 50, XNeg: 40, ZPos: 35, ZNeg: 35, Twist: 60),
+        new("Thigh.L", XPos: 30, XNeg: 125, ZPos: 25, ZNeg: 50, Twist: 35),
+        new("Thigh.R", XPos: 30, XNeg: 125, ZPos: 50, ZNeg: 25, Twist: 35),
+        new("Shin.L", 0, 0, 0, 0, Twist: 0, HingeSign: 1f),
+        new("Shin.R", 0, 0, 0, 0, Twist: 0, HingeSign: 1f),
+        new("Foot.L", XPos: 45, XNeg: 25, ZPos: 20, ZNeg: 20, Twist: 25),
+        new("Foot.R", XPos: 45, XNeg: 25, ZPos: 20, ZNeg: 20, Twist: 25),
+        new("UpperArm.L", XPos: 50, XNeg: 150, ZPos: 35, ZNeg: 140, Twist: 80),
+        new("UpperArm.R", XPos: 50, XNeg: 150, ZPos: 140, ZNeg: 35, Twist: 80),
+        new("Forearm.L", 0, 0, 0, 0, Twist: 0, HingeSign: -1f),
+        new("Forearm.R", 0, 0, 0, 0, Twist: 0, HingeSign: -1f),
+        new("HandSocket.L", XPos: 70, XNeg: 70, ZPos: 25, ZNeg: 25, Twist: 80),
+        new("HandSocket.R", XPos: 70, XNeg: 70, ZPos: 25, ZNeg: 25, Twist: 80)
+    ];
+
+    /// <summary>Turns a hinge's anatomical 0..max flexion into rest-relative X bounds (the rig rests slightly bent).</summary>
+    public static JointLimit Resolve(in JointLimit limit, Quaternion restLocal)
+    {
+        if (limit.HingeSign == 0f)
+        {
+            return limit;
+        }
+
+        float restFlex = Mathf.RadToDeg(limit.HingeSign * 2f * Mathf.Atan2(restLocal.X, restLocal.W));
+        float flexMore = HingeMaxFlexDegrees - restFlex;
+        return limit.HingeSign > 0f
+            ? limit with { XPos = flexMore, XNeg = restFlex }
+            : limit with { XPos = restFlex, XNeg = flexMore };
+    }
+
+    /// <summary>Splits a rest-relative rotation into a swing vector (radians about local X/Z) and a twist about +Y.</summary>
+    public static void Decompose(Quaternion rel, out float swingX, out float swingZ, out float twist)
+    {
+        // Shortest arc: q and -q are the same rotation; pick the one whose angles stay within ±180°.
+        if (rel.W < 0f)
+        {
+            rel = -rel;
+        }
+
+        float n = Mathf.Sqrt(rel.Y * rel.Y + rel.W * rel.W);
+        Quaternion t = n > 1e-6f ? new Quaternion(0f, rel.Y / n, 0f, rel.W / n) : Quaternion.Identity;
+        twist = 2f * Mathf.Atan2(t.Y, t.W);
+        Quaternion s = rel * t.Inverse();
+        if (s.W < 0f)
+        {
+            s = -s;
+        }
+
+        float sinHalf = Mathf.Sqrt(s.X * s.X + s.Z * s.Z);
+        float angle = 2f * Mathf.Atan2(sinHalf, s.W);
+        swingX = sinHalf > 1e-7f ? s.X / sinHalf * angle : 0f;
+        swingZ = sinHalf > 1e-7f ? s.Z / sinHalf * angle : 0f;
+    }
+
+    /// <summary>How far a swing/twist lies outside its range: 1 = on the boundary (elliptical per quadrant).</summary>
+    public static float SwingRatio(in JointLimit limit, float swingX, float swingZ)
+    {
+        float lx = Mathf.DegToRad(swingX >= 0f ? limit.XPos : limit.XNeg);
+        float lz = Mathf.DegToRad(swingZ >= 0f ? limit.ZPos : limit.ZNeg);
+        float nx = lx > 1e-4f ? swingX / lx : (Mathf.Abs(swingX) > 1e-4f ? float.PositiveInfinity : 0f);
+        float nz = lz > 1e-4f ? swingZ / lz : (Mathf.Abs(swingZ) > 1e-4f ? float.PositiveInfinity : 0f);
+        return Mathf.Sqrt(nx * nx + nz * nz);
+    }
+
+    /// <summary>Clamps a bone's local rotation into its rest-relative swing cone and twist range.</summary>
+    public static Quaternion Clamp(in JointLimit limit, Quaternion restLocal, Quaternion local)
+    {
+        Quaternion rel = (restLocal.Inverse() * local).Normalized();
+        Decompose(rel, out float x, out float z, out float twist);
+        float lx = Mathf.DegToRad(x >= 0f ? limit.XPos : limit.XNeg);
+        float lz = Mathf.DegToRad(z >= 0f ? limit.ZPos : limit.ZNeg);
+        if (lx <= 1e-4f)
+        {
+            x = 0f;
+        }
+
+        if (lz <= 1e-4f)
+        {
+            z = 0f;
+        }
+
+        float k = (lx > 1e-4f ? x * x / (lx * lx) : 0f) + (lz > 1e-4f ? z * z / (lz * lz) : 0f);
+        if (k > 1f)
+        {
+            float scale = 1f / Mathf.Sqrt(k);
+            x *= scale;
+            z *= scale;
+        }
+
+        float maxTwist = Mathf.DegToRad(limit.Twist);
+        twist = Mathf.Clamp(twist, -maxTwist, maxTwist);
+        float angle = Mathf.Sqrt(x * x + z * z);
+        Quaternion swing = angle > 1e-7f ? new Quaternion(new Vector3(x / angle, 0f, z / angle), angle) : Quaternion.Identity;
+        Quaternion twistQ = Mathf.Abs(twist) > 1e-7f ? new Quaternion(Vector3.Up, twist) : Quaternion.Identity;
+        return (restLocal * swing * twistQ).Normalized();
     }
 }
