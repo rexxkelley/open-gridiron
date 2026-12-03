@@ -582,7 +582,7 @@ internal sealed class ContactActor
     {
         Vector3 a = PracticeField.Point(from.PositionMeters);
         Vector3 b = PracticeField.Point(to.PositionMeters);
-        _root.Position = a.Lerp(b, alpha);
+        _root.Position = a.Lerp(b, alpha) + _handoffOffset;
         _root.Rotation = new Vector3(0, PracticeView.InterpolateYaw(from.HeadingRadians, to.HeadingRadians, alpha), 0);
     }
 
@@ -596,6 +596,9 @@ internal sealed class ContactActor
 
     public void Reset()
     {
+        _root.Position -= _handoffOffset;
+        _handoffOffset = Vector3.Zero;
+        _handoffStart = Vector3.Zero;
         _downed = false;
         _finishingTackle = false;
         _pairedFinish = false;
@@ -1430,11 +1433,43 @@ internal sealed class ContactActor
             new Vector3(0f, y, 0f));
     }
 
+    /// <summary>
+    /// Presentation-only offset from the committed position that decays to zero, so a player handed from one view
+    /// to another (the pre-kick alignment to the live kick) eases the last few centimetres instead of popping.
+    /// The authoritative position is untouched.
+    /// </summary>
+    public void SetHandoffOffset(Vector3 offset)
+    {
+        Vector3 next = offset.IsFinite() ? offset with { Y = 0 } : Vector3.Zero;
+        _root.Position += next - _handoffOffset;
+        _handoffOffset = next;
+        _handoffStart = next;
+        _handoffElapsed = 0;
+    }
+
+    internal Vector3 HandoffOffsetForCheck => _handoffOffset;
+
+    private Vector3 _handoffOffset;
+    private Vector3 _handoffStart;
+    private float _handoffElapsed;
+
+    /// <summary>Ease-in-out over this long: no velocity step at either end.</summary>
+    internal const float HandoffSeconds = 0.4f;
+
     public void AdvanceAnimation(double delta)
     {
         if (!_externalPaused && delta > 0)
         {
             StartPendingReaction(delta);
+            if (_handoffOffset != Vector3.Zero)
+            {
+                Vector3 previous = _handoffOffset;
+                _handoffElapsed += (float)delta;
+                _handoffOffset = _handoffElapsed >= HandoffSeconds
+                    ? Vector3.Zero
+                    : _handoffStart * (1f - Mathf.SmoothStep(0f, 1f, _handoffElapsed / HandoffSeconds));
+                _root.Position += _handoffOffset - previous;
+            }
         }
 
         _rig?.AdvanceAnimation(delta);

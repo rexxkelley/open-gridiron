@@ -69,6 +69,50 @@ public sealed class LiveKickIntegrationTests
     }
 
     [Fact]
+    public void KickAlignmentPreviewMatchesTheLiveUnitAndChangesNothing()
+    {
+        using ExhibitionSessionBundle previewed = ExhibitionFactory.Create(GameConfig(seed: 5601));
+        using ExhibitionSessionBundle untouched = ExhibitionFactory.Create(GameConfig(seed: 5601));
+        KickLiveSnapshot? preview = null;
+        KickLiveSnapshot? live = null;
+        for (int tick = 0; tick < 600 && live is null; tick++)
+        {
+            ExhibitionSnapshot before = previewed.Match.Snapshot;
+            if (before.DownDistance.IsKickoff && before.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap)
+            {
+                preview = previewed.Match.PreviewLiveKickAlignment(KickKind.Kickoff);
+                Assert.Same(preview, previewed.Match.PreviewLiveKickAlignment(KickKind.Kickoff));
+            }
+
+            live = previewed.Match.AdvanceOneTick().After.KickLive;
+            ExhibitionSnapshot other = untouched.Match.AdvanceOneTick().After;
+            Assert.Equal(other.GameTick, previewed.Match.Snapshot.GameTick);
+        }
+
+        Assert.NotNull(preview);
+        Assert.NotNull(live);
+        Assert.Equal(KickLivePhase.Setup, preview.Phase);
+        Assert.Equal(live.Players.Players.Select(static player => player.PlayerId),
+            preview.Players.Players.Select(static player => player.PlayerId));
+        for (int index = 0; index < live.Players.Players.Count; index++)
+        {
+            float gap = Vector3.Distance(live.Players.Players[index].PositionMeters,
+                preview.Players.Players[index].PositionMeters);
+            Assert.True(gap < 1.2f, $"Preview slot {index} is {gap:0.00} m from the live alignment.");
+        }
+
+        // The preview consumes no random state: both matches play the same kick.
+        for (int tick = 0; tick < 1200 && previewed.Match.Snapshot.KickLive is not null; tick++)
+        {
+            KickLiveSnapshot? a = previewed.Match.AdvanceOneTick().After.KickLive;
+            KickLiveSnapshot? b = untouched.Match.AdvanceOneTick().After.KickLive;
+            Assert.Equal(a?.Ball.PositionMeters, b?.Ball.PositionMeters);
+        }
+
+        Assert.Equal(untouched.Match.Snapshot.LastKick, previewed.Match.Snapshot.LastKick);
+    }
+
+    [Fact]
     public void Punt_BecomesLiveAfterTheSnap()
     {
         ExhibitionConfig config = GameConfig(seed: 5602) with

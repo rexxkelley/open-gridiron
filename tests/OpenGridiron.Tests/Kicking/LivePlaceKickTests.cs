@@ -65,6 +65,41 @@ public sealed class LivePlaceKickTests(ITestOutputHelper output)
         output.WriteLine($"37-yard live field goal outcome={outcome}");
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void RightFootedKickerPlantsLeftOfTheSpotOppositeTheHolderInBothDirections(int sign)
+    {
+        KickLiveStart original = PlaceStart(KickKind.FieldGoal, opponentYardLine: 20, seed: 4201);
+        using var play = new LiveKickPlay(original with
+        {
+            KickingAttackSign = sign,
+            KickSpotX = original.KickSpotX * sign,
+            LineOfScrimmageX = original.LineOfScrimmageX * sign
+        });
+        PlayerSnapshot[] unit = [.. play.Snapshot.Players.Players.Where(player => player.TeamId == new TeamId(1))
+            .OrderBy(player => player.PositionMeters.X * sign)];
+        PlayerId kicker = unit[0].PlayerId;
+        PlayerId holder = unit[1].PlayerId;
+        for (int tick = 1; tick < LaunchTick; tick++)
+        {
+            play.Advance();
+        }
+
+        Vector3 ball = play.Snapshot.Ball.PositionMeters;
+        PlayerSnapshot kickerPose = play.Snapshot.Players.Players.Single(player => player.PlayerId == kicker);
+        PlayerSnapshot holderPose = play.Snapshot.Players.Players.Single(player => player.PlayerId == holder);
+        // Lateral is measured toward the kicking unit's left: +Y when kicking toward +X.
+        float kickerLeft = (kickerPose.PositionMeters.Y - ball.Y) * sign;
+        float holderLeft = (holderPose.PositionMeters.Y - ball.Y) * sign;
+        float kickerBehind = (ball.X - kickerPose.PositionMeters.X) * sign;
+        Assert.InRange(kickerLeft, 0.25f, 0.6f);
+        Assert.InRange(holderLeft, -0.85f, -0.55f);
+        Assert.InRange(kickerBehind, 0.2f, 0.8f);
+        Assert.True(Math.Cos(kickerPose.HeadingRadians) * sign > 0.7,
+            $"The kicker must approach toward the goal, heading={kickerPose.HeadingRadians:0.00} direction={sign}.");
+    }
+
     [Fact]
     public void PlaceKickReplaysIdentically()
     {

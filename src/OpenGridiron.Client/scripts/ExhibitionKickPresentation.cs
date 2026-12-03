@@ -366,7 +366,15 @@ internal sealed class ExhibitionKickPresentation
         return (_humanReceiving && !_humanKicking ? 21 : 0, null);
     }
 
-    public void Preview(ExhibitionSnapshot snapshot, KickKind kind)
+    /// <summary>
+    /// The authority's read-only pre-snap alignment for a kick kind
+    /// (<see cref="ExhibitionMatch.PreviewLiveKickAlignment"/>). With it the waiting unit stands where the live kick
+    /// will line it up, so the hand-off to the live play does not pop players into new spots.
+    /// </summary>
+    public Func<KickKind, KickLiveSnapshot?>? AlignmentSource { get; set; }
+
+    /// <param name="delta">Frame time, used to walk the unit to a changed call's alignment.</param>
+    public void Preview(ExhibitionSnapshot snapshot, KickKind kind, double delta = 0)
     {
         HideAimGuide();
         int direction = snapshot.DownDistance.IsKickoff ? -snapshot.DownDistance.AttackSign : snapshot.DownDistance.AttackSign;
@@ -375,11 +383,31 @@ internal sealed class ExhibitionKickPresentation
         float crossbarHeight = snapshot.Config.Ruleset.CrossbarHeightMeters;
         float halfWidth = snapshot.Config.Ruleset.WidthMeters * 0.5f;
         _ruleset = snapshot.Config.Ruleset;
+        KickLiveSnapshot? alignment = AlignmentSource?.Invoke(kind);
         bool kindChanged = _kind != kind;
-        if (Showing && !Playing && !kindChanged && _direction == direction && _line == line &&
-            _crossbarHeight == crossbarHeight && _goalpostHalfWidth == halfWidth)
+        bool sameSpot = Showing && !Playing && _direction == direction && _line == line &&
+            _crossbarHeight == crossbarHeight && _goalpostHalfWidth == halfWidth;
+        if (sameSpot && !kindChanged && ReferenceEquals(alignment, _alignment))
         {
             UpdateKickoffVisualCues();
+            if (_gliding)
+            {
+                Render((float)Math.Max(0, delta), snap: false);
+            }
+
+            return;
+        }
+
+        if (sameSpot)
+        {
+            // A different call at the same spot (punt to field goal, a new block look): the unit walks to its new
+            // alignment instead of snapping there.
+            _kind = kind;
+            SetAlignment(alignment);
+            _landingZoneBounds = KickoffCueMath.ComputeLandingZone(_ruleset, _direction, FieldDimensions.Reference.WidthMeters);
+            ApplyRosterIdentities();
+            _gliding = true;
+            Render((float)Math.Max(0, delta), snap: false);
             return;
         }
 
@@ -401,6 +429,8 @@ internal sealed class ExhibitionKickPresentation
         _groundContactDedup.Reset();
         _committedGroundPoint = null;
         _landingZoneBounds = KickoffCueMath.ComputeLandingZone(_ruleset, _direction, FieldDimensions.Reference.WidthMeters);
+        SetAlignment(alignment);
+        _gliding = false;
         ApplyRosterIdentities();
         foreach (ContactActor actor in _actors)
         {
@@ -410,6 +440,103 @@ internal sealed class ExhibitionKickPresentation
         }
 
         Render(0, snap: true);
+    }
+
+    /// <summary>Where each committed player stands in the pre-kick view, for the hand-off to the live play.</summary>
+    internal Dictionary<PlayerId, Vector3> AlignedActorPositions()
+    {
+        var positions = new Dictionary<PlayerId, Vector3>();
+        if (_alignment is not { } alignment || !Showing || Playing)
+        {
+            return positions;
+        }
+
+        for (int i = 0; i < _actors.Length; i++)
+        {
+            if (_alignmentSlot[i] >= 0)
+            {
+                positions[alignment.Players.Players[_alignmentSlot[i]].PlayerId] = _actors[i].Root.Position;
+            }
+        }
+
+        return positions;
+    }
+
+    internal bool GlidingForCheck => _gliding;
+
+    internal Vector3[] ActorPositionsForCheck() => [.. _actors.Select(static actor => actor.Root.Position)];
+
+    private KickLiveSnapshot? _alignment;
+    private readonly int[] _alignmentSlot = new int[22];
+    private bool _gliding;
+
+    /// <summary>Unit glide speed bounds, metres per second: a jog for short moves, a run across the field.</summary>
+    private const float GlideMinSpeed = 3f;
+    private const float GlideMaxSpeed = 9f;
+
+    /// <summary>
+    /// Maps the scripted slots onto the committed alignment by role: 0 the kicker or punter, 1 the holder, 5 the
+    /// snapper, 21 the deepest receiver; the rest fill in roster order. Slots stay -1 without an alignment.
+    /// </summary>
+    private void SetAlignment(KickLiveSnapshot? alignment)
+    {
+        Array.Fill(_alignmentSlot, -1);
+        _alignment = alignment is { Players.Players.Count: 22 } ? alignment : null;
+        if (_alignment is null)
+        {
+            return;
+        }
+
+        IReadOnlyList<PlayerSnapshot> players = _alignment.Players.Players;
+        int kickingTeam = Team == TeamSide.Home ? 1 : 2;
+        var used = new bool[players.Count];
+        FieldPoint ball = _alignment.Ball.PositionMeters with { Z = 0 };
+        FieldPoint mark = Origin(_kind, _line, _direction) with { Z = 0 };
+        bool place = _kind is KickKind.FieldGoal or KickKind.ExtraPoint;
+
+        int Take(bool kicking, Func<PlayerSnapshot, float> score)
+        {
+            int best = -1;
+            for (int index = 0; index < players.Count; index++)
+            {
+                if (used[index] || (players[index].TeamId.Value == kickingTeam) != kicking)
+                {
+                    continue;
+                }
+
+                if (best < 0 || score(players[index]) < score(players[best]))
+                {
+                    best = index;
+                }
+            }
+
+            if (best >= 0)
+            {
+                used[best] = true;
+            }
+
+            return best;
+        }
+
+        float Depth(PlayerSnapshot player) => player.PositionMeters.X * _direction;
+        _alignmentSlot[0] = place
+            ? Take(true, Depth)
+            : Take(true, player => FieldPoint.DistanceSquared(player.PositionMeters with { Z = 0 }, mark));
+        _alignmentSlot[21] = Take(false, player => -Depth(player));
+        if (!IsTee(_kind))
+        {
+            _alignmentSlot[SnapperIndex] = Take(true, player =>
+                FieldPoint.DistanceSquared(player.PositionMeters with { Z = 0 }, ball with { X = _line }));
+            _alignmentSlot[1] = Take(true, Depth);
+        }
+
+        for (int i = 0; i < _alignmentSlot.Length; i++)
+        {
+            if (_alignmentSlot[i] < 0)
+            {
+                _alignmentSlot[i] = Take(i < 11, player => player.PlayerId.Value);
+            }
+        }
     }
 
     public void Start(ExhibitionSnapshot before, KickOutcomeSnapshot kick)
@@ -484,6 +611,7 @@ internal sealed class ExhibitionKickPresentation
         _liveCurrent = live;
         _liveReceivingTeam = new TeamId((before.KickingTeam ?? before.Possession) == TeamSide.Home ? 2 : 1);
         _liveLaunchTick = -1;
+        StrikePoint = null;
         LastLiveSnapshotForCheck = live;
         _kind = kind;
         _kick = null;
@@ -520,8 +648,13 @@ internal sealed class ExhibitionKickPresentation
         _elapsed = StrikeSeconds + liveSeconds;
         FieldPoint ball = current.Ball.PositionMeters;
         _ball.Root.Visible = true;
-        _ball.Root.Position = PracticeField.Point(ball);
-        _ball.Root.Rotation = LiveBallRotation(current.Ball);
+        if (_liveLaunchTick < 0 && current.Phase != KickLivePhase.Setup)
+        {
+            _liveLaunchTick = current.ElapsedTicks;
+            _liveLaunchBall = ball;
+        }
+
+        PresentLiveBall(current);
         UpdateLiveVisualCues(current);
 
         float aspect = 16f / 9f;
@@ -532,11 +665,6 @@ internal sealed class ExhibitionKickPresentation
             {
                 aspect = rectSize.X / rectSize.Y;
             }
-        }
-
-        if (_liveLaunchTick < 0 && current.Phase != KickLivePhase.Setup)
-        {
-            _liveLaunchTick = current.ElapsedTicks;
         }
 
         float flightSeconds = _liveLaunchTick < 0 ? 0 :
@@ -680,6 +808,7 @@ internal sealed class ExhibitionKickPresentation
             ball = FieldPoint.Lerp(ball, origin, Math.Clamp((_elapsed - 0.46f) / (StrikeSeconds - 0.46f), 0, 1));
         }
 
+        bool moving = false;
         float fieldEnd = (float)FieldDimensions.Reference.EndLineXMeters - 1;
         float returnProgress = ReturnSeconds > 0
             ? Math.Clamp((flightSeconds - _trajectory.HangTime) / ReturnSeconds, 0, 1) : 0;
@@ -756,21 +885,49 @@ internal sealed class ExhibitionKickPresentation
             }
 
             PlayerSnapshot previous = _poses[i];
+            bool glide = !Playing && !snap;
+            if (glide)
+            {
+                point = Glide(previous.PositionMeters, point, delta, ref moving);
+            }
+
             FieldPoint velocity = delta > 0 ? (point - previous.PositionMeters) / delta : default;
             int facing = i < 11 ? _direction : -_direction;
             PlayerSnapshot current = Pose(i, point, velocity, facing);
+            if (glide)
+            {
+                // Turn into and out of the walk instead of snapping between travel and set headings.
+                double turn = FieldCoordinates.NormalizeHeadingRadians(current.HeadingRadians - previous.HeadingRadians);
+                double limit = GlideTurnRadiansPerSecond * delta;
+                current = new PlayerSnapshot(current.EntityId, current.PlayerId, current.TeamId, current.PositionMeters,
+                    current.VelocityMetersPerSecond,
+                    FieldCoordinates.NormalizeHeadingRadians(previous.HeadingRadians + Math.Clamp(turn, -limit, limit)));
+                moving |= Math.Abs(turn) > limit;
+            }
             PracticeMotion motion = PracticeMotion.From(previous, current, Math.Max(delta, 0.001f), LocomotionProfiles.WideReceiver);
             UpdateActor(i, current, motion, delta, snap, !tee && motion.Speed < 0.4f);
         }
 
-        if (_leg is not null)
+        if (!Playing)
         {
-            _leg.Swing = swing;
-            _leg.Phase = strikeTime;
+            _gliding = moving;
         }
 
-        // A weight shift and follow-through also read on the capsule fallback.
-        _actors[0].Root.RotateObjectLocal(Vector3.Right, -0.24f * swing);
+        if (_leg is not null)
+        {
+            _leg.Swing = strikeTime is > 0 and < 1 ? 1 : 0;
+            _leg.Phase = strikeTime;
+            _leg.ContactPhase = (StrikeSeconds - 0.48f) / 0.44f;
+            _leg.Ball = PracticeField.Point(origin);
+            _leg.Aim = new Vector3(_direction, 0, 0);
+            _leg.PlaceBody = !punt;
+        }
+
+        if (!_actors[0].ShowingRig)
+        {
+            // A weight shift back through the strike reads on the capsule fallback; the rig gets the full kick.
+            _actors[0].Root.RotateObjectLocal(Vector3.Right, -0.24f * swing);
+        }
         _ball.Root.Visible = true;
         _ball.Root.Position = PracticeField.Point(ball);
         _ball.Root.Rotation = _elapsed < StrikeSeconds || returnProgress > 0 || _kickoff is { Fielded: true }
@@ -889,14 +1046,110 @@ internal sealed class ExhibitionKickPresentation
     private static Vector3 LiveBallRotation(KickBallSnapshot ball)
     {
         FieldPoint velocity = ball.VelocityMetersPerSecond;
-        if (velocity.LengthSquared() < 0.0001f)
+        if (velocity.X * velocity.X + velocity.Y * velocity.Y < 0.0001f)
         {
             return Vector3.Zero;
         }
 
-        // Keep the long axis along the committed horizontal travel; the vertical arc is presentation-only.
-        return new Vector3(0, 0, MathF.Atan2(velocity.Y, velocity.X));
+        // Keep the long axis level along the committed horizontal travel: a yaw about the vertical axis (simulation
+        // +Y is Godot -Z, so the heading maps straight onto Godot yaw). The vertical arc is presentation-only.
+        return new Vector3(0, MathF.Atan2(velocity.Y, velocity.X), 0);
     }
+
+    /// <summary>Place-kick hold: point down, top tilted back toward the kicker.</summary>
+    internal const float HoldTiltRadians = 12f * MathF.PI / 180f;
+
+    /// <summary>
+    /// The HolderPlace clip sets the left wrist 0.15 m inside the 0.70 m spot (content/assets/source/m3/animation.py
+    /// HOLD_SPOT), so the fingertip, not the wrist, reaches the point of the ball there.
+    /// </summary>
+    internal const float HoldTowardHolderMeters = 0.15f;
+
+    /// <summary>Half the football's length (content/assets/source/m2/build_football.py).</summary>
+    private const float BallHalfLengthMeters = 0.14f;
+
+    // A punter catches the snap in front of the hands, then drops the ball onto the foot.
+    private const float PuntHoldAheadMeters = 0.50f;
+    private const float PuntHoldHeightMeters = 1.00f;
+    internal const float PuntStrikeAheadMeters = 0.60f;
+    internal const float PuntStrikeHeightMeters = 0.70f;
+    private const int PuntDropTicks = 12;
+    private const int PuntBlendOutTicks = 8;
+
+    /// <summary>World point where the kicking foot meets the ball, for the kicker's strike. Null before setup.</summary>
+    internal Vector3? StrikePoint { get; private set; }
+
+    /// <summary>Kicking direction along field X (+1 or -1).</summary>
+    internal int KickDirection => _direction;
+
+    /// <summary>
+    /// Presents the committed live ball. Two presentation-only touches keep it in the specialists' hands: the punt
+    /// is held in front of the punter and dropped onto his foot (the authority launches it from his spot), and the
+    /// place-kick hold stands the ball point-down on the spot with the laces out. Both blend back to the committed
+    /// position, which the flight follows exactly.
+    /// </summary>
+    private void PresentLiveBall(KickLiveSnapshot current)
+    {
+        KickBallSnapshot snapshot = current.Ball;
+        FieldPoint ball = snapshot.PositionMeters;
+        Quaternion rotation = Quaternion.FromEuler(LiveBallRotation(snapshot));
+        int ticks = current.ElapsedTicks;
+        if (_kind == KickKind.Punt && snapshot.Carrier is null)
+        {
+            int strike = LiveKickPlay.ScheduledStrikeTick(KickKind.Punt);
+            if (current.Phase == KickLivePhase.Setup)
+            {
+                float hold = Mathf.SmoothStep(12f, 21f, ticks);
+                float drop = Math.Clamp((ticks - (strike - PuntDropTicks)) / (float)PuntDropTicks, 0f, 1f);
+                float ahead = Mathf.Lerp(PuntHoldAheadMeters, PuntStrikeAheadMeters, drop);
+                float height = Mathf.Lerp(PuntHoldHeightMeters, PuntStrikeHeightMeters, drop * drop);
+                ball = new FieldPoint(ball.X + _direction * ahead * hold, ball.Y, Mathf.Lerp(ball.Z, height, hold));
+                _puntStrike = new FieldPoint(snapshot.PositionMeters.X + _direction * PuntStrikeAheadMeters,
+                    snapshot.PositionMeters.Y, PuntStrikeHeightMeters);
+                StrikePoint = PracticeField.Point(_puntStrike);
+            }
+            else if (_liveLaunchTick >= 0 && ticks - _liveLaunchTick < PuntBlendOutTicks && snapshot.InFlight)
+            {
+                // The ball leaves the foot where the drop met it and joins the committed flight within a few ticks.
+                float fade = 1f - (ticks - _liveLaunchTick) / (float)PuntBlendOutTicks;
+                ball += (_puntStrike - _liveLaunchBall) * fade;
+            }
+        }
+        else if (_kind is KickKind.FieldGoal or KickKind.ExtraPoint && current.Phase == KickLivePhase.Setup)
+        {
+            // Snap in the hands at about 0.55 m, down on the spot at the place-kick height.
+            float down = Math.Clamp((0.55f - ball.Z) / 0.38f, 0f, 1f);
+            down = Mathf.SmoothStep(0f, 1f, down);
+            rotation = rotation.Slerp(HoldRotation(_direction), down);
+            ball.Z = Mathf.Lerp(ball.Z, BallHalfLengthMeters * MathF.Cos(HoldTiltRadians), down);
+            // The holder kneels on the kicker's right (simulation -Y when kicking toward +X); stand the ball under
+            // his fingertip rather than at the far edge of his reach.
+            ball.Y -= _direction * HoldTowardHolderMeters * down;
+            StrikePoint = PracticeField.Point(ball);
+        }
+        else if (current.Phase == KickLivePhase.Setup)
+        {
+            StrikePoint = PracticeField.Point(ball);
+        }
+
+        _ball.Root.Position = PracticeField.Point(ball);
+        _ball.Root.Quaternion = rotation;
+    }
+
+    /// <summary>
+    /// The held ball: long axis (the ball root's +X) point-down with the top tilted back toward the kicker, laces
+    /// (root +Y) out toward the goal.
+    /// </summary>
+    internal static Quaternion HoldRotation(int direction)
+    {
+        var aim = new Vector3(direction, 0, 0);
+        Vector3 along = (Vector3.Up * MathF.Cos(HoldTiltRadians) - aim * MathF.Sin(HoldTiltRadians)).Normalized();
+        Vector3 laces = (aim * MathF.Cos(HoldTiltRadians) + Vector3.Up * MathF.Sin(HoldTiltRadians)).Normalized();
+        return new Basis(along, laces, along.Cross(laces)).GetRotationQuaternion();
+    }
+
+    private FieldPoint _puntStrike;
+    private FieldPoint _liveLaunchBall;
 
     private static FieldPoint? PredictLiveLanding(KickBallSnapshot ball)
     {
@@ -994,6 +1247,27 @@ internal sealed class ExhibitionKickPresentation
             _kickingTeam, _receivingTeam, _kind, conditionLookup: _conditionLookup, kickingSide: Team);
         for (int i = 0; i < _actors.Length && i < _rosterIdentities.Length; i++)
         {
+            if (_alignment is { } aligned && _alignmentSlot[i] >= 0)
+            {
+                // The aligned unit is the committed one: show the same players the live kick will.
+                PlayerSnapshot player = aligned.Players.Players[_alignmentSlot[i]];
+                TeamSide side = player.TeamId.Value == 1 ? TeamSide.Home : TeamSide.Away;
+                TeamDefinition team = side == Team ? _kickingTeam : _receivingTeam;
+                if (team.Roster.FirstOrDefault(roster => roster.PlayerId == player.PlayerId) is { } rosterPlayer &&
+                    rosterPlayer.PlayerId != _rosterIdentities[i].RosterPlayer.PlayerId)
+                {
+                    PlayerConditionSnapshot? condition = _conditionLookup?.Invoke(side, rosterPlayer.PlayerId);
+                    _rosterIdentities[i] = _rosterIdentities[i] with
+                    {
+                        RosterPlayer = rosterPlayer,
+                        RoleLabel = i is 0 or 21 ? _rosterIdentities[i].RoleLabel : PlayVisuals.RoleLabel(rosterPlayer.PrimaryRole),
+                        Stamina = condition?.Stamina ?? 1f,
+                        Wear = condition?.Wear ?? 0f,
+                        ConditionBand = condition?.Band ?? PlayerConditionBand.Fresh
+                    };
+                }
+            }
+
             _actors[i].SetRosterIdentity(_rosterIdentities[i]);
         }
     }
@@ -1462,6 +1736,11 @@ internal sealed class ExhibitionKickPresentation
 
     private FieldPoint Formation(int i, FieldPoint origin, bool tee, bool punt, bool placement, float approach)
     {
+        if (!Playing && _alignment is { } aligned && _alignmentSlot[i] >= 0)
+        {
+            return aligned.Players.Players[_alignmentSlot[i]].PositionMeters with { Z = 0 };
+        }
+
         if (_kind == KickKind.Kickoff && i != 0)
         {
             System.Numerics.Vector2 spot = LiveKickPlay.DynamicKickoffAlignment(i, _line, _direction);
@@ -1505,6 +1784,28 @@ internal sealed class ExhibitionKickPresentation
     }
 
     internal static bool IsTee(KickKind kind) => kind is KickKind.Kickoff or KickKind.OnsideKick;
+
+    private const double GlideTurnRadiansPerSecond = 6.0;
+
+    /// <summary>One frame of the walk to a new alignment: a run across the field, a jog over the last metres.</summary>
+    private static FieldPoint Glide(FieldPoint from, FieldPoint to, float delta, ref bool moving)
+    {
+        FieldPoint offset = to - from;
+        float distance = offset.Length();
+        if (distance < 0.005f)
+        {
+            return to;
+        }
+
+        float step = Math.Clamp(distance * 4f, GlideMinSpeed, GlideMaxSpeed) * Math.Max(0, delta);
+        if (step >= distance)
+        {
+            return to;
+        }
+
+        moving = true;
+        return from + offset / distance * step;
+    }
 
     internal static FieldPoint Origin(KickKind kind, float line, int direction)
     {
@@ -1630,23 +1931,56 @@ internal readonly struct KickTrajectory
     private static float Descend(float from, float to, float t) => Mathf.Lerp(from, to, t * t);
 }
 
+/// <summary>
+/// Presentation-only kicking motion layered over the kicker's animation. The kicking (right) foot follows a
+/// path through the committed ball: cocked behind the hip, through the strike point with the toe pointed, then
+/// up and across in the follow-through. The plant (left) foot sets beside the ball, the torso stays upright and
+/// leans back slightly at contact, and the arms open for balance. For a tee or place kick the visual body is
+/// eased onto its stance beside the ball. Nothing here writes gameplay state; the ball's flight is already
+/// committed.
+/// </summary>
 internal sealed partial class ExhibitionKickLeg : SkeletonModifier3D
 {
+    /// <summary>Phase of the live strike tick: the window opens 15 ticks before launch and lasts 34.</summary>
+    internal const float LiveContactPhase = 15f / 34f;
+
+    /// <summary>Instep strike point measured from the ankle along the pointed foot.</summary>
+    internal const float StrikeOffsetMeters = 0.10f;
+
+    private int _root;
     private int _pelvis;
     private int _chest;
     private int _head;
-    private int _thighR;
-    private int _shinR;
     private int _footR;
-    private int _thighL;
-    private int _shinL;
+    private int _footL;
     private int _upperArmL;
-    private int _forearmL;
     private int _upperArmR;
-    private int _forearmR;
+    private TwoBonePose _kickLeg;
+    private TwoBonePose _plantLeg;
 
+    /// <summary>Overall weight; zero leaves the authored animation untouched.</summary>
     public float Swing { get; set; }
+
+    /// <summary>0..1 through the strike window; contact at <see cref="ContactPhase"/>.</summary>
     public float Phase { get; set; }
+
+    public float ContactPhase { get; set; } = LiveContactPhase;
+
+    /// <summary>World-space ball center at contact. Null derives one from the body (animation review).</summary>
+    public Vector3? Ball { get; set; }
+
+    /// <summary>World-space horizontal kick direction. Zero uses the body's facing.</summary>
+    public Vector3 Aim { get; set; }
+
+    /// <summary>Ease the body onto its stance beside the ball (tee and place kicks; a punter drops the ball).</summary>
+    public bool PlaceBody { get; set; }
+
+    /// <summary>World-space instep point of the kicking foot after the last modification, for checks.</summary>
+    internal Vector3 StrikePointForCheck { get; private set; }
+
+    internal Vector3 PlantAnkleForCheck { get; private set; }
+
+    internal Vector3 ChestUpForCheck { get; private set; }
 
     public static ExhibitionKickLeg? Attach(Node3D actor)
     {
@@ -1657,25 +1991,29 @@ internal sealed partial class ExhibitionKickLeg : SkeletonModifier3D
 
         int thighR = skeleton.FindBone("Thigh.R");
         int shinR = skeleton.FindBone("Shin.R");
-        if (thighR < 0 || shinR < 0)
+        int footR = skeleton.FindBone("Foot.R");
+        int thighL = skeleton.FindBone("Thigh.L");
+        int shinL = skeleton.FindBone("Shin.L");
+        int footL = skeleton.FindBone("Foot.L");
+        int pelvis = skeleton.FindBone("Pelvis");
+        if (thighR < 0 || shinR < 0 || footR < 0 || thighL < 0 || shinL < 0 || footL < 0 || pelvis < 0)
         {
             return null;
         }
 
         var pose = new ExhibitionKickLeg
         {
-            _pelvis = skeleton.FindBone("Pelvis"),
+            Name = "KickLeg",
+            _root = skeleton.FindBone("Root"),
+            _pelvis = pelvis,
             _chest = skeleton.FindBone("Chest"),
             _head = skeleton.FindBone("Head"),
-            _thighR = thighR,
-            _shinR = shinR,
-            _footR = skeleton.FindBone("Foot.R"),
-            _thighL = skeleton.FindBone("Thigh.L"),
-            _shinL = skeleton.FindBone("Shin.L"),
+            _footR = footR,
+            _footL = footL,
             _upperArmL = skeleton.FindBone("UpperArm.L"),
-            _forearmL = skeleton.FindBone("Forearm.L"),
             _upperArmR = skeleton.FindBone("UpperArm.R"),
-            _forearmR = skeleton.FindBone("Forearm.R")
+            _kickLeg = new TwoBonePose(skeleton, thighR, shinR, footR),
+            _plantLeg = new TwoBonePose(skeleton, thighL, shinL, footL)
         };
         skeleton.AddChild(pose);
         return pose;
@@ -1684,87 +2022,174 @@ internal sealed partial class ExhibitionKickLeg : SkeletonModifier3D
     public override void _ProcessModificationWithDelta(double delta)
     {
         Skeleton3D skeleton = GetSkeleton();
-        if (Swing <= 0.001f || skeleton is null)
+        float p = Mathf.Clamp(Phase, 0f, 1f);
+        float weight = Mathf.Clamp(Swing, 0f, 1f);
+        if (skeleton is null || weight <= 0.001f || p <= 0f || p >= 1f)
         {
             return;
         }
 
-        // Full athletic kick cycle: backswing cocking -> explosive leg whip -> counterbalance follow-through.
-        float p = Mathf.Clamp(Phase > 0.001f ? Phase : Swing * 0.5f, 0f, 1f);
-        float envelope = Mathf.Sin(p * Mathf.Pi);
-        float windup = Mathf.Sin(Mathf.Clamp(p / 0.40f, 0f, 1f) * Mathf.Pi) * (1f - Mathf.SmoothStep(0.32f, 0.46f, p));
-        float follow = Mathf.SmoothStep(0.34f, 0.62f, p) * (1f - Mathf.SmoothStep(0.76f, 1.0f, p));
-
-        // Kicking leg (right): cocks backward with bent knee, then whips high & straight through the ball.
-        float thighRAngle = 0.78f * windup - 1.56f * follow;
-        float shinRAngle = 1.28f * windup + 0.14f * follow;
-        float footRAngle = 0.45f * follow;
-        RotateSkeletonAxis(skeleton, _thighR, Vector3.Right, thighRAngle);
-        RotateSkeletonAxis(skeleton, _shinR, Vector3.Right, shinRAngle);
-        if (_footR >= 0)
+        float c = Mathf.Clamp(ContactPhase, 0.2f, 0.8f);
+        Transform3D world = skeleton.GlobalTransform;
+        Transform3D toSkeleton = world.AffineInverse();
+        Vector3 up = Vector3.Up;
+        Vector3 facing = (world.Basis * Vector3.Back) with { Y = 0 };
+        Vector3 forward = Aim with { Y = 0 };
+        if (forward.LengthSquared() < 0.0001f)
         {
-            RotateSkeletonAxis(skeleton, _footR, Vector3.Right, footRAngle);
+            forward = facing;
         }
 
-        // Plant leg (left): sinks athletically into the plant and extends slightly through follow-through.
-        if (_thighL >= 0 && _shinL >= 0)
+        forward = forward.LengthSquared() > 0.0001f ? forward.Normalized() : Vector3.Back;
+        Vector3 left = up.Cross(forward).Normalized();
+        Vector3 rootWorld = world * (_root >= 0 ? skeleton.GetBoneGlobalPose(_root).Origin : Vector3.Zero);
+        Vector3 ball = Ball ?? rootWorld + forward * 0.30f - left * 0.15f + up * 0.20f;
+        // A punter meets the dropped ball well in front of the hips; a place or tee kicker stands beside it.
+        bool punt = !PlaceBody && Ball is not null;
+        Vector3 stance = ball - forward * (punt ? 0.62f : 0.28f) + left * (punt ? 0.10f : 0.15f);
+        stance.Y = rootWorld.Y;
+
+        // 1. Body onto its stance beside the ball, settling a little into the plant.
+        float bodyWeight = PlaceBody ? Smooth(0f, c, p) * (1f - Smooth(c + 0.15f, 1f, p)) : 0f;
+        float plantWeight = Smooth(0.05f, 0.25f, p) * (1f - Smooth(0.70f, 0.92f, p));
+        Transform3D pelvisPose = skeleton.GetBoneGlobalPose(_pelvis);
+        Vector3 shift = (stance - rootWorld) * bodyWeight;
+        shift.Y = -0.05f * plantWeight;
+        SetGlobalOrigin(skeleton, _pelvis, pelvisPose.Origin + toSkeleton.Basis * (shift * weight));
+
+        // 2. Plant foot beside the ball, flat on the turf.
+        float ankleHeight = Mathf.Max(0.05f, (world * skeleton.GetBoneGlobalRest(_footL).Origin).Y - world.Origin.Y);
+        // Beside the ball for a place or tee kick; under the hips for a punt, whose ball drops out in front.
+        Vector3 plant = punt ? stance + left * 0.14f + forward * 0.05f : ball + left * 0.24f - forward * 0.06f;
+        plant.Y = world.Origin.Y + ankleHeight;
+        if (plantWeight * weight > 0.001f)
         {
-            float plantFlex = 0.32f * envelope;
-            RotateSkeletonAxis(skeleton, _thighL, Vector3.Right, -plantFlex);
-            RotateSkeletonAxis(skeleton, _shinL, Vector3.Right, plantFlex * 1.45f);
+            Vector3 current = world * skeleton.GetBoneGlobalPose(_footL).Origin;
+            Vector3 target = current.Lerp(plant, plantWeight * weight);
+            Transform3D footPose = skeleton.GetBoneGlobalPose(_footL);
+            _plantLeg.Solve(skeleton, footPose, toSkeleton * target, preserveEndOrientation: false,
+                toSkeleton.Basis * (forward + up * 0.2f));
+            AimBone(skeleton, _footL, toSkeleton.Basis * forward, plantWeight * weight);
         }
 
-        // Pelvis & torso counter-rotation, lean back on follow-through, and lateral bank away from kicking leg.
-        if (_pelvis >= 0)
+        PlantAnkleForCheck = world * skeleton.GetBoneGlobalPose(_footL).Origin;
+
+        // 3. Kicking foot along its path: cocked behind, through the ball toe-pointed, then up and across.
+        float kickWeight = Smooth(0f, 0.12f, p) * (1f - Smooth(0.85f, 1f, p)) * weight;
+        Vector3 pointed = (forward * 0.55f - up * 0.83f).Normalized();
+        Vector3 hips = stance with { Y = world.Origin.Y };
+        Vector3 At(float ahead, float across, float height) => hips + forward * ahead + left * across + up * height;
+        Vector3 contact = ball - pointed * StrikeOffsetMeters;
+        ReadOnlySpan<float> times = [0f, 0.22f, c, c + 0.18f, c + 0.36f, 1f];
+        ReadOnlySpan<Vector3> keys =
+        [
+            At(-0.45f, -0.14f, 0.12f),
+            At(-0.45f, -0.12f, 0.55f),
+            contact,
+            At(punt ? 0.90f : 0.75f, 0.10f, punt ? 1.30f : 0.95f),
+            At(punt ? 0.80f : 0.70f, 0.22f, punt ? 1.55f : 1.20f),
+            At(0.55f, 0.05f, 0.35f)
+        ];
+        if (kickWeight > 0.001f)
         {
-            RotateSkeletonAxis(skeleton, _pelvis, Vector3.Up, -0.28f * windup + 0.38f * follow);
-            RotateSkeletonAxis(skeleton, _pelvis, Vector3.Forward, -0.14f * follow);
+            Vector3 current = world * skeleton.GetBoneGlobalPose(_footR).Origin;
+            Vector3 target = current.Lerp(Path(times, keys, p), kickWeight);
+            Transform3D footPose = skeleton.GetBoneGlobalPose(_footR);
+            // The knee leads the swing: it points forward and slightly down throughout.
+            _kickLeg.Solve(skeleton, footPose, toSkeleton * target, preserveEndOrientation: false,
+                toSkeleton.Basis * (forward - up * 0.25f));
+            Vector3 toe = p < c ? (forward * 0.35f - up * 0.94f) : pointed;
+            AimBone(skeleton, _footR, toSkeleton.Basis * toe.Normalized(), kickWeight);
+        }
+
+        Transform3D kickFoot = skeleton.GetBoneGlobalPose(_footR);
+        StrikePointForCheck = world * (kickFoot.Origin + kickFoot.Basis.Y.Normalized() * StrikeOffsetMeters);
+
+        // 4. Torso tall and slightly back through contact; eyes down on the ball until it is gone.
+        float torsoWeight = Smooth(0.15f, c, p) * (1f - Smooth(0.75f, 1f, p)) * weight;
+        if (_chest >= 0 && torsoWeight > 0.001f)
+        {
+            Vector3 lean = (up * Mathf.Cos(0.21f) - forward * Mathf.Sin(0.21f) + left * 0.08f).Normalized();
+            AimBone(skeleton, _chest, toSkeleton.Basis * lean, torsoWeight);
+        }
+
+        if (_head >= 0 && torsoWeight > 0.001f)
+        {
+            float look = p < c + 0.08f ? 0.30f : 0.05f;
+            Vector3 gaze = (up * Mathf.Cos(look) + forward * Mathf.Sin(look)).Normalized();
+            AimBone(skeleton, _head, toSkeleton.Basis * gaze, torsoWeight);
         }
 
         if (_chest >= 0)
         {
-            RotateSkeletonAxis(skeleton, _chest, Vector3.Right, 0.14f * windup - 0.26f * follow);
-            RotateSkeletonAxis(skeleton, _chest, Vector3.Up, -0.22f * windup + 0.34f * follow);
-            RotateSkeletonAxis(skeleton, _chest, Vector3.Forward, 0.10f * windup - 0.24f * follow);
+            ChestUpForCheck = (world.Basis * skeleton.GetBoneGlobalPose(_chest).Basis.Y).Normalized();
         }
 
-        if (_head >= 0)
+        // 5. Arms open for balance: the plant-side arm out and up, the kicking-side arm swings across.
+        float armWeight = Smooth(0.10f, 0.35f, p) * (1f - Smooth(0.80f, 1f, p)) * weight;
+        if (_upperArmL >= 0 && armWeight > 0.001f)
         {
-            // Keep eyes down on the ball through impact, then lift downfield on follow-through.
-            RotateSkeletonAxis(skeleton, _head, Vector3.Right, 0.30f * windup - 0.08f * follow);
-            RotateSkeletonAxis(skeleton, _head, Vector3.Up, 0.24f * windup - 0.30f * follow);
+            AimBone(skeleton, _upperArmL, toSkeleton.Basis * (left * 0.85f + forward * 0.25f - up * 0.10f).Normalized(),
+                armWeight * 0.85f);
         }
 
-        // Counterbalance arms: left arm reaches forward/out during plant, sweeps out-and-back on follow-through.
-        if (_upperArmL >= 0 && _forearmL >= 0)
+        if (_upperArmR >= 0 && armWeight > 0.001f)
         {
-            RotateSkeletonAxis(skeleton, _upperArmL, Vector3.Right, -0.75f * windup + 0.45f * follow);
-            RotateSkeletonAxis(skeleton, _upperArmL, Vector3.Forward, 0.42f * windup + 0.82f * follow);
-            RotateSkeletonAxis(skeleton, _forearmL, Vector3.Right, -0.45f * envelope);
-        }
-
-        if (_upperArmR >= 0 && _forearmR >= 0)
-        {
-            RotateSkeletonAxis(skeleton, _upperArmR, Vector3.Right, 0.42f * windup - 0.65f * follow);
-            RotateSkeletonAxis(skeleton, _upperArmR, Vector3.Forward, -0.35f * envelope);
-            RotateSkeletonAxis(skeleton, _forearmR, Vector3.Right, -0.58f * envelope);
+            Vector3 swingArm = p < c
+                ? -left * 0.55f - forward * 0.25f - up * 0.75f
+                : left * 0.35f + forward * 0.35f - up * 0.70f;
+            AimBone(skeleton, _upperArmR, toSkeleton.Basis * swingArm.Normalized(), armWeight * 0.75f);
         }
     }
 
-    private static void RotateSkeletonAxis(Skeleton3D skeleton, int bone, Vector3 skeletonAxis, float angle)
+    private static float Smooth(float from, float to, float value) => Mathf.SmoothStep(from, to, value);
+
+    /// <summary>Non-uniform Catmull-Rom through the keys: the foot is fastest through the ball.</summary>
+    private static Vector3 Path(ReadOnlySpan<float> times, ReadOnlySpan<Vector3> keys, float t)
     {
-        if (MathF.Abs(angle) < 0.0005f)
+        int last = times.Length - 1;
+        int i = 0;
+        while (i < last - 1 && t > times[i + 1])
+        {
+            i++;
+        }
+
+        float h = Mathf.Max(0.0001f, times[i + 1] - times[i]);
+        float s = Mathf.Clamp((t - times[i]) / h, 0f, 1f);
+        float s2 = s * s;
+        float s3 = s2 * s;
+        return keys[i] * (2 * s3 - 3 * s2 + 1) + Tangent(times, keys, i) * (h * (s3 - 2 * s2 + s)) +
+            keys[i + 1] * (-2 * s3 + 3 * s2) + Tangent(times, keys, i + 1) * (h * (s3 - s2));
+    }
+
+    private static Vector3 Tangent(ReadOnlySpan<float> times, ReadOnlySpan<Vector3> keys, int k) =>
+        k <= 0 || k >= times.Length - 1
+            ? Vector3.Zero
+            : (keys[k + 1] - keys[k - 1]) / Mathf.Max(0.0001f, times[k + 1] - times[k - 1]);
+
+    /// <summary>Turns a bone so its +Y (along the bone) points toward a skeleton-space direction.</summary>
+    private static void AimBone(Skeleton3D skeleton, int bone, Vector3 direction, float weight)
+    {
+        Transform3D pose = skeleton.GetBoneGlobalPose(bone);
+        Vector3 along = pose.Basis.Y.Normalized();
+        if (direction.LengthSquared() < 0.000001f || along.LengthSquared() < 0.000001f)
         {
             return;
         }
 
-        Vector3 localAxis = skeleton.GetBoneGlobalPose(bone).Basis.Inverse() * skeletonAxis;
-        if (localAxis.LengthSquared() < 0.00001f)
-        {
-            return;
-        }
+        Quaternion turn = new Quaternion(along, direction.Normalized());
+        turn = Quaternion.Identity.Slerp(turn, Mathf.Clamp(weight, 0f, 1f));
+        Basis rotated = new Basis(turn) * pose.Basis;
+        Basis parent = skeleton.GetBoneParent(bone) is var parentBone and >= 0
+            ? skeleton.GetBoneGlobalPose(parentBone).Basis
+            : Basis.Identity;
+        skeleton.SetBonePoseRotation(bone, (parent.Inverse() * rotated).GetRotationQuaternion());
+    }
 
-        skeleton.SetBonePoseRotation(bone,
-            skeleton.GetBonePoseRotation(bone) * new Quaternion(localAxis.Normalized(), angle));
+    private static void SetGlobalOrigin(Skeleton3D skeleton, int bone, Vector3 origin)
+    {
+        int parentBone = skeleton.GetBoneParent(bone);
+        Transform3D parent = parentBone >= 0 ? skeleton.GetBoneGlobalPose(parentBone) : Transform3D.Identity;
+        skeleton.SetBonePosePosition(bone, parent.AffineInverse() * origin);
     }
 }

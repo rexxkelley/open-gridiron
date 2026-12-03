@@ -74,6 +74,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--special-teams-check", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(RunSpecialTeamsChecks));
+            return;
+        }
+
         if (args.Contains("--locomotion-review", StringComparer.Ordinal))
         {
             CallDeferred(nameof(LaunchLocomotionReview));
@@ -855,6 +861,21 @@ public sealed partial class MainMenuRouter : Node3D
         try
         {
             ExhibitionChecks.Run(this);
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private void RunSpecialTeamsChecks()
+    {
+        try
+        {
+            SpecialTeamsChecks.Run(this);
+            GD.Print("OPENGRIDIRON_SPECIAL_TEAMS_OK");
             GetTree().Quit(0);
         }
         catch (Exception error)

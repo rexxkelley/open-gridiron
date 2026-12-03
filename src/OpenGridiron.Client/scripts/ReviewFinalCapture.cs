@@ -47,6 +47,9 @@ public sealed partial class MainMenuRouter
                     _closeUps = true;
                     await PlayFullGame("cu", ControlMode.Ai, ControlMode.Human, 61);
                     break;
+                case "6":
+                    await CaptureSpecialTeams();
+                    break;
                 default:
                     throw new ArgumentException($"Unknown review group '{group}'.");
             }
@@ -530,6 +533,135 @@ public sealed partial class MainMenuRouter
 
         previous?.MakeCurrent();
         camera.QueueFree();
+    }
+
+    /// <summary>
+    /// Group 6: special-teams close-ups from an AI-vs-AI game on the production live-kick path, played in real time so
+    /// the rigs animate as a player sees them (dead time runs fast-forward). For the first kickoff, punt and place kick
+    /// it pauses the game and frames the kicker from his kicking side at the backswing, the strike and the
+    /// follow-through, the holder with the ball down, and the returner settling under the ball.
+    /// </summary>
+    private async Task CaptureSpecialTeams()
+    {
+        ExhibitionController c = StartReview(ControlMode.Ai, ControlMode.Ai, 42, quarterSeconds: 300);
+        var camera = new Camera3D { Name = "ReviewSpecialTeamsCamera", Fov = 38f, Near = 0.05f, Far = 400f };
+        c.AddChild(camera);
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        string[] wanted = ["Kickoff", "Punt", "Place"];
+        c.SetProcess(true);
+        try
+        {
+            for (int frame = 0; frame < 400_000 && !wanted.All(done.Contains); frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                ExhibitionSnapshot snap = c.Match.Snapshot;
+                if (snap.Phase == ExhibitionPhase.Final)
+                {
+                    break;
+                }
+
+                if (snap.KickLive is not { Kind: { } kind } live)
+                {
+                    Engine.TimeScale = 6;
+                    continue;
+                }
+
+                Engine.TimeScale = 1;
+                string group = kind is KickKind.FieldGoal or KickKind.ExtraPoint ? "Place" : kind.ToString();
+                if (done.Contains(group))
+                {
+                    continue;
+                }
+
+                int strike = OpenGridiron.Simulation.Kicking.LiveKickPlay.ScheduledStrikeTick(kind);
+                int ticks = live.ElapsedTicks;
+                int dir = c.KickPresentationForCheck?.KickDirection ?? 1;
+                var aim = new Vector3(dir, 0, 0);
+                Vector3 right = aim.Cross(Vector3.Up).Normalized();
+                string key = group.ToLowerInvariant();
+                ContactActor? kicker = c.ActivePlayActorsForCheck.Values.FirstOrDefault(static actor =>
+                    actor.Root.FindChildren("KickLeg", "", true, false).Count > 0);
+                foreach ((int at, string beat) in new[] { (strike - 8, "backswing"), (strike, "strike"), (strike + 8, "follow") })
+                {
+                    if (kicker is not null && ticks >= at && done.Add($"{group}-{beat}"))
+                    {
+                        Vector3 position = kicker.Root.GlobalPosition;
+                        c.SetPausedForCheck(true);
+                        await Frame(c, camera, $"st_{key}_{beat}_side", position + right * 3.4f + Vector3.Up * 0.9f,
+                            position + Vector3.Up * 0.65f + aim * 0.3f, $"tick={ticks}");
+                        await Frame(c, camera, $"st_{key}_{beat}_front",
+                            position + aim * 3.2f - right * 2.2f + Vector3.Up * 1.1f, position + Vector3.Up * 0.7f, $"tick={ticks}");
+                        c.SetPausedForCheck(false);
+                    }
+                }
+
+                if (group == "Place" && ticks >= 60 && done.Add("Place-hold"))
+                {
+                    Vector3 ball = c.KickPresentationForCheck!.BallPositionForCheck;
+                    c.SetPausedForCheck(true);
+                    await Frame(c, camera, "st_place_hold_left", ball - right * 2.0f + Vector3.Up * 0.7f - aim * 0.4f,
+                        ball + Vector3.Up * 0.25f, $"tick={ticks}");
+                    await Frame(c, camera, "st_place_hold_front", ball + aim * 2.4f + Vector3.Up * 0.8f,
+                        ball + Vector3.Up * 0.3f, $"tick={ticks}");
+                    c.SetPausedForCheck(false);
+                }
+
+                if (group != "Place" && live.Ball.InFlight && live.Ball.Carrier is null && live.Ball.PositionMeters.Z < 3.0f &&
+                    live.Ball.VelocityMetersPerSecond.Z < 0 && live.ControlledPlayer is { } returnerEntity &&
+                    live.Players.Players.FirstOrDefault(player => player.EntityId == returnerEntity) is { } returner &&
+                    c.ActivePlayActorsForCheck.TryGetValue(returner.PlayerId, out ContactActor? catcher) &&
+                    done.Add(group + "-returner"))
+                {
+                    Vector3 position = catcher.Root.GlobalPosition;
+                    Vector3 toBall = (PracticeField.Point(live.Ball.PositionMeters) - position) with { Y = 0 };
+                    float facing = new Vector3(MathF.Cos((float)returner.HeadingRadians), 0,
+                        -MathF.Sin((float)returner.HeadingRadians)).Dot(toBall.Normalized());
+                    string note = string.Create(CultureInfo.InvariantCulture, $"tick={ticks} facingDotBall={facing:F2}");
+                    c.SetPausedForCheck(true);
+                    await Frame(c, camera, $"st_{key}_returner_side", position + right * 4.5f + Vector3.Up * 1.2f,
+                        position + Vector3.Up * 1.0f, note);
+                    await Frame(c, camera, $"st_{key}_returner_behind", position + aim * 4.0f + Vector3.Up * 1.6f,
+                        position + Vector3.Up * 1.0f, note);
+                    c.SetPausedForCheck(false);
+                }
+
+                if (done.Contains($"{group}-follow") && (group == "Place" || done.Contains(group + "-returner")))
+                {
+                    done.Add(group);
+                }
+            }
+        }
+        finally
+        {
+            Engine.TimeScale = 1;
+            c.SetProcess(false);
+            camera.QueueFree();
+        }
+
+        Require(wanted.All(done.Contains), $"Special-teams capture saw only: {string.Join(",", done)}");
+    }
+
+    private async Task Frame(ExhibitionController c, Camera3D camera, string name, Vector3 from, Vector3 to,
+        string note = "")
+    {
+        Camera3D? previous = GetViewport().GetCamera3D();
+        var hud = c.FindChildren("*", "CanvasLayer", owned: false).OfType<CanvasLayer>().Where(static l => l.Visible).ToList();
+        foreach (CanvasLayer layer in hud)
+        {
+            layer.Visible = false;
+        }
+
+        camera.LookAtFromPosition(from, to, Vector3.Up);
+        camera.MakeCurrent();
+        await WaitFramesAsync(3);
+        SaveViewportPng(Path.Combine(_reviewDir, name + ".png"));
+        _reviewLog.Add($"{name} {note}");
+        foreach (CanvasLayer layer in hud)
+        {
+            layer.Visible = true;
+        }
+
+        previous?.MakeCurrent();
     }
 
     private async Task CaptureGroupThree()

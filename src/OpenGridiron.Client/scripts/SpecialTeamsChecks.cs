@@ -1,0 +1,362 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+using Godot;
+using OpenGridiron.Contracts;
+using System.Globalization;
+using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Rules;
+using OpenGridiron.Simulation.Teams;
+using FieldPoint = System.Numerics.Vector3;
+
+namespace OpenGridiron.Client;
+
+/// <summary>
+/// Headless special-teams presentation checks. On the rigged athlete the kicking foot meets the committed ball at the
+/// strike tick with the plant foot beside it and the torso upright, in both kicking directions and for each kick kind,
+/// and the holder's hand is on the point-down ball. Through the production controller the waiting unit stands on the
+/// authority's alignment, walks (never snaps) to a changed call, and hands off to the live kick without a pop. Runs
+/// from <c>--special-teams-check</c> and the exhibition check.
+/// </summary>
+internal static class SpecialTeamsChecks
+{
+    private const float StepSeconds = 1f / 60f;
+
+    /// <summary>The live window is 34 ticks; the strike is tick 15.</summary>
+    private const int WindowTicks = 34;
+
+    private const int ContactTick = 15;
+
+    public static void Run(Node3D host)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var scene = new Node3D { Name = "KickPoseCheck" };
+        host.AddChild(scene);
+        try
+        {
+            // The live field goal unit at the strike (LiveKickPlay.PlaceKick): the kicker's root 0.45 m behind and
+            // 0.40 m left of the spot, still on the line of his two-step approach.
+            double approach = Math.Atan2(-1.35, 2.15);
+            float held = 0.14f * MathF.Cos(ExhibitionKickPresentation.HoldTiltRadians);
+            CheckStrike(scene, "field-goal+x", new FieldPoint(-0.45f, 0.40f, 0), approach, new FieldPoint(0, 0, held), 1,
+                placeBody: true, speed: 4.2f);
+            CheckStrike(scene, "field-goal-x", new FieldPoint(0.45f, -0.40f, 0), approach + MathF.PI,
+                new FieldPoint(0, 0, held), -1, placeBody: true, speed: 4.2f);
+            // The kickoff kicker runs straight through the tee spot.
+            CheckStrike(scene, "kickoff", new FieldPoint(0, 0, 0), 0, new FieldPoint(0, 0, 0.24f), 1,
+                placeBody: true, speed: 4.5f);
+            // The punter stands on his mark and drops the ball onto his foot in front of him.
+            CheckStrike(scene, "punt-x", new FieldPoint(0, 0, 0), -Math.PI,
+                new FieldPoint(-ExhibitionKickPresentation.PuntStrikeAheadMeters, 0,
+                    ExhibitionKickPresentation.PuntStrikeHeightMeters), -1, placeBody: false, speed: 0);
+            CheckHolder(scene, 1);
+            CheckHolder(scene, -1);
+        }
+        finally
+        {
+            host.RemoveChild(scene);
+            scene.QueueFree();
+        }
+
+        CheckAlignmentHandoff(host);
+    }
+
+    /// <summary>
+    /// The kickoff unit waits on the authority's alignment, walks to a changed call at bounded speed, and the live
+    /// kick's actors take over from exactly where the waiting unit stood, easing out the stance jitter.
+    /// </summary>
+    private static void CheckAlignmentHandoff(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Human, ControlMode.Human,
+            RulesetCatalog.Pro2025, Seed: 42, QuarterLengthSeconds: 120, OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            StepUntil(controller, static snapshot => snapshot.Phase == ExhibitionPhase.CoinToss, 30, "CoinToss");
+            Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "The coin toss must be admitted.");
+            StepUntil(controller, static snapshot => snapshot.DownDistance.IsKickoff && snapshot.KickingTeam is not null &&
+                snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap, 600, "KickoffSelection");
+
+            const double frame = 1.0 / 60.0;
+            // Headless runs skip the per-frame presenter; this is the same KickView + Preview it calls.
+            ExhibitionKickPresentation view = controller.PreviewKickForCheck(KickKind.Kickoff);
+            KickLiveSnapshot kickoff = controller.Match.PreviewLiveKickAlignment(KickKind.Kickoff) ??
+                throw new InvalidOperationException("The authority must preview the kickoff alignment.");
+            Dictionary<PlayerId, Vector3> waiting = view.AlignedActorPositions();
+            Require(waiting.Count == 22, $"All 22 waiting players must stand on the alignment, found {waiting.Count}.");
+            float alignmentGap = kickoff.Players.Players.Max(player =>
+                waiting[player.PlayerId].DistanceTo(PracticeField.Point(player.PositionMeters with { Z = 0 })));
+            Require(alignmentGap < 0.01f, $"The waiting unit must stand on the committed alignment (gap {alignmentGap:F3}).");
+
+            // A different call at the same spot walks over; it never snaps.
+            ExhibitionSnapshot snapshot = controller.Match.Snapshot;
+            float worstStep = WalkTo(view, snapshot, KickKind.OnsideKick, frame, out int frames);
+            Require(worstStep <= 9f * (float)frame + 0.01f,
+                $"Changing the call must walk the unit (worst frame step {worstStep:F3} m).");
+            WalkTo(view, snapshot, KickKind.Kickoff, frame, out int back);
+            Dictionary<PlayerId, Vector3> settled = view.AlignedActorPositions();
+            float resettled = kickoff.Players.Players.Max(player =>
+                settled[player.PlayerId].DistanceTo(PracticeField.Point(player.PositionMeters with { Z = 0 })));
+            Require(resettled < 0.01f, $"The unit must settle back on its alignment (gap {resettled:F3}).");
+
+            // The live kick takes over where the waiting unit stood.
+            TeamSide kicking = snapshot.KickingTeam!.Value;
+            Require(controller.TrySubmitGameCommand(kicking, ExhibitionCommandKind.KickIntent,
+                kick: new KickIntent(KickKind.Kickoff, 0.82f, 0f, MathF.PI / 4)), "The kickoff must be admitted.");
+            controller.AdvanceOneTickPresentingForCheck();
+            Require(controller.Match.Snapshot.KickLive is not null, "The kickoff must go live.");
+            Node3D world = controller.GetChildren().OfType<Node3D>()
+                .LastOrDefault(static node => node.Name.ToString().Contains("ExhibitionPlayWorld", StringComparison.Ordinal)) ??
+                throw new InvalidOperationException(
+                    $"The live kick world must exist (children: {string.Join(",", controller.GetChildren().Select(static n => n.Name.ToString()))}).");
+            Dictionary<PlayerId, ContactActor> live = ContactActor.FindInScene(world);
+            float handoffJump = 0;
+            float rawGap = 0;
+            float rawJump = 0;
+            foreach ((PlayerId id, Vector3 shown) in settled)
+            {
+                ContactActor actor = live[id];
+                handoffJump = MathF.Max(handoffJump, (actor.Root.Position - shown) with { Y = 0 } is var d ? d.Length() : 0);
+                rawGap = MathF.Max(rawGap, actor.HandoffOffsetForCheck.Length());
+                rawJump = MathF.Max(rawJump, (actor.Root.Position - actor.HandoffOffsetForCheck - shown) with { Y = 0 } is var r
+                    ? r.Length() : 0);
+            }
+
+            // The first presented tick has eased one frame of the offset (and the kicker has taken a step): a few
+            // centimetres of motion, never the jump to the live spot.
+            Require(handoffJump < 0.05f && handoffJump < rawJump,
+                $"Live actors must start where the waiting unit stood (jump {handoffJump:F3} m, unblended {rawJump:F3} m).");
+            Dictionary<PlayerId, Vector3> last = live.ToDictionary(static pair => pair.Key,
+                static pair => pair.Value.HandoffOffsetForCheck);
+            float worstEase = 0;
+            for (int tick = 0; tick < 30; tick++)
+            {
+                controller.AdvanceOneTickPresentingForCheck();
+                foreach ((PlayerId id, ContactActor actor) in live)
+                {
+                    // Eased motion on top of the committed motion: the offset alone never moves faster than 5 m/s.
+                    Vector3 eased = actor.HandoffOffsetForCheck;
+                    worstEase = MathF.Max(worstEase, eased.DistanceTo(last[id]));
+                    last[id] = eased;
+                }
+            }
+
+            float residual = live.Values.Max(static actor => actor.HandoffOffsetForCheck.Length());
+            Require(worstEase < 5f / 60f, $"The hand-off ease must stay gentle (worst {worstEase * 60:F2} m/s).");
+            Require(residual < 0.02f, $"The hand-off offset must ease out within half a second (left {residual:F3} m).");
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_SPECIAL_TEAMS_HANDOFF_OK aligned=22 walk={frames}+{back}frames worstStep={worstStep:F3} " +
+                $"unblended={rawJump:F3} jump={handoffJump:F3} eased={rawGap:F3} easeSpeed={worstEase * 60:F2} residual={residual:F3}"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    private static float WalkTo(ExhibitionKickPresentation view, ExhibitionSnapshot snapshot, KickKind kind, double frame,
+        out int frames)
+    {
+        Vector3[] before = view.ActorPositionsForCheck();
+        float worst = 0;
+        frames = 0;
+        view.Preview(snapshot, kind, frame);
+        do
+        {
+            Vector3[] now = view.ActorPositionsForCheck();
+            for (int i = 0; i < now.Length; i++)
+            {
+                worst = MathF.Max(worst, (now[i] - before[i]) with { Y = 0 } is var d ? d.Length() : 0);
+            }
+
+            before = now;
+            frames++;
+            Require(frames < 1200, $"The unit must finish walking to the {kind} alignment.");
+            view.Preview(snapshot, kind, frame);
+        }
+        while (view.GlidingForCheck);
+
+        return worst;
+    }
+
+    private static void StepUntil(ExhibitionController controller, Func<ExhibitionSnapshot, bool> predicate,
+        int maximumTicks, string label)
+    {
+        for (int tick = 0; tick < maximumTicks; tick++)
+        {
+            if (predicate(controller.Match.Snapshot))
+            {
+                return;
+            }
+
+            controller.AdvanceOneAuthoritativeTick();
+        }
+
+        throw new InvalidOperationException($"Timed out waiting for '{label}' (phase {controller.Match.Snapshot.Phase}).");
+    }
+
+    private static void CheckStrike(Node3D scene, string name, FieldPoint kicker, double heading, FieldPoint ball,
+        int direction, bool placeBody, float speed)
+    {
+        var velocity = new FieldPoint(speed * (float)Math.Cos(heading), speed * (float)Math.Sin(heading), 0);
+        var pose = new PlayerSnapshot(new EntityId(1), new PlayerId(1), new TeamId(1), kicker, velocity, heading);
+        var actor = new ContactActor(scene, pose, Colors.White, allowRig: true, 1.86f, 0.31f, "K");
+        try
+        {
+            Require(actor.HasRig, "The kick pose check needs the rigged athlete.");
+            actor.UpdatePose(pose, pose, 1);
+            PlayerSnapshot before = new(pose.EntityId, pose.PlayerId, pose.TeamId,
+                kicker - velocity * StepSeconds, velocity, heading);
+            actor.UpdateMotion(PracticeMotion.From(before, pose, StepSeconds, LocomotionProfiles.WideReceiver), snap: true);
+            var skeleton = (Skeleton3D)actor.Root.FindChildren("*", "Skeleton3D", owned: false).Single();
+            var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+            ExhibitionKickLeg leg = ExhibitionKickLeg.Attach(actor.Root) ??
+                throw new InvalidOperationException("The kick leg must attach to the rig.");
+            Vector3 ballWorld = PracticeField.Point(ball);
+            var aim = new Vector3(direction, 0, 0);
+            leg.Swing = 1;
+            leg.Ball = ballWorld;
+            leg.Aim = aim;
+            leg.PlaceBody = placeBody;
+            leg.ContactPhase = ExhibitionKickLeg.LiveContactPhase;
+            Vector3 left = Vector3.Up.Cross(aim).Normalized();
+
+            float contactGap = float.NaN;
+            float plantLeft = float.NaN;
+            float plantAhead = float.NaN;
+            float plantHeight = float.NaN;
+            float chestForward = float.NaN;
+            float chestUp = float.NaN;
+            float backswingBehind = float.NaN;
+            float backswingHeight = float.NaN;
+            float followAhead = float.NaN;
+            float followHeight = float.NaN;
+            float worstJump = 0;
+            Vector3? previousStrike = null;
+            for (int tick = 1; tick < WindowTicks; tick++)
+            {
+                leg.Phase = tick / (float)WindowTicks;
+                skeleton.ResetBonePoses();
+                player.Advance(StepSeconds);
+                leg._ProcessModificationWithDelta(StepSeconds);
+                Vector3 strike = leg.StrikePointForCheck;
+                Vector3 relative = strike - ballWorld;
+                if (previousStrike is { } last)
+                {
+                    worstJump = MathF.Max(worstJump, strike.DistanceTo(last));
+                }
+
+                previousStrike = strike;
+                if (tick == 7)
+                {
+                    backswingBehind = -relative.Dot(aim);
+                    backswingHeight = strike.Y;
+                }
+
+                if (tick == ContactTick)
+                {
+                    contactGap = relative.Length();
+                    Vector3 plant = leg.PlantAnkleForCheck - ballWorld;
+                    plantLeft = plant.Dot(left);
+                    plantAhead = plant.Dot(aim);
+                    plantHeight = leg.PlantAnkleForCheck.Y;
+                    chestForward = leg.ChestUpForCheck.Dot(aim);
+                    chestUp = leg.ChestUpForCheck.Y;
+                }
+
+                if (tick == 27)
+                {
+                    followAhead = relative.Dot(aim);
+                    followHeight = strike.Y;
+                }
+            }
+
+            string report = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{name}: contact={contactGap:F3} plant(left={plantLeft:F2} ahead={plantAhead:F2} h={plantHeight:F2}) " +
+                $"chest(fwd={chestForward:F2} up={chestUp:F2}) back(behind={backswingBehind:F2} h={backswingHeight:F2}) " +
+                $"follow(ahead={followAhead:F2} h={followHeight:F2}) jump={worstJump:F3}");
+            GD.Print("OPENGRIDIRON_KICK_POSE " + report);
+            Require(contactGap < 0.10f, $"The kicking foot must meet the ball at the strike. {report}");
+            Require(placeBody ? plantLeft is > 0.12f and < 0.40f : plantLeft is > -0.05f and < 0.45f,
+                $"The plant foot must set beside the ball on the kicker's left. {report}");
+            Require(!placeBody || plantAhead is > -0.30f and < 0.15f, $"The plant foot must be level with the ball. {report}");
+            Require(plantHeight < 0.16f, $"The plant foot must be on the turf. {report}");
+            Require(chestForward < 0.05f && chestUp > 0.9f,
+                $"The torso must be upright or slightly back at contact, not tipped over the ball. {report}");
+            Require(backswingBehind > 0.15f && backswingHeight > 0.30f, $"The leg must cock behind before the strike. {report}");
+            // A place kick drives through the ball; a punt's leg swings up past the drop point, above the waist.
+            Require(placeBody ? followAhead > 0.30f && followHeight > 0.70f : followAhead > -0.05f && followHeight > 1.10f,
+                $"The follow-through must finish up and through. {report}");
+            // A real instep is moving 20-25 m/s at contact: about 0.4 m per 60 Hz tick, no more.
+            // A punter's instep is a little faster still, nearer 28 m/s.
+            Require(worstJump < 0.50f, $"The kicking foot must sweep, not teleport, between ticks. {report}");
+        }
+        finally
+        {
+            actor.Root.QueueFree();
+        }
+    }
+
+    /// <summary>The holder kneels 0.70 m right of and 0.15 m behind the spot with the ball point-down under his hand.</summary>
+    private static void CheckHolder(Node3D scene, int direction)
+    {
+        Quaternion hold = ExhibitionKickPresentation.HoldRotation(direction);
+        Vector3 along = (hold * Vector3.Right).Normalized();
+        Vector3 laces = (hold * Vector3.Up).Normalized();
+        var aim = new Vector3(direction, 0, 0);
+        float tilt = Mathf.RadToDeg(along.AngleTo(Vector3.Up));
+        Require(tilt is > 6f and < 18f && along.Dot(aim) < 0,
+            $"The held ball must stand point-down with its top tilted back toward the kicker (tilt {tilt:F1} deg).");
+        Require(laces.Dot(aim) > 0.9f, "The held ball's laces must face the goal.");
+
+        double heading = direction > 0 ? 0 : -Math.PI;
+        var spot = new FieldPoint(0, -direction * ExhibitionKickPresentation.HoldTowardHolderMeters, 0);
+        var holderAt = new FieldPoint(-direction * 0.15f, -direction * 0.70f, 0);
+        var pose = new PlayerSnapshot(new EntityId(2), new PlayerId(2), new TeamId(1), holderAt, default, heading);
+        var actor = new ContactActor(scene, pose, Colors.White, allowRig: true, 1.80f, 0.30f, "H");
+        try
+        {
+            Require(actor.HasRig, "The holder check needs the rigged athlete.");
+            actor.UpdatePose(pose, pose, 1);
+            actor.SetSpecialStance(ContactAnimationPlan.HolderKneel);
+            actor.UpdateMotion(PracticeMotion.From(pose, pose, StepSeconds, LocomotionProfiles.WideReceiver), snap: true);
+            actor.PlaySpecialTeamsAction(ContactAnimationPlan.HolderPlace, 50f / 60f);
+            var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+            var skeleton = (Skeleton3D)actor.Root.FindChildren("*", "Skeleton3D", owned: false).Single();
+            for (int step = 0; step < 8; step++)
+            {
+                // Past the 0.06 s blend into the hold.
+                actor.AdvanceAnimation(StepSeconds);
+                player.Advance(StepSeconds);
+            }
+
+            int hand = skeleton.FindBone("HandSocket.L");
+            Require(hand >= 0, "The rig must expose HandSocket.L.");
+            Vector3 handWorld = skeleton.GlobalTransform * skeleton.GetBoneGlobalPose(hand).Origin;
+            Vector3 center = PracticeField.Point(spot) + Vector3.Up * 0.14f * MathF.Cos(ExhibitionKickPresentation.HoldTiltRadians);
+            Vector3 top = center + along * 0.14f;
+            float gap = handWorld.DistanceTo(top);
+            string side = direction > 0 ? "+x" : "-x";
+            GD.Print(FormattableString.Invariant(
+                $"OPENGRIDIRON_KICK_POSE holder{side}: clip={actor.PlayingClip} hand-to-ball-top={gap:F3} hand={handWorld} top={top} root={actor.Root.Position}"));
+            // HandSocket.L is mid-palm; the fingertip reaches about 0.12 m further down onto the point of the ball.
+            Require(gap < 0.13f, $"The holder's hand must be on the held ball (gap {gap:F3} m, clip {actor.PlayingClip}).");
+        }
+        finally
+        {
+            actor.Root.QueueFree();
+        }
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+}

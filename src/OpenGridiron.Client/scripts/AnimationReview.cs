@@ -178,7 +178,8 @@ internal sealed partial class AnimationReview : Node3D
         if (_kickLeg is not null && _strikeTick >= 0)
         {
             _kickLeg.Phase = Math.Clamp((_current.Tick.Value - _strikeTick + 15f + alpha) / 34f, 0f, 1f);
-            _kickLeg.Swing = MathF.Sin(_kickLeg.Phase * MathF.PI);
+            _kickLeg.Swing = 1;
+            _kickLeg.PlaceBody = true;
         }
 
         _finish?.Advance((float)step);

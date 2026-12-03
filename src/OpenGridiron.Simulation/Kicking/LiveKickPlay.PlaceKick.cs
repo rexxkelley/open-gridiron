@@ -107,8 +107,10 @@ public sealed partial class LiveKickPlay
         // Specialists use the depth chart's kicker so the attempt has the same leg as the aggregate model.
         int kicker = RosterIndex(kicking, DepthChartResolver.SelectKickerPlayer(kicking).PlayerId.Value);
         kickingUsed[kicker] = true;
+        // The right-footed kicker starts back and to the left of the spot and plants on its left. Lateral is
+        // measured toward the kicker's left, so it mirrors with the kicking direction.
         _placeKickerStart = new Vector2(hold - sign * 2.6f, 1.75f);
-        _placeKickerPlant = new Vector2(hold - sign * 0.45f, 0.40f);
+        _placeKickerPlant = new Vector2(hold - sign * 0.45f, sign * 0.40f);
         AddActor(actors, kicking, kickingTeam: true, LiveRole.PlaceKicker, kicker, _placeKickerStart, 1.75f);
 
         int holder = RosterIndex(kicking, DepthChartResolver.SelectPunterPlayer(kicking).PlayerId.Value);

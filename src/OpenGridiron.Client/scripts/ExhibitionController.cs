@@ -1506,7 +1506,10 @@ public sealed partial class ExhibitionController : Node3D
         {
             _kickPresentation?.Free();
             _kickPresentation = new ExhibitionKickPresentation(this, team,
-                new Color(TeamFor(team).PrimaryColorHex), new Color(TeamFor(receiving).PrimaryColorHex));
+                new Color(TeamFor(team).PrimaryColorHex), new Color(TeamFor(receiving).PrimaryColorHex))
+            {
+                AlignmentSource = _bundle.Match.PreviewLiveKickAlignment
+            };
         }
 
         _kickPresentation.SetRosterTeams(
@@ -1683,6 +1686,8 @@ public sealed partial class ExhibitionController : Node3D
             ExhibitionKickPresentation view = KickView(commit.Before);
             KickKind kind = live.Kind ?? commit.Play?.Kick?.Kind ??
                 (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
+            // Where the waiting unit stood: the live actors ease from there instead of popping onto the snap.
+            Dictionary<PlayerId, Vector3> aligned = view.AlignedActorPositions();
             view.BeginLive(commit.Before, live, kind);
             EnsureLiveKickPlayView(commit.Before, live, kind);
             _liveStrikeTick = LiveKickPlay.ScheduledStrikeTick(kind);
@@ -1707,6 +1712,7 @@ public sealed partial class ExhibitionController : Node3D
             _playWorldRoot?.Show();
             _playView?.SetPaused(false);
             _playView?.CommitLiveKick(live, live);
+            HandOffAlignedActors(aligned);
             view.PresentLive(live, live, 1.0 / ExhibitionMatch.TickRateHz);
         }
         else
@@ -1736,10 +1742,14 @@ public sealed partial class ExhibitionController : Node3D
             _stadiumAudio.OnKickStrike();
         }
 
-        if (_liveStrikeLeg is { } leg)
+        if (_liveStrikeLeg is { } leg && _kickPresentation is { } kickView)
         {
             leg.Phase = Math.Clamp((live.ElapsedTicks - _liveStrikeTick + 15f) / 34f, 0f, 1f);
-            leg.Swing = live.Outcome?.ResultKind == KickResultKind.Blocked ? 0f : MathF.Sin(leg.Phase * MathF.PI);
+            leg.Swing = live.Outcome?.ResultKind == KickResultKind.Blocked ? 0f : 1f;
+            leg.ContactPhase = ExhibitionKickLeg.LiveContactPhase;
+            leg.Ball = kickView.StrikePoint;
+            leg.Aim = new Vector3(kickView.KickDirection, 0, 0);
+            leg.PlaceBody = live.Kind != KickKind.Punt;
         }
 
         _playView?.TrackCamera(1.0 / ExhibitionMatch.TickRateHz, _feel.FollowDistanceMeters,
@@ -1795,6 +1805,22 @@ public sealed partial class ExhibitionController : Node3D
             _hud.UpdateMatchStats(commit.After, _bundle.Stats.BuildBoxScore(), _bundle.Stats.GetActiveDrive(),
                 _bundle.HomeTeam, _bundle.AwayTeam);
             ShowLiveKickOutcomeCue(commit, outcome);
+        }
+    }
+
+    /// <summary>Largest pre-kick to live gap eased rather than shown; the stance jitter is well inside it.</summary>
+    internal const float LiveHandoffMaximumMeters = 2.5f;
+
+    private void HandOffAlignedActors(Dictionary<PlayerId, Vector3> aligned)
+    {
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            if (aligned.TryGetValue(id, out Vector3 shown) &&
+                (shown - actor.Root.Position) with { Y = 0 } is var gap &&
+                gap.Length() <= LiveHandoffMaximumMeters)
+            {
+                actor.SetHandoffOffset(gap);
+            }
         }
     }
 
@@ -2744,7 +2770,7 @@ public sealed partial class ExhibitionController : Node3D
             if (PreviewKickKind(snap) is { } kickKind)
             {
                 ExhibitionKickPresentation view = KickView(snap);
-                view.Preview(snap, kickKind);
+                view.Preview(snap, kickKind, _paused ? 0 : delta);
                 if (_kickMeter.IsActive && _kickMeter.PreviewForCheck is { } preview)
                 {
                     view.ShowAimGuide(preview, _kickMeter.AimOnTargetForCheck);

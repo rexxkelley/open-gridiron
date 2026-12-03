@@ -148,11 +148,37 @@ public sealed partial class ExhibitionMatch
 
     private bool TryStartLiveKick(KickIntent intent, TeamSide kicking, int direction)
     {
+        if (BuildLiveKickStart(intent, kicking, direction, seed: 0) is not { } aligned)
+        {
+            return false;
+        }
+
+        _tryDefenseSelection = null;
+        KickLiveStart start = aligned with { Seed = _kickRandom.Next(DrawSite.ExhibitionKicking, -1) };
+        ClearPlay();
+        _playNumber++;
+        _liveKickPlay = new LiveKickPlay(start);
+        _liveKickKind = intent.Kind;
+        _phase = ExhibitionPhase.LivePlay;
+        _gameClock = _gameClock with { Running = false };
+        _playClock = _playClock with { RemainingTicks = 0, Running = false };
+        _liveKickSequences[0] = 0;
+        _liveKickSequences[1] = 0;
+        SelectLiveKickControl(kicking, ScrimmageSpots.Other(kicking));
+        return true;
+    }
+
+    /// <summary>
+    /// The live kick inputs for the current situation, shared by the kick itself and the read-only alignment
+    /// preview. Returns null when no live kick can run.
+    /// </summary>
+    private KickLiveStart? BuildLiveKickStart(KickIntent intent, TeamSide kicking, int direction, ulong seed)
+    {
         if (_homeTeam is null || _awayTeam is null || _specialTeams is not SpecialTeamsResolver resolver ||
             intent.Kind is not (KickKind.Kickoff or KickKind.OnsideKick or KickKind.Punt or
                 KickKind.FieldGoal or KickKind.ExtraPoint))
         {
-            return false;
+            return null;
         }
 
         TeamSide receiving = ScrimmageSpots.Other(kicking);
@@ -179,24 +205,45 @@ public sealed partial class ExhibitionMatch
             }
         }
 
-        _tryDefenseSelection = null;
         PlayDefinition? liveLook = kickLookSelected ? defenseCall : resolver.PlaceKickDefense(defenseCall);
         ReturnVariant? returnCall = intent.Kind is KickKind.Kickoff or KickKind.Punt ? _returnCall : null;
-        var start = new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
-            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, _kickRandom.Next(DrawSite.ExhibitionKicking, -1), _tick,
+        return new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
+            direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, seed, _tick,
             liveLook, returnCall);
-        ClearPlay();
-        _playNumber++;
-        _liveKickPlay = new LiveKickPlay(start);
-        _liveKickKind = intent.Kind;
-        _phase = ExhibitionPhase.LivePlay;
-        _gameClock = _gameClock with { Running = false };
-        _playClock = _playClock with { RemainingTicks = 0, Running = false };
-        _liveKickSequences[0] = 0;
-        _liveKickSequences[1] = 0;
-        SelectLiveKickControl(kicking, receiving);
-        return true;
     }
+
+    /// <summary>
+    /// Read-only pre-snap alignment for a kick of <paramref name="kind"/> from the current spot: the tick-zero
+    /// players a live kick would line up with, minus its seeded stance jitter. It consumes no random state and
+    /// changes nothing, so presentation can show the unit in place before the kick instead of popping into it.
+    /// Null when no live kick would run.
+    /// </summary>
+    public KickLiveSnapshot? PreviewLiveKickAlignment(KickKind kind)
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            TeamSide kicking = _kickingTeam ?? _possession;
+            var intent = new KickIntent(kind, 0.8f, 0f, MathF.PI / 4);
+            if (BuildLiveKickStart(intent, kicking, Direction(kicking), seed: 0) is not { } start)
+            {
+                return null;
+            }
+
+            // The return call does not move the setup alignment and is validated per kind, so it is left out.
+            start = start with { ReturnCall = null, StartTick = 0 };
+            if (_alignmentPreview is { } cached && cached.Start == start)
+            {
+                return cached.Snapshot;
+            }
+
+            using var preview = new LiveKickPlay(start);
+            _alignmentPreview = (start, preview.Snapshot);
+            return preview.Snapshot;
+        }
+    }
+
+    private (KickLiveStart Start, KickLiveSnapshot Snapshot)? _alignmentPreview;
 
     private void SelectLiveKickControl(TeamSide kicking, TeamSide receiving)
     {

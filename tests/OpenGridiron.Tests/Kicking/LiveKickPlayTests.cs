@@ -257,6 +257,71 @@ public sealed class LiveKickPlayTests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData(KickKind.Kickoff, 1, 0.08f)]
+    [InlineData(KickKind.Kickoff, -1, 0.08f)]
+    [InlineData(KickKind.Kickoff, 1, 0.22f)]
+    [InlineData(KickKind.Kickoff, -1, -0.22f)]
+    [InlineData(KickKind.Punt, 1, 0.10f)]
+    [InlineData(KickKind.Punt, -1, 0.10f)]
+    [InlineData(KickKind.Punt, 1, -0.25f)]
+    [InlineData(KickKind.Punt, -1, 0.25f)]
+    public void ReturnerSettlesUnderTheKickFacingTheIncomingBall(KickKind kind, int attackSign, float aim)
+    {
+        KickLiveStart start;
+        if (kind == KickKind.Kickoff)
+        {
+            start = KickoffStart(seed: 31, aim: aim, power: 0.80f, attackSign: attackSign);
+        }
+        else
+        {
+            KickLiveStart punt = PuntStart(seed: 31, power: 0.62f, aim: aim);
+            start = punt with
+            {
+                KickingAttackSign = attackSign,
+                KickSpotX = punt.KickSpotX * attackSign,
+                LineOfScrimmageX = punt.LineOfScrimmageX * attackSign
+            };
+        }
+
+        using var play = new LiveKickPlay(start);
+        EntityId returner = play.Snapshot.ControlledPlayer!.Value;
+        PlayerSnapshot Returner() => play.Snapshot.Players.Players.Single(player => player.EntityId == returner);
+        double previousHeading = Returner().HeadingRadians;
+        (PlayerSnapshot Pose, KickBallSnapshot Ball)? lastInAir = null;
+        int settledTicks = 0;
+        for (int tick = 0; tick < 900 && !play.Complete && play.Snapshot.Ball.Carrier is null; tick++)
+        {
+            play.Advance();
+            PlayerSnapshot pose = Returner();
+            KickBallSnapshot ball = play.Snapshot.Ball;
+            if (ball.InFlight && ball.Carrier is null && play.Snapshot.Phase == KickLivePhase.Flight)
+            {
+                lastInAir = (pose, ball);
+                double turn = Math.Abs(Math.IEEERemainder(pose.HeadingRadians - previousHeading, 2 * Math.PI));
+                if (pose.VelocityMetersPerSecond.Length() < 2f)
+                {
+                    settledTicks++;
+                    Assert.True(turn <= 4 * Math.PI / 60 + 1e-6,
+                        $"The settling returner snapped {turn * 180 / Math.PI:0.0} degrees in one tick.");
+                }
+            }
+
+            previousHeading = pose.HeadingRadians;
+        }
+
+        Assert.Equal(returner, play.Snapshot.Ball.Carrier);
+        Assert.True(settledTicks > 0, "The returner must settle under the kick before the catch.");
+        Assert.NotNull(lastInAir);
+        (PlayerSnapshot catchPose, KickBallSnapshot catchBall) = lastInAir.Value;
+        var facing = new Vector2((float)Math.Cos(catchPose.HeadingRadians), (float)Math.Sin(catchPose.HeadingRadians));
+        Vector2 incoming = Vector2.Normalize(-new Vector2(catchBall.VelocityMetersPerSecond.X, catchBall.VelocityMetersPerSecond.Y));
+        Assert.True(Vector2.Dot(facing, incoming) > 0.9f,
+            $"The returner caught the {kind} facing {Vector2.Dot(facing, incoming):0.00} toward the ball (direction {attackSign}).");
+        // Toward the kicking team.
+        Assert.True(facing.X * attackSign < -0.7f, $"The returner must face upfield, facing.X={facing.X:0.00}.");
+    }
+
     [Fact]
     public void FairCatchStopsThePuntAtTheCatch()
     {

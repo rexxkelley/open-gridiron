@@ -55,6 +55,12 @@ public sealed partial class LiveKickPlay : IDisposable
     private const float PuntBlockRadiusMeters = 1.25f;
     private const float MaximumLaunchSpeedMetersPerSecond = 50f;
 
+    /// <summary>Within this distance of the catch point the returner is settling under the ball.</summary>
+    private const float ReturnerSettleMeters = 8f;
+
+    /// <summary>720 degrees per second: a settling returner squares up in about a tenth of a second.</summary>
+    private const double ReturnerTurnRadiansPerTick = 4 * Math.PI / TickRateHz;
+
     private static readonly float EndLine = (float)FieldDimensions.Reference.EndLineXMeters;
     private static readonly float Sideline = (float)FieldDimensions.Reference.SidelineYMeters;
     private static readonly float Goal = (float)FieldDimensions.Reference.GoalLineXMeters;
@@ -282,6 +288,7 @@ public sealed partial class LiveKickPlay : IDisposable
 
         _elapsedTicks = checked(_elapsedTicks + 1);
         _lastTackler = -1;
+        double returnerHeading = _returnerIndex >= 0 ? _actors[_returnerIndex].Heading : 0;
         if (IsPlaceKick)
         {
             AdvancePlaceKick();
@@ -315,6 +322,7 @@ public sealed partial class LiveKickPlay : IDisposable
             FinishAtHardCap();
         }
 
+        FaceIncomingKick(returnerHeading);
         _hasCommand = false;
         _snapshot = BuildSnapshot();
     }
@@ -1084,6 +1092,38 @@ public sealed partial class LiveKickPlay : IDisposable
             : MathF.Max(landing.X, -Goal + 0.4f);
         landing.Y = Math.Clamp(landing.Y, -Sideline + 1.6f, Sideline - 1.6f);
         return landing;
+    }
+
+    /// <summary>
+    /// A returner settling under a kick in the air faces the incoming ball, not the direction he drifts to get
+    /// under it; steering alone points the heading along the velocity, which leaves a sideways catch. While the
+    /// ball is in the air his turn is rate limited from the previous tick, so the published heading never snaps
+    /// as he starts, stops or squares up.
+    /// </summary>
+    private void FaceIncomingKick(double previousHeading)
+    {
+        if (_returnerIndex < 0 || _carrierIndex >= 0 || !_ballInFlight || _phase != KickLivePhase.Flight)
+        {
+            return;
+        }
+
+        LiveActor returner = _actors[_returnerIndex];
+        Vector2 position = Ground(returner);
+        double desired = returner.Heading;
+        if (Vector2.DistanceSquared(position, CatchTarget(returner)) <= ReturnerSettleMeters * ReturnerSettleMeters)
+        {
+            // Look at the ball while it is upfield; once it is nearly overhead, face back along its flight.
+            Vector2 toBall = XY(_ballPosition) - position;
+            Vector2 incoming = toBall.LengthSquared() > 4f ? toBall : -XY(_ballVelocity);
+            if (incoming.LengthSquared() > 0.0001f)
+            {
+                desired = Math.Atan2(incoming.Y, incoming.X);
+            }
+        }
+
+        double turn = Math.Clamp(NormalizeHeading(desired - previousHeading),
+            -ReturnerTurnRadiansPerTick, ReturnerTurnRadiansPerTick);
+        returner.Heading = NormalizeHeading(previousHeading + turn);
     }
 
     private Vector2 BlockerTarget(LiveActor actor)

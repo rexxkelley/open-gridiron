@@ -13,6 +13,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --exhibition-check
 & $godot --headless --path src/OpenGridiron.Client -- --after-play-check
+& $godot --headless --path src/OpenGridiron.Client -- --special-teams-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
 ```
@@ -859,6 +860,18 @@ award points, set the spot, and choose the next phase.
 The standalone `--after-play-check` runs the same check as the exhibition suite. It samples
 incomplete-pass, tackle, and touchdown motion at 60 Hz, and drives a seeded exhibition through
 get-up, huddle handoff, and keyboard and gamepad skips.
+
+## Special-teams presentation
+
+Before a kick the waiting unit stands on the authority's own alignment
+(`ExhibitionMatch.PreviewLiveKickAlignment`), so going live does not pop players into new spots; the
+seeded stance jitter eases out over 0.4 s, and a changed call at the same spot walks the unit over.
+The kicker's strike is a presentation-only IK layer (`ExhibitionKickLeg`): the plant foot sets beside
+the ball, the kicking foot meets the committed ball at the launch tick, and the torso stays upright.
+The place-kick ball stands point-down under the holder's finger with the laces out, and the punter
+drops the ball onto his foot. `--special-teams-check` runs these checks on their own (the exhibition
+suite runs them too); `--review-final-capture <dir> --group 6` saves close-ups of the kicker, holder
+and returner from an AI-vs-AI game.
 
 ## M1 rig staging and check
 
