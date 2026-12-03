@@ -92,6 +92,8 @@ internal sealed class ExhibitionKickPresentation
     private bool _holdPlayed;
     private bool _live;
     private KickLiveSnapshot? _liveCurrent;
+    private DeadBallMotion? _scoredBallFlight;
+    private float _scoredBallSeconds;
     private TeamId _liveReceivingTeam;
     private int _liveLaunchTick;
 
@@ -625,6 +627,8 @@ internal sealed class ExhibitionKickPresentation
         _liveCurrent = live;
         _liveReceivingTeam = new TeamId((before.KickingTeam ?? before.Possession) == TeamSide.Home ? 2 : 1);
         _liveLaunchTick = -1;
+        _scoredBallFlight = null;
+        _scoredBallSeconds = 0f;
         StrikePoint = null;
         LastLiveSnapshotForCheck = live;
         _kind = kind;
@@ -660,7 +664,16 @@ internal sealed class ExhibitionKickPresentation
         LastLiveSnapshotForCheck = current;
         float liveSeconds = Math.Max(0, current.ElapsedTicks) / (float)ExhibitionMatch.TickRateHz;
         _elapsed = StrikeSeconds + liveSeconds;
-        FieldPoint ball = current.Ball.PositionMeters;
+        if (_scoredBallFlight is null && current.Outcome?.ResultKind == KickResultKind.Good && previous.Ball.InFlight)
+        {
+            FieldPoint velocity = previous.Ball.VelocityMetersPerSecond;
+            var rotation = System.Numerics.Quaternion.CreateFromAxisAngle(FieldPoint.UnitZ, MathF.Atan2(velocity.Y, velocity.X));
+            _scoredBallFlight = new DeadBallMotion(new BallSnapshot(new FootballId(1), BallPhase.Loose, null,
+                current.Ball.PositionMeters, velocity, rotation, new FieldPoint(0f, -10f * _direction, 0f)));
+        }
+
+        BallSnapshot? scoredBall = _scoredBallFlight?.Sample(_scoredBallSeconds);
+        FieldPoint ball = scoredBall?.PositionMeters ?? current.Ball.PositionMeters;
         _ball.Root.Visible = true;
         if (_liveLaunchTick < 0 && current.Phase != KickLivePhase.Setup)
         {
@@ -668,7 +681,16 @@ internal sealed class ExhibitionKickPresentation
             _liveLaunchBall = ball;
         }
 
-        PresentLiveBall(current);
+        if (scoredBall is { } cosmetic)
+        {
+            _ball.Root.Position = PracticeField.Point(ball);
+            _ball.Root.Quaternion = PassingVisualMath.ToGodot(cosmetic.Orientation);
+        }
+        else
+        {
+            PresentLiveBall(current);
+        }
+
         UpdateLiveVisualCues(current);
 
         float aspect = 16f / 9f;
@@ -683,11 +705,12 @@ internal sealed class ExhibitionKickPresentation
 
         float flightSeconds = _liveLaunchTick < 0 ? 0 :
             (current.ElapsedTicks - _liveLaunchTick + 1) / (float)ExhibitionMatch.TickRateHz;
-        float hangTime = current.Ball.InFlight ? flightSeconds + TimeToLiveLanding(current.Ball) : flightSeconds;
+        float hangTime = scoredBall is not null ? current.Outcome!.HangTimeSeconds :
+            current.Ball.InFlight ? flightSeconds + TimeToLiveLanding(current.Ball) : flightSeconds;
         FieldPoint? landing = PredictLiveLanding(current.Ball);
         KickResultKind resultKind = current.Outcome?.ResultKind ?? KickResultKind.None;
         // The live view holds the setup framing for the strike beat after launch (SolveCameraPose subtracts it).
-        float cameraClock = flightSeconds;
+        float cameraClock = flightSeconds + _scoredBallSeconds;
         KickCameraPose targetPose = SolveCameraPose(
             _kind,
             _direction,
@@ -713,6 +736,20 @@ internal sealed class ExhibitionKickPresentation
         if (Showing && _camera.IsInsideTree() && !_camera.Current)
         {
             _camera.MakeCurrent();
+        }
+    }
+
+    // Keep a short beat after first turf contact for the bounce without waiting out a long roll.
+    public float ScoredBallHoldSeconds => _scoredBallFlight is { } flight
+        ? Math.Min(flight.DurationSeconds, (flight.FirstGroundSeconds ?? flight.DurationSeconds) + 0.65f)
+        : 0f;
+
+    public void AdvanceScoredBall(double seconds)
+    {
+        if (_scoredBallFlight is not null && _liveCurrent is { } live)
+        {
+            _scoredBallSeconds += (float)seconds;
+            PresentLive(live, live, seconds);
         }
     }
 
@@ -763,6 +800,7 @@ internal sealed class ExhibitionKickPresentation
         _kickoff = null;
         _live = false;
         _liveCurrent = null;
+        _scoredBallFlight = null;
         _committedGroundPoint = null;
         _groundContactDedup.Reset();
         _landingZoneRoot.Visible = false;

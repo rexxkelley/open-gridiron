@@ -41,6 +41,12 @@ public sealed class LivePlaceKickIntegrationTests(ITestOutputHelper output)
         Assert.Equal(ScoringKind.FieldGoal, ruled.After.LastRuling!.ScoringKind);
         Assert.Equal(3, Score(ruled.After, kicking) - Score(before, kicking));
         Assert.Contains(ruled.Events, fact => fact.Kind == ExhibitionEventKind.FieldGoalGood);
+        Assert.Equal(ExhibitionPhase.DeadBall, ruled.Before.Phase);
+        Assert.Equal(live[^1], ruled.Before.KickLive);
+        Assert.Equal(kick, live[^1].Outcome);
+        Assert.True(live[^1].Ball.PositionMeters.Z > Rules.CrossbarHeightMeters);
+        Assert.False(ruled.Before.GameClock.Running);
+        Assert.Equal(ruled.Before.GameClock.RemainingTicks, ruled.After.GameClock.RemainingTicks);
         Assert.True(ruled.After.DownDistance.IsKickoff);
         Assert.Equal(kicking, ruled.After.KickingTeam);
 

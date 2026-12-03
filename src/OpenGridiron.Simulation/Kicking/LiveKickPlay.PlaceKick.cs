@@ -368,7 +368,7 @@ public sealed partial class LiveKickPlay
                         speed = actor.MaxSpeed;
                         break;
                     case LiveRole.PlaceReturner:
-                        target = _phase == KickLivePhase.Flight && !_placeBlocked && _placeResult != KickResultKind.Good
+                        target = _phase == KickLivePhase.Flight && !_placeBlocked
                             ? CatchTarget(actor)
                             : actor.Anchor;
                         break;
@@ -539,7 +539,7 @@ public sealed partial class LiveKickPlay
                 return;
             }
 
-            if (!_placeBlocked && (_placeCrossing is null || _placeResult != KickResultKind.Good))
+            if (!_placeBlocked)
             {
                 GoalpostCrossing hit = GoalpostGeometry.EvaluateCrossing(step.SweepStart, step.SweepEnd,
                     KickingPhysics.BallRadius, _start.KickingAttackSign, _rules);
@@ -557,11 +557,16 @@ public sealed partial class LiveKickPlay
                 {
                     _placeResult = hit.Result;
                     _placeCrossing = hit.Position;
+                    if (hit.Result == KickResultKind.Good)
+                    {
+                        FinishPlaceGood(hit.Position, bounds);
+                        return;
+                    }
                 }
             }
 
             SyncPlaceBall();
-            if (_start.Kind == KickKind.FieldGoal && !_placeBlocked && _placeResult != KickResultKind.Good)
+            if (_start.Kind == KickKind.FieldGoal && !_placeBlocked)
             {
                 // Touch exception: once the receiving team fields a short miss beyond the line, it is a
                 // live scrimmage kick and the spot-of-kick rule no longer applies.
@@ -583,6 +588,30 @@ public sealed partial class LiveKickPlay
                 return;
             }
         }
+    }
+
+    private void FinishPlaceGood(Vector3 crossing, Vector2 bounds)
+    {
+        // The crossing ends the play. Forecast the rest of the unimpeded flight for the outcome's
+        // landing and hang-time metrics without advancing players, scoring or the game clock.
+        BallSnapshot ball = _placeBall;
+        _hangTimeSeconds = _placeFlightSeconds;
+        int stepsPerTick = (int)MathF.Round(TickSeconds / KickingPhysics.PlaceStepSeconds);
+        for (int stepIndex = 0; stepIndex < (MaximumTicks - _elapsedTicks + 1) * stepsPerTick; stepIndex++)
+        {
+            BallStep step = KickingPhysics.StepBall(ball, bounds);
+            ball = step.Ball;
+            _hangTimeSeconds += step.SweepSeconds > 0 ? step.SweepSeconds : KickingPhysics.PlaceStepSeconds;
+            _observedMaxHeight = MathF.Max(_observedMaxHeight, ball.PositionMeters.Z);
+            if (step.GroundContact || step.OutOfBounds)
+            {
+                break;
+            }
+        }
+
+        _landingSpot = ball.PositionMeters with { Z = BallRadiusMeters };
+        _ballPosition = crossing;
+        Finish(KickResultKind.Good, crossing.X, carrier: false);
     }
 
     private void SyncPlaceBall()
@@ -673,12 +702,6 @@ public sealed partial class LiveKickPlay
 
             _ballVelocity = new Vector3(_placeBall.VelocityMetersPerSecond.X, _placeBall.VelocityMetersPerSecond.Y, 0) * 0.35f;
             _placeLooseTicks = 0;
-            return;
-        }
-
-        if (_placeResult == KickResultKind.Good)
-        {
-            Finish(KickResultKind.Good, _start.KickingAttackSign * EndLine, carrier: false);
             return;
         }
 
@@ -781,7 +804,7 @@ public sealed partial class LiveKickPlay
 
     private void FinishPlaceMiss()
     {
-        KickResultKind result = _placeResult is KickResultKind.None or KickResultKind.Good
+        KickResultKind result = _placeResult == KickResultKind.None
             ? KickResultKind.Short
             : _placeResult;
         float final = _start.Kind == KickKind.FieldGoal
@@ -802,10 +825,6 @@ public sealed partial class LiveKickPlay
         if (_carrierIndex >= 0)
         {
             Finish(KickResultKind.Returned, _actors[_carrierIndex].Position.X, carrier: true);
-        }
-        else if (_placeResult == KickResultKind.Good)
-        {
-            Finish(KickResultKind.Good, _start.KickingAttackSign * EndLine, carrier: false);
         }
         else
         {

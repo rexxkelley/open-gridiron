@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
@@ -63,6 +64,52 @@ public sealed class LivePlaceKickTests(ITestOutputHelper output)
         Assert.NotNull(outcome.GoalpostCrossingYMeters);
         Assert.Equal((float)FieldDimensions.Reference.EndLineXMeters, outcome.FinalSpotXMeters, 3);
         output.WriteLine($"37-yard live field goal outcome={outcome}");
+    }
+
+    [Theory]
+    [InlineData(KickKind.FieldGoal, 20, 1)]
+    [InlineData(KickKind.FieldGoal, 20, -1)]
+    [InlineData(KickKind.ExtraPoint, 15, 1)]
+    [InlineData(KickKind.ExtraPoint, 15, -1)]
+    public void GoodPlaceKickEndsAtTheCrossbarWhileTheBallIsAirborne(KickKind kind, float yardLine, int sign)
+    {
+        KickLiveStart start = PlaceStart(kind, yardLine, seed: 4201);
+        using var play = new LiveKickPlay(start with
+        {
+            KickingAttackSign = sign,
+            KickSpotX = start.KickSpotX * sign,
+            LineOfScrimmageX = start.LineOfScrimmageX * sign
+        });
+        float plane = (float)FieldDimensions.Reference.EndLineXMeters;
+        KickLiveSnapshot previous = play.Snapshot;
+        long elapsed = 0;
+        while (!play.Complete && play.Snapshot.ElapsedTicks < 900)
+        {
+            previous = play.Snapshot;
+            long started = Stopwatch.GetTimestamp();
+            play.Advance();
+            elapsed = Stopwatch.GetTimestamp() - started;
+            if (!play.Complete)
+            {
+                Assert.True(play.Snapshot.Ball.PositionMeters.X * sign < plane);
+            }
+        }
+
+        KickLiveSnapshot dead = play.Snapshot;
+        KickOutcomeSnapshot outcome = Assert.IsType<KickOutcomeSnapshot>(dead.Outcome);
+        Assert.Equal(KickLivePhase.Dead, dead.Phase);
+        Assert.Equal(KickResultKind.Good, outcome.ResultKind);
+        Assert.True(previous.Ball.InFlight);
+        Assert.Equal(previous.ElapsedTicks + 1, dead.ElapsedTicks);
+        Assert.False(dead.Ball.InFlight);
+        Assert.Equal(plane * sign, dead.Ball.PositionMeters.X);
+        Assert.Equal(outcome.GoalpostCrossingYMeters, dead.Ball.PositionMeters.Y);
+        Assert.Equal(outcome.GoalpostCrossingZMeters, dead.Ball.PositionMeters.Z);
+        Assert.True(dead.Ball.PositionMeters.Z > Rules.CrossbarHeightMeters);
+        Assert.True(outcome.LandingSpotMeters.X * sign > plane + 1);
+        Assert.True(outcome.HangTimeSeconds > (dead.ElapsedTicks - LaunchTick) / 60f + 0.1f);
+        output.WriteLine($"{kind} sign={sign} crossing_tick={dead.ElapsedTicks} height_m={dead.Ball.PositionMeters.Z:F2} " +
+            $"landing_x_m={outcome.LandingSpotMeters.X:F2} scored_tick_us={Stopwatch.GetElapsedTime(0, elapsed).TotalMicroseconds:F1}");
     }
 
     [Theory]

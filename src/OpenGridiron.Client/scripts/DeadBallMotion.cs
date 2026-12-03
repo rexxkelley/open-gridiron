@@ -23,13 +23,18 @@ internal sealed class DeadBallMotion
         if (startsAtImpact)
         {
             ball = Bounce(ball);
+            FirstGroundSeconds = 0f;
         }
 
         _samples = [ball];
         for (int step = 0; step < MaxSteps && ball.VelocityMetersPerSecond != Vector3.Zero; step++)
         {
-            ball = Step(ball);
+            ball = Step(ball, out bool landed);
             _samples.Add(ball);
+            if (FirstGroundSeconds is null && landed)
+            {
+                FirstGroundSeconds = (step + 1) * StepSeconds;
+            }
         }
 
         _samples[^1] = ball with
@@ -39,6 +44,8 @@ internal sealed class DeadBallMotion
             AngularVelocityRadiansPerSecond = Vector3.Zero
         };
     }
+
+    public float? FirstGroundSeconds { get; }
 
     public float DurationSeconds => (_samples.Count - 1) * StepSeconds;
 
@@ -62,8 +69,9 @@ internal sealed class DeadBallMotion
         };
     }
 
-    private static BallSnapshot Step(BallSnapshot ball)
+    private static BallSnapshot Step(BallSnapshot ball, out bool landed)
     {
+        landed = false;
         Vector3 position = ball.PositionMeters;
         Vector3 velocity = ball.VelocityMetersPerSecond;
         if (position.Z <= Football.RadiusMeters && velocity.Z <= 0f)
@@ -87,8 +95,9 @@ internal sealed class DeadBallMotion
         Vector3 acceleration = -Vector3.UnitZ * Football.GravityMetersPerSecondSquared -
             velocity * (Football.QuadraticDrag * velocity.Length());
         Vector3 nextPosition = position + (velocity + 0.5f * acceleration * StepSeconds) * StepSeconds;
-        if (nextPosition.Z < Football.RadiusMeters)
+        if (nextPosition.Z <= Football.RadiusMeters)
         {
+            landed = true;
             float fraction = Math.Clamp((position.Z - Football.RadiusMeters) / (position.Z - nextPosition.Z), 0, 1);
             float impactSeconds = fraction * StepSeconds;
             BallSnapshot bounced = Bounce(ball with

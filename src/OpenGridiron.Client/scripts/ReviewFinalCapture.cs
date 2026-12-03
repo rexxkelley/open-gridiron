@@ -918,7 +918,7 @@ public sealed partial class MainMenuRouter
     }
 
     /// <summary>Ruleset progression, except the first drive after the opening kickoff starts at the forced down.</summary>
-    private sealed class ReviewForcedSeries(RulesetDefinition rules, DownDistanceState forced) : IGameProgression
+    internal sealed class ReviewForcedSeries(RulesetDefinition rules, DownDistanceState forced) : IGameProgression
     {
         private readonly ExhibitionGameProgression _baseline = new(rules, ExhibitionMatch.TickRateHz);
         private int _calls;

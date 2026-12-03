@@ -59,6 +59,7 @@ internal static class SpecialTeamsChecks
         }
 
         CheckAlignmentHandoff(host);
+        CheckScoredKickFollowThrough(host);
     }
 
     /// <summary>
@@ -150,6 +151,92 @@ internal static class SpecialTeamsChecks
             GD.Print(string.Create(CultureInfo.InvariantCulture,
                 $"OPENGRIDIRON_SPECIAL_TEAMS_HANDOFF_OK aligned=22 walk={frames}+{back}frames worstStep={worstStep:F3} " +
                 $"unblended={rawJump:F3} jump={handoffJump:F3} eased={rawGap:F3} easeSpeed={worstEase * 60:F2} residual={residual:F3}"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    private static void CheckScoredKickFollowThrough(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        RulesetDefinition rules = RulesetCatalog.Pro2025;
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Human, ControlMode.Human,
+            rules, Seed: 45, QuarterLengthSeconds: 300, OvertimeEnabled: false);
+        var down = new DownDistanceState(4, 10, 80, 90, false, 0, false, false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default,
+            new MainMenuRouter.ReviewForcedSeries(rules, down));
+        host.AddChild(controller);
+        controller.SetProcess(false);
+        try
+        {
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.CoinToss, 30, "field-goal coin toss");
+            Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "The field-goal toss must be admitted.");
+            StepUntil(controller, static s => s.DownDistance.IsKickoff && s.KickingTeam is not null &&
+                s.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap, 600, "field-goal opening kickoff");
+            Require(controller.TrySubmitGameCommand(controller.Match.Snapshot.KickingTeam!.Value, ExhibitionCommandKind.KickIntent,
+                kick: new KickIntent(KickKind.Kickoff, 0.94f, 0f, MathF.PI / 4)), "The fixture kickoff must be admitted.");
+            StepUntil(controller, static s => !s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PlaySelection, 3000,
+                "field-goal scrimmage call");
+            TeamSide offense = controller.Match.Snapshot.Possession;
+            TeamSide defense = offense == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+            Require(controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.SelectOffensePlay,
+                playId: "shotgun-slants"), "The field-goal placeholder offense must be admitted.");
+            controller.AdvanceOneAuthoritativeTick();
+            Require(controller.TrySubmitGameCommand(defense, ExhibitionCommandKind.SelectDefensePlay,
+                playId: "cover3"), "The field-goal safe look must be admitted.");
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.PreSnap, 120, "field-goal presnap");
+            Require(controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.KickIntent,
+                kick: new KickIntent(KickKind.FieldGoal, 0.95f, 0f, 0.56f)), "The field-goal kick must be admitted.");
+
+            controller.AdvanceOneTickPresentingForCheck();
+            for (int tick = 0; tick < 420 && controller.Match.Snapshot.Phase == ExhibitionPhase.LivePlay; tick++)
+            {
+                controller.StepKickPresentationForCheck(StepSeconds);
+            }
+
+            ExhibitionSnapshot whistle = controller.Match.Snapshot;
+            Require(whistle.KickLive?.Outcome?.ResultKind == KickResultKind.Good &&
+                whistle.Phase == ExhibitionPhase.DeadBall && whistle.KickLive.Ball.PositionMeters.Z > rules.CrossbarHeightMeters,
+                "The made kick must become dead while the ball is above the bar.");
+            Require(controller.ResultCueHistoryForCheck.Any(cue => cue.Category == ResultCueCategory.FieldGoalGood),
+                "The good result cue must appear at the crossbar crossing.");
+            ExhibitionKickPresentation view = controller.KickPresentationForCheck ??
+                throw new InvalidOperationException("The live kick view must still be active.");
+            Vector3 crossing = view.BallPositionForCheck;
+            Require(crossing.DistanceTo(PracticeField.Point(whistle.KickLive!.Ball.PositionMeters)) < 0.001f,
+                "The dead flight must start at the committed crossing point.");
+
+            controller.StepKickPresentationForCheck(StepSeconds);
+            ExhibitionSnapshot scored = controller.Match.Snapshot;
+            Require(scored.GameTick.Value == whistle.GameTick.Value + 1 && scored.LastKick?.ResultKind == KickResultKind.Good &&
+                scored.Score.HomeScore + scored.Score.AwayScore == whistle.Score.HomeScore + whistle.Score.AwayScore + 3,
+                "Points must publish on the next authority tick while the flight is still visible.");
+            float lowest = view.BallPositionForCheck.Y;
+            float rebound = 0;
+            int frames = 1;
+            while (controller.IsPresentingKickForCheck && frames++ < 420)
+            {
+                controller.StepKickPresentationForCheck(StepSeconds);
+                if (controller.IsPresentingKickForCheck)
+                {
+                    Require(controller.Match.Snapshot.GameTick == scored.GameTick, "The bounce must remain presentation-only.");
+                    float height = view.BallPositionForCheck.Y;
+                    lowest = Math.Min(lowest, height);
+                    if (lowest < FootballProperties.Reference.RadiusMeters + 0.12f)
+                    {
+                        rebound = Math.Max(rebound, height - lowest);
+                    }
+                }
+            }
+
+            Require(!controller.IsPresentingKickForCheck, "The scored kick beat must hand off to the next play.");
+            Require(rebound > 0.05f, $"The scored ball must drop to the turf and bounce (rebound {rebound:F3} m).");
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_GOOD_KICK_CROSSING_OK height_m={crossing.Y:F2} rebound_m={rebound:F2} hold_s={frames * StepSeconds:F2}"));
         }
         finally
         {

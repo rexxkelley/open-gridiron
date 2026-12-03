@@ -75,6 +75,7 @@ public sealed partial class ExhibitionController : Node3D
     private ExhibitionKickLeg? _liveStrikeLeg;
     private int _liveStrikeTick;
     private double _liveKickHoldSeconds;
+    private ExhibitionCommit? _scoredKickCommit;
     private PlayerId? _liveKickControlledOverride;
     private EntityId? _lastLiveControlledEntity;
     private int _liveKickTackleBuffer;
@@ -969,6 +970,17 @@ public sealed partial class ExhibitionController : Node3D
         bool finishedLiveKick = presentTransitions && _previousLiveKick is not null;
         if (finishedLiveKick)
         {
+            if (commit.Before.Phase == ExhibitionPhase.DeadBall &&
+                _previousLiveKick?.Outcome?.ResultKind == KickResultKind.Good && _liveKickHoldSeconds > 0)
+            {
+                // Publish the points on the normal ruling tick while keeping the kick camera up for the ball.
+                _scoredKickCommit = commit;
+                _hud.UpdateScoreboard(after, _bundle.HomeTeam, _bundle.AwayTeam);
+                _hud.UpdateMatchStats(after, _bundle.Stats.BuildBoxScore(), _bundle.Stats.GetActiveDrive(),
+                    _bundle.HomeTeam, _bundle.AwayTeam);
+                return;
+            }
+
             FinishLiveKickPresentation(commit);
         }
 
@@ -1562,6 +1574,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private void PrepareKickPresentation()
     {
+        _scoredKickCommit = null;
         _huddle = null;
         _huddlePose = null;
         _gatherWithKickActors = false;
@@ -1665,8 +1678,21 @@ public sealed partial class ExhibitionController : Node3D
 
         if (_liveKickHoldSeconds > 0)
         {
+            if (_previousLiveKick?.Outcome?.ResultKind == KickResultKind.Good && _scoredKickCommit is null)
+            {
+                AdvanceOneAuthoritativeTick(presentTransitions: true);
+            }
+
+            view.AdvanceScoredBall(Math.Min(delta, _liveKickHoldSeconds));
             _liveKickHoldSeconds = Math.Max(0, _liveKickHoldSeconds - delta);
             _playView?.TrackCamera(delta, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
+            return;
+        }
+
+        if (_scoredKickCommit is { } ruled)
+        {
+            _scoredKickCommit = null;
+            HandleCommit(ruled, null, presentTransitions: true);
             return;
         }
 
@@ -1827,7 +1853,7 @@ public sealed partial class ExhibitionController : Node3D
             {
                 // Presentation-only beat so the recovery, return score or kick through the uprights reads before
                 // the next caller covers the field. The authority result is already committed.
-                _liveKickHoldSeconds = hold;
+                _liveKickHoldSeconds = Math.Max(hold, _kickPresentation?.ScoredBallHoldSeconds ?? 0f);
                 _tickAccumulator = 0;
             }
 
@@ -2024,6 +2050,7 @@ public sealed partial class ExhibitionController : Node3D
 
     private void FinishLiveKickPresentation(ExhibitionCommit commit)
     {
+        _scoredKickCommit = null;
         KickLiveSnapshot? last = _previousLiveKick;
         _previousLiveKick = null;
         _liveKickControlledOverride = null;

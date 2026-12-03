@@ -937,3 +937,7 @@ Submit each command for its intended tick immediately before advancing. The foll
 ## M0-A import staging
 
 The artist may import calibration exports only in a disposable, self-contained Godot project outside the OpenGridiron worktree. Create a blank project with its own `project.godot`, copy the exported GLB and its relative dependencies into that project's `res://calibration/`, and let the pinned Godot editor import the copy. Instance the imported scene at identity scale and rotation. Measure the one-meter object, ground origin, local +Z front, and local +X left at one Godot unit per meter. Record the versions, source export path, import settings, measurements and screenshots in M0-A evidence. Keep all temporary imports, scene files and caches in that disposable project. Leave the OpenGridiron client and its working tree untouched during the import. The client owner can review the evidence with the artist for M0-09.
+
+The special-teams check also drives a live field goal through the exhibition controller. It checks
+that the good cue appears while the ball is above the bar, points publish on the next authority
+tick, and the drawn ball keeps moving through turf contact and a rebound before the next setup.
