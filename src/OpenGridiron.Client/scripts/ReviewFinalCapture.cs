@@ -53,6 +53,9 @@ public sealed partial class MainMenuRouter
                 case "7":
                     await CaptureBallCarriers();
                     break;
+                case "8":
+                    await CapturePuntReturnToSnap();
+                    break;
                 default:
                     throw new ArgumentException($"Unknown review group '{group}'.");
             }
@@ -915,6 +918,59 @@ public sealed partial class MainMenuRouter
         }
 
         return look.ToString();
+    }
+
+    /// <summary>
+    /// Group 8: the seeded AI punt from the after-play check (fourth and 10 at the 30), played in real time and shot on
+    /// the game camera every fifth of a second from the return's whistle to the next snap, written as frames and a
+    /// contact sheet: the pile gets up, both units jog to their huddles, the ball goes to the spot and the camera glides.
+    /// </summary>
+    private async Task CapturePuntReturnToSnap()
+    {
+        ExhibitionController c = StartReview(ControlMode.Ai, ControlMode.Ai, 42,
+            new DownDistanceState(4, 10, 30, 40, false, 0, false, false));
+        Step(c, static s => s.DownDistance.Down == 4 && !s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PlaySelection,
+            20_000, "forced punt down");
+        var shots = new List<Image>();
+        bool whistled = false;
+        c.SetProcess(true);
+        try
+        {
+            for (int frame = 0; frame < 20_000; frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                ExhibitionSnapshot s = c.Match.Snapshot;
+                whistled |= s.KickLive?.Outcome is not null;
+                if (!whistled)
+                {
+                    continue;
+                }
+
+                bool snapped = s.Phase == ExhibitionPhase.LivePlay && s.KickLive is null && s.ActivePlaySnapshot is not null;
+                if (frame % 12 == 0 || snapped)
+                {
+                    Image image = GetViewport().GetTexture().GetImage();
+                    string name = $"pr_{shots.Count:00}";
+                    image.SavePng(Path.Combine(_reviewDir, name + ".png"));
+                    shots.Add(image);
+                    _reviewLog.Add(string.Create(CultureInfo.InvariantCulture,
+                        $"{name}: phase={s.Phase} afterPlay={c.AfterPlayForCheck is not null} gather={c.IsHuddleGatherForCheck} " +
+                        $"grounded={c.ActivePlayActorsForCheck.Values.Count(static a => a.OnGround)} ball={c.BallVisualPositionForCheck}"));
+                }
+
+                if (snapped)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            c.SetProcess(false);
+        }
+
+        Require(whistled && shots.Count > 4, $"The punt return must be captured through the next snap ({shots.Count} frames).");
+        LocomotionReview.SaveSheet(shots, Path.Combine(_reviewDir, "pr_sheet.png"));
     }
 
     /// <summary>Ruleset progression, except the first drive after the opening kickoff starts at the forced down.</summary>

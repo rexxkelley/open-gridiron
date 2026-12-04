@@ -151,6 +151,21 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     /// </summary>
     public void SetLegLean(Basis unlean) => _legLean = unlean.Orthonormalized();
 
+    /// <summary>Copies another modifier's blend, phase and fade state onto this identical rig.</summary>
+    public void ContinueFrom(GaitBlendModifier previous)
+    {
+        previous._weights.CopyTo(_weights, 0);
+        _phase = previous._phase;
+        _cadence = previous._cadence;
+        _phaseFromPlayer = previous._phaseFromPlayer;
+        _targetInfluence = previous._targetInfluence;
+        _fadeSeconds = previous._fadeSeconds;
+        _targetWarp = previous._targetWarp;
+        _warp = previous._warp;
+        _legLean = previous._legLean;
+        Influence = previous.Influence;
+    }
+
     public void Release(bool immediate)
     {
         _targetInfluence = 0;

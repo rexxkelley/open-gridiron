@@ -55,7 +55,8 @@ internal sealed record AfterPlaySetup(
     bool Interception,
     IReadOnlyCollection<PlayerId> Grounded,
     ulong Seed,
-    MatchSnapshot? Previous = null);
+    MatchSnapshot? Previous = null,
+    TeamId? OffenseTeam = null);
 
 /// <summary>
 /// Presentation-only motion between the whistle and the huddle. Seeded from the last committed play snapshot, it
@@ -93,11 +94,15 @@ internal sealed class AfterPlayChoreography
     private readonly List<AfterPlayCue> _cues = [];
     private readonly MatchSnapshot _whistle;
     private readonly DeadBallMotion? _deadBall;
+    private readonly int _offenseSlots;
+    private readonly TeamId? _offenseTeam;
 
     public AfterPlayChoreography(AfterPlaySetup setup)
     {
         ArgumentNullException.ThrowIfNull(setup);
         _whistle = setup.Whistle;
+        _offenseSlots = setup.OffenseSlots;
+        _offenseTeam = setup.OffenseTeam;
         IReadOnlyList<PlayerSnapshot> players = setup.Whistle.Players;
         _tracks = new Track[players.Count];
         for (int i = 0; i < players.Count; i++)
@@ -330,7 +335,7 @@ internal sealed class AfterPlayChoreography
             }
         }
 
-        bool carrierOnOffense = setup.BallCarrier is { } bc ? bc.Value <= setup.OffenseSlots : !setup.PossessionChanged;
+        bool carrierOnOffense = setup.BallCarrier is { } bc ? OnOffense(bc) : !setup.PossessionChanged;
         var candidates = new List<(int Priority, float DistSq, Track Track)>();
         foreach (Track track in _tracks)
         {
@@ -342,7 +347,7 @@ internal sealed class AfterPlayChoreography
 
             float distSq = FieldVector.DistanceSquared(Flat(track.Whistle.PositionMeters), Flat(focus));
             float dist = MathF.Sqrt(distSq);
-            bool defender = (id.Value <= setup.OffenseSlots) != carrierOnOffense;
+            bool defender = OnOffense(id) != carrierOnOffense;
             ContactStatus status = statuses is not null && statuses.TryGetValue(id, out ContactStatus st)
                 ? st
                 : ContactStatus.Open;
@@ -546,13 +551,15 @@ internal sealed class AfterPlayChoreography
             pileWalkSlots[groundedTracks[i].Whistle.PlayerId] = i;
         }
 
+        int offenseRank = 0;
+        int defenseRank = 0;
         for (int i = 0; i < _tracks.Length; i++)
         {
             Track track = _tracks[i];
-            bool playOffense = track.Whistle.PlayerId.Value <= setup.OffenseSlots;
+            bool playOffense = OnOffense(track.Whistle.PlayerId);
             bool nextOnOffense = playOffense != setup.PossessionChanged;
             float centerX = nextOnOffense ? nextOffense : nextDefense;
-            int slot = playOffense ? track.Whistle.PlayerId.Value - 1 : track.Whistle.PlayerId.Value - setup.OffenseSlots - 1;
+            int slot = playOffense ? offenseRank++ : defenseRank++;
             float angle = slot * MathF.Tau / 11 + 0.4f * (Hash01(setup.Seed, track.Whistle.PlayerId.Value, 3) - 0.5f);
             float radius = 3.2f + 0.8f * Hash01(setup.Seed, track.Whistle.PlayerId.Value, 4);
             track.Target = new FieldPoint(centerX + radius * MathF.Cos(angle), lateral + radius * MathF.Sin(angle), 0);
@@ -576,13 +583,13 @@ internal sealed class AfterPlayChoreography
                 break;
             case AfterPlayOutcome.Incomplete:
                 if (Standing(setup.PassDefender) is { } breakup &&
-                    breakup.Whistle.PlayerId.Value > setup.OffenseSlots)
+                    !OnOffense(breakup.Whistle.PlayerId))
                 {
                     React(breakup, AfterPlayReaction.CelebrateTeam, breakup.CoastSeconds + 0.1f, CelebrateTeamSeconds);
                 }
 
                 if (Standing(setup.IntendedReceiver) is { } receiver &&
-                    receiver.Whistle.PlayerId.Value <= setup.OffenseSlots)
+                    OnOffense(receiver.Whistle.PlayerId))
                 {
                     React(receiver, AfterPlayReaction.Dejected, receiver.CoastSeconds + 0.15f, 1.1f);
                 }
@@ -639,7 +646,7 @@ internal sealed class AfterPlayChoreography
         foreach (Track track in nearby)
         {
             int id = track.Whistle.PlayerId.Value;
-            bool scoringTeam = (id <= setup.OffenseSlots) == scorerOnOffense;
+            bool scoringTeam = OnOffense(track.Whistle.PlayerId) == scorerOnOffense;
             bool withinReach = setup.YardsGained < LongTouchdownYards ||
                 FieldVector.DistanceSquared(Flat(track.StopPoint), Flat(focus)) <=
                 LongTouchdownJoinDistance * LongTouchdownJoinDistance;
@@ -713,7 +720,7 @@ internal sealed class AfterPlayChoreography
             ? _tracks[heroIndex]
             : null;
         bool recoveringOnOffense = recoverer is not null
-            ? recoverer.Whistle.PlayerId.Value <= setup.OffenseSlots
+            ? OnOffense(recoverer.Whistle.PlayerId)
             : !setup.PossessionChanged;
         FieldPoint focus = recoverer?.StopPoint ?? setup.SpotMeters with { Z = 0 };
         if (recoverer is not null)
@@ -733,7 +740,7 @@ internal sealed class AfterPlayChoreography
         foreach (Track track in nearby)
         {
             int id = track.Whistle.PlayerId.Value;
-            bool sameTeam = (id <= setup.OffenseSlots) == recoveringOnOffense;
+            bool sameTeam = OnOffense(track.Whistle.PlayerId) == recoveringOnOffense;
             if (sameTeam && joined < 3)
             {
                 React(track, AfterPlayReaction.CelebrateTeam, track.CoastSeconds + 0.12f + 0.08f * joined,
@@ -752,13 +759,13 @@ internal sealed class AfterPlayChoreography
     /// <summary>On a first down, big gain or run-play pile the nearest standing teammate jogs over to the carrier.</summary>
     private void PlanTeammateCheck(AfterPlaySetup setup, Track carrier, bool bigPlay, float maxDistance, float walkSpeed)
     {
-        bool carrierOnOffense = carrier.Whistle.PlayerId.Value <= setup.OffenseSlots;
+        bool carrierOnOffense = OnOffense(carrier.Whistle.PlayerId);
         Track? nearest = null;
         float best = maxDistance;
         foreach (Track track in _tracks)
         {
             if (ReferenceEquals(track, carrier) || track.GetUpAt >= 0 ||
-                (track.Whistle.PlayerId.Value <= setup.OffenseSlots) != carrierOnOffense)
+                OnOffense(track.Whistle.PlayerId) != carrierOnOffense)
             {
                 continue;
             }
@@ -787,6 +794,11 @@ internal sealed class AfterPlayChoreography
             nearest.ReactHold = CelebrateTeamSeconds;
         }
     }
+
+    /// <summary>Scrimmage slot ids put the offense first; a live kick's roster ids interleave, so it names the team.</summary>
+    private bool OnOffense(PlayerId player) => _offenseTeam is { } team
+        ? _index.TryGetValue(player, out int i) && _tracks[i].Whistle.TeamId == team
+        : player.Value <= _offenseSlots;
 
     private Track? Standing(PlayerId? player) =>
         player is { } id && _index.TryGetValue(id, out int i) && _tracks[i].GetUpAt < 0 ? _tracks[i] : null;

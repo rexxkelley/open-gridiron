@@ -105,9 +105,16 @@ internal sealed class ExhibitionHuddleTransition
         var offense = new FieldPoint(Math.Clamp(line - direction * 6.9f, -limit, limit), ballSpotYMeters, 0);
         var defense = new FieldPoint(Math.Clamp(line + direction * 5.0f, -limit, limit), ballSpotYMeters, 0);
         var players = new PlayerSnapshot[roster.Players.Count];
+        int[] sources = SlotSources(roster, rolesSwapped);
+        var slots = new int[sources.Length];
+        for (int slot = 0; slot < sources.Length; slot++)
+        {
+            slots[sources[slot]] = slot;
+        }
+
         for (int i = 0; i < players.Length; i++)
         {
-            int slot = rolesSwapped ? (i + 11) % 22 : i;
+            int slot = slots[i];
             bool onOffense = slot < 11;
             FieldPoint center = onOffense ? offense : defense;
             // Put the QB at the front. Spread the remaining ten players around the ring.
@@ -125,15 +132,32 @@ internal sealed class ExhibitionHuddleTransition
     public static MatchSnapshot WithFormationRoster(MatchSnapshot poses, MatchSnapshot formation, bool rolesSwapped)
     {
         var players = new PlayerSnapshot[formation.Players.Count];
+        int[] sources = SlotSources(poses, rolesSwapped);
         for (int i = 0; i < players.Length; i++)
         {
             PlayerSnapshot target = formation.Players[i];
-            PlayerSnapshot pose = poses.Players[rolesSwapped ? (i + 11) % 22 : i];
+            PlayerSnapshot pose = poses.Players[sources[i]];
             players[i] = new PlayerSnapshot(target.EntityId, target.PlayerId, target.TeamId,
                 pose.PositionMeters, pose.VelocityMetersPerSecond, pose.HeadingRadians);
         }
 
         return new MatchSnapshot(formation.MatchId, new SimulationTick(1), players);
+    }
+
+    /// <summary>
+    /// Index in <paramref name="poses"/> of the player who takes formation slot i (the next offense's eleven first).
+    /// TeamId 1 is the side the poses call offense, or the side that is not when <paramref name="rolesSwapped"/>.
+    /// Scrimmage poses list TeamId 1 first, so this is the slot swap; live kick poses interleave the teams by id.
+    /// </summary>
+    public static int[] SlotSources(MatchSnapshot poses, bool rolesSwapped)
+    {
+        int count = poses.Players.Count;
+        int offenseTeam = rolesSwapped ? 2 : 1;
+        int[] byTeam = Enumerable.Range(0, count)
+            .OrderBy(i => poses.Players[i].TeamId.Value == offenseTeam ? 0 : 1).ToArray();
+        bool split = count == 22 && byTeam.Take(11).All(i => poses.Players[i].TeamId.Value == offenseTeam) &&
+            byTeam.Skip(11).All(i => poses.Players[i].TeamId.Value != offenseTeam);
+        return split ? byTeam : Enumerable.Range(0, count).Select(i => rolesSwapped ? (i + 11) % 22 : i).ToArray();
     }
 
     public const float BetweenPlayFovDegrees = 54f;

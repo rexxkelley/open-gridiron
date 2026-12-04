@@ -91,6 +91,7 @@ internal sealed class PassingBallVisual
     public bool HasAsset { get; }
     public string Source => HasAsset ? "football.glb" : "procedural";
     public bool Visible => _root.Visible;
+    public bool Held => _heldHands is not null;
 
     /// <summary>
     /// Presentation-only shotgun snap override. While active the ball is drawn on the authored path from the
@@ -122,6 +123,20 @@ internal sealed class PassingBallVisual
     }
 
     public void SetSnap() => _snap = true;
+
+    /// <summary>Presentation-only dead ball between plays: drawn free at a world point, out of every hand.</summary>
+    public void PlaceDead(Vector3 position)
+    {
+        ClearSnapFlight();
+        BindHands(null);
+        ClearReleaseHands();
+        _displayOwner = null;
+        _root.Visible = true;
+        _root.Position = position;
+        _landingReticle.Visible = false;
+        UpdateGroundShadow();
+        _snap = true;
+    }
 
     public void Update(PassingSnapshot? previous, PassingSnapshot? current, SimulationTick tick, float alpha,
         double stepSeconds, PlayerHands? ownerHands, string? clip, float ownerHeight,

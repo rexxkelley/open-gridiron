@@ -53,8 +53,12 @@ public sealed partial class ExhibitionController : Node3D
     private readonly ExhibitionCutawayCamera _cutaway = new();
     private readonly Officials _officials = new();
     private readonly SpecialTeamsResolver? _kickPreviewResolver;
-    private readonly bool _presentationEnabled = DisplayServer.GetName() != "headless";
+    private bool _presentationEnabled = DisplayServer.GetName() != "headless";
     private ExhibitionHuddleTransition? _huddle;
+    // The between-play football: held by the carrier through the huddle jog, otherwise drawn travelling from where
+    // it was to the spot (gather) or to the formation's ball (break). Presentation only.
+    private PassingSnapshot? _huddleBallHeld;
+    private Vector3? _huddleBallFrom;
     private MatchSnapshot? _huddlePose;
     private TeamSide? _huddlePoseOffense;
     private (MatchId Match, int Play, TeamSide Team)? _queuedSnap;
@@ -68,6 +72,10 @@ public sealed partial class ExhibitionController : Node3D
     private float _afterPlayCameraGlideStart = -1;
     private float _afterPlayCameraGlideSeconds;
     private int _afterPlayAttackSign;
+    // A live kick's after-play: its actors are the live-kick roster, and its camera glides from the kick shot.
+    private bool _afterPlayFromKick;
+    private Transform3D? _afterPlayCameraFrom;
+    private float _afterPlayCameraFromFov;
     private const float AfterPlayMinimumHoldSeconds = 0.6f;
     // The current scrimmage play's authoritative simulation events. The ruling is committed only after the
     // whistle beat, so the after-play reads the play's facts (touchdown, sack, interception) from these.
@@ -297,6 +305,9 @@ public sealed partial class ExhibitionController : Node3D
     internal AfterPlayChoreography? AfterPlayForCheck => _afterPlay;
     internal MatchSnapshot? AfterPlayPoseForCheck => _afterPlayPose;
     internal Vector3? BallVisualPositionForCheck => _playView?.BallVisualPosition;
+    internal bool PlayBallVisibleForCheck => _playView?.BallVisible == true && _playWorldRoot?.Visible == true;
+    internal bool IsAfterPlayFromKickForCheck => _afterPlayFromKick;
+    internal bool PlayBallHeldForCheck => _playView?.BallHeld == true;
     internal bool IsHuddleGatherForCheck => _huddle is { Breaking: false };
     internal bool IsHuddleBreakForCheck => _huddle is { Breaking: true };
     internal bool PresentHuddleBreakForCheck { get; set; }
@@ -311,6 +322,9 @@ public sealed partial class ExhibitionController : Node3D
     internal void HandleInputForCheck(InputEvent @event) => _Input(@event);
 
     internal bool IsPresentingKickForCheck => IsPresentingKick;
+
+    /// <summary>Runs the windowed between-play presentation (huddles, camera glides) in a headless check.</summary>
+    internal void EnablePresentationForCheck() => _presentationEnabled = true;
     private bool IsPresentingKick => _presentedKick is not null || _previousLiveKick is not null ||
         _kickPresentation is { PlayingKickoff: true };
 
@@ -389,6 +403,17 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        // The unit is still jogging out of the huddle: step the authority later rather than let an AI snap (two seconds
+        // into PreSnap) cut the speed-capped break short. Presentation-only and capped, like the between-play holds.
+        if (HoldingForBreak(snap.Phase))
+        {
+            _breakHoldSeconds += delta;
+            PresentActivePlay(delta);
+            return;
+        }
+
+        _breakHoldSeconds = 0;
+
         // Pause automatic ticking while waiting on human modal/menu choices (play clock still ticks in PlaySelection/PreSnap!).
         bool holdForModal = snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final ||
             (snap.Phase is ExhibitionPhase.CoinToss or ExhibitionPhase.OvertimeCoinToss &&
@@ -404,7 +429,7 @@ public sealed partial class ExhibitionController : Node3D
                 _tickAccumulator -= 1.0;
                 ExhibitionPhase phaseNow = _bundle.Match.Snapshot.Phase;
                 if (phaseNow is ExhibitionPhase.Halftime or ExhibitionPhase.Final || _phaseHoldSeconds > 0 ||
-                    _finishSeconds > 0 || IsPresentingKick || HoldingForAfterPlay(phaseNow))
+                    _finishSeconds > 0 || IsPresentingKick || HoldingForAfterPlay(phaseNow) || HoldingForBreak(phaseNow))
                 {
                     _tickAccumulator = 0;
                     break;
@@ -459,8 +484,17 @@ public sealed partial class ExhibitionController : Node3D
     /// <summary>
     /// The between-play hold lets players finish getting up or celebrating before the next setup.
     /// </summary>
+    private const double MaxBreakHoldSeconds = 3.5;
+    private double _breakHoldSeconds;
+
+    private bool HoldingForBreak(ExhibitionPhase phase) =>
+        _presentationEnabled && phase == ExhibitionPhase.PreSnap && _huddle is { Breaking: true, Complete: false } &&
+        _breakHoldSeconds < MaxBreakHoldSeconds;
+
     private bool HoldingForAfterPlay(ExhibitionPhase phase) =>
-        phase == ExhibitionPhase.BetweenPlays && _afterPlay is { Skipped: false, Settled: false };
+        phase == ExhibitionPhase.BetweenPlays &&
+        (_afterPlay is { Skipped: false } && (!_afterPlay.Settled || _afterPlayFromKick && _pendingGather) ||
+         _huddle is { Breaking: false, Complete: false });
 
     public override void _UnhandledInput(InputEvent @event)
     {
@@ -2190,11 +2224,16 @@ public sealed partial class ExhibitionController : Node3D
         _liveKickStriker = null;
         _liveKickKickerId = null;
         _liveKickStrikeSoundPlayed = false;
+        Camera3D? kickShot = GetViewport()?.GetCamera3D();
+        Transform3D kickShotTransform = kickShot?.GlobalTransform ?? Transform3D.Identity;
+        float kickShotFov = kickShot?.Fov ?? ExhibitionHuddleTransition.BetweenPlayFovDegrees;
         _kickPresentation?.Hide();
         if (last is not null)
         {
+            // Live kick rosters interleave the teams by PlayerId with TeamId 1 the home side; the huddle helpers
+            // read TeamId 1 as the poses' offense, so the poses' offense is home.
             _huddlePose = last.Players;
-            _huddlePoseOffense = commit.After.Possession;
+            _huddlePoseOffense = TeamSide.Home;
             if (last.Outcome is { } outcome)
             {
                 ShowLiveKickOutcomeCue(commit, outcome);
@@ -2208,6 +2247,107 @@ public sealed partial class ExhibitionController : Node3D
         _playView?.SetPaused(_paused);
         _tickAccumulator = 0;
         InitializeNextCameraAfterKick(commit.After);
+        if (last is not null && kickShot is not null &&
+            BeginLiveKickAfterPlay(commit.After, last, kickShotTransform, kickShotFov))
+        {
+            // Hold the kick shot; PresentAfterPlay glides it to the huddle framing.
+            _overviewCamera.GlobalTransform = kickShotTransform;
+            _overviewCamera.Fov = kickShotFov;
+            _overviewCamera.MakeCurrent();
+        }
+    }
+
+    /// <summary>
+    /// After a live kick's whistle the same choreography as a scrimmage play runs on the live-kick actors: downed
+    /// players get up, everyone walks toward the next huddle, and the gather then continues from those poses. The
+    /// next offense is named by team, so it is the choreography's "offense" and possession does not change.
+    /// Presentation only; it reads the committed live snapshot and never writes gameplay state.
+    /// </summary>
+    private bool BeginLiveKickAfterPlay(ExhibitionSnapshot after, KickLiveSnapshot live, Transform3D shot, float fov)
+    {
+        int offenseTeamId = after.Possession == TeamSide.Home ? 1 : 2;
+        if (_playView is null || _activePlayOptions is null || after.DownDistance.IsKickoff ||
+            after.Phase != ExhibitionPhase.BetweenPlays || live.Outcome is not { } outcome ||
+            _huddlePose is not { Players.Count: 22 } ordered ||
+            ordered.Players.Count(player => player.TeamId.Value == offenseTeamId) != 11)
+        {
+            return false;
+        }
+
+        PlayerId? carrier = LivePlayerIdForEntity(live, live.Ball.Carrier);
+        var grounded = new HashSet<PlayerId>();
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            if (actor.OnGround)
+            {
+                grounded.Add(id);
+            }
+        }
+
+        foreach (PlayerContactSnapshot player in live.Players.Contact?.Players ?? [])
+        {
+            if (player.Status == ContactStatus.Downed)
+            {
+                grounded.Add(player.Player);
+            }
+        }
+
+        bool touchdown = IsKickReturnTouchdown(outcome);
+        bool tackled = live.Players.Contact?.Diagnostics?.LastTackleOutcome == TackleOutcome.Completed ||
+            carrier is { } downed && grounded.Contains(downed);
+        AfterPlayOutcome kind = touchdown ? AfterPlayOutcome.Touchdown
+            : tackled ? AfterPlayOutcome.Tackle
+            : outcome.ResultKind == KickResultKind.OutOfBounds ? AfterPlayOutcome.OutOfBounds
+            : AfterPlayOutcome.Other;
+        // The ball as the kick view handed it over: in the carrier's hands, or dead where it lay.
+        PlayerSnapshot? holder = carrier is { } held ? ordered.Players.FirstOrDefault(p => p.PlayerId == held) : null;
+        System.Numerics.Vector3 lying = live.Ball.PositionMeters with
+        {
+            Z = MathF.Max(live.Ball.PositionMeters.Z, FootballProperties.Reference.RadiusMeters)
+        };
+        var ball = new BallSnapshot(new FootballId(1), holder is null ? BallPhase.Dead : BallPhase.Possessed,
+            holder?.PlayerId, holder is null ? lying : holder.PositionMeters with { Z = 1.0f }, default,
+            System.Numerics.Quaternion.Identity, default);
+        var whistle = new MatchSnapshot(ordered.MatchId, ordered.Tick, ordered.Players,
+            new PassingSnapshot(ball, ordered.Tick, default), live.Players.Contact, live.Players.Intelligence);
+        var spot = new System.Numerics.Vector3(ExhibitionHuddleTransition.LineX(after.DownDistance), after.BallSpotYMeters, 0);
+        var setup = new AfterPlaySetup(
+            whistle,
+            OffenseSlots: 11,
+            kind,
+            spot,
+            after.DownDistance.AttackSign,
+            PossessionChanged: false,
+            FirstDown: false,
+            YardsGained: touchdown ? 30f : 0f,
+            OffenseScored: true,
+            BallCarrier: carrier,
+            IntendedReceiver: null,
+            PassDefender: null,
+            Interception: false,
+            grounded,
+            Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)after.PlayNumber),
+            OffenseTeam: new TeamId(offenseTeamId));
+        _afterPlay = new AfterPlayChoreography(setup);
+        _afterPlayFromKick = true;
+        _afterPlayPose = null;
+        _afterPlayCameraFrom = shot;
+        _afterPlayCameraFromFov = fov;
+        _afterPlayCameraGlideStart = -1;
+        _afterPlayAttackSign = after.DownDistance.AttackSign;
+        _huddlePose = null;
+        _pendingGather = true;
+        foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
+        {
+            ActorRosterIdentity? identity = _activeRosterIdentities.GetValueOrDefault(id);
+            actor.SetCueState(isControlled: false, showControlledGroundRing: false, isBallCarrier: id == carrier,
+                stamina: identity?.Stamina, wear: identity?.Wear, conditionBand: identity?.ConditionBand);
+        }
+
+        _hud.UpdatePlayerIdentity(null, null, false, visible: false);
+        _playView.ReleaseContactForAfterPlay();
+        PresentAfterPlay(after, 0);
+        return true;
     }
 
     private void HandleLiveKickInput(InputEvent @event, ExhibitionSnapshot snap, KickLiveSnapshot live)
@@ -2531,7 +2671,7 @@ public sealed partial class ExhibitionController : Node3D
             ? KickKind.ExtraPoint : null;
     }
 
-    private void BeginHuddleGather(ExhibitionSnapshot snap, bool changedEnds)
+    private void BeginHuddleGather(ExhibitionSnapshot snap, bool changedEnds, float maxSeconds = 3.0f)
     {
         bool cut = changedEnds || _afterPlay is { Skipped: true };
         bool flowing = !cut && (_huddlePose is not null ||
@@ -2565,11 +2705,16 @@ public sealed partial class ExhibitionController : Node3D
             from = target;
         }
 
+        // Kick units spread over half the field may take longer (maxSeconds); the transition caps the speed.
         float distance = FarthestMove(from, target);
-        _huddle = new ExhibitionHuddleTransition(from, target, Math.Clamp(distance / 6 + 0.35f, 1.1f, 3.0f),
+        _huddle = new ExhibitionHuddleTransition(from, target, Math.Clamp(distance / 6 + 0.35f, 1.1f, maxSeconds),
             _overviewCamera.GlobalTransform, breaking: false, carryStartVelocity: flowing);
         _huddlePose = _huddle.Sample();
         _huddlePoseOffense = fromOffense;
+        _huddleBallHeld = flowing && from.Passing is { Ball: { Phase: BallPhase.Possessed, Owner: not null } } held
+            ? held
+            : null;
+        _huddleBallFrom = _playView is { BallVisible: true } && !_gatherWithKickActors ? _playView.BallVisualPosition : null;
         if (!_gatherWithKickActors)
         {
             _playView?.Reset(_huddlePose, keepStandingAnimation: flowing);
@@ -2679,6 +2824,8 @@ public sealed partial class ExhibitionController : Node3D
         _afterPlayPose = null;
         _afterPlayCameraGlideStart = -1;
         _afterPlayAttackSign = _activePlayOptions.AttackSign;
+        _afterPlayFromKick = false;
+        _afterPlayCameraFrom = null;
         _playView.ReleaseContactForAfterPlay();
         PresentAfterPlay(_bundle.Match.Snapshot, 0);
         return true;
@@ -2690,6 +2837,8 @@ public sealed partial class ExhibitionController : Node3D
         _afterPlay = null;
         _afterPlayPose = null;
         _afterPlayCameraGlideStart = -1;
+        _afterPlayFromKick = false;
+        _afterPlayCameraFrom = null;
     }
 
     /// <summary>
@@ -2706,7 +2855,7 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         Transform3D target = ExhibitionHuddleTransition.CameraAt(after.DownDistance, after.BallSpotYMeters);
-        if (_playView.Camera.GlobalTransform.Origin.DistanceTo(target.Origin) > 95f)
+        if ((_afterPlayCameraFrom ?? _playView.Camera.GlobalTransform).Origin.DistanceTo(target.Origin) > 95f)
         {
             return;
         }
@@ -2751,7 +2900,11 @@ public sealed partial class ExhibitionController : Node3D
 
         view.UpdateMotion(_motions, _paused, snap: false);
         view.Present(previous, current, 1, _motions, _paused, CommandRejection.None, string.Empty);
-        ApplyPlayActorCues(snap, current);
+        if (!_afterPlayFromKick)
+        {
+            ApplyPlayActorCues(snap, current);
+        }
+
         view.TrackCamera(seconds, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
         if (snap.Phase is ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak ||
             !_presentationEnabled || _cutaway.Present(!afterPlay.Skipped && _cutaway.Subject is { } subject &&
@@ -2770,9 +2923,10 @@ public sealed partial class ExhibitionController : Node3D
             float progress = ExhibitionHuddleTransition.Ease(Math.Clamp(
                 (afterPlay.ElapsedSeconds - _afterPlayCameraGlideStart) / Math.Max(0.05f, _afterPlayCameraGlideSeconds),
                 0f, 1f));
-            _overviewCamera.GlobalTransform = view.Camera.GlobalTransform.InterpolateWith(
+            _overviewCamera.GlobalTransform = (_afterPlayCameraFrom ?? view.Camera.GlobalTransform).InterpolateWith(
                 ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters), progress);
-            _overviewCamera.Fov = Mathf.Lerp(view.Camera.Fov, ExhibitionHuddleTransition.BetweenPlayFovDegrees, progress);
+            _overviewCamera.Fov = Mathf.Lerp(_afterPlayCameraFrom is null ? view.Camera.Fov : _afterPlayCameraFromFov,
+                ExhibitionHuddleTransition.BetweenPlayFovDegrees, progress);
             _overviewCamera.MakeCurrent();
         }
     }
@@ -2806,6 +2960,19 @@ public sealed partial class ExhibitionController : Node3D
     internal static float ReformSeconds(MatchSnapshot from, MatchSnapshot to) =>
         Math.Clamp(FarthestMove(from, to) / 6f + 0.25f, 0.35f, 1.6f);
 
+    /// <summary>
+    /// The huddle break: the standard beat, stretched so the farthest player (a wide split, or a unit still walking in
+    /// from the dead-ball spot) jogs to his mark instead of sprinting; it stays inside the AI's two-second ready
+    /// window, and a late play clock keeps the quick break.
+    /// </summary>
+    internal static float BreakSeconds(MatchSnapshot from, MatchSnapshot to, PlayClockState clock)
+    {
+        float standard = ExhibitionHuddleTransition.BreakDurationSeconds(clock, ExhibitionMatch.TickRateHz);
+        return standard < ExhibitionHuddleTransition.StandardBreakSeconds
+            ? standard
+            : Math.Clamp(FarthestMove(from, to) / 12f, standard, 1.8f);
+    }
+
     private static float FarthestMove(MatchSnapshot from, MatchSnapshot to)
     {
         float farthest = 0;
@@ -2827,6 +2994,8 @@ public sealed partial class ExhibitionController : Node3D
         _huddle = null;
         _huddlePose = null;
         _huddlePoseOffense = null;
+        _huddleBallHeld = null;
+        _huddleBallFrom = null;
         _playView?.Reset(_currentPlaySnapshot);
         RefreshPlayMotions(snap: true);
         _playView?.Camera.MakeCurrent();
@@ -2965,15 +3134,19 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         DiscardAfterPlay();
+        Vector3? shownBall = _playView is { BallVisible: true } ? _playView.BallVisualPosition : null;
+        // The shot on screen now: a rebuilt PlayView below can take over as the viewport camera at its default pose.
+        Camera3D shownCamera = GetViewport().GetCamera3D() ?? _overviewCamera;
+        Transform3D shownCameraTransform = shownCamera.GlobalTransform;
+        float shownCameraFov = shownCamera.Fov;
+        Dictionary<PlayerId, ContactActor> shownActors = _activePlayActors;
+        Node3D? retiredWorld = null;
 
         // Rebuild PlayView when possession flips so offense/defense uniform colors always match the teams!
         if (_playView is null || _viewOffenseSide != snap.Possession)
         {
-            if (_playWorldRoot is not null)
-            {
-                RemoveChild(_playWorldRoot);
-                _playWorldRoot.QueueFree();
-            }
+            // Removed only after the new actors have picked up the old ones' gait (below).
+            retiredWorld = _playWorldRoot;
 
             _playWorldRoot = new Node3D { Name = "ExhibitionPlayWorld" };
             AddChild(_playWorldRoot);
@@ -3023,6 +3196,28 @@ public sealed partial class ExhibitionController : Node3D
             }
         }
 
+        if (retiredWorld is not null)
+        {
+            // The rebuilt actors start on the poses on screen; let each continue the stride or idle of the actor that
+            // stood there instead of restarting its animation.
+            if (reform is null && breakStart is not null && fromHuddle is { Players.Count: 22 })
+            {
+                int[] sources = ExhibitionHuddleTransition.SlotSources(fromHuddle, fromOffense != snap.Possession);
+                for (int i = 0; i < breakStart.Players.Count; i++)
+                {
+                    PlayerId shownId = fromHuddle.Players[sources[i]].PlayerId;
+                    if (_activePlayActors.TryGetValue(breakStart.Players[i].PlayerId, out ContactActor? rebuilt) &&
+                        shownActors.TryGetValue(shownId, out ContactActor? previousActor))
+                    {
+                        rebuilt.ContinueAnimationFrom(previousActor);
+                    }
+                }
+            }
+
+            RemoveChild(retiredWorld);
+            retiredWorld.QueueFree();
+        }
+
         _playView.SetManualControl(controllingDefense ? _controlledDefender : PlayDrill.QuarterbackId,
             controllingDefense, smoothCamera: false);
         // Kneel and spike cannot target a receiver: receiver hot-keys and the target ring would misstate the play.
@@ -3039,17 +3234,18 @@ public sealed partial class ExhibitionController : Node3D
             _kickPresentation?.Hide();
             _playWorldRoot?.Show();
             _gatherWithKickActors = false;
-            Camera3D camera = GetViewport().GetCamera3D() ?? _overviewCamera;
-            Transform3D breakStartCamera = camera.GlobalTransform;
+            Transform3D breakStartCamera = shownCameraTransform;
             _overviewTarget = null;
             float breakDuration = reform is not null
                 ? ReformSeconds(start, activeSnap)
-                : ExhibitionHuddleTransition.BreakDurationSeconds(snap.PlayClock, ExhibitionMatch.TickRateHz);
+                : BreakSeconds(start, activeSnap, snap.PlayClock);
             _huddle = new ExhibitionHuddleTransition(start, activeSnap, breakDuration, breakStartCamera,
                 breaking: true, carryStartVelocity: carryBreakVelocity);
             _huddlePose = start;
             _huddlePoseOffense = snap.Possession;
-            _overviewCamera.Fov = camera.Fov;
+            _huddleBallHeld = null;
+            _huddleBallFrom = shownBall;
+            _overviewCamera.Fov = shownCameraFov;
             _overviewCamera.GlobalTransform = breakStartCamera;
             _overviewCamera.MakeCurrent();
         }
@@ -3135,6 +3331,15 @@ public sealed partial class ExhibitionController : Node3D
                 {
                     _overviewCamera.MakeCurrent();
                 }
+            }
+
+            if (_afterPlayFromKick && _afterPlay is { Skipped: false, Settled: true } && _pendingGather &&
+                snap.Phase == ExhibitionPhase.BetweenPlays && !snap.DownDistance.IsKickoff)
+            {
+                // A kick's units are spread over half the field: jog them into the huddles before the next call
+                // (the between-play hold waits for it) rather than leaving it all to the pre-snap break.
+                _pendingGather = false;
+                BeginHuddleGather(snap, changedEnds: false, maxSeconds: 4.5f);
             }
 
             if (_huddle is not null)
@@ -3278,7 +3483,18 @@ public sealed partial class ExhibitionController : Node3D
             _playView.SetFrame(new PlayFrameState(PlayPhase.Result, _activePlayOptions, null, string.Empty, null, null)
             { Muted = _feel.Muted });
             _playView.UpdateMotion(_motions, _paused, snap: false);
-            _playView.Present(previous, current, 1, _motions, _paused, CommandRejection.None, string.Empty);
+            PassingSnapshot? held = transition.Breaking ? null : _huddleBallHeld;
+            _playView.Present(WithBall(previous, held), WithBall(current, held), 1, _motions, _paused,
+                CommandRejection.None, string.Empty);
+            if (held is null && _huddleBallFrom is { } ballFrom)
+            {
+                // The ball is set at the spot on the line, where the formation view draws it under the center. The
+                // authoritative pre-snap ball can sit with a shotgun quarterback metres behind the line.
+                var target = new System.Numerics.Vector3(ExhibitionHuddleTransition.LineX(snap.DownDistance),
+                    snap.BallSpotYMeters, FootballProperties.Reference.RadiusMeters);
+                _playView.PlaceDeadBall(TossedBall(ballFrom, PracticeField.Point(target), transition.Progress));
+            }
+
             if (transition.Breaking && _currentPlaySnapshot is { } formation)
             {
                 bool defense = ControlOf(snap.Possession) == ControlMode.Ai && ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human;
@@ -3300,6 +3516,18 @@ public sealed partial class ExhibitionController : Node3D
             _overviewCamera.Fov = Mathf.Lerp(ExhibitionHuddleTransition.BetweenPlayFovDegrees, targetFov,
                 ExhibitionHuddleTransition.Ease(transition.Progress));
         }
+    }
+
+    private static MatchSnapshot WithBall(MatchSnapshot poses, PassingSnapshot? ball) =>
+        ball is null ? poses : new MatchSnapshot(poses.MatchId, poses.Tick, poses.Players,
+            ball with { PhaseStartedTick = poses.Tick, ScheduledTransitionTick = null });
+
+    /// <summary>A short eased toss from where the ball was to where it is spotted, never a jump.</summary>
+    internal static Vector3 TossedBall(Vector3 from, Vector3 to, float progress)
+    {
+        float t = Math.Clamp(progress, 0f, 1f);
+        float lift = Math.Min(1.2f, 0.1f * from.DistanceTo(to)) * 4f * t * (1f - t);
+        return from.Lerp(to, ExhibitionHuddleTransition.Ease(t)) + Vector3.Up * lift;
     }
 
     private void HandlePreSnapInput(InputEvent @event, ExhibitionSnapshot snap)

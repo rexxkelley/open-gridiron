@@ -293,6 +293,8 @@ internal sealed class ExhibitionKickPresentation
     internal KickLiveSnapshot? LiveSnapshotForCheck => _liveCurrent;
     internal KickLiveSnapshot? LastLiveSnapshotForCheck { get; private set; }
     internal Vector3 BallPositionForCheck => _ball.Root.Position;
+    internal bool BallVisibleForCheck => _ball.Root.IsVisibleInTree();
+    internal bool BallHeldForCheck => _ball.Held;
     internal Vector3 BallWorldForCheck => _ball.Root.GlobalPosition;
     internal bool TeeVisibleForCheck => _tee.Visible;
     internal Vector3 TeeTopForCheck => _tee.GlobalPosition + Vector3.Up * TeeTopMeters;
