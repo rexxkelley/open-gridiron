@@ -83,6 +83,7 @@ internal static class ReturnCallChecks
                 "The kickoff must resolve into the next selection phase.");
             if (scrimmage.Phase == ExhibitionPhase.PlaySelection && !scrimmage.DownDistance.IsKickoff)
             {
+                caller.SettleFadesForCheck();
                 Require(!caller.IsReturnSelectionVisible,
                     "The ordinary scrimmage caller must not show the return strip.");
             }
@@ -129,6 +130,7 @@ internal static class ReturnCallChecks
             Require(pressed == ReturnVariant.FairCatch,
                 "The Fair Catch control must dispatch the return variant.");
             caller.HideReturnSelection();
+            caller.SettleFadesForCheck();
             Require(!caller.IsReturnSelectionVisible, "The return strip must hide when the return window closes.");
         }
         finally

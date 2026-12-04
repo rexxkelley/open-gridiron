@@ -80,7 +80,8 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
             OffsetTop = PanelTopOffsetForCheck,
             OffsetBottom = PanelBottomOffset,
             GrowVertical = Control.GrowDirection.Begin,
-            MouseFilter = Control.MouseFilterEnum.Ignore
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Visible = false
         };
         _panel.AddThemeStyleboxOverride("panel", _panelStyle);
         AddChild(_panel);
@@ -181,6 +182,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         UpdatePreview(force: true);
         UpdateVisuals();
         Visible = true;
+        UiPanelFade.Show(_panel);
         return true;
     }
 
@@ -190,7 +192,7 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
         _snapshot = null;
         _preview = null;
         _readout = null;
-        Visible = false;
+        UiPanelFade.Hide(_panel, onHidden: () => Visible = false);
     }
 
     /// <summary>Builds a validated KickIntent from normalized power [0..1], accuracy [-1..1], and aim radians.</summary>
@@ -253,6 +255,9 @@ public sealed partial class ExhibitionKickMeter : CanvasLayer
     }
 
     internal void ConfirmForCheck() => Confirm();
+
+    /// <summary>Completes a running kick-meter fade so checks read the settled hidden state without frames.</summary>
+    internal void SettleFadeForCheck() => UiPanelFade.Settle(_panel);
 
     public override void _Process(double delta)
     {

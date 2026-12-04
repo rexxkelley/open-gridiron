@@ -504,10 +504,12 @@ public sealed partial class ExhibitionHud : CanvasLayer
     public bool IsPauseMenuVisible => _pauseLayer.Visible && _pauseRoot.Visible;
     public int PauseOverlayLayerIndex => _pauseLayer.Layer;
     internal Button ResumeButtonForCheck => _resumeBtn;
-    public bool IsCoinTossVisible => _coinTossRoot.Visible;
-    public bool IsPenaltyPromptVisible => _penaltyPanel.Visible && _penaltyButtonsRow.Visible;
-    public bool IsHalftimeVisible => _halftimeRoot.Visible;
-    public bool IsPostgameVisible => _postgameRoot.Visible;
+    // Modal "up and taking input": a modal that is fading out no longer blocks the controller's input gates.
+    public bool IsCoinTossVisible => _coinTossRoot.Visible && !UiPanelFade.IsFadingOut(_coinTossRoot);
+    public bool IsPenaltyPromptVisible => _penaltyPanel.Visible && _penaltyButtonsRow.Visible &&
+        !UiPanelFade.IsFadingOut(_penaltyPanel);
+    public bool IsHalftimeVisible => _halftimeRoot.Visible && !UiPanelFade.IsFadingOut(_halftimeRoot);
+    public bool IsPostgameVisible => _postgameRoot.Visible && !UiPanelFade.IsFadingOut(_postgameRoot);
     public string ScoreboardSummary =>
         $"{_awayAbbrLabel.Text} {_awayScoreLabel.Text} - {_homeAbbrLabel.Text} {_homeScoreLabel.Text} | {_quarterClockLabel.Text} | {_downDistanceLabel.Text}";
     internal string PlayClockText => _playClockLabel.Text;
@@ -1290,14 +1292,14 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _deferBtn.Disabled = isOvertime;
         _selectedCall = CoinTossCall.Heads;
         UpdateCoinTossCallHighlight();
-        _coinTossRoot.Visible = true;
+        UiPanelFade.Show(_coinTossRoot);
         if (IsInsideTree())
         {
             _receiveBtn.GrabFocus();
         }
     }
 
-    public void HideCoinToss() => _coinTossRoot.Visible = false;
+    public void HideCoinToss() => UiPanelFade.Hide(_coinTossRoot);
 
     public void ShowPenaltyPrompt(PenaltyFlag flag, TeamDefinition offendingTeam, TeamDefinition decidingTeam, bool humanDecides)
     {
@@ -1311,14 +1313,14 @@ public sealed partial class ExhibitionHud : CanvasLayer
             : flag.Yardage.ToString("0", CultureInfo.InvariantCulture) + " yds";
         _penaltyDetail.Text = $"{distance} · {flag.Reason}";
         _penaltyButtonsRow.Visible = humanDecides;
-        _penaltyPanel.Visible = true;
+        UiPanelFade.Show(_penaltyPanel);
         if (humanDecides && IsInsideTree())
         {
             _acceptPenaltyBtn.GrabFocus();
         }
     }
 
-    public void HidePenaltyPrompt() => _penaltyPanel.Visible = false;
+    public void HidePenaltyPrompt() => UiPanelFade.Hide(_penaltyPanel);
 
     public void ShowPauseMenu(bool show)
     {
@@ -1376,14 +1378,14 @@ public sealed partial class ExhibitionHud : CanvasLayer
             ("PENALTIES", boxScore.Away.Penalties.ToString(CultureInfo.InvariantCulture),
                 boxScore.Home.Penalties.ToString(CultureInfo.InvariantCulture))
         ]);
-        _halftimeRoot.Visible = true;
+        UiPanelFade.Show(_halftimeRoot);
         if (IsInsideTree())
         {
             _halftimeContinueBtn.GrabFocus();
         }
     }
 
-    public void HideHalftime() => _halftimeRoot.Visible = false;
+    public void HideHalftime() => UiPanelFade.Hide(_halftimeRoot);
 
     public void ShowPostgame(ExhibitionSnapshot snapshot, ExhibitionBoxScore boxScore,
         TeamDefinition home, TeamDefinition away, Texture2D? homeLogo, Texture2D? awayLogo)
@@ -1407,14 +1409,14 @@ public sealed partial class ExhibitionHud : CanvasLayer
             $"{away.Abbreviation} {snapshot.Score.AwayScore}   —   {snapshot.Score.HomeScore} {home.Abbreviation}");
         _postgameReportText.Text = GameReportExporter.FormatSummaryText(boxScore, snapshot, home, away);
         _exportStatusLabel.Text = string.Empty;
-        _postgameRoot.Visible = true;
+        UiPanelFade.Show(_postgameRoot);
         if (IsInsideTree())
         {
             _rematchBtn.GrabFocus();
         }
     }
 
-    public void HidePostgame() => _postgameRoot.Visible = false;
+    public void HidePostgame() => UiPanelFade.Hide(_postgameRoot);
 
     public void SetExportStatus(string message) => _exportStatusLabel.Text = message;
 

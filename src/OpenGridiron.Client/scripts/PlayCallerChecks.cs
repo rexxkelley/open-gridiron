@@ -1460,6 +1460,7 @@ internal static class PlayCallerChecks
                     after.SelectedDefensePlayId is null && remaining == before - 1,
                 $"A pre-snap timeout must return to play selection and charge one timeout (phase {after.Phase}, " +
                 $"timeouts {before}->{remaining}).");
+            controller.PlayCaller.SettleFadesForCheck();
             Require(controller.PlayCaller.IsPlayCallerVisible && !controller.PlayCaller.IsPreSnapBarVisible,
                 "After the timeout the play caller must reopen so the play can be changed.");
             Require(controller.IsHuddleGatherForCheck,
@@ -1558,6 +1559,7 @@ internal static class PlayCallerChecks
                             controller.PlayCaller.CallerHeaderForCheck.EndsWith("FIELD GOAL DEFENSE", StringComparison.Ordinal),
                         $"The receiving team must get the field-goal defense caller (header " +
                         $"'{controller.PlayCaller.CallerHeaderForCheck}').");
+                    controller.PlayCaller.SettleFadesForCheck();
                     Require(!controller.PlayCaller.IsReturnSelectionVisible,
                         "A committed field goal must not show the punt-return strip.");
                     Require(controller.PlayCaller.FocusCardByKeyForCheck("try-defense-block") &&
@@ -1570,6 +1572,7 @@ internal static class PlayCallerChecks
                 {
                     Require(snap.SelectedDefensePlayId == safeCall,
                         $"A punt must queue the neutral receiving call '{safeCall}', got '{snap.SelectedDefensePlayId}'.");
+                    controller.PlayCaller.SettleFadesForCheck();
                     Require(!controller.PlayCaller.IsPlayCallerVisible ||
                             !controller.PlayCaller.CallerHeaderForCheck.Contains("DEFENSE", StringComparison.Ordinal),
                         "The punt-receiving team must not see the scrimmage defense caller.");

@@ -711,6 +711,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public bool IsPreSnapBarVisible => _preSnapPanel.Visible;
     public bool IsSuspendedForPause => _isSuspendedForPause;
     public bool IsEffectivelyVisible => Visible && (_callerPanel.Visible || _preSnapPanel.Visible);
+    /// <summary>Caller sheet is on screen and not fading out; focus decisions use this instead of raw Visible.</summary>
+    private bool CallerSheetShown => _callerPanel.Visible && !UiPanelFade.IsFadingOut(_callerPanel);
+    /// <summary>Pre-snap bar is on screen and not fading out; its keys and focus follow this, not raw Visible.</summary>
+    private bool PreSnapShown => _preSnapPanel.Visible && !UiPanelFade.IsFadingOut(_preSnapPanel);
     public PlayCallerCatalog Catalog => _catalog;
     public PlayCallerCategory ActiveCategory => _showingOffense ? _offenseCategory : _defenseCategory;
     public string ActiveSubFilter => GetCurrentSubFilter();
@@ -803,7 +807,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ArgumentNullException.ThrowIfNull(offenseBook);
         ArgumentNullException.ThrowIfNull(defenseBook);
 
-        string? focusKey = _callerPanel.Visible && _snapshot?.PlayNumber == snapshot.PlayNumber &&
+        string? focusKey = CallerSheetShown && _snapshot?.PlayNumber == snapshot.PlayNumber &&
             _snapshot.DownDistance == snapshot.DownDistance && _showingOffense == isOffense &&
             !_showingFourthDown && _showingTryChoice == showTryChoice
             ? GetCurrentFocusedCardKey()
@@ -823,8 +827,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _offenseBook = offenseBook;
         _defenseBook = defenseBook;
 
-        _preSnapPanel.Visible = false;
-        _callerPanel.Visible = true;
+        UiPanelFade.Hide(_preSnapPanel);
+        UiPanelFade.Show(_callerPanel);
         Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = showTryChoice
@@ -881,8 +885,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingFourthDown = false;
         _canOnside = canOnside;
 
-        _preSnapPanel.Visible = false;
-        _callerPanel.Visible = true;
+        UiPanelFade.Hide(_preSnapPanel);
+        UiPanelFade.Show(_callerPanel);
         Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = "SELECT KICK";
@@ -933,8 +937,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingTryDefense = true;
         _showingFourthDown = false;
 
-        _preSnapPanel.Visible = false;
-        _callerPanel.Visible = true;
+        UiPanelFade.Hide(_preSnapPanel);
+        UiPanelFade.Show(_callerPanel);
         Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = _placeKickDefenseIsFieldGoal
@@ -964,7 +968,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
 
-        string? focusKey = _callerPanel.Visible && _showingFourthDown &&
+        string? focusKey = CallerSheetShown && _showingFourthDown &&
             _snapshot?.PlayNumber == snapshot.PlayNumber && _snapshot.DownDistance == snapshot.DownDistance
             ? GetCurrentFocusedCardKey()
             : null;
@@ -981,8 +985,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingFourthDown = true;
         _fieldGoalAvailable = fieldGoalAvailable;
 
-        _preSnapPanel.Visible = false;
-        _callerPanel.Visible = true;
+        UiPanelFade.Hide(_preSnapPanel);
+        UiPanelFade.Show(_callerPanel);
         Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = $"{team.Abbreviation} · 4TH DOWN DECISION";
@@ -1024,11 +1028,18 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 : ReturnCallLabel(variant);
         }
 
-        _returnPanel.Visible = !_isSuspendedForPause;
+        if (_isSuspendedForPause)
+        {
+            UiPanelFade.Snap(_returnPanel, visible: false);
+        }
+        else
+        {
+            UiPanelFade.Show(_returnPanel);
+        }
 
         // Keyboard / gamepad receivers drive the strip with focus when nothing else on screen owns input (no caller
         // cards, no kick meter). Focus is taken once per appearance so it never fights the caller.
-        if (_returnPanel.Visible && takeFocus && committed is null && !_callerPanel.Visible &&
+        if (_returnPanel.Visible && takeFocus && committed is null && !CallerSheetShown &&
             (!wasVisible || GetViewport()?.GuiGetFocusOwner() is null))
         {
             _returnButtons[ReturnVariant.Middle].GrabFocus();
@@ -1037,7 +1048,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     public void HideReturnSelection()
     {
-        _returnPanel.Visible = false;
+        UiPanelFade.Hide(_returnPanel);
         _committedReturn = null;
     }
 
@@ -1064,8 +1075,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _teamCondition = condition;
         _showingTryDefense = false;
         _showingFourthDown = false;
-        _callerPanel.Visible = false;
-        _preSnapPanel.Visible = true;
+        UiPanelFade.Hide(_callerPanel);
+        UiPanelFade.Show(_preSnapPanel);
         Visible = !_isSuspendedForPause;
         Control? focus = GetViewport().GuiGetFocusOwner();
         bool keepAdjustmentFocus = focus is not null && AdjustmentButtons().Contains(focus);
@@ -1318,7 +1329,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     internal bool HandleOffenseAdjustmentInput(InputEvent input)
     {
-        if (_isSuspendedForPause || !_preSnapSnapButton.IsVisibleInTree() || !input.IsPressed() || input.IsEcho())
+        if (_isSuspendedForPause || UiPanelFade.IsFadingOut(_preSnapPanel) || !_preSnapSnapButton.IsVisibleInTree() ||
+            !input.IsPressed() || input.IsEcho())
         {
             return false;
         }
@@ -1426,8 +1438,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     public void HideAll()
     {
-        _callerPanel.Visible = false;
-        _preSnapPanel.Visible = false;
+        UiPanelFade.Hide(_callerPanel);
+        UiPanelFade.Hide(_preSnapPanel);
         HideReturnSelection();
         _savedFocusCardKey = null;
         _savedFocusControl = null;
@@ -1435,6 +1447,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     }
 
     internal void HandleInputForCheck(InputEvent @event) => _UnhandledInput(@event);
+
+    /// <summary>Completes running caller-layer fades so checks read settled visibility without frames.</summary>
+    internal void SettleFadesForCheck()
+    {
+        UiPanelFade.Settle(_callerPanel);
+        UiPanelFade.Settle(_preSnapPanel);
+        UiPanelFade.Settle(_returnPanel);
+    }
 
     internal bool IsReturnSelectionVisible => _returnPanel.Visible;
     internal ReturnVariant? SelectedReturnCallForCheck => _committedReturn;
@@ -1584,7 +1604,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
 
         // Gamepad LT / RT analog triggers for sub-filter cycling (edge-triggered).
-        if (_callerPanel.Visible && !_showingTryChoice && !_showingKickoff &&
+        if (CallerSheetShown && !_showingTryChoice && !_showingKickoff &&
             @event is InputEventJoypadMotion motion &&
             motion.Axis is JoyAxis.TriggerLeft or JoyAxis.TriggerRight)
         {
@@ -1616,7 +1636,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             return;
         }
 
-        if (_callerPanel.Visible && _lastSecondKickButton.HasFocus() &&
+        if (CallerSheetShown && _lastSecondKickButton.HasFocus() &&
             @event is InputEventJoypadButton { ButtonIndex: JoyButton.A })
         {
             _lastSecondKickButton.EmitSignal(BaseButton.SignalName.Pressed);
@@ -1626,7 +1646,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         // The project's ui_accept map does not include gamepad A, so the focused card is activated
         // explicitly. Only the card that actually owns viewport focus is accepted.
-        if (_callerPanel.Visible &&
+        if (CallerSheetShown &&
             @event is InputEventJoypadButton { ButtonIndex: JoyButton.A } &&
             GetCurrentFocusedCardKey() is { } focusedKey)
         {
@@ -1640,7 +1660,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
-        if (_callerPanel.Visible && !_showingTryChoice && !_showingKickoff)
+        if (CallerSheetShown && !_showingTryChoice && !_showingKickoff)
         {
             bool prevCategory = @event is InputEventKey { PhysicalKeycode: Key.Q } ||
                 @event is InputEventJoypadButton { ButtonIndex: JoyButton.LeftShoulder };
@@ -1675,7 +1695,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
-        if (_preSnapPanel.Visible && PlayFlipControls.IsFlipInput(@event) &&
+        if (PreSnapShown && PlayFlipControls.IsFlipInput(@event) &&
             _preSnapFlipButton.Visible && !_preSnapFlipButton.Disabled)
         {
             FlipRequested?.Invoke();
@@ -2726,7 +2746,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             return;
         }
 
-        if (_callerPanel.Visible)
+        if (CallerSheetShown)
         {
             if (!string.IsNullOrWhiteSpace(_savedFocusCardKey) &&
                 _cardButtonsByKey.TryGetValue(_savedFocusCardKey, out Button? savedCard) &&

@@ -602,7 +602,8 @@ public sealed partial class MainMenuRouter : Node3D
 
             async Task Save(string name)
             {
-                await WaitFramesAsync(4);
+                // Long enough for the 0.18 s panel fades to settle before the still is taken.
+                await WaitFramesAsync(12);
                 SaveViewportPng(Path.Combine(outputDir, name + ".png"));
             }
 
@@ -632,6 +633,20 @@ public sealed partial class MainMenuRouter : Node3D
                 caller.ShowPlaySelection(snap, TeamSide.Home, isOffense, home, offense, defense, isTry);
                 await Save(name);
             }
+
+            // Panel fades run 0.18 s: capture the caller a few frames into its fade-in, then into its fade-out.
+            ExhibitionSnapshot fadeIn = Situation(3, 480, 3, 1, 38, 10, 10);
+            controller.Hud.UpdateScoreboard(fadeIn, controller.HomeTeam, controller.AwayTeam);
+            caller.HideAll();
+            await WaitFramesAsync(12);
+            caller.ShowPlaySelection(fadeIn, TeamSide.Home, true, home, offense, defense, false);
+            await WaitFramesAsync(3);
+            SaveViewportPng(Path.Combine(outputDir, "00_caller_fade_in_mid.png"));
+            await WaitFramesAsync(12);
+            caller.HideAll();
+            await WaitFramesAsync(3);
+            SaveViewportPng(Path.Combine(outputDir, "00b_caller_fade_out_mid.png"));
+            await WaitFramesAsync(12);
 
             await Suggestions("01_short_yardage", Situation(3, 480, 3, 1, 38, 10, 10));
             ExhibitionSnapshot fourth = Situation(1, 600, 4, 8, 25, 7, 7);

@@ -329,6 +329,7 @@ internal static class KickAimChecks
         ExhibitionSnapshot coinToss = fieldGoal with { Phase = ExhibitionPhase.CoinToss };
         Require(!controller.KickMeter.Open(coinToss, KickKind.FieldGoal, "45 YD FIELD GOAL", Accent),
             "The kick meter must refuse to open over the coin toss.");
+        controller.KickMeter.SettleFadeForCheck();
         Require(!controller.KickMeter.IsActive && !controller.KickMeter.Visible,
             "A refused coin-toss open must leave the meter hidden.");
 
