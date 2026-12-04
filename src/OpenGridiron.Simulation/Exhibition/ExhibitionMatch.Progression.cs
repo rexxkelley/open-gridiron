@@ -178,7 +178,6 @@ public sealed partial class ExhibitionMatch
 
     private void CallTimeout(TeamSide team)
     {
-        bool wasHurryUp = _hurryUpActive;
         bool wasBetweenPlays = _phase == ExhibitionPhase.BetweenPlays;
         _score = team == TeamSide.Home
             ? _score with { HomeTimeouts = _score.HomeTimeouts - 1 }
@@ -191,8 +190,12 @@ public sealed partial class ExhibitionMatch
         _homeFatigue?.RecoverTimeout();
         _awayFatigue?.RecoverTimeout();
         Emit(ExhibitionEventKind.TimeoutCalled, team);
-        if ((wasHurryUp && _phase == ExhibitionPhase.PreSnap) || wasBetweenPlays)
+        // A timeout after the call sends both teams back to the huddle: the called plays are dropped and either side
+        // may choose again (an AI side re-selects on the next tick).
+        if (_phase == ExhibitionPhase.PreSnap || wasBetweenPlays)
         {
+            _plannedAiKick = null;
+            _tryDefenseSelection = null;
             EnterSelection();
         }
     }

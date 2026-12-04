@@ -901,15 +901,16 @@ public sealed partial class ExhibitionMatch : IDisposable
                 }
                 else if (CanSelectScrimmage())
                 {
-                    // When both sides are AI on fourth down and the coach elects to punt or kick a field goal,
-                    // commit the kick directly into PreSnap so the unit lines up as a kicking team instead of
-                    // briefly forming a scrimmage shotgun before switching to special teams.
+                    // When an AI offense elects to punt or kick a field goal on fourth down, commit the kick
+                    // directly into PreSnap so the unit lines up as a kicking team from the call instead of
+                    // forming a scrimmage look and switching to special teams at the snap. A human defense then
+                    // answers with a return call or a place-kick block/safe look rather than a scrimmage call.
                     if (_down.Down == 4 && _offenseId is null && _plannedAiKick is null &&
                         Control(_possession) == ControlMode.Ai &&
-                        Control(ScrimmageSpots.Other(_possession)) == ControlMode.Ai &&
                         _specialTeams is not null &&
                         _coach?.SelectKick(Snapshot, _possession, _coachRandom.Next(DrawSite.ExhibitionMatch, -1)) is { } planned &&
-                        planned.IsValid() && CanKick(_possession, planned.Kind))
+                        // CanKick admits a punt or field goal only in PreSnap; the planned kick is re-checked there.
+                        planned.IsValid() && planned.Kind is KickKind.Punt or KickKind.FieldGoal)
                     {
                         _plannedAiKick = planned;
                         _preSnapTick = _tick;
@@ -1339,7 +1340,7 @@ public sealed partial class ExhibitionMatch : IDisposable
 
         TeamSide kicking = _kickingTeam ?? _possession;
         int readyTicks = _hurryUpActive ? AiHurryUpReadyTicks : AiReadyTicks;
-        if (_down.IsKickoff && _returnCall is null && Control(kicking) == ControlMode.Ai &&
+        if ((_down.IsKickoff || _plannedAiKick is not null) && _returnCall is null && Control(kicking) == ControlMode.Ai &&
             Control(kicking == TeamSide.Home ? TeamSide.Away : TeamSide.Home) == ControlMode.Human)
         {
             readyTicks = AiKickoffReturnCallWindowTicks;
@@ -1356,6 +1357,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             ResolveKick(plannedKick);
         }
         else if (_specialTeams is not null && Control(kicking) == ControlMode.Ai &&
+            (_down.Down < 4 || _down.IsKickoff || _down.IsTryAttempt || Control(ScrimmageSpots.Other(_possession)) == ControlMode.Ai) &&
             _coach?.SelectKick(Snapshot, kicking, _coachRandom.Next(DrawSite.ExhibitionMatch, -1)) is { } choice && choice.IsValid() &&
             CanKick(kicking, choice.Kind))
         {

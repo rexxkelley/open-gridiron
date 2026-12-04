@@ -92,6 +92,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private const float KickChoiceSheetTopOffset = -270f;
     private const float TallPlayCardHeight = 170f;
     private const float PlayGridMinimumHeight = 224f;
+    private const float InspectorContentHeight = 252f;
     internal const float ReturnPanelBottomOffsetForCheck = ReturnPanelBottomOffset;
     private readonly Label _returnTitle;
     private readonly Dictionary<ReturnVariant, Button> _returnButtons = [];
@@ -394,9 +395,23 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorPanel.AddThemeStyleboxOverride("panel", inspectorStyle);
         bodyRow.AddChild(_inspectorPanel);
 
-        var inspBox = new VBoxContainer();
+        // The inspector's text changes length with every focused play. Inside a fixed-height scroll it can no
+        // longer resize the body row, which used to shift the play grid up and down while browsing.
+        var inspOuter = new VBoxContainer();
+        inspOuter.AddThemeConstantOverride("separation", 5);
+        _inspectorPanel.AddChild(inspOuter);
+        var inspScroll = new ScrollContainer
+        {
+            Name = "InspectorScroll",
+            CustomMinimumSize = new Vector2(0, InspectorContentHeight),
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.ShowNever
+        };
+        inspOuter.AddChild(inspScroll);
+        var inspBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         inspBox.AddThemeConstantOverride("separation", 5);
-        _inspectorPanel.AddChild(inspBox);
+        inspScroll.AddChild(inspBox);
 
         _inspectorDiagram = new PlayDiagramControl
         {
@@ -482,7 +497,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _inspectorFavoriteButton.AddThemeFontSizeOverride("font_size", 12);
         _inspectorFavoriteButton.FocusMode = Control.FocusModeEnum.None; // Toggled via F/Y or click so grid navigation stays crisp.
         _inspectorFavoriteButton.Pressed += ToggleFocusedFavorite;
-        inspBox.AddChild(_inspectorFavoriteButton);
+        inspOuter.AddChild(_inspectorFavoriteButton);
 
         // Footer Row
         _footerRow = new HBoxContainer();
@@ -1488,6 +1503,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         target.EmitSignal(BaseButton.SignalName.Pressed);
         return true;
     }
+
+    internal ScrollContainer GridScrollForCheck => _gridScroll;
+
+    internal Button? CardButtonForCheck(string key) => _cardButtonsByKey.GetValueOrDefault(key);
 
     internal void SelectCategoryForCheck(PlayCallerCategory category)
     {

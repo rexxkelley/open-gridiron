@@ -148,7 +148,9 @@ owner (see the plan below).
 - **Acceptance:** median player height in capture rises by ≥15%; all receivers on a 4-wide set stay in
   frame at the snap.
 
-### GF-14 · Play-call card (G1)
+### GF-14 · Play-call card (G1) — removed
+- **Status:** removed at the user's request (the lower-third with "first call of the game" / per-call averages
+  was unwanted). `ExhibitionCallCard.cs` and its check were deleted.
 - **Scope:** A 1.5–2.5 s lower-third between plays: offense play name, defense call, one insight line from
   `PlayCallerInsights`. Skippable; never extends the authoritative play clock.
 - **Paths:** new `ExhibitionCallCard.cs`; hook in `ExhibitionController.cs`; reads

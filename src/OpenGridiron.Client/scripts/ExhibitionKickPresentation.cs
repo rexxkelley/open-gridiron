@@ -386,7 +386,11 @@ internal sealed class ExhibitionKickPresentation
     public Func<KickKind, KickLiveSnapshot?>? AlignmentSource { get; set; }
 
     /// <param name="delta">Frame time, used to walk the unit to a changed call's alignment.</param>
-    public void Preview(ExhibitionSnapshot snapshot, KickKind kind, double delta = 0)
+    /// <param name="enterFrom">
+    /// Optional on-screen poses (huddle or after-play, kicking team first) the unit jogs from on its first show,
+    /// so a special-teams call never pops the 22 players onto their kick alignment.
+    /// </param>
+    public void Preview(ExhibitionSnapshot snapshot, KickKind kind, double delta = 0, MatchSnapshot? enterFrom = null)
     {
         HideAimGuide();
         int direction = snapshot.DownDistance.IsKickoff ? -snapshot.DownDistance.AttackSign : snapshot.DownDistance.AttackSign;
@@ -452,6 +456,19 @@ internal sealed class ExhibitionKickPresentation
         }
 
         Render(0, snap: true);
+        if (enterFrom is { Players.Count: 22 } && !IsTee(kind))
+        {
+            // Start every player where the viewer last saw him and let the glide walk him onto the alignment.
+            for (int i = 0; i < _actors.Length; i++)
+            {
+                PlayerSnapshot from = enterFrom.Players[i];
+                PlayerSnapshot pose = new(_poses[i].EntityId, _poses[i].PlayerId, _poses[i].TeamId,
+                    from.PositionMeters with { Z = 0 }, default, from.HeadingRadians);
+                UpdateActor(i, pose, default, 0, snap: true, lineStance: false);
+            }
+
+            _gliding = true;
+        }
     }
 
     /// <summary>Where each committed player stands in the pre-kick view, for the hand-off to the live play.</summary>

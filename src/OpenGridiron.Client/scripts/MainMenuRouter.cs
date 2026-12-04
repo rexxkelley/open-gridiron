@@ -80,6 +80,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--play-caller-scroll-check", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(RunPlayCallerScrollCheck));
+            return;
+        }
+
         if (args.Contains("--special-teams-check", StringComparer.Ordinal))
         {
             CallDeferred(nameof(RunSpecialTeamsChecks));
@@ -867,6 +873,27 @@ public sealed partial class MainMenuRouter : Node3D
         try
         {
             ExhibitionChecks.Run(this);
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private async void RunPlayCallerScrollCheck()
+    {
+        try
+        {
+            TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+            var config = new ExhibitionConfig(catalog.Teams[0].Id, catalog.Teams[1].Id,
+                ControlMode.Human, ControlMode.Human, RulesetCatalog.Pro2025, 42, 900, false);
+            StartExhibition(config, GameplayFeelConfig.Default);
+            ExhibitionController controller = _exhibition!;
+            controller.SetProcess(false);
+            PlayCallerChecks.AdvanceToFirstScrimmagePlaySelection(controller);
+            await PlayCallerScrollChecks.RunAsync(controller.PlayCaller, GetViewport(), WaitFramesAsync);
             GetTree().Quit(0);
         }
         catch (Exception error)

@@ -100,9 +100,8 @@ internal static class PlayCameraChecks
     private const float AfterPlayMinimumHoldForCheck = 0.6f;
 
     /// <summary>
-    /// GF-14/GF-15 in a seeded AI-vs-AI game through the presenting path: every scrimmage snap shows the call card
-    /// inside the existing pre-snap window and hides it at the snap; cutaways arm on scores, turnovers and long gains
-    /// and never on routine plays.
+    /// GF-15 in a seeded AI-vs-AI game through the presenting path: cutaways arm on scores, turnovers and long
+    /// gains and never on routine plays.
     /// </summary>
     public static void RunExhibitionFlow(Node3D host)
     {
@@ -113,10 +112,8 @@ internal static class PlayCameraChecks
         host.AddChild(controller);
         try
         {
-            ExhibitionCallCard card = controller.CallCardForCheck;
             ExhibitionCutawayCamera cutaway = controller.CutawayForCheck;
-            const double frame = 1.0 / ExhibitionMatch.TickRateHz;
-            int snaps = 0, cards = 0, visibleTicks = 0, preSnapTicks = 0, longestCard = 0, shortestCard = int.MaxValue;
+            int snaps = 0;
             int armed = 0, routine = 0, big = 0;
             (bool Armed, int Score, TeamSide Possession, int Down)? pending = null;
             for (int tick = 0; tick < 90000 && snaps < 80; tick++)
@@ -133,15 +130,9 @@ internal static class PlayCameraChecks
                     controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
                 }
 
-                card.Advance(snap, frame);
-                Require(!card.IsShowingForCheck || snap.Phase == ExhibitionPhase.PreSnap,
-                    $"The call card must only show before the snap (phase {snap.Phase}).");
                 bool scrimmagePreSnap = snap.Phase == ExhibitionPhase.PreSnap && !snap.DownDistance.IsKickoff &&
                     controller.Match.PlannedAiKickKind is null && snap.SelectedOffensePlayId is not null &&
                     controller.Match.OffensePlaybook.ContainsKey(snap.SelectedOffensePlayId);
-                preSnapTicks += scrimmagePreSnap ? 1 : 0;
-                visibleTicks += card.IsShowingForCheck ? 1 : 0;
-
                 bool live = snap.Phase == ExhibitionPhase.LivePlay && !snap.DownDistance.IsKickoff &&
                     snap.KickLive is null && snap.ActivePlaySnapshot is not null;
                 ExhibitionCommit commit = live
@@ -156,25 +147,6 @@ internal static class PlayCameraChecks
                 if (scrimmagePreSnap && commit.After.Phase == ExhibitionPhase.LivePlay && commit.After.KickLive is null)
                 {
                     snaps++;
-                    Require(card.TextForCheck is { DefenseCall: { } defense } text && defense.Contains(" · ", StringComparison.Ordinal) &&
-                        text.OffenseCall.Length > 0 && text.Insight.Length > 0 && visibleTicks > 0,
-                        $"Play {snap.PlayNumber}: an AI-vs-AI snap must show both calls and an insight before the snap " +
-                        $"(text={card.TextForCheck}, off={snap.SelectedOffensePlayId}, def={snap.SelectedDefensePlayId}, " +
-                        $"try={snap.DownDistance.IsTryAttempt}, visible={visibleTicks}/{preSnapTicks}).");
-                    cards++;
-                    longestCard = Math.Max(longestCard, visibleTicks);
-                    shortestCard = Math.Min(shortestCard, visibleTicks);
-                    Require(visibleTicks <= ExhibitionCallCard.ShowSeconds * ExhibitionMatch.TickRateHz + 1 &&
-                        (visibleTicks >= ExhibitionCallCard.ShowSeconds * ExhibitionMatch.TickRateHz - 1 || visibleTicks >= preSnapTicks - 1),
-                        $"Play {snap.PlayNumber}: the card must show for {ExhibitionCallCard.ShowSeconds} s or until the snap (shown {visibleTicks} of {preSnapTicks} ticks).");
-                    card.Advance(commit.After, frame);
-                    Require(!card.IsShowingForCheck, "The snap must hide the call card.");
-                }
-
-                if (snap.Phase != ExhibitionPhase.PreSnap)
-                {
-                    visibleTicks = 0;
-                    preSnapTicks = 0;
                 }
 
                 if (live && commit.After.Phase == ExhibitionPhase.DeadBall && controller.AfterPlayForCheck is not null)
@@ -203,27 +175,11 @@ internal static class PlayCameraChecks
                 }
             }
 
-            Require(snaps >= 20 && cards == snaps, $"Expected a call card on every scrimmage snap ({cards}/{snaps}).");
+            Require(snaps >= 20, $"The seeded game must reach scrimmage snaps ({snaps}).");
             Require(routine >= 10, $"The seeded game must cover routine plays ({routine}).");
 
-            // Human games reveal only the AI side's call; nothing is shown when both sides are human.
-            ExhibitionSnapshot now = controller.Match.Snapshot with
-            {
-                Phase = ExhibitionPhase.PreSnap,
-                SelectedOffensePlayId = controller.Match.OffensePlaybook.Keys.First(),
-                SelectedDefensePlayId = controller.Match.DefensePlaybook.Keys.First()
-            };
-            CallCardText? humanOffense = ExhibitionCallCard.Compose(now, controller.Match.OffensePlaybook,
-                controller.Match.DefensePlaybook, controller.HomeTeam, controller.AwayTeam, revealOffense: true,
-                revealDefense: false, null, null);
-            Require(humanOffense is { Insight: "First call of the game" } &&
-                humanOffense.DefenseCall == $"VS {controller.AwayTeam.Abbreviation} DEFENSE",
-                "A human offense must not see the AI defense call on the card.");
-            Require(ExhibitionCallCard.Compose(now, controller.Match.OffensePlaybook, controller.Match.DefensePlaybook,
-                controller.HomeTeam, controller.AwayTeam, false, false, null, null) is null,
-                "Human-vs-human games must not show either call.");
             GD.Print(string.Create(CultureInfo.InvariantCulture,
-                $"OPENGRIDIRON_CALL_CARD_CUTAWAY_OK snaps={snaps} cards={cards} card_ticks={shortestCard}..{longestCard} cutaways={armed} big={big} routine={routine}"));
+                $"OPENGRIDIRON_CUTAWAY_FLOW_OK snaps={snaps} cutaways={armed} big={big} routine={routine}"));
         }
         finally
         {

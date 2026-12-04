@@ -50,7 +50,6 @@ public sealed partial class ExhibitionController : Node3D
     private readonly ExhibitionHud _hud;
     private readonly ExhibitionPlayCallerUi _playCaller;
     private readonly ExhibitionKickMeter _kickMeter;
-    private readonly ExhibitionCallCard _callCard;
     private readonly ExhibitionCutawayCamera _cutaway = new();
     private readonly Officials _officials = new();
     private readonly SpecialTeamsResolver? _kickPreviewResolver;
@@ -105,6 +104,8 @@ public sealed partial class ExhibitionController : Node3D
     private IReadOnlyList<SimulationEvent> _lastStepEventsForCheck = Array.Empty<SimulationEvent>();
     private TeamSide? _viewOffenseSide;
     private int _boundPlayIdentity = -1;
+    // Play number whose pre-snap formation is on screen; a rebind on the same down (audible, flip, strength) walks.
+    private int _boundPreSnapPlayNumber = -1;
     private MatchSnapshot? _previousPlaySnapshot;
     private MatchSnapshot? _currentPlaySnapshot;
 
@@ -227,9 +228,6 @@ public sealed partial class ExhibitionController : Node3D
         AddChild(_hud);
         AddChild(_playCaller);
         AddChild(_kickMeter);
-        _callCard = new ExhibitionCallCard(_bundle.Match, _bundle.Stats, _bundle.HomeTeam, _bundle.AwayTeam,
-            side => ControlOf(side) == ControlMode.Human);
-        AddChild(_callCard);
         AddChild(_cutaway);
 
         WireUiCallbacks();
@@ -298,7 +296,6 @@ public sealed partial class ExhibitionController : Node3D
     internal bool IsAfterPlayCameraGlideForCheck => _afterPlayCameraGlideStart >= 0;
     internal float FinishSecondsForCheck => _finishSeconds;
     internal double PhaseHoldSecondsForCheck => _phaseHoldSeconds;
-    internal ExhibitionCallCard CallCardForCheck => _callCard;
     internal ExhibitionCutawayCamera CutawayForCheck => _cutaway;
     internal Officials OfficialsForCheck => _officials;
 
@@ -356,7 +353,6 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        _callCard.Advance(_bundle.Match.Snapshot, _paused ? 0 : delta);
         if (_paused)
         {
             PresentActivePlay(0);
@@ -1066,6 +1062,12 @@ public sealed partial class ExhibitionController : Node3D
             PresentCommitReactions(commit);
         }
 
+        if (commit.Before.Phase == ExhibitionPhase.PreSnap && after.Phase == ExhibitionPhase.PlaySelection &&
+            commit.Events.Any(static ev => ev.Kind == ExhibitionEventKind.TimeoutCalled))
+        {
+            BeginTimeoutHuddle(presentTransitions);
+        }
+
         if (presentTransitions && _pendingGather && after.Phase == ExhibitionPhase.PlaySelection && !after.DownDistance.IsKickoff)
         {
             BeginHuddleGather(after);
@@ -1085,6 +1087,27 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         SyncUiAndWorld(after, force: false);
+    }
+
+    /// <summary>
+    /// A timeout after the call drops both called plays: clear the pending kick and 4th-down choice so the caller
+    /// asks again, and walk the unit on screen (scrimmage formation or kick alignment) back into the huddle.
+    /// </summary>
+    private void BeginTimeoutHuddle(bool presentTransitions)
+    {
+        _pendingHumanKick = null;
+        _kickMeter.Close();
+        _fourthDownResolvedPlay = -1;
+        _lastUiStateKey = null;
+        FinishHuddleBreak();
+        if (_kickPresentation is { Showing: true, Playing: false } kickView)
+        {
+            _huddlePose = kickView.CapturePoses();
+            _huddlePoseOffense = kickView.Team;
+            _gatherWithKickActors = true;
+        }
+
+        _pendingGather = presentTransitions;
     }
 
     private void PresentCommittedCues(ExhibitionCommit commit, bool presentTransitions)
@@ -1241,7 +1264,7 @@ public sealed partial class ExhibitionController : Node3D
                 break;
 
             case ExhibitionPhase.PlaySelection:
-                if (_presentationEnabled && !snap.DownDistance.IsKickoff && _huddle is null && !_kickMeter.IsActive)
+                if (_presentationEnabled && !snap.DownDistance.IsKickoff && _huddle is null && PreviewKickKind(snap) is null)
                 {
                     _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
                     _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
@@ -1376,6 +1399,29 @@ public sealed partial class ExhibitionController : Node3D
                     if (!_kickMeter.IsActive)
                     {
                         OpenKickMeterFor(snap, kickKind);
+                    }
+                }
+                else if (snap.ActivePlaySnapshot is null && _bundle.Match.PlannedAiKickKind is { } aiKick)
+                {
+                    // An AI punt or field goal lined up from the call. A human defense picks a block/safe look
+                    // against the field goal; a punt is answered on the return strip.
+                    TeamSide defense = OtherTeam(snap.Possession);
+                    if (aiKick == KickKind.FieldGoal && snap.SelectedDefensePlayId is null &&
+                        ControlOf(defense) == ControlMode.Human)
+                    {
+                        (string blockCall, string safeCall) = RepresentativePlaceKickDefenseCalls();
+                        _playCaller.ShowTryDefenseSelection(snap, defense, TeamFor(defense),
+                            _bundle.Match.GetPlaceKickDefense("field-goal-block"),
+                            _bundle.Match.GetPlaceKickDefense("field-goal-safe"),
+                            _bundle.Match.GetTeamCondition(defense),
+                            ExhibitionResultCueProjector.FormatCallerStatsSummary(
+                                snap, defense, isOffense: false, boxScore, activeDrive, _bundle.HomeTeam, _bundle.AwayTeam),
+                            fieldGoalBlockCallId: blockCall,
+                            fieldGoalSafeCallId: safeCall);
+                    }
+                    else
+                    {
+                        _playCaller.HideAll();
                     }
                 }
                 else
@@ -2295,6 +2341,28 @@ public sealed partial class ExhibitionController : Node3D
         _overviewCamera.MakeCurrent();
     }
 
+    /// <summary>
+    /// The poses on screen when a kick preview takes over (huddle jog or after-play walk), kicking team first, so the
+    /// special-teams unit jogs onto its alignment. Null when nothing is on screen to continue from.
+    /// </summary>
+    private MatchSnapshot? KickEntryPoses(ExhibitionSnapshot snap)
+    {
+        if (_kickPresentation is { Showing: true } && !_gatherWithKickActors)
+        {
+            return null;
+        }
+
+        MatchSnapshot? poses = _huddle is not null ? _huddlePose : _afterPlay is not null ? _afterPlayPose : null;
+        TeamSide? first = _huddle is not null ? _huddlePoseOffense : _viewOffenseSide;
+        if (poses is not { Players.Count: 22 } || first is null)
+        {
+            return null;
+        }
+
+        TeamSide kicking = snap.KickingTeam ?? snap.Possession;
+        return first == kicking ? poses : ExhibitionHuddleTransition.WithFormationRoster(poses, poses, rolesSwapped: true);
+    }
+
     private KickKind? PreviewKickKind(ExhibitionSnapshot snap)
     {
         if (snap.Phase is not (ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap))
@@ -2316,6 +2384,12 @@ public sealed partial class ExhibitionController : Node3D
             _bundle.Match.PlannedAiKickKind is { } plannedAiKick)
         {
             return plannedAiKick;
+        }
+
+        // A human's punt or field-goal call rides a placeholder scrimmage selection; show the kick unit from the call.
+        if (_pendingHumanKick is { } humanKick && ControlOf(snap.Possession) == ControlMode.Human)
+        {
+            return humanKick;
         }
 
         return snap.Phase == ExhibitionPhase.PreSnap && snap.DownDistance.IsTryAttempt && snap.ActivePlaySnapshot is null
@@ -2582,6 +2656,21 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
+    /// <summary>A jog over the longest re-alignment: quick for a split change, about a second across the formation.</summary>
+    internal static float ReformSeconds(MatchSnapshot from, MatchSnapshot to) =>
+        Math.Clamp(FarthestMove(from, to) / 6f + 0.25f, 0.35f, 1.6f);
+
+    private static float FarthestMove(MatchSnapshot from, MatchSnapshot to)
+    {
+        float farthest = 0;
+        for (int i = 0; i < Math.Min(from.Players.Count, to.Players.Count); i++)
+        {
+            farthest = Math.Max(farthest, FieldPosition.Distance(from.Players[i].PositionMeters, to.Players[i].PositionMeters));
+        }
+
+        return farthest;
+    }
+
     private void FinishHuddleBreak()
     {
         if (_huddle is not { Breaking: true } || _currentPlaySnapshot is null)
@@ -2645,6 +2734,22 @@ public sealed partial class ExhibitionController : Node3D
             offensePlay = offensePlay.WithRoute(hotRoute.Slot, hotRoute.Route, hotRoute.DepthMeters);
         }
 
+        // An audible, flip or strength call on the same down re-forms the unit already standing at the line: walk
+        // the players from the formation on screen to the new one rather than resetting them onto it.
+        MatchSnapshot? reform = _presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap && _playView is not null &&
+            _viewOffenseSide == snap.Possession && _boundPreSnapPlayNumber == snap.PlayNumber &&
+            _afterPlay is null && _huddle is null or { Breaking: true } && activeSnap.Players.Count == 22
+                ? (_huddle is { Breaking: true } ? _huddlePose : _currentPlaySnapshot) is { Players.Count: 22 } shown
+                    ? ExhibitionHuddleTransition.WithFormationRoster(shown, activeSnap, rolesSwapped: false)
+                    : null
+                : null;
+        if (reform is not null && FarthestMove(reform, activeSnap) < 0.05f)
+        {
+            reform = null; // a hot route or slide moves nobody; keep the pre-snap view as it is
+        }
+
+        _boundPreSnapPlayNumber = snap.Phase == ExhibitionPhase.PreSnap ? snap.PlayNumber : -1;
+
         float losWorldX = ExhibitionHuddleTransition.LineX(snap.DownDistance);
         var options = new PlayOptions(
             offensePlay,
@@ -2703,10 +2808,10 @@ public sealed partial class ExhibitionController : Node3D
         bool carryBreakVelocity = _huddlePose is not null || _afterPlay is { Skipped: false, Settled: true };
         MatchSnapshot? fromHuddle = _huddlePose ?? (_afterPlay is not null ? _afterPlayPose : null);
         TeamSide? fromOffense = _huddlePose is not null ? _huddlePoseOffense : _viewOffenseSide;
-        MatchSnapshot? breakStart = _presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap &&
+        MatchSnapshot? breakStart = reform ?? (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap &&
             fromHuddle is { Players.Count: 22 } && activeSnap.Players.Count == 22
             ? ExhibitionHuddleTransition.WithFormationRoster(fromHuddle, activeSnap, fromOffense != snap.Possession)
-            : null;
+            : null);
         DiscardAfterPlay();
 
         // Rebuild PlayView when possession flips so offense/defense uniform colors always match the teams!
@@ -2772,18 +2877,27 @@ public sealed partial class ExhibitionController : Node3D
         _playView.SuppressPassPrompts = PlayCallerCatalog.Classify(offensePlay, isOffense: true).IsClockPlay;
         _playView.SetDefensiveStrength(snap.DefensiveStrength);
         ApplyPlayActorCues(snap, activeSnap);
-        if (breakStart is { } start)
+        if (PreviewKickKind(snap) is not null)
+        {
+            // A called punt or field goal shows its unit from the call: the placeholder scrimmage formation the
+            // authority needs is never broken into or put on camera.
+        }
+        else if (breakStart is { } start)
         {
             _kickPresentation?.Hide();
             _playWorldRoot?.Show();
             _gatherWithKickActors = false;
-            Transform3D breakStartCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
-            float breakDuration = ExhibitionHuddleTransition.BreakDurationSeconds(snap.PlayClock, ExhibitionMatch.TickRateHz);
+            Transform3D breakStartCamera = reform is not null
+                ? _playView.Camera.GlobalTransform
+                : ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+            float breakDuration = reform is not null
+                ? ReformSeconds(start, activeSnap)
+                : ExhibitionHuddleTransition.BreakDurationSeconds(snap.PlayClock, ExhibitionMatch.TickRateHz);
             _huddle = new ExhibitionHuddleTransition(start, activeSnap, breakDuration, breakStartCamera,
                 breaking: true, carryStartVelocity: carryBreakVelocity);
             _huddlePose = start;
             _huddlePoseOffense = snap.Possession;
-            _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+            _overviewCamera.Fov = reform is not null ? _playView.Camera.Fov : ExhibitionHuddleTransition.BetweenPlayFovDegrees;
             _overviewCamera.GlobalTransform = breakStartCamera;
             _overviewCamera.MakeCurrent();
         }
@@ -2833,7 +2947,7 @@ public sealed partial class ExhibitionController : Node3D
             if (PreviewKickKind(snap) is { } kickKind)
             {
                 ExhibitionKickPresentation view = KickView(snap);
-                view.Preview(snap, kickKind, _paused ? 0 : delta);
+                view.Preview(snap, kickKind, _paused ? 0 : delta, KickEntryPoses(snap));
                 if (_kickMeter.IsActive && _kickMeter.PreviewForCheck is { } preview)
                 {
                     view.ShowAimGuide(preview, _kickMeter.AimOnTargetForCheck);

@@ -43,8 +43,9 @@ public sealed partial class ExhibitionMatch
     }
 
     /// <summary>A defensive call during a kicked try only selects the place-kick look.</summary>
-    private bool CanSelectTryDefense() => _down.IsTryAttempt && _tryOption == TryOption.ExtraPoint &&
-        _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap;
+    private bool CanSelectTryDefense() => (_down.IsTryAttempt && _tryOption == TryOption.ExtraPoint &&
+        _phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap) ||
+        (_plannedAiKick is { Kind: KickKind.FieldGoal } && _phase == ExhibitionPhase.PreSnap);
 
     /// <summary>
     /// Admits one receiving-team return direction before a kick. A kickoff accepts Middle/Left/Right during

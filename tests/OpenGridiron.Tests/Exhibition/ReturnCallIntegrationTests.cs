@@ -446,6 +446,77 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData(KickKind.Punt)]
+    [InlineData(KickKind.FieldGoal)]
+    public void AiFourthDownKickAgainstHumanDefenseLinesUpAsKickUnitFromTheCall(KickKind kind)
+    {
+        // The human away side elects to kick, so the AI home side owns the first (fourth) down.
+        using ExhibitionMatch match = CreateMatch(seed: 3790, fourthDown: true,
+            homeControl: ControlMode.Ai, awayControl: ControlMode.Human, coach: new FourthDownKickCoach(kind));
+        var sequences = new long[2];
+        match.AdvanceOneTick();
+        Submit(match, sequences, TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+            tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Kick);
+        RunUntil(match, static snapshot => snapshot.DownDistance.IsKickoff && snapshot.KickingTeam is not null &&
+            snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap);
+        TeamSide human = TeamSide.Away;
+        TeamSide ai = TeamSide.Home;
+        if (match.Snapshot.KickingTeam == human)
+        {
+            Submit(match, sequences, human, ExhibitionCommandKind.KickIntent,
+                kick: new KickIntent(KickKind.Kickoff, 0.82f, 0f, MathF.PI / 4));
+        }
+
+        RunUntil(match, static snapshot => !snapshot.DownDistance.IsKickoff &&
+            snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap);
+        Assert.Equal(ai, match.Snapshot.Possession);
+        Assert.Equal(4, match.Snapshot.DownDistance.Down);
+
+        // The kick is committed from the call: no scrimmage formation is ever aligned for this down.
+        RunUntil(match, static snapshot => snapshot.Phase != ExhibitionPhase.PlaySelection);
+        Assert.Equal(ExhibitionPhase.PreSnap, match.Snapshot.Phase);
+        Assert.Null(match.Snapshot.ActivePlaySnapshot);
+        Assert.Equal(kind, match.PlannedAiKickKind);
+
+        if (kind == KickKind.Punt)
+        {
+            Assert.True(TrySubmit(match, sequences, human, ExhibitionCommandKind.ReturnCall,
+                returnCall: ReturnVariant.FairCatch));
+        }
+        else
+        {
+            Submit(match, sequences, human, ExhibitionCommandKind.SelectDefensePlay,
+                playId: RulesFixture.Defense.Id);
+            Assert.Equal(RulesFixture.Defense.Id, match.Snapshot.SelectedDefensePlayId);
+        }
+
+        for (int tick = 0; tick < MaximumTicks && match.Snapshot.KickLive is null; tick++)
+        {
+            Assert.Null(match.Snapshot.ActivePlaySnapshot);
+            match.AdvanceOneTick();
+        }
+
+        KickLiveSnapshot live = Assert.IsType<KickLiveSnapshot>(match.Snapshot.KickLive);
+        Assert.Equal(kind, live.Kind);
+        if (kind == KickKind.Punt)
+        {
+            Assert.Equal(ReturnVariant.FairCatch, live.ReturnCall);
+        }
+    }
+
+    /// <summary>Always elects the given fourth-down kick for the team in possession.</summary>
+    private sealed class FourthDownKickCoach(KickKind kind) : ISituationalAiCoach
+    {
+        public string SelectPlay(ExhibitionSnapshot snapshot, TeamSide team, bool isOffense,
+            ImmutableArray<string> choices, ulong seed) => choices[0];
+
+        public KickIntent? SelectKick(ExhibitionSnapshot snapshot, TeamSide team, ulong seed) =>
+            snapshot.Possession == team && snapshot.DownDistance is { Down: 4, IsKickoff: false, IsTryAttempt: false }
+                ? new KickIntent(kind, kind == KickKind.Punt ? 0.75f : 0.88f, 0f, kind == KickKind.Punt ? 0.94f : 0.68f)
+                : null;
+    }
+
     private static void AdvanceToOpeningKickoff(ExhibitionMatch match, long[] sequences)
     {
         match.AdvanceOneTick();
@@ -532,7 +603,8 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
     private static TeamSide Other(TeamSide team) => team == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
 
     private static ExhibitionMatch CreateMatch(ulong seed, bool fourthDown,
-        ControlMode homeControl = ControlMode.Human, ControlMode awayControl = ControlMode.Human)
+        ControlMode homeControl = ControlMode.Human, ControlMode awayControl = ControlMode.Human,
+        ISituationalAiCoach? coach = null)
     {
         string baseDirectory = ExhibitionFactory.FindDefaultContentBaseDirectory();
         string plays = Path.Combine(baseDirectory, "plays");
@@ -562,6 +634,7 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
         return new ExhibitionMatch(config, [RulesFixture.Offense], [RulesFixture.Defense],
             progression: progression,
             specialTeams: resolver,
+            coach: coach,
             homeTeam: home,
             awayTeam: away);
     }

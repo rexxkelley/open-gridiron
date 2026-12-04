@@ -93,6 +93,48 @@ public sealed class ExhibitionMatchTests(ITestOutputHelper output)
         Assert.Empty(first.Events);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PreSnapTimeoutReturnsBothTeamsToPlaySelection(bool offenseCalls)
+    {
+        ExhibitionConfig config = Config() with { HomeControl = ControlMode.Human, AwayControl = ControlMode.Human };
+        using var match = new ExhibitionMatch(config, [RulesFixture.Offense], [RulesFixture.Defense]);
+        match.AdvanceOneTick();
+        Assert.True(match.Submit(TeamSide.Away, Command(match.Snapshot, TeamSide.Away, 1, ExhibitionCommandKind.ChooseCoinToss) with
+        {
+            TossCall = CoinTossCall.Heads,
+            TossChoice = CoinTossChoice.Defer
+        }));
+        match.AdvanceOneTick();
+        AdvanceUntil(match, static snapshot => !snapshot.DownDistance.IsKickoff && snapshot.Phase == ExhibitionPhase.PlaySelection);
+        TeamSide offense = match.Snapshot.Possession;
+        TeamSide defense = ScrimmageSpots.Other(offense);
+        Assert.True(match.Submit(offense, Command(match.Snapshot, offense, 2, ExhibitionCommandKind.SelectOffensePlay) with
+            { PlayId = RulesFixture.Offense.Id }));
+        match.AdvanceOneTick();
+        Assert.True(match.Submit(defense, Command(match.Snapshot, defense, 2, ExhibitionCommandKind.SelectDefensePlay) with
+            { PlayId = RulesFixture.Defense.Id }));
+        match.AdvanceOneTick();
+        Assert.Equal(ExhibitionPhase.PreSnap, match.Snapshot.Phase);
+        Assert.NotNull(match.Snapshot.ActivePlaySnapshot);
+
+        TeamSide caller = offenseCalls ? offense : defense;
+        Assert.True(match.Submit(caller, Command(match.Snapshot, caller, 3, ExhibitionCommandKind.CallTimeout)));
+        ExhibitionCommit timeout = match.AdvanceOneTick();
+        Assert.Contains(timeout.Events, static ev => ev.Kind == ExhibitionEventKind.TimeoutCalled);
+        Assert.Equal(ExhibitionPhase.PlaySelection, timeout.After.Phase);
+        Assert.Null(timeout.After.SelectedOffensePlayId);
+        Assert.Null(timeout.After.SelectedDefensePlayId);
+        Assert.Null(timeout.After.ActivePlaySnapshot);
+        Assert.False(timeout.After.GameClock.Running);
+        Assert.Equal(2, caller == TeamSide.Home ? timeout.After.Score.HomeTimeouts : timeout.After.Score.AwayTimeouts);
+
+        // Either side may now call a different play.
+        Assert.True(match.Submit(offense, Command(timeout.After, offense, 4, ExhibitionCommandKind.SelectOffensePlay) with
+            { PlayId = RulesFixture.Offense.Id }));
+    }
+
     [Fact]
     public void AdmissionValidatesPhaseTeamPayloadAndClocks()
     {

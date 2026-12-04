@@ -58,6 +58,7 @@ internal static class PlayCallerChecks
             VerifyDefensePreSnapAdjustmentControls(host, catalog);
             VerifyOffenseFlipAndTimeout(host, catalog);
             VerifyHumanVersusHumanDefenseTimeout(host, catalog);
+            VerifyPreSnapTimeoutReopensCaller(host, catalog);
             VerifyHumanVersusHumanFourthDownReceivingCallers(host, catalog);
         }
         finally
@@ -1425,6 +1426,46 @@ internal static class PlayCallerChecks
                 host.RemoveChild(timeoutCaller);
                 timeoutCaller.QueueFree();
             }
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    /// <summary>
+    /// A timeout after the call drops it: the authority returns to PlaySelection, the caller reopens for a new
+    /// play, and the unit standing in its formation walks back into the huddle instead of freezing on the line.
+    /// </summary>
+    private static void VerifyPreSnapTimeoutReopensCaller(Node3D host, TeamCatalog catalog)
+    {
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Human,
+            ControlMode.Human, RulesetCatalog.Pro2025, Seed: 2026, QuarterLengthSeconds: 120, OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            AdvanceToHumanOffensePreSnap(controller);
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            Require(snap.Phase == ExhibitionPhase.PreSnap && controller.PlayCaller.IsPreSnapBarVisible &&
+                    controller.PlayCaller.IsPreSnapTimeoutControlVisibleForCheck,
+                "The pre-snap bar must offer a timeout after the call.");
+            int before = snap.Possession == TeamSide.Home ? snap.Score.HomeTimeouts : snap.Score.AwayTimeouts;
+            Require(controller.TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.CallTimeout),
+                "A pre-snap timeout must be admitted.");
+            ExhibitionSnapshot after = controller.AdvanceOneTickPresentingForCheck().After;
+            int remaining = after.Possession == TeamSide.Home ? after.Score.HomeTimeouts : after.Score.AwayTimeouts;
+            Require(after.Phase == ExhibitionPhase.PlaySelection && after.SelectedOffensePlayId is null &&
+                    after.SelectedDefensePlayId is null && remaining == before - 1,
+                $"A pre-snap timeout must return to play selection and charge one timeout (phase {after.Phase}, " +
+                $"timeouts {before}->{remaining}).");
+            Require(controller.PlayCaller.IsPlayCallerVisible && !controller.PlayCaller.IsPreSnapBarVisible,
+                "After the timeout the play caller must reopen so the play can be changed.");
+            Require(controller.IsHuddleGatherForCheck,
+                "After the timeout the unit must walk back to the huddle instead of standing frozen in formation.");
+            Require(controller.TrySubmitGameCommand(after.Possession, ExhibitionCommandKind.SelectOffensePlay,
+                playId: "shotgun-slants"), "A new offensive call must be admitted after the timeout.");
         }
         finally
         {
