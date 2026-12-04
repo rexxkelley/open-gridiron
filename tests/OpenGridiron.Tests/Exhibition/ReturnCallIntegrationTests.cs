@@ -505,6 +505,61 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void AiLastPlayFieldGoalOnEarlyDownLinesUpAsKickUnitWithoutScrimmageAlignment(int down)
+    {
+        using ExhibitionMatch match = CreateMatch(seed: 3795ul + (ulong)down, fourthDown: false,
+            homeControl: ControlMode.Ai, awayControl: ControlMode.Ai,
+            coach: new EarlyDownFieldGoalCoach(down), startingDown: down);
+        RunUntil(match, static snapshot => !snapshot.DownDistance.IsKickoff &&
+            snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap);
+        Assert.Equal(down, match.Snapshot.DownDistance.Down);
+
+        // Last-play field goals on downs 1-3 are planned at PlaySelection, never after a scrimmage formation.
+        RunUntil(match, static snapshot => snapshot.Phase != ExhibitionPhase.PlaySelection);
+        Assert.Equal(ExhibitionPhase.PreSnap, match.Snapshot.Phase);
+        Assert.Null(match.Snapshot.ActivePlaySnapshot);
+        Assert.Equal(KickKind.FieldGoal, match.PlannedAiKickKind);
+
+        for (int tick = 0; tick < MaximumTicks && match.Snapshot.KickLive is null; tick++)
+        {
+            Assert.Null(match.Snapshot.ActivePlaySnapshot);
+            match.AdvanceOneTick();
+        }
+
+        KickLiveSnapshot live = Assert.IsType<KickLiveSnapshot>(match.Snapshot.KickLive);
+        Assert.Equal(KickKind.FieldGoal, live.Kind);
+    }
+
+    [Fact]
+    public void AiVsAiFourthDownScrimmageAlignmentNeverFlipsToKickAtSnap()
+    {
+        var coach = new FlippingFourthDownCoach();
+        using ExhibitionMatch match = CreateMatch(seed: 3799, fourthDown: true,
+            homeControl: ControlMode.Ai, awayControl: ControlMode.Ai, coach: coach);
+        RunUntil(match, static snapshot => !snapshot.DownDistance.IsKickoff &&
+            snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap);
+        Assert.Equal(4, match.Snapshot.DownDistance.Down);
+
+        // Selection chooses to go for it and aligns a scrimmage play.
+        RunUntil(match, static snapshot => snapshot.Phase != ExhibitionPhase.PlaySelection);
+        Assert.Equal(ExhibitionPhase.PreSnap, match.Snapshot.Phase);
+        Assert.NotNull(match.Snapshot.ActivePlaySnapshot);
+        Assert.Null(match.PlannedAiKickKind);
+        Assert.Equal(1, coach.FourthDownCalls);
+
+        // Even though the coach would now return a field goal if re-queried in PreSnap, the aligned scrimmage
+        // play must snap without flipping to a kick.
+        RunUntil(match, static snapshot => snapshot.Phase != ExhibitionPhase.PreSnap);
+        Assert.Equal(ExhibitionPhase.LivePlay, match.Snapshot.Phase);
+        Assert.Null(match.Snapshot.KickLive);
+        Assert.NotNull(match.Snapshot.ActivePlaySnapshot);
+        Assert.Equal(1, coach.FourthDownCalls);
+    }
+
     /// <summary>Always elects the given fourth-down kick for the team in possession.</summary>
     private sealed class FourthDownKickCoach(KickKind kind) : ISituationalAiCoach
     {
@@ -515,6 +570,40 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
             snapshot.Possession == team && snapshot.DownDistance is { Down: 4, IsKickoff: false, IsTryAttempt: false }
                 ? new KickIntent(kind, kind == KickKind.Punt ? 0.75f : 0.88f, 0f, kind == KickKind.Punt ? 0.94f : 0.68f)
                 : null;
+    }
+
+    /// <summary>Elects a field goal on the configured early down (simulating a last-play-of-half FG).</summary>
+    private sealed class EarlyDownFieldGoalCoach(int down) : ISituationalAiCoach
+    {
+        public string SelectPlay(ExhibitionSnapshot snapshot, TeamSide team, bool isOffense,
+            ImmutableArray<string> choices, ulong seed) => choices[0];
+
+        public KickIntent? SelectKick(ExhibitionSnapshot snapshot, TeamSide team, ulong seed) =>
+            snapshot.Possession == team && snapshot.DownDistance is { IsKickoff: false, IsTryAttempt: false } d && d.Down == down
+                ? new KickIntent(KickKind.FieldGoal, 0.88f, 0f, 0.68f)
+                : null;
+    }
+
+    /// <summary>Goes for it on the first 4th-down query, then would flip to a field goal if queried again.</summary>
+    private sealed class FlippingFourthDownCoach : ISituationalAiCoach
+    {
+        public int FourthDownCalls { get; private set; }
+
+        public string SelectPlay(ExhibitionSnapshot snapshot, TeamSide team, bool isOffense,
+            ImmutableArray<string> choices, ulong seed) => choices[0];
+
+        public KickIntent? SelectKick(ExhibitionSnapshot snapshot, TeamSide team, ulong seed)
+        {
+            if (snapshot.Possession == team && snapshot.DownDistance is { Down: 4, IsKickoff: false, IsTryAttempt: false })
+            {
+                FourthDownCalls++;
+                return FourthDownCalls > 1
+                    ? new KickIntent(KickKind.FieldGoal, 0.88f, 0f, 0.68f)
+                    : null;
+            }
+
+            return null;
+        }
     }
 
     private static void AdvanceToOpeningKickoff(ExhibitionMatch match, long[] sequences)
@@ -604,7 +693,7 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
 
     private static ExhibitionMatch CreateMatch(ulong seed, bool fourthDown,
         ControlMode homeControl = ControlMode.Human, ControlMode awayControl = ControlMode.Human,
-        ISituationalAiCoach? coach = null)
+        ISituationalAiCoach? coach = null, int? startingDown = null)
     {
         string baseDirectory = ExhibitionFactory.FindDefaultContentBaseDirectory();
         string plays = Path.Combine(baseDirectory, "plays");
@@ -628,9 +717,11 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
             Seed: seed,
             QuarterLengthSeconds: 600,
             OvertimeEnabled: false);
-        IGameProgression progression = fourthDown
-            ? new FourthDownProgression()
-            : new ExhibitionGameProgression(Rules, ExhibitionMatch.TickRateHz);
+        IGameProgression progression = startingDown is { } down
+            ? new StartingDownProgression(down)
+            : fourthDown
+                ? new StartingDownProgression(4)
+                : new ExhibitionGameProgression(Rules, ExhibitionMatch.TickRateHz);
         return new ExhibitionMatch(config, [RulesFixture.Offense], [RulesFixture.Defense],
             progression: progression,
             specialTeams: resolver,
@@ -639,15 +730,15 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
             awayTeam: away);
     }
 
-    /// <summary>Starts every scrimmage series on fourth down so the punt test does not need three plays.</summary>
-    private sealed class FourthDownProgression : IGameProgression
+    /// <summary>Starts every scrimmage series on a chosen down so targeted kick tests do not need filler plays.</summary>
+    private sealed class StartingDownProgression(int down) : IGameProgression
     {
         private readonly ExhibitionGameProgression _baseline = new(Rules, ExhibitionMatch.TickRateHz);
 
         public GameClockState TickClock(GameClockState clock) => _baseline.TickClock(clock);
 
         public DownDistanceState StartSeries(float yardsFromOwnGoal, int attackSign) =>
-            _baseline.StartSeries(yardsFromOwnGoal, attackSign) with { Down = 4 };
+            _baseline.StartSeries(yardsFromOwnGoal, attackSign) with { Down = down };
 
         public DownDistanceState NextDown(DownDistanceState previous, PlayRuling ruling) =>
             _baseline.NextDown(previous, ruling);

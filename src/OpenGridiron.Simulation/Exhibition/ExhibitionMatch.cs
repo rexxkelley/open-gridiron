@@ -717,7 +717,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         return command.ProtectionSlide is { } slide && slide != ProtectionSlide.None && CanSetProtectionSlide();
     }
 
-    /// <summary>True when the exhibition has a live pre-snap planned fourth-down AI kick.</summary>
+    /// <summary>The planned pre-snap AI kick kind, if any.</summary>
     public KickKind? PlannedAiKickKind => _plannedAiKick?.Kind;
 
     private bool CanSelectScrimmage() => _phase == ExhibitionPhase.PlaySelection &&
@@ -901,11 +901,12 @@ public sealed partial class ExhibitionMatch : IDisposable
                 }
                 else if (CanSelectScrimmage())
                 {
-                    // When an AI offense elects to punt or kick a field goal on fourth down, commit the kick
-                    // directly into PreSnap so the unit lines up as a kicking team from the call instead of
-                    // forming a scrimmage look and switching to special teams at the snap. A human defense then
-                    // answers with a return call or a place-kick block/safe look rather than a scrimmage call.
-                    if (_down.Down == 4 && _offenseId is null && _plannedAiKick is null &&
+                    // When an AI offense elects to punt or kick a field goal (fourth down or a last-play field goal
+                    // on downs 1-3), commit the kick directly into PreSnap so the unit lines up as a kicking team
+                    // from the call instead of forming a scrimmage look and switching to special teams at the snap.
+                    // A human defense then answers with a return call or a place-kick block/safe look rather than
+                    // a scrimmage call.
+                    if (!_down.IsTryAttempt && _offenseId is null && _plannedAiKick is null &&
                         Control(_possession) == ControlMode.Ai &&
                         _specialTeams is not null &&
                         _coach?.SelectKick(Snapshot, _possession, _coachRandom.Next(DrawSite.ExhibitionMatch, -1)) is { } planned &&
@@ -1357,7 +1358,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             ResolveKick(plannedKick);
         }
         else if (_specialTeams is not null && Control(kicking) == ControlMode.Ai &&
-            (_down.Down < 4 || _down.IsKickoff || _down.IsTryAttempt || Control(ScrimmageSpots.Other(_possession)) == ControlMode.Ai) &&
+            _runner is null && (_down.IsKickoff || _down.IsTryAttempt) &&
             _coach?.SelectKick(Snapshot, kicking, _coachRandom.Next(DrawSite.ExhibitionMatch, -1)) is { } choice && choice.IsValid() &&
             CanKick(kicking, choice.Kind))
         {

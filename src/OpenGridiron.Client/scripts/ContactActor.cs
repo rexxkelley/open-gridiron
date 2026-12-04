@@ -293,6 +293,8 @@ internal sealed class ContactActor
     public string RigSource => _rig?.Source ?? "capsule";
     public string? PlayingClip => _rig?.Playing;
     public string? LastStartedClip => _rig?.LastStartedClip;
+    internal string? StateClip => _rig?.StateClip;
+    internal Color UniformColorForCheck => _uniform;
     internal Transform3D ContactVisualTransform => _contactPivot.Transform;
     public bool InPairedFinish => _pairedFinish;
     public bool InPhysicsTackle => _physicsTackle;
@@ -598,6 +600,9 @@ internal sealed class ContactActor
     {
         _root.Position -= _handoffOffset;
         _handoffOffset = Vector3.Zero;
+        _handoffStart = Vector3.Zero;
+        _handoffElapsed = 0;
+        _handoffDuration = HandoffSeconds;
         _handoffStart = Vector3.Zero;
         _downed = false;
         _finishingTackle = false;
@@ -1445,6 +1450,8 @@ internal sealed class ContactActor
         _handoffOffset = next;
         _handoffStart = next;
         _handoffElapsed = 0;
+        // SmoothStep peak slope is 1.5 / duration; scale duration with distance so large gaps never pop.
+        _handoffDuration = MathF.Max(HandoffSeconds, 1.5f * next.Length() / HandoffMaxSpeedMetersPerSecond);
     }
 
     internal Vector3 HandoffOffsetForCheck => _handoffOffset;
@@ -1452,9 +1459,13 @@ internal sealed class ContactActor
     private Vector3 _handoffOffset;
     private Vector3 _handoffStart;
     private float _handoffElapsed;
+    private float _handoffDuration = HandoffSeconds;
 
-    /// <summary>Ease-in-out over this long: no velocity step at either end.</summary>
+    /// <summary>Ease-in-out over this long for small gaps: no velocity step at either end.</summary>
     internal const float HandoffSeconds = 0.4f;
+
+    /// <summary>Peak ease speed (m/s) when scaling handoff duration for larger gaps.</summary>
+    internal const float HandoffMaxSpeedMetersPerSecond = 8.5f;
 
     public void AdvanceAnimation(double delta)
     {
@@ -1465,9 +1476,10 @@ internal sealed class ContactActor
             {
                 Vector3 previous = _handoffOffset;
                 _handoffElapsed += (float)delta;
-                _handoffOffset = _handoffElapsed >= HandoffSeconds
+                float duration = MathF.Max(0.01f, _handoffDuration);
+                _handoffOffset = _handoffElapsed >= duration
                     ? Vector3.Zero
-                    : _handoffStart * (1f - Mathf.SmoothStep(0f, 1f, _handoffElapsed / HandoffSeconds));
+                    : _handoffStart * (1f - Mathf.SmoothStep(0f, 1f, _handoffElapsed / duration));
                 _root.Position += _handoffOffset - previous;
             }
         }
@@ -2302,6 +2314,8 @@ internal sealed class ContactRig
     }
 
     public void MarkTackleDiveSettle(bool settleToGrounded) => _tackleDiveSettleToGrounded = settleToGrounded;
+
+    public string? StateClip => _stateClip;
 
     public void SetState(string? clip, float speedScale = 1)
     {
