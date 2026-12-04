@@ -38,6 +38,222 @@ internal static class AfterPlayChecks
         CheckTurnoverAndReactions(host);
         CheckPositionBodyTypes(host);
         CheckExhibitionHandOff(host);
+        CheckLiveKickReturnContinuity(host);
+    }
+
+    /// <summary>
+    /// A seeded AI punt from a forced fourth down, presented at a fixed 60 Hz step from the snap of the punt to the
+    /// snap of the next scrimmage play: the whistle hands into the same after-play as scrimmage (tackled players rise
+    /// through the get-up cue, never popped upright), no actor root or drawn ball jumps between frames, and the
+    /// camera glides from the kick shot to the huddle instead of cutting.
+    /// </summary>
+    private static void CheckLiveKickReturnContinuity(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        RulesetDefinition rules = RulesetCatalog.Pro2025;
+        var down = new DownDistanceState(4, 10, 30, 40, false, 0, false, false);
+        string? last = null;
+        foreach (ulong seed in new ulong[] { 42, 43, 44, 45, 46, 47 })
+        {
+            var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Ai, ControlMode.Ai,
+                rules, seed, QuarterLengthSeconds: 300, OvertimeEnabled: false);
+            var controller = new ExhibitionController(config, GameplayFeelConfig.Default,
+                new MainMenuRouter.ReviewForcedSeries(rules, down));
+            host.AddChild(controller);
+            controller.SetProcess(false);
+            try
+            {
+                last = PresentPuntReturn(controller, seed);
+                if (last.StartsWith("OK", StringComparison.Ordinal))
+                {
+                    GD.Print("OPENGRIDIRON_LIVE_KICK_CONTINUITY_OK " + last[3..]);
+                    return;
+                }
+            }
+            finally
+            {
+                host.RemoveChild(controller);
+                controller.QueueFree();
+            }
+        }
+
+        throw new InvalidOperationException($"No seeded punt ended in a tackled return ({last}).");
+    }
+
+    private static string PresentPuntReturn(ExhibitionController controller, ulong seed)
+    {
+        for (int tick = 0; tick < 20_000; tick++)
+        {
+            ExhibitionSnapshot s = controller.Match.Snapshot;
+            if (s.DownDistance.Down == 4 && !s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PlaySelection)
+            {
+                break;
+            }
+
+            Require(s.Phase != ExhibitionPhase.Final, "The forced fourth down never came up.");
+            controller.AdvanceOneAuthoritativeTick();
+        }
+
+        controller.EnablePresentationForCheck();
+        const float MaxRootStep = 0.35f;
+        const float MaxBallStep = 0.5f;
+        bool whistled = false;
+        bool finished = false;
+        int frames = 0;
+        float worstRoot = 0;
+        string worstRootAt = "";
+        float worstBall = 0;
+        string worstBallAt = "";
+        float worstCamera = 0;
+        int rose = 0;
+        var tackled = new HashSet<PlayerId>();
+        Dictionary<PlayerId, ContactActor>? actors = null;
+        var roots = new Dictionary<PlayerId, Vector3>();
+        var clips = new Dictionary<PlayerId, string?>();
+        int anchored = 0;
+        Vector3? ball = null;
+        bool ballHeld = false;
+        int freeBallFrames = 0;
+        Vector3? camera = null;
+        for (int frame = 0; frame < 12_000; frame++)
+        {
+            controller._Process(Frame);
+            ExhibitionSnapshot s = controller.Match.Snapshot;
+            if (!whistled)
+            {
+                if (s.KickLive is { Kind: not KickKind.Punt })
+                {
+                    return $"seed {seed}: the fourth down was not a punt ({s.KickLive.Kind})";
+                }
+
+                if (s.KickLive?.Outcome is null)
+                {
+                    if (s.Phase == ExhibitionPhase.LivePlay && s.KickLive is null && s.ActivePlaySnapshot is not null)
+                    {
+                        return $"seed {seed}: the fourth down was run as a scrimmage play";
+                    }
+
+                    continue;
+                }
+
+                whistled = true;
+                if (s.KickLive.Outcome.ResultKind != KickResultKind.Returned ||
+                    s.KickLive.Players.Contact?.Diagnostics?.LastTackleOutcome != TackleOutcome.Completed)
+                {
+                    return $"seed {seed}: the punt ended {s.KickLive.Outcome.ResultKind} without a tackle";
+                }
+            }
+
+            frames++;
+            // Anyone on the turf once the kick view hands over must rise through the get-up, not pop.
+            if (!finished && !controller.IsPresentingKickForCheck)
+            {
+                finished = true;
+                AfterPlayChoreography plan = controller.AfterPlayForCheck ??
+                    throw new InvalidOperationException("A tackled punt return must start the after-play.");
+                Require(controller.IsAfterPlayFromKickForCheck, "The kick's after-play must run on the live-kick actors.");
+                foreach ((PlayerId id, ContactActor actor) in controller.ActivePlayActorsForCheck)
+                {
+                    if (actor.OnGround)
+                    {
+                        tackled.Add(id);
+                        Require(plan.GetUpAt(id) >= 0, $"Downed P{id.Value} must have a get-up cue.");
+                    }
+                }
+
+                Require(tackled.Count > 0, "The tackle must leave somebody on the turf at the hand-over.");
+            }
+
+            if (finished)
+            {
+                foreach (PlayerId id in tackled.ToArray())
+                {
+                    if (controller.ActivePlayActorsForCheck.TryGetValue(id, out ContactActor? actor) && !actor.OnGround)
+                    {
+                        Require(actor.LastStartedClip == ContactAnimationPlan.GetUp || !actor.HasRig,
+                            $"Tackled P{id.Value} must rise through the get-up clip, found {actor.LastStartedClip ?? "none"}.");
+                        rose++;
+                        tackled.Remove(id);
+                    }
+                }
+            }
+
+            Camera3D? shot = controller.GetViewport().GetCamera3D();
+            Vector3? cameraNow = shot?.GlobalPosition;
+            if (camera is { } before && cameraNow is { } now)
+            {
+                worstCamera = MathF.Max(worstCamera, before.DistanceTo(now));
+            }
+
+            camera = cameraNow;
+            IReadOnlyDictionary<PlayerId, ContactActor> current = controller.ActivePlayActorsForCheck;
+            bool rebuilt = actors is not null && !ReferenceEquals(actors, current);
+            foreach ((PlayerId id, ContactActor actor) in current)
+            {
+                Vector3 at = actor.Root.GlobalPosition with { Y = 0 };
+                if (!rebuilt && actor.LastStartedClip == ContactAnimationPlan.GetUp &&
+                    clips.GetValueOrDefault(id) != ContactAnimationPlan.GetUp)
+                {
+                    // The get-up re-roots the actor under the body the tackle left on the turf; the body stays put.
+                    anchored++;
+                    continue;
+                }
+
+                float step = !rebuilt && roots.TryGetValue(id, out Vector3 was) ? was.DistanceTo(at)
+                    : roots.Count == 0 ? 0 : roots.Values.Min(was2 => was2.DistanceTo(at));
+                if (step > worstRoot)
+                {
+                    worstRoot = step;
+                    worstRootAt = $"P{id.Value} frame {frames} {s.Phase}{(rebuilt ? " rebuild" : "")} " +
+                        $"clip={actor.LastStartedClip} ground={actor.OnGround} getUpAt={controller.AfterPlayForCheck?.GetUpAt(id)} " +
+                        $"t={controller.AfterPlayForCheck?.ElapsedSeconds}";
+                }
+            }
+
+            actors = current as Dictionary<PlayerId, ContactActor>;
+            clips = current.ToDictionary(static pair => pair.Key, static pair => pair.Value.LastStartedClip);
+            roots = current.ToDictionary(static pair => pair.Key, static pair => pair.Value.Root.GlobalPosition with { Y = 0 });
+            bool kickBall = controller.IsPresentingKickForCheck &&
+                controller.KickPresentationForCheck is { BallVisibleForCheck: true };
+            Vector3? drawn = kickBall ? controller.KickPresentationForCheck!.BallWorldForCheck
+                : controller.PlayBallVisibleForCheck ? controller.BallVisualPositionForCheck : null;
+            bool heldNow = kickBall ? controller.KickPresentationForCheck!.BallHeldForCheck : controller.PlayBallHeldForCheck;
+            if (drawn is { } drawnBall)
+            {
+                // A ball in the hands follows the skeleton, which headless runs never update; the free ball (on the
+                // turf, tossed to the spot, set at the line) is drawn from these positions and must never jump.
+                bool measured = !(heldNow && ballHeld);
+                freeBallFrames += heldNow ? 0 : 1;
+                float step = measured && ball is { } wasBall ? wasBall.DistanceTo(drawnBall) : 0;
+                if (step > worstBall)
+                {
+                    worstBall = step;
+                    worstBallAt = $"frame {frames} {s.Phase}";
+                }
+
+                ball = drawnBall;
+                ballHeld = heldNow;
+            }
+
+            if (s.Phase == ExhibitionPhase.LivePlay && s.KickLive is null && s.ActivePlaySnapshot is not null)
+            {
+                break;
+            }
+        }
+
+        Require(finished && controller.Match.Snapshot.Phase == ExhibitionPhase.LivePlay,
+            $"seed {seed}: the next scrimmage snap must follow the punt return (phase {controller.Match.Snapshot.Phase}).");
+        Require(rose > 0 && tackled.Count == 0,
+            $"seed {seed}: every tackled player must rise through the get-up clip (rose {rose}, still down {tackled.Count}).");
+        Require(worstRoot <= MaxRootStep,
+            $"seed {seed}: an actor jumps {worstRoot:F2} m in one frame between the whistle and the snap ({worstRootAt}).");
+        Require(ball is not null && worstBall <= MaxBallStep,
+            $"seed {seed}: the drawn ball jumps {worstBall:F2} m in one frame between the whistle and the snap ({worstBallAt}).");
+        Require(worstCamera <= 2.5f,
+            $"seed {seed}: the camera cuts {worstCamera:F1} m between the whistle and the snap.");
+        return string.Create(CultureInfo.InvariantCulture,
+            $"OK seed={seed} frames={frames} rose={rose} get_up_anchors={anchored} max_root_step={worstRoot:F3} max_ball_step={worstBall:F3} free_ball_frames={freeBallFrames} " +
+            $"max_camera_step={worstCamera:F2}");
     }
 
     private static void CheckGroundedPassBounce()

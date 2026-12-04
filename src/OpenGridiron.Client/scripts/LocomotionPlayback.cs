@@ -285,6 +285,24 @@ internal sealed class LocomotionPlayback
         _feet?.Release();
     }
 
+    /// <summary>Takes over another playback's lean, turn and blend for the same clip (a rebuilt actor).</summary>
+    public void ContinueFrom(LocomotionPlayback previous, string clip)
+    {
+        _fadeSeconds = previous._fadeSeconds;
+        _carving = previous._carving;
+        _braking = false;
+        _targetLean = previous._targetLean;
+        _lean = previous._lean;
+        _targetVisualYaw = previous._targetVisualYaw;
+        _visualYaw = previous._visualYaw;
+        model.Rotation = _restRotation + new Vector3(_lean.X, _visualYaw, _lean.Y);
+        _feet?.SetGait(clip);
+        if (_blend is not null && previous._blend is not null)
+        {
+            _blend.ContinueFrom(previous._blend);
+        }
+    }
+
     public void ResetMotion()
     {
         ClearMotion();

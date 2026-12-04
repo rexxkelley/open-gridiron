@@ -588,6 +588,18 @@ internal sealed class ContactActor
 
     public void UpdateMotion(PracticeMotion motion, bool snap) => _rig?.UpdateLocomotion(motion, snap);
 
+    /// <summary>
+    /// A rebuilt presentation actor standing where <paramref name="previous"/> stood picks up its gait loop, stride
+    /// phase and lean instead of restarting them. Presentation only; a no-op for capsules or busy actors.
+    /// </summary>
+    public void ContinueAnimationFrom(ContactActor previous)
+    {
+        if (_rig is not null && previous._rig is not null && !previous.OnGround && !OnGround)
+        {
+            _rig.ContinueFrom(previous._rig);
+        }
+    }
+
     public void SetPaused(bool paused)
     {
         _externalPaused = paused;
@@ -2231,6 +2243,24 @@ internal sealed class ContactRig
     }
 
     public void SetVisualYawTarget(float radians) => _locomotion.SetVisualYawTarget(radians);
+
+    /// <summary>Continues another rig's locomotion loop at its playback position (see ContactActor).</summary>
+    public void ContinueFrom(ContactRig previous)
+    {
+        if (previous._playing is not { } clip || previous._oneShot is not null || previous._stateClip is not null ||
+            _oneShot is not null || _stateClip is not null || !LocomotionPlayback.IsGait(clip) ||
+            !previous._player.IsPlaying() || !_clips.TryGetValue(clip, out StringName? animation))
+        {
+            return;
+        }
+
+        _player.Play(animation, 0);
+        _player.Seek(previous._player.CurrentAnimationPosition, update: true);
+        _player.SpeedScale = previous._player.SpeedScale;
+        _playing = clip;
+        _locomotion.ContinueFrom(previous._locomotion, clip);
+        BodyPolish?.SetClip(PolishClipName);
+    }
 
     /// <summary>
     /// Leaves a paired or physics finish into the authored get-up. From a ragdoll the clip starts at its prone push

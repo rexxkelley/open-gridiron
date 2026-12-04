@@ -408,6 +408,13 @@ internal sealed class PlayView
     public int UnboundClipCount => _world.UnboundClipCount;
     public bool HasBallAsset => _world.HasBallAsset;
     public Vector3 BallVisualPosition => _world.Ball.Root.GlobalPosition;
+
+    public bool BallVisible => _world.Ball.Visible;
+
+    public bool BallHeld => _world.Ball.Held;
+
+    /// <summary>Draws the between-play ball free at a world point (presentation only).</summary>
+    public void PlaceDeadBall(Vector3 position) => _world.Ball.PlaceDead(position);
     internal PlayerHands? HandsForCheck(PlayerId player) => _world.Actors.GetValueOrDefault(player)?.Hands;
     public bool ShotgunSnapFlightActive => _world.Ball.SnapFlightActive;
     public int VisibleReceiverBadgeCount => _receiverBadges.Count(static badge => badge.Label.Visible);
