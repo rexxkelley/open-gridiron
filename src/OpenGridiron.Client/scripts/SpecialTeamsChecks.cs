@@ -5,6 +5,7 @@ using OpenGridiron.Contracts;
 using System.Globalization;
 using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Kernel;
+using OpenGridiron.Simulation.Kicking;
 using OpenGridiron.Simulation.Rules;
 using OpenGridiron.Simulation.Teams;
 using FieldPoint = System.Numerics.Vector3;
@@ -60,6 +61,7 @@ internal static class SpecialTeamsChecks
 
         CheckAlignmentHandoff(host);
         CheckScoredKickFollowThrough(host);
+        CheckPuntBallTracksAuthority(host);
     }
 
     /// <summary>
@@ -84,6 +86,7 @@ internal static class SpecialTeamsChecks
             const double frame = 1.0 / 60.0;
             // Headless runs skip the per-frame presenter; this is the same KickView + Preview it calls.
             ExhibitionKickPresentation view = controller.PreviewKickForCheck(KickKind.Kickoff);
+            (float previewLean, _) = CheckKickoffTee(view, "before the kick");
             KickLiveSnapshot kickoff = controller.Match.PreviewLiveKickAlignment(KickKind.Kickoff) ??
                 throw new InvalidOperationException("The authority must preview the kickoff alignment.");
             Dictionary<PlayerId, Vector3> waiting = view.AlignedActorPositions();
@@ -109,6 +112,7 @@ internal static class SpecialTeamsChecks
                 kick: new KickIntent(KickKind.Kickoff, 0.82f, 0f, MathF.PI / 4)), "The kickoff must be admitted.");
             controller.AdvanceOneTickPresentingForCheck();
             Require(controller.Match.Snapshot.KickLive is not null, "The kickoff must go live.");
+            (float liveLean, float liveTipGap) = CheckKickoffTee(view, "during the live setup");
             Node3D world = controller.GetChildren().OfType<Node3D>()
                 .LastOrDefault(static node => node.Name.ToString().Contains("ExhibitionPlayWorld", StringComparison.Ordinal)) ??
                 throw new InvalidOperationException(
@@ -148,6 +152,19 @@ internal static class SpecialTeamsChecks
             float residual = live.Values.Max(static actor => actor.HandoffOffsetForCheck.Length());
             Require(worstEase < 5f / 60f, $"The hand-off ease must stay gentle (worst {worstEase * 60:F2} m/s).");
             Require(residual < 0.02f, $"The hand-off offset must ease out within half a second (left {residual:F3} m).");
+
+            // The tee stays under the ball until the foot arrives, then leaves the field with the kick.
+            Require(view.TeeVisibleForCheck, "The kickoff tee must stay under the ball until the kick.");
+            for (int tick = 0; tick < 60 && view.LiveSnapshotForCheck?.Ball.InFlight != true; tick++)
+            {
+                controller.AdvanceOneTickPresentingForCheck();
+            }
+
+            Require(view.LiveSnapshotForCheck?.Ball.InFlight == true && !view.TeeVisibleForCheck,
+                "The kickoff tee must leave the field once the kick is away.");
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_KICKOFF_TEE_OK preview_lean_deg={previewLean:F1} live_lean_deg={liveLean:F1} " +
+                $"tip_gap_m={liveTipGap:F3} tee_leaves_at_launch=yes"));
             GD.Print(string.Create(CultureInfo.InvariantCulture,
                 $"OPENGRIDIRON_SPECIAL_TEAMS_HANDOFF_OK aligned=22 walk={frames}+{back}frames worstStep={worstStep:F3} " +
                 $"unblended={rawJump:F3} jump={handoffJump:F3} eased={rawGap:F3} easeSpeed={worstEase * 60:F2} residual={residual:F3}"));
@@ -237,6 +254,138 @@ internal static class SpecialTeamsChecks
             Require(rebound > 0.05f, $"The scored ball must drop to the turf and bounce (rebound {rebound:F3} m).");
             GD.Print(string.Create(CultureInfo.InvariantCulture,
                 $"OPENGRIDIRON_GOOD_KICK_CROSSING_OK height_m={crossing.Y:F2} rebound_m={rebound:F2} hold_s={frames * StepSeconds:F2}"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    /// <summary>
+    /// The kickoff ball stands upright on the kicking tee: its long axis within 25 degrees of vertical, its lower
+    /// tip on the tee top and the tee under it. Returns the lean and the tip-to-tee-top gap.
+    /// </summary>
+    private static (float Lean, float TipGap) CheckKickoffTee(ExhibitionKickPresentation view, string stage)
+    {
+        Require(view.TeeVisibleForCheck, $"The kickoff tee must stand under the ball {stage}.");
+        float lean = Mathf.RadToDeg(view.BallLongAxisForCheck.AngleTo(Vector3.Up));
+        lean = MathF.Min(lean, 180f - lean);
+        Require(lean <= 25f, $"The kickoff ball must stand upright on the tee {stage} (lean {lean:F1} deg).");
+        Vector3 tip = view.BallTipForCheck;
+        Vector3 top = view.TeeTopForCheck;
+        float tipGap = MathF.Abs(tip.Y - top.Y);
+        float tipOffset = new Vector3(tip.X - top.X, 0, tip.Z - top.Z).Length();
+        Require(tipGap < 0.02f && tipOffset < 0.02f,
+            $"The ball's lower tip must rest on the tee top {stage} (gap {tipGap:F3} m, offset {tipOffset:F3} m).");
+        return (lean, tipGap);
+    }
+
+    /// <summary>
+    /// The punt ball is dropped onto the foot at the scheduled strike, then flies the committed flight. Once it is
+    /// clear of the foot the drawn ball must sit within 0.15 m of the authoritative ball, from two ticks after the
+    /// strike on.
+    /// </summary>
+    private static void CheckPuntBallTracksAuthority(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        RulesetDefinition rules = RulesetCatalog.Pro2025;
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Human,
+            ControlMode.Human, rules, Seed: 45, QuarterLengthSeconds: 300, OvertimeEnabled: false);
+        // Fourth and ten from the offense's own 40: a punt is the call.
+        var down = new DownDistanceState(4, 10, 40, 50, false, 0, false, false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default,
+            new MainMenuRouter.ReviewForcedSeries(rules, down));
+        host.AddChild(controller);
+        controller.SetProcess(false);
+        try
+        {
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.CoinToss, 30, "punt coin toss");
+            Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "The punt toss must be admitted.");
+            StepUntil(controller, static s => s.DownDistance.IsKickoff && s.KickingTeam is not null &&
+                s.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap, 600, "punt opening kickoff");
+            Require(controller.TrySubmitGameCommand(controller.Match.Snapshot.KickingTeam!.Value,
+                ExhibitionCommandKind.KickIntent, kick: new KickIntent(KickKind.Kickoff, 0.94f, 0f, MathF.PI / 4)),
+                "The opening kickoff must be admitted.");
+            StepUntil(controller, static s => !s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PlaySelection,
+                3000, "punt scrimmage call");
+            TeamSide offense = controller.Match.Snapshot.Possession;
+            TeamSide defense = offense == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+            Require(controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.SelectOffensePlay,
+                playId: "shotgun-slants"), "The offense must be admitted.");
+            controller.AdvanceOneAuthoritativeTick();
+            Require(controller.TrySubmitGameCommand(defense, ExhibitionCommandKind.SelectDefensePlay,
+                playId: "cover3"), "The defense must be admitted.");
+            StepUntil(controller, static s => s.Phase == ExhibitionPhase.PreSnap, 120, "punt presnap");
+            Require(controller.TrySubmitGameCommand(offense, ExhibitionCommandKind.KickIntent,
+                kick: new KickIntent(KickKind.Punt, 0.9f, 0f, MathF.PI / 4)), "The punt must be admitted.");
+
+            controller.AdvanceOneTickPresentingForCheck();
+            int strike = LiveKickPlay.ScheduledStrikeTick(KickKind.Punt);
+            int launch = -1;
+            float atLaunch = float.NaN;
+            float afterOne = float.NaN;
+            float afterTwo = float.NaN;
+            float worstAfterTwo = 0;
+            float worstBackstep = 0;
+            Vector3? previousDrawn = null;
+            for (int frame = 0; frame < 1200 && controller.IsPresentingKickForCheck; frame++)
+            {
+                controller.StepKickPresentationForCheck(StepSeconds);
+                ExhibitionKickPresentation? shownView = controller.KickPresentationForCheck;
+                if (shownView is null || shownView.LiveSnapshotForCheck is not { } shown ||
+                    shown.Phase == KickLivePhase.Setup)
+                {
+                    continue;
+                }
+
+                if (launch < 0 && shown.Ball.InFlight)
+                {
+                    launch = shown.ElapsedTicks;
+                }
+
+                // A ball in the returner's hands is drawn at the grip, not at the flight.
+                if (launch < 0 || shown.Ball.Carrier is not null)
+                {
+                    continue;
+                }
+
+                int after = shown.ElapsedTicks - launch;
+                Vector3 drawn = shownView.BallPositionForCheck;
+                float error = (drawn - PracticeField.Point(shown.Ball.PositionMeters)).Length();
+                if (previousDrawn is { } before)
+                {
+                    // Measured, not asserted: the first tick after the strike may step the drawn ball back
+                    // (see PuntBlendMeters).
+                    worstBackstep = MathF.Max(worstBackstep, (before.X - drawn.X) * shownView.KickDirection);
+                }
+
+                previousDrawn = drawn;
+                if (after == 0)
+                {
+                    atLaunch = error;
+                }
+                else if (after == 1)
+                {
+                    afterOne = error;
+                }
+
+                if (after >= 2)
+                {
+                    afterTwo = float.IsNaN(afterTwo) ? error : afterTwo;
+                    worstAfterTwo = MathF.Max(worstAfterTwo, error);
+                }
+            }
+
+            Require(launch == strike, $"The punt must launch on the scheduled strike tick {strike} (launched on {launch}).");
+            Require(!float.IsNaN(afterTwo) && afterTwo <= 0.15f && worstAfterTwo <= 0.15f,
+                $"The drawn punt ball must sit within 0.15 m of the authority from two ticks after the strike " +
+                $"(error {afterTwo:F3} m, worst {worstAfterTwo:F3} m).");
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_PUNT_BALL_AUTHORITY_OK launch_tick={launch} error_launch_m={atLaunch:F3} " +
+                $"error_plus1_m={afterOne:F3} error_plus2_m={afterTwo:F3} worst_after_plus2_m={worstAfterTwo:F3} " +
+                $"worst_backstep_m={worstBackstep:F3}"));
         }
         finally
         {

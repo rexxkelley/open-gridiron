@@ -42,6 +42,7 @@ internal sealed class ExhibitionKickPresentation
     private readonly ContactActor[] _actors = new ContactActor[22];
     private readonly PlayerSnapshot[] _poses = new PlayerSnapshot[22];
     private readonly PassingBallVisual _ball;
+    private readonly Node3D _tee;
     private ContactActor? _liveCarrier;
     private PassingSnapshot? _heldBall;
     private readonly ExhibitionKickLeg? _leg;
@@ -116,6 +117,31 @@ internal sealed class ExhibitionKickPresentation
 
         _leg = ExhibitionKickLeg.Attach(_actors[0].Root);
         _ball = new PassingBallVisual(_root);
+
+        // A kicking tee under the kickoff spot holds the ball upright at the authoritative height until the foot
+        // arrives.
+        _tee = new Node3D { Name = "KickoffTee", Visible = false };
+        _root.AddChild(_tee);
+        _tee.AddChild(new MeshInstance3D
+        {
+            Name = "TeeStem",
+            Mesh = new CylinderMesh
+            {
+                TopRadius = 0.011f, BottomRadius = 0.022f, Height = TeeTopMeters, RadialSegments = 10, Rings = 1,
+                Material = PracticeField.Material(new Color("#e8610f"))
+            },
+            Position = new Vector3(0, TeeTopMeters / 2, 0)
+        });
+        _tee.AddChild(new MeshInstance3D
+        {
+            Name = "TeeBase",
+            Mesh = new CylinderMesh
+            {
+                TopRadius = 0.034f, BottomRadius = 0.034f, Height = 0.012f, RadialSegments = 14, Rings = 1,
+                Material = PracticeField.Material(new Color("#141414"))
+            },
+            Position = new Vector3(0, 0.006f, 0)
+        });
 
         // Issue #39: Dynamic-kickoff landing zone overlay + advisory projected catch/landing cue.
         _landingZoneRoot = new Node3D { Name = "KickoffLandingZone", Visible = false };
@@ -250,6 +276,11 @@ internal sealed class ExhibitionKickPresentation
     internal KickLiveSnapshot? LastLiveSnapshotForCheck { get; private set; }
     internal Vector3 BallPositionForCheck => _ball.Root.Position;
     internal Vector3 BallWorldForCheck => _ball.Root.GlobalPosition;
+    internal bool TeeVisibleForCheck => _tee.Visible;
+    internal Vector3 TeeTopForCheck => _tee.GlobalPosition + Vector3.Up * TeeTopMeters;
+    /// <summary>The ball's long axis (root +X, tip to tip) in the world, and its lower tip on the tee.</summary>
+    internal Vector3 BallLongAxisForCheck => _ball.Root.GlobalBasis.X.Normalized();
+    internal Vector3 BallTipForCheck => _ball.Root.GlobalPosition - BallLongAxisForCheck * BallHalfLengthMeters;
 
     /// <summary>
     /// The live returner's actor in the play world. While he carries the committed ball it is drawn in his
@@ -1001,9 +1032,18 @@ internal sealed class ExhibitionKickPresentation
         }
         _ball.Root.Visible = true;
         _ball.Root.Position = PracticeField.Point(ball);
-        _ball.Root.Rotation = _elapsed < StrikeSeconds || returnProgress > 0 || _kickoff is { Fielded: true }
-            ? new Vector3(0, 0, tee ? Mathf.Pi / 2 * (1 - approach) : 0)
-            : new Vector3(flightSeconds * (punt ? 19 : 4), 0, flightSeconds * (punt ? 0 : 19));
+        bool onTee = tee && _elapsed < StrikeSeconds;
+        PlaceTee(origin, visible: onTee);
+        if (onTee)
+        {
+            _ball.Root.Quaternion = HoldRotation(_direction);
+        }
+        else
+        {
+            _ball.Root.Rotation = _elapsed < StrikeSeconds || returnProgress > 0 || _kickoff is { Fielded: true }
+                ? new Vector3(0, 0, tee ? Mathf.Pi / 2 * (1 - approach) : 0)
+                : new Vector3(flightSeconds * (punt ? 19 : 4), 0, flightSeconds * (punt ? 0 : 19));
+        }
 
         float aspect = 16f / 9f;
         if (_camera.GetViewport() is { } viewport)
@@ -1127,6 +1167,30 @@ internal sealed class ExhibitionKickPresentation
         return new Vector3(0, MathF.Atan2(velocity.Y, velocity.X), 0);
     }
 
+    /// <summary>
+    /// Top of the kicking tee. The kickoff ball's centre is at 0.24 m; tilted back 12 degrees its tip sits about 0.14 m
+    /// below the centre, so a 0.10 m tee holds it at the authoritative height.
+    /// </summary>
+    internal const float TeeTopMeters = 0.10f;
+
+    /// <summary>The foot knocks the ball off the tee over the first tenth of a second, then it flies level.</summary>
+    private const int TeeTipOffTicks = 6;
+
+    /// <summary>
+    /// Stands the kicking tee under the ball's lower tip, or takes it off the field once the kick is away. The tip sits
+    /// a little toward the goal of the ball's centre, because the ball is tipped back toward the kicker.
+    /// </summary>
+    private void PlaceTee(FieldPoint spot, bool visible)
+    {
+        _tee.Visible = visible;
+        if (visible)
+        {
+            FieldPoint tip = spot with { Z = 0 } +
+                new FieldPoint(_direction * BallHalfLengthMeters * MathF.Sin(HoldTiltRadians), 0, 0);
+            _tee.Position = PracticeField.Point(tip);
+        }
+    }
+
     /// <summary>Place-kick hold: point down, top tilted back toward the kicker.</summary>
     internal const float HoldTiltRadians = 12f * MathF.PI / 180f;
 
@@ -1145,7 +1209,13 @@ internal sealed class ExhibitionKickPresentation
     internal const float PuntStrikeAheadMeters = 0.60f;
     internal const float PuntStrikeHeightMeters = 0.70f;
     private const int PuntDropTicks = 12;
-    private const int PuntBlendOutTicks = 8;
+
+    /// <summary>
+    /// Flight distance over which the drop's offset from the committed flight closes. The error is under 0.15 m after
+    /// about 0.47 m of flight, about one tick. Closing the 0.6 m forward gap that fast steps the drawn ball back up to
+    /// about 0.15 m in that first tick; a slower blend avoids the step but leaves about 0.3 m of error in that tick.
+    /// </summary>
+    private const float PuntBlendMeters = 0.6f;
 
     /// <summary>World point where the kicking foot meets the ball, for the kicker's strike. Null before setup.</summary>
     internal Vector3? StrikePoint { get; private set; }
@@ -1179,6 +1249,7 @@ internal sealed class ExhibitionKickPresentation
         FieldPoint ball = snapshot.PositionMeters;
         Quaternion rotation = Quaternion.FromEuler(LiveBallRotation(snapshot));
         int ticks = current.ElapsedTicks;
+        PlaceTee(snapshot.PositionMeters, visible: IsTee(_kind) && _liveLaunchTick < 0);
         if (_kind == KickKind.Punt && snapshot.Carrier is null)
         {
             int strike = LiveKickPlay.ScheduledStrikeTick(KickKind.Punt);
@@ -1193,10 +1264,13 @@ internal sealed class ExhibitionKickPresentation
                     snapshot.PositionMeters.Y, PuntStrikeHeightMeters);
                 StrikePoint = PracticeField.Point(_puntStrike);
             }
-            else if (_liveLaunchTick >= 0 && ticks - _liveLaunchTick < PuntBlendOutTicks && snapshot.InFlight)
+            else if (_liveLaunchTick >= 0 && snapshot.InFlight)
             {
-                // The ball leaves the foot where the drop met it and joins the committed flight within a few ticks.
-                float fade = 1f - (ticks - _liveLaunchTick) / (float)PuntBlendOutTicks;
+                // The ball leaves the foot where the drop met it. The gap to the committed flight closes over the
+                // distance flown, not a fixed number of ticks, so the drawn ball sits within about 0.15 m of the
+                // authority once clear of the foot.
+                float flown = (ball - _liveLaunchBall).Length();
+                float fade = Mathf.Clamp(1f - flown / PuntBlendMeters, 0f, 1f);
                 ball += (_puntStrike - _liveLaunchBall) * fade;
             }
         }
@@ -1215,6 +1289,19 @@ internal sealed class ExhibitionKickPresentation
         else if (current.Phase == KickLivePhase.Setup)
         {
             StrikePoint = PracticeField.Point(ball);
+            if (IsTee(_kind))
+            {
+                // Stood upright on the tee, tipped back toward the kicker, until the foot arrives.
+                rotation = HoldRotation(_direction);
+            }
+        }
+
+        if (IsTee(_kind) && _liveLaunchTick >= 0)
+        {
+            // The foot knocks the ball off the tee: it turns from upright to level along its flight over a tenth of
+            // a second.
+            float tipOff = Mathf.Clamp((ticks - _liveLaunchTick) / (float)TeeTipOffTicks, 0f, 1f);
+            rotation = HoldRotation(_direction).Slerp(rotation, tipOff);
         }
 
         _ball.Root.Position = PracticeField.Point(ball);
