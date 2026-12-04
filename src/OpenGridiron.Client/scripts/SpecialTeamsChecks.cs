@@ -59,6 +59,7 @@ internal static class SpecialTeamsChecks
         }
 
         CheckAlignmentHandoff(host);
+        CheckOnsideMidGlideHandoff(host);
         CheckScoredKickFollowThrough(host);
     }
 
@@ -103,6 +104,13 @@ internal static class SpecialTeamsChecks
                 settled[player.PlayerId].DistanceTo(PracticeField.Point(player.PositionMeters with { Z = 0 })));
             Require(resettled < 0.01f, $"The unit must settle back on its alignment (gap {resettled:F3}).");
 
+            // Capture pre-kick roster identities, uniforms and stances before the live swap.
+            Dictionary<PlayerId, ContactActor> preKickActors = view.AlignedActorsForCheck();
+            Dictionary<PlayerId, string> preKickStances = view.AlignedActorStances();
+            Require(preKickActors.Count == 22, $"All 22 pre-kick actors must map by PlayerId (found {preKickActors.Count}).");
+            Require(preKickStances.Count > 0 && preKickStances.ContainsValue(ContactAnimationPlan.KickerReady),
+                "Pre-kick stances must include the kicker's ready stance before handoff.");
+
             // The live kick takes over where the waiting unit stood.
             TeamSide kicking = snapshot.KickingTeam!.Value;
             Require(controller.TrySubmitGameCommand(kicking, ExhibitionCommandKind.KickIntent,
@@ -114,6 +122,25 @@ internal static class SpecialTeamsChecks
                 throw new InvalidOperationException(
                     $"The live kick world must exist (children: {string.Join(",", controller.GetChildren().Select(static n => n.Name.ToString()))}).");
             Dictionary<PlayerId, ContactActor> live = ContactActor.FindInScene(world);
+            foreach ((PlayerId id, ContactActor preActor) in preKickActors)
+            {
+                ContactActor liveActor = live[id];
+                Require(liveActor.RosterIdentity?.RosterPlayer.PlayerId == preActor.RosterIdentity?.RosterPlayer.PlayerId,
+                    $"Roster player identity must match across pre-kick and live actors for {id}.");
+                Require(liveActor.JerseyNumber == preActor.JerseyNumber,
+                    $"Jersey number must match across pre-kick and live actors for {id} ({preActor.JerseyNumber} vs {liveActor.JerseyNumber}).");
+                Require(string.Equals(liveActor.RoleLabel, preActor.RoleLabel, StringComparison.Ordinal),
+                    $"Role label must match across pre-kick and live actors for {id} ({preActor.RoleLabel} vs {liveActor.RoleLabel}).");
+                Require(liveActor.UniformColorForCheck.IsEqualApprox(preActor.UniformColorForCheck),
+                    $"Uniform color must match across pre-kick and live actors for {id}.");
+            }
+
+            foreach ((PlayerId id, string stance) in preKickStances)
+            {
+                ContactActor liveActor = live[id];
+                Require(string.Equals(liveActor.SpecialStance, stance, StringComparison.Ordinal),
+                    $"Live actor {id} must carry pre-kick stance '{stance}' (got '{liveActor.SpecialStance ?? "<none>"}').");
+            }
             float handoffJump = 0;
             float rawGap = 0;
             float rawJump = 0;
@@ -235,8 +262,140 @@ internal static class SpecialTeamsChecks
 
             Require(!controller.IsPresentingKickForCheck, "The scored kick beat must hand off to the next play.");
             Require(rebound > 0.05f, $"The scored ball must drop to the turf and bounce (rebound {rebound:F3} m).");
+
+            // Item 11: after a made field goal, transitioning to the next kickoff establishes behind an opaque
+            // broadcast fade with all 22 actors already set, then fades smoothly in with zero actor pop.
+            StepUntil(controller, static s => s.DownDistance.IsKickoff && s.KickingTeam is not null &&
+                s.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap, 600, "post-FG kickoff selection");
+            ExhibitionSnapshot nextSnapshot = controller.Match.Snapshot;
+            ExhibitionKickPresentation nextKickoff = controller.PreviewKickForCheck(KickKind.Kickoff);
+            Require(nextKickoff.KickoffFadeActiveForCheck && nextKickoff.KickoffFadeAlphaForCheck >= 0.99f,
+                $"Next kickoff cut must be hidden behind an opaque broadcast fade (active={nextKickoff.KickoffFadeActiveForCheck}, alpha={nextKickoff.KickoffFadeAlphaForCheck:F2}).");
+            Vector3[] setPositions = nextKickoff.ActorPositionsForCheck();
+            float worstRevealMove = 0f;
+            for (int f = 0; f < 40; f++)
+            {
+                nextKickoff.Preview(nextSnapshot, KickKind.Kickoff, StepSeconds);
+                Vector3[] now = nextKickoff.ActorPositionsForCheck();
+                for (int i = 0; i < now.Length; i++)
+                {
+                    worstRevealMove = MathF.Max(worstRevealMove, (now[i] - setPositions[i]) with { Y = 0 } is var d ? d.Length() : 0f);
+                }
+            }
+
+            Require(!nextKickoff.KickoffFadeActiveForCheck && nextKickoff.KickoffFadeAlphaForCheck <= 0.01f,
+                $"The kickoff broadcast fade must clear smoothly (alpha={nextKickoff.KickoffFadeAlphaForCheck:F2}).");
+            Require(worstRevealMove < 0.01f,
+                $"Actors must stay set during the kickoff fade reveal (moved {worstRevealMove:F3} m).");
             GD.Print(string.Create(CultureInfo.InvariantCulture,
-                $"OPENGRIDIRON_GOOD_KICK_CROSSING_OK height_m={crossing.Y:F2} rebound_m={rebound:F2} hold_s={frames * StepSeconds:F2}"));
+                $"OPENGRIDIRON_GOOD_KICK_CROSSING_OK height_m={crossing.Y:F2} rebound_m={rebound:F2} hold_s={frames * StepSeconds:F2} next_kickoff_fade_ok=true"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    /// <summary>
+    /// Switching to an onside call walks the unit at bounded speed and kicking mid-glide (with > 2.5 m remaining)
+    /// eases the full remainder without any single-frame actor jump over 0.35 m.
+    /// </summary>
+    private static void CheckOnsideMidGlideHandoff(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        var config = new ExhibitionConfig(catalog.Teams[1].Id, catalog.Teams[0].Id, ControlMode.Human, ControlMode.Human,
+            RulesetCatalog.Pro2025, Seed: 43, QuarterLengthSeconds: 120, OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            StepUntil(controller, static snapshot => snapshot.Phase == ExhibitionPhase.CoinToss, 30, "OnsideCoinToss");
+            Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive), "The onside coin toss must be admitted.");
+            StepUntil(controller, static snapshot => snapshot.DownDistance.IsKickoff && snapshot.KickingTeam is not null &&
+                snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap, 600, "OnsideKickoffSelection");
+
+            const float maxFrameMove = 0.35f;
+            ExhibitionSnapshot snapshot = controller.Match.Snapshot;
+            ExhibitionKickPresentation view = controller.PreviewKickForCheck(KickKind.Kickoff);
+            KickLiveSnapshot kickoff = controller.Match.PreviewLiveKickAlignment(KickKind.Kickoff) ??
+                throw new InvalidOperationException("The authority must preview the kickoff alignment.");
+
+            // Walk halfway toward the onside alignment (0.5 s = 30 frames), then start walking back to Kickoff
+            // so the committed Kickoff roster is active while multiple players are still > 2.5 m from their spots.
+            Vector3[] previous = view.ActorPositionsForCheck();
+            float worstPreviewStep = 0f;
+            for (int f = 0; f < 30; f++)
+            {
+                view.Preview(snapshot, KickKind.OnsideKick, StepSeconds);
+                Vector3[] now = view.ActorPositionsForCheck();
+                for (int i = 0; i < now.Length; i++)
+                {
+                    worstPreviewStep = MathF.Max(worstPreviewStep, (now[i] - previous[i]) with { Y = 0 } is var d ? d.Length() : 0f);
+                }
+
+                previous = now;
+            }
+
+            view.Preview(snapshot, KickKind.Kickoff, StepSeconds);
+            Vector3[] afterSwitch = view.ActorPositionsForCheck();
+            for (int i = 0; i < afterSwitch.Length; i++)
+            {
+                worstPreviewStep = MathF.Max(worstPreviewStep, (afterSwitch[i] - previous[i]) with { Y = 0 } is var d ? d.Length() : 0f);
+            }
+
+            Require(worstPreviewStep <= maxFrameMove,
+                $"Mid-glide preview call change must not pop (worst frame step {worstPreviewStep:F3} m).");
+
+            Dictionary<PlayerId, Vector3> midGlide = view.AlignedActorPositions();
+            float maxGapBeforeKick = kickoff.Players.Players.Max(player =>
+                midGlide[player.PlayerId].DistanceTo(PracticeField.Point(player.PositionMeters with { Z = 0 })));
+            Require(maxGapBeforeKick > 2.5f,
+                $"Mid-glide handoff check requires a gap larger than 2.5 m (got {maxGapBeforeKick:F2} m).");
+
+            // Start the live kick while the unit is still > 2.5 m away: the full gap must ease without popping.
+            TeamSide kicking = snapshot.KickingTeam!.Value;
+            Require(controller.TrySubmitGameCommand(kicking, ExhibitionCommandKind.KickIntent,
+                kick: new KickIntent(KickKind.Kickoff, 0.82f, 0f, MathF.PI / 4)), "The mid-glide kickoff must be admitted.");
+            controller.AdvanceOneTickPresentingForCheck();
+            Require(controller.Match.Snapshot.KickLive is not null, "The mid-glide kickoff must go live.");
+            Node3D world = controller.GetChildren().OfType<Node3D>()
+                .LastOrDefault(static node => node.Name.ToString().Contains("ExhibitionPlayWorld", StringComparison.Ordinal)) ??
+                throw new InvalidOperationException("The live kick world must exist for mid-glide handoff.");
+            Dictionary<PlayerId, ContactActor> live = ContactActor.FindInScene(world);
+
+            float maxInitialOffset = live.Values.Max(static actor => actor.HandoffOffsetForCheck.Length());
+            Require(maxInitialOffset > 2.5f,
+                $"Large (> 2.5 m) handoff gaps must be eased, not cut off (max offset {maxInitialOffset:F2} m).");
+
+            float worstHandoffStep = 0f;
+            Dictionary<PlayerId, Vector3> lastPos = midGlide;
+            foreach ((PlayerId id, ContactActor actor) in live)
+            {
+                worstHandoffStep = MathF.Max(worstHandoffStep, (actor.Root.Position - lastPos[id]) with { Y = 0 } is var d ? d.Length() : 0f);
+                lastPos[id] = actor.Root.Position;
+            }
+
+            for (int tick = 0; tick < 90; tick++)
+            {
+                controller.AdvanceOneTickPresentingForCheck();
+                foreach ((PlayerId id, ContactActor actor) in live)
+                {
+                    Vector3 pos = actor.Root.Position;
+                    worstHandoffStep = MathF.Max(worstHandoffStep, (pos - lastPos[id]) with { Y = 0 } is var d ? d.Length() : 0f);
+                    lastPos[id] = pos;
+                }
+            }
+
+            float remainingOffset = live.Values.Max(static actor => actor.HandoffOffsetForCheck.Length());
+            Require(worstHandoffStep <= maxFrameMove,
+                $"Mid-glide handoff and live start must keep every actor <= {maxFrameMove:F2} m/frame (worst {worstHandoffStep:F3} m).");
+            Require(remainingOffset < 0.05f,
+                $"Large handoff offsets must ease out smoothly (remaining {remainingOffset:F3} m).");
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_SPECIAL_TEAMS_MIDGLIDE_OK gap={maxGapBeforeKick:F2} initialOffset={maxInitialOffset:F2} " +
+                $"worstPreview={worstPreviewStep:F3} worstLive={worstHandoffStep:F3} remaining={remainingOffset:F3}"));
         }
         finally
         {

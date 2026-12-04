@@ -60,6 +60,9 @@ internal sealed class ExhibitionKickPresentation
     private readonly MeshInstance3D _aimGuideRing;
     private readonly MeshInstance3D _aimGuidePost;
     private readonly StandardMaterial3D _aimGuideMaterial;
+    private readonly CanvasLayer _kickoffFadeLayer;
+    private readonly ColorRect _kickoffFadeRect;
+    private float _kickoffFadeRemaining;
     private readonly KickoffGroundContactDeduplicator _groundContactDedup = new();
     private RulesetDefinition _ruleset = new();
     private KickoffLandingZoneBounds _landingZoneBounds;
@@ -237,6 +240,21 @@ internal sealed class ExhibitionKickPresentation
 
         _camera = new Camera3D { Name = "SpecialTeamsCamera", Fov = 52, Far = 400 };
         _root.AddChild(_camera);
+
+        _kickoffFadeLayer = new CanvasLayer { Name = "KickoffBroadcastFade", Layer = 0 };
+        _kickoffFadeRect = new ColorRect
+        {
+            Name = "FadeCurtain",
+            Color = new Color(0f, 0f, 0f, 0f),
+            Visible = false,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            AnchorLeft = 0f,
+            AnchorTop = 0f,
+            AnchorRight = 1f,
+            AnchorBottom = 1f
+        };
+        _kickoffFadeLayer.AddChild(_kickoffFadeRect);
+        _root.AddChild(_kickoffFadeLayer);
     }
 
     public TeamSide Team { get; }
@@ -406,6 +424,7 @@ internal sealed class ExhibitionKickPresentation
         if (sameSpot && !kindChanged && ReferenceEquals(alignment, _alignment))
         {
             UpdateKickoffVisualCues();
+            AdvanceKickoffFade((float)Math.Max(0, delta));
             if (_gliding)
             {
                 Render((float)Math.Max(0, delta), snap: false);
@@ -422,6 +441,7 @@ internal sealed class ExhibitionKickPresentation
             SetAlignment(alignment);
             _landingZoneBounds = KickoffCueMath.ComputeLandingZone(_ruleset, _direction, FieldDimensions.Reference.WidthMeters);
             ApplyRosterIdentities();
+            AdvanceKickoffFade((float)Math.Max(0, delta));
             _gliding = true;
             Render((float)Math.Max(0, delta), snap: false);
             return;
@@ -456,6 +476,17 @@ internal sealed class ExhibitionKickPresentation
         }
 
         Render(0, snap: true);
+        if (IsTee(kind))
+        {
+            // A kickoff establishing shot cuts cleanly to the already-set units behind a brief broadcast fade
+            // instead of visibly snapping 22 players onto the opposite side of the field.
+            BeginKickoffFade();
+        }
+        else
+        {
+            ClearKickoffFade();
+        }
+
         if (enterFrom is { Players.Count: 22 } && !IsTee(kind))
         {
             // Start every player where the viewer last saw him and let the glide walk him onto the alignment.
@@ -491,6 +522,82 @@ internal sealed class ExhibitionKickPresentation
         return positions;
     }
 
+    /// <summary>Active pre-kick stance clip for each committed player, carried into the live kick actors.</summary>
+    internal Dictionary<PlayerId, string> AlignedActorStances()
+    {
+        var stances = new Dictionary<PlayerId, string>();
+        if (_alignment is not { } alignment || !Showing || Playing)
+        {
+            return stances;
+        }
+
+        for (int i = 0; i < _actors.Length; i++)
+        {
+            if (_alignmentSlot[i] >= 0 && (_actors[i].SpecialStance ?? _actors[i].StateClip) is { } stance)
+            {
+                stances[alignment.Players.Players[_alignmentSlot[i]].PlayerId] = stance;
+            }
+        }
+
+        return stances;
+    }
+
+    internal Dictionary<PlayerId, ContactActor> AlignedActorsForCheck()
+    {
+        var actors = new Dictionary<PlayerId, ContactActor>();
+        if (_alignment is not { } alignment || !Showing)
+        {
+            return actors;
+        }
+
+        for (int i = 0; i < _actors.Length; i++)
+        {
+            if (_alignmentSlot[i] >= 0)
+            {
+                actors[alignment.Players.Players[_alignmentSlot[i]].PlayerId] = _actors[i];
+            }
+        }
+
+        return actors;
+    }
+
+    internal const float KickoffFadeSeconds = 0.45f;
+    internal bool KickoffFadeActiveForCheck => _kickoffFadeRect.Visible && _kickoffFadeRemaining > 0f;
+    internal float KickoffFadeAlphaForCheck => _kickoffFadeRect.Visible ? _kickoffFadeRect.Color.A : 0f;
+
+    private void BeginKickoffFade()
+    {
+        _kickoffFadeRemaining = KickoffFadeSeconds;
+        _kickoffFadeRect.Color = new Color(0f, 0f, 0f, 1f);
+        _kickoffFadeRect.Visible = true;
+    }
+
+    private void AdvanceKickoffFade(float delta)
+    {
+        if (_kickoffFadeRemaining <= 0f || delta <= 0f)
+        {
+            return;
+        }
+
+        _kickoffFadeRemaining = MathF.Max(0f, _kickoffFadeRemaining - delta);
+        if (_kickoffFadeRemaining <= 0f)
+        {
+            ClearKickoffFade();
+            return;
+        }
+
+        float alpha = Mathf.SmoothStep(0f, 1f, _kickoffFadeRemaining / KickoffFadeSeconds);
+        _kickoffFadeRect.Color = new Color(0f, 0f, 0f, alpha);
+        _kickoffFadeRect.Visible = true;
+    }
+
+    private void ClearKickoffFade()
+    {
+        _kickoffFadeRemaining = 0f;
+        _kickoffFadeRect.Color = new Color(0f, 0f, 0f, 0f);
+        _kickoffFadeRect.Visible = false;
+    }
+
     internal bool GlidingForCheck => _gliding;
 
     internal Vector3[] ActorPositionsForCheck() => [.. _actors.Select(static actor => actor.Root.Position)];
@@ -499,8 +606,8 @@ internal sealed class ExhibitionKickPresentation
     private readonly int[] _alignmentSlot = new int[22];
     private bool _gliding;
 
-    /// <summary>Unit glide speed bounds, metres per second: a jog for short moves, a run across the field.</summary>
-    private const float GlideMinSpeed = 3f;
+    /// <summary>Unit glide speed bounds, metres per second: finishes typical alignment shifts within ~1.5 s.</summary>
+    private const float GlideMinSpeed = 5f;
     private const float GlideMaxSpeed = 9f;
 
     /// <summary>
@@ -572,6 +679,7 @@ internal sealed class ExhibitionKickPresentation
     {
         HideAimGuide();
         Preview(before, kick.Kind);
+        ClearKickoffFade();
         _kick = kick;
         _trajectory = new KickTrajectory(Origin(_kind, _line, _direction), _direction, kick);
         UpdateKickoffVisualCues();
@@ -581,6 +689,7 @@ internal sealed class ExhibitionKickPresentation
     {
         HideAimGuide();
         Preview(before, KickKind.Kickoff);
+        ClearKickoffFade();
         _kickoff = kickoff;
         if (_groundContactDedup.TryConsume(kickoff.FirstGroundContact, out FieldPoint groundPos))
         {
@@ -638,6 +747,7 @@ internal sealed class ExhibitionKickPresentation
         ArgumentNullException.ThrowIfNull(live);
         live.Validate();
         Preview(before, kind);
+        ClearKickoffFade();
         _liveCarrier = null;
         ReleaseHeldBall();
         _live = true;
@@ -811,6 +921,7 @@ internal sealed class ExhibitionKickPresentation
     {
         _root.Hide();
         HideAimGuide();
+        ClearKickoffFade();
         _liveCarrier = null;
         ReleaseHeldBall();
         _kick = null;
@@ -1348,22 +1459,24 @@ internal sealed class ExhibitionKickPresentation
         {
             if (_alignment is { } aligned && _alignmentSlot[i] >= 0)
             {
-                // The aligned unit is the committed one: show the same players the live kick will.
+                // The aligned unit is the committed one: show the exact same roster identity and role label
+                // the live kick actors receive in EnsureLiveKickPlayView.
                 PlayerSnapshot player = aligned.Players.Players[_alignmentSlot[i]];
                 TeamSide side = player.TeamId.Value == 1 ? TeamSide.Home : TeamSide.Away;
                 TeamDefinition team = side == Team ? _kickingTeam : _receivingTeam;
-                if (team.Roster.FirstOrDefault(roster => roster.PlayerId == player.PlayerId) is { } rosterPlayer &&
-                    rosterPlayer.PlayerId != _rosterIdentities[i].RosterPlayer.PlayerId)
+                if (team.Roster.FirstOrDefault(roster => roster.PlayerId == player.PlayerId) is { } rosterPlayer)
                 {
                     PlayerConditionSnapshot? condition = _conditionLookup?.Invoke(side, rosterPlayer.PlayerId);
-                    _rosterIdentities[i] = _rosterIdentities[i] with
-                    {
-                        RosterPlayer = rosterPlayer,
-                        RoleLabel = i is 0 or 21 ? _rosterIdentities[i].RoleLabel : PlayVisuals.RoleLabel(rosterPlayer.PrimaryRole),
-                        Stamina = condition?.Stamina ?? 1f,
-                        Wear = condition?.Wear ?? 0f,
-                        ConditionBand = condition?.Band ?? PlayerConditionBand.Fresh
-                    };
+                    string role = i == 21 && _kind is KickKind.Kickoff or KickKind.Punt
+                        ? _kind == KickKind.Punt ? "PR" : "KR"
+                        : PlayVisuals.RoleLabel(rosterPlayer.PrimaryRole);
+                    _rosterIdentities[i] = new ActorRosterIdentity(
+                        player.PlayerId,
+                        rosterPlayer,
+                        role,
+                        condition?.Stamina ?? 1f,
+                        Wear: condition?.Wear ?? 0f,
+                        ConditionBand: condition?.Band ?? PlayerConditionBand.Fresh);
                 }
             }
 
@@ -1896,7 +2009,7 @@ internal sealed class ExhibitionKickPresentation
             return to;
         }
 
-        float step = Math.Clamp(distance * 4f, GlideMinSpeed, GlideMaxSpeed) * Math.Max(0, delta);
+        float step = Math.Clamp(distance * 6f, GlideMinSpeed, GlideMaxSpeed) * Math.Max(0, delta);
         if (step >= distance)
         {
             return to;

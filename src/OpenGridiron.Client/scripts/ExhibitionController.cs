@@ -83,6 +83,7 @@ public sealed partial class ExhibitionController : Node3D
     private bool _liveKickOutcomeShown;
     private readonly HashSet<PlayerId> _liveKickKickingPlayers = [];
     private readonly List<ContactActor> _liveKickSpecialists = [];
+    private readonly List<ContactActor> _liveKickCarriedStances = [];
     private ContactActor? _liveKickStriker;
     private PlayerId? _liveKickKickerId;
     private bool _liveKickStrikeSoundPlayed;
@@ -1791,8 +1792,9 @@ public sealed partial class ExhibitionController : Node3D
             ExhibitionKickPresentation view = KickView(commit.Before);
             KickKind kind = live.Kind ?? commit.Play?.Kick?.Kind ??
                 (commit.After.DownDistance.IsKickoff ? KickKind.Kickoff : KickKind.Punt);
-            // Where the waiting unit stood: the live actors ease from there instead of popping onto the snap.
+            // Where the waiting unit stood and how it was set: live actors ease from there and carry stances across.
             Dictionary<PlayerId, Vector3> aligned = view.AlignedActorPositions();
+            Dictionary<PlayerId, string> stances = view.AlignedActorStances();
             view.BeginLive(commit.Before, live, kind);
             EnsureLiveKickPlayView(commit.Before, live, kind);
             _liveStrikeTick = LiveKickPlay.ScheduledStrikeTick(kind);
@@ -1814,6 +1816,7 @@ public sealed partial class ExhibitionController : Node3D
                 ? ExhibitionKickLeg.Attach(actor.Root)
                 : null;
             PresentLiveKickSpecialists(kind, kicker, live, attackSign);
+            ApplyCarriedKickStances(stances);
             _playWorldRoot?.Show();
             _playView?.SetPaused(false);
             _playView?.CommitLiveKick(live, live);
@@ -1836,11 +1839,24 @@ public sealed partial class ExhibitionController : Node3D
         }
 
         _previousLiveKick = live;
-        if (live.Phase != KickLivePhase.Setup && _liveKickStriker is { } striker)
+        if (live.Phase != KickLivePhase.Setup)
         {
-            // The kicker or punter leaves the mark with the strike; the holder stays down.
-            striker.SetSpecialStance(null);
-            _liveKickStriker = null;
+            if (_liveKickStriker is { } striker)
+            {
+                // The kicker or punter leaves the mark with the strike; the holder stays down.
+                striker.SetSpecialStance(null);
+                _liveKickStriker = null;
+            }
+
+            if (_liveKickCarriedStances.Count > 0)
+            {
+                foreach (ContactActor carried in _liveKickCarriedStances)
+                {
+                    carried.SetSpecialStance(null);
+                }
+
+                _liveKickCarriedStances.Clear();
+            }
         }
 
         if (!_liveKickStrikeSoundPlayed && live.Phase != KickLivePhase.Setup)
@@ -1915,18 +1931,28 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
-    /// <summary>Largest pre-kick to live gap eased rather than shown; the stance jitter is well inside it.</summary>
-    internal const float LiveHandoffMaximumMeters = 2.5f;
-
     private void HandOffAlignedActors(Dictionary<PlayerId, Vector3> aligned)
     {
         foreach ((PlayerId id, ContactActor actor) in _activePlayActors)
         {
             if (aligned.TryGetValue(id, out Vector3 shown) &&
                 (shown - actor.Root.Position) with { Y = 0 } is var gap &&
-                gap.Length() <= LiveHandoffMaximumMeters)
+                gap.LengthSquared() > 0f)
             {
                 actor.SetHandoffOffset(gap);
+            }
+        }
+    }
+
+    private void ApplyCarriedKickStances(Dictionary<PlayerId, string> stances)
+    {
+        _liveKickCarriedStances.Clear();
+        foreach ((PlayerId id, string stance) in stances)
+        {
+            if (_activePlayActors.TryGetValue(id, out ContactActor? actor) && actor.SpecialStance is null)
+            {
+                actor.SetSpecialStance(stance);
+                _liveKickCarriedStances.Add(actor);
             }
         }
     }
@@ -1962,7 +1988,7 @@ public sealed partial class ExhibitionController : Node3D
         Array.Clear(_playCommandSeq);
         ClearLiveInput();
         _activeRosterIdentities = [];
-        int kickDirection = kind == KickKind.Kickoff ? -snap.DownDistance.AttackSign : snap.DownDistance.AttackSign;
+        int kickDirection = ExhibitionKickPresentation.IsTee(kind) ? -snap.DownDistance.AttackSign : snap.DownDistance.AttackSign;
         PlayerId? returner = live.Players.Players.Where(player => _liveKickReceivingPlayers.Contains(player.PlayerId))
             .MaxBy(player => player.PositionMeters.X * kickDirection)?.PlayerId;
         foreach (PlayerSnapshot pose in live.Players.Players)
@@ -2057,16 +2083,20 @@ public sealed partial class ExhibitionController : Node3D
     {
         _liveKickSpecialists.Clear();
         _liveKickStriker = null;
-        if (kind is KickKind.Kickoff or KickKind.OnsideKick || kicker is null ||
-            !_activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? striker))
+        if (kicker is null || !_activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? striker))
+        {
+            return;
+        }
+
+        striker.SetSpecialStance(kind == KickKind.Punt ? ContactAnimationPlan.PunterReady : ContactAnimationPlan.KickerReady);
+        _liveKickSpecialists.Add(striker);
+        _liveKickStriker = striker;
+        if (kind is KickKind.Kickoff or KickKind.OnsideKick)
         {
             return;
         }
 
         float elapsed = Math.Max(0, live.ElapsedTicks) / (float)ExhibitionMatch.TickRateHz;
-        striker.SetSpecialStance(kind == KickKind.Punt ? ContactAnimationPlan.PunterReady : ContactAnimationPlan.KickerReady);
-        _liveKickSpecialists.Add(striker);
-        _liveKickStriker = striker;
         var ball = new FieldPosition(live.Ball.PositionMeters.X, live.Ball.PositionMeters.Y, 0);
         PlayerSnapshot[] unit = live.Players.Players
             .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId) && player.PlayerId != kicker.PlayerId)
@@ -2109,7 +2139,13 @@ public sealed partial class ExhibitionController : Node3D
             specialist.SetSpecialStance(null);
         }
 
+        foreach (ContactActor carried in _liveKickCarriedStances)
+        {
+            carried.SetSpecialStance(null);
+        }
+
         _liveKickSpecialists.Clear();
+        _liveKickCarriedStances.Clear();
         _liveKickStriker = null;
         _liveKickKickerId = null;
         _liveKickStrikeSoundPlayed = false;
