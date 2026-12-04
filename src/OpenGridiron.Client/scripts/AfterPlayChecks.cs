@@ -645,7 +645,7 @@ internal static class AfterPlayChecks
             HomeControl: ControlMode.Ai,
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
-            Seed: 77,
+            Seed: 71,
             QuarterLengthSeconds: 120,
             OvertimeEnabled: false);
         var controller = new ExhibitionController(config, GameplayFeelConfig.Default);

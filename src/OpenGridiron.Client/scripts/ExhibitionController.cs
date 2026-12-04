@@ -97,6 +97,7 @@ public sealed partial class ExhibitionController : Node3D
     private bool _gatherWithKickActors;
     private float _finishSeconds;
     private bool _skipFinishBannerHold;
+    private int _skippedHoldPlayNumber = -1;
 
     private Node3D? _playWorldRoot;
     private PlayView? _playView;
@@ -642,6 +643,9 @@ public sealed partial class ExhibitionController : Node3D
     private void SkipAfterPlay()
     {
         _skipFinishBannerHold = _finishSeconds > 0;
+        // A skip moves on: a later result card of the skipped play (score, penalty enforcement) still shows but
+        // must not re-arm the between-play hold.
+        _skippedHoldPlayNumber = _bundle.Match.Snapshot.PlayNumber;
         _finishSeconds = 0;
         _phaseHoldSeconds = 0;
         _afterPlay?.Skip();
@@ -1186,7 +1190,7 @@ public sealed partial class ExhibitionController : Node3D
         _lastResultCuePlayNumber = cue.PlayNumber;
         _resultCueHistoryForCheck.Add(cue);
         _hud.ShowResultCue(cue);
-        if (presentTransitions && cue.HoldSeconds > 0)
+        if (presentTransitions && cue.HoldSeconds > 0 && cue.PlayNumber != _skippedHoldPlayNumber)
         {
             _phaseHoldSeconds = Math.Max(_phaseHoldSeconds, cue.HoldSeconds);
         }
