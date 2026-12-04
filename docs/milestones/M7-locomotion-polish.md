@@ -63,7 +63,7 @@ Three presentation faults made a carrier skate through direction changes:
 
 Live kick returns drew the committed ball at the authority's carry point: the returner's root at 0.95 m, inside the hips and poking out behind him. The special-teams view now draws a carried ball through the same skeletal grip as a scrimmage carrier, the high-and-tight forearm tuck.
 
-`--locomotion-review --carry-check` runs a carrier script (sprint, a 90° cut each way, a 135° cut-back, a weave and a 180° reversal) with the ball in his hands. It advances the animation and the skeleton modifiers on its own fixed 60 Hz clock, one step per rendered frame, so its result does not depend on headless frame timing or `--fixed-fps`. After every final skeleton pose it measures the ball against the carrying forearm and the torso, and the lowest heel or toe of each foot. Add `--capture <dir>` (not headless) for frames through every cut and a contact sheet. `--review-final-capture <dir> --group 7` frames live kick returns and scrimmage carries from an AI-vs-AI game from the carrying side and checks that the running carry keeps the ball in front of the chest.
+`--locomotion-review --carry-check` runs a carrier script (sprint, a 90° cut each way, a 135° cut-back, a weave, a 180° reversal and a start from a standstill) with the ball in his hands. It advances the animation and the skeleton modifiers on its own fixed 60 Hz clock, one step per rendered frame, so its result does not depend on headless frame timing or `--fixed-fps`. After every final skeleton pose it measures the ball against the carrying forearm and the torso, and the lowest heel or toe of each foot. Add `--capture <dir>` in windowed mode for frames through every cut and a contact sheet. `--review-final-capture <dir> --group 7` frames live kick returns and scrimmage carries from an AI-vs-AI game from the carrying side and checks that the running carry keeps the ball in front of the chest.
 
 | Measure (fixed 60 Hz check clock) | Before | After |
 |---|---:|---:|
@@ -72,7 +72,9 @@ Live kick returns drew the committed ball at the authority's carry point: the re
 | Longest running gap between alternate-foot touchdowns | 0.65 s | 0.43 s |
 | Kick-return ball ahead of the carrier root / height share | 0.00 m / 0.51 | 0.13–0.23 m / 0.56–0.61 |
 
-The check gates each 90° or sharper cut at 0.10 m of skid per contact and 0.5 m/s p90 planted speed. It gates alternate-foot touchdowns at 0.5 s while running, the ball at 0.10 m from the forearm and 0.20 m from the palm, and the ball centre at least 2 cm in front of the chest plane. It gives the same result headless and under `--fixed-fps` 30, 60 and 120.
+Entering `Brake`, the foot plant allows up to 0.45 m of correction while the hips turn away from the old travel. It retains that correction until the foot lifts. The left cleat has to leave the ground before Brake can step it forward. On a straight start from `Idle`, the walk cycle enters at mid-stance and advances in proportion to ground speed. Turns at low speed can still step around.
+
+The check gates the reversal and start alongside the other cuts at 0.10 m of skid per contact and 0.5 m/s p90 planted speed. The start also gates peak slip at 0.30 m/s while accelerating below 1 m/s. It gates alternate-foot touchdowns at 0.5 s while running, the ball at 0.10 m from the forearm and 0.20 m from the palm, and the ball centre at least 2 cm in front of the chest plane. It gives the same result headless and under `--fixed-fps` 30, 60 and 120.
 
 ```powershell
 & $ogGodot --headless --path src/OpenGridiron.Client -- --locomotion-review --carry-check
@@ -81,9 +83,6 @@ The check gates each 90° or sharper cut at 0.10 m of skid per contact and 0.5 m
 ```
 
 ## Limitations
-
-- The 180° reversal still ends in the in-place Brake plant. While it crossfades from a gait whose hips were turned toward the travel, a planted cleat moves up to about 0.2 m. The carry check reports this slide but does not gate it.
-- Re-accelerating from a stop, the walk-to-jog blend does not quite match the ground speed, so one planted cleat creeps up to about 7 cm. That is the worst contact in the 135° cut-back.
 
 - After a hard 90° cut at sprint speed, the sim keeps the facing about 80° ahead of the velocity for nearly a second as the athlete slows through 5.3 m/s. That is inside the strafe range, so the athlete shuffles briefly. Closing that gap is a simulation tuning question.
 - Walk and Jog have different support patterns, so the blend between 1.5 and 3.4 m/s mixes a double-support walk with a jog flight phase. Foot planting covers the small residual slide.

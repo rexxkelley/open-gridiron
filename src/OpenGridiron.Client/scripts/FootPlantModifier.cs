@@ -8,11 +8,16 @@ namespace OpenGridiron.Client;
 internal sealed partial class FootPlantModifier : SkeletonModifier3D
 {
     private const float MaximumCorrectionMeters = 0.25f;
+    // The held Brake and Idle plants keep their cleats while the hips unwind from the travel and the facing spins over
+    // them, which sweeps a foot further than a stride's correction; the next step releases it.
+    private const float PlantCorrectionMeters = 0.45f;
     private static readonly Vector3 HeelStud = new(0, -0.110f, -0.012f);
     private static readonly Vector3 ToeStud = new(0, -0.110f, 0.180f);
     // A sole within a centimetre of the turf takes weight and stays planted until it lifts four.
     private const float ContactHeightMeters = 0.01f;
     private const float ReleaseHeightMeters = 0.04f;
+    // Outside its stance window a cleat clears the turf by at least this much, even where a short, slow step skims.
+    private const float SwingClearanceMeters = 0.015f;
     // Share of a stride either side of the authored stance in which a touching sole may still plant.
     private const float ContactSlackPhase = 0.12f;
     private const float ReleaseRatePerSecond = 24f;
@@ -21,6 +26,7 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
     private Leg _left;
     private Leg _right;
     private float _stanceFraction;
+    private float _reach = MaximumCorrectionMeters;
 
     private struct Leg(Skeleton3D skeleton, int thigh, int shin, int foot)
     {
@@ -78,8 +84,15 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
         };
         // Leaving the gaits, the planted corrections ease away before the modifier switches off.
         _stanceFraction = stanceFraction;
+        _reach = gait is "Brake" or "Idle" ? PlantCorrectionMeters : MaximumCorrectionMeters;
         Active |= stanceFraction > 0;
     }
+
+    /// <summary>The left cleat is held further from where the pose draws it than the right.</summary>
+    public bool LeftFootDisplaced => _left.Offset.LengthSquared() > _right.Offset.LengthSquared();
+
+    /// <summary>The left cleat is pinned to the turf.</summary>
+    public bool LeftFootPlanted => _left.Anchor.HasValue;
 
     /// <summary>A one-shot or contact clip takes over the legs at once.</summary>
     public void Release()
@@ -171,8 +184,9 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
                 leg.HeelDown = heelDown;
             }
 
-            offset = new Vector3(anchor.X - stud.X, floor - stud.Y, anchor.Z - stud.Z)
-                .LimitLength(MaximumCorrectionMeters);
+            // Stepping out of a held plant, a cleat still on the turf keeps what it holds until it lifts.
+            float reach = MathF.Max(_reach, MathF.Min(leg.Offset.Length(), PlantCorrectionMeters));
+            offset = new Vector3(anchor.X - stud.X, floor - stud.Y, anchor.Z - stud.Z).LimitLength(reach);
             // The anchor stays where the cleat is drawn: past the leg's reach it gives way instead of being dragged
             // back later.
             leg.Anchor = new Vector3(stud.X + offset.X, floor, stud.Z + offset.Z);
@@ -180,10 +194,10 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
         else
         {
             leg.Anchor = null;
-            // Lifting off, the correction eases away; a swinging foot never dips through the turf.
+            // Lifting off, the correction eases away; a swinging foot never dips through or scuffs the turf.
             offset = leg.Offset * Mathf.Exp(-ReleaseRatePerSecond * dt);
-            offset.Y = MathF.Max(offset.Y, floor - stud.Y);
-            offset = offset.LimitLength(MaximumCorrectionMeters);
+            offset.Y = MathF.Max(offset.Y, floor + (mayBear ? 0 : SwingClearanceMeters) - stud.Y);
+            offset = offset.LimitLength(PlantCorrectionMeters);
         }
 
         leg.Offset = offset;

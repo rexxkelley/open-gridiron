@@ -16,8 +16,10 @@ internal readonly struct TwoBonePose(Skeleton3D skeleton, int root, int joint, i
 
     /// <param name="pole">Optional skeleton-space direction the middle joint bends toward; by default the solve
     /// keeps the animated bend plane.</param>
+    /// <param name="endpoint">Optional skeleton-space point rigidly attached to the lower segment, such as a
+    /// fingertip on a glove skinned to the forearm. The lower segment turns this point toward the target.</param>
     public void Solve(Skeleton3D skeleton, Transform3D endPose, Vector3 target, bool preserveEndOrientation,
-        Vector3? pole = null)
+        Vector3? pole = null, Vector3? endpoint = null)
     {
         Transform3D upper = skeleton.GetBoneGlobalPose(_root);
         Transform3D lower = skeleton.GetBoneGlobalPose(_joint);
@@ -27,8 +29,10 @@ internal readonly struct TwoBonePose(Skeleton3D skeleton, int root, int joint, i
             return;
         }
 
-        float length = Mathf.Clamp(reach.Length(), Mathf.Abs(_upperLength - _lowerLength) + 0.001f,
-            _upperLength + _lowerLength - 0.001f);
+        Vector3 lowerVector = (endpoint ?? endPose.Origin) - lower.Origin;
+        float lowerLength = endpoint.HasValue ? lowerVector.Length() : _lowerLength;
+        float length = Mathf.Clamp(reach.Length(), Mathf.Abs(_upperLength - lowerLength) + 0.001f,
+            _upperLength + lowerLength - 0.001f);
         Vector3 direction = reach.Normalized();
         Vector3 upperVector = lower.Origin - upper.Origin;
         Vector3 bend = upperVector - direction * upperVector.Dot(direction);
@@ -43,12 +47,12 @@ internal readonly struct TwoBonePose(Skeleton3D skeleton, int root, int joint, i
             return;
         }
 
-        float along = (_upperLength * _upperLength - _lowerLength * _lowerLength + length * length) / (2 * length);
+        float along = (_upperLength * _upperLength - lowerLength * lowerLength + length * length) / (2 * length);
         float height = Mathf.Sqrt(Mathf.Max(0, _upperLength * _upperLength - along * along));
         Vector3 hinge = upper.Origin + direction * along + bend.Normalized() * height;
         Vector3 end = upper.Origin + direction * length;
         var upperTurn = new Quaternion(upperVector.Normalized(), (hinge - upper.Origin).Normalized());
-        var lowerTurn = new Quaternion((endPose.Origin - lower.Origin).Normalized(), (end - hinge).Normalized());
+        var lowerTurn = new Quaternion(lowerVector.Normalized(), (end - hinge).Normalized());
 
         SetGlobalRotation(skeleton, _root, new Basis(upperTurn) * upper.Basis);
         SetGlobalRotation(skeleton, _joint, new Basis(lowerTurn) * lower.Basis);

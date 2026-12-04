@@ -14,9 +14,9 @@ namespace OpenGridiron.Client;
 /// Presentation only: the script submits typed move intents and the view consumes committed snapshots.
 /// <para>
 /// <c>-- --locomotion-review --carry-check [--capture &lt;dir&gt;]</c> runs a ball-carrier script (sprint, 90 and
-/// 135 degree cuts, a weave and a reversal) with a possessed football in the carrier's hands and measures, after
-/// every final skeleton pose: the ball against the carrying forearm and in front of the torso, and the planted foot
-/// (its lowest heel or toe point) for skating and for touchdowns that alternate feet. It prints
+/// 135 degree cuts, a weave, a reversal and a start from a standstill) with a possessed football in the carrier's
+/// hands and measures, after every final skeleton pose: the ball against the carrying forearm and in front of the
+/// torso, and the planted foot (its lowest heel or toe point) for skating and for touchdowns that alternate feet. It prints
 /// <c>OPENGRIDIRON_CARRY_CHECK_OK</c> or fails with exit code 1. With <c>--capture</c> (not headless) it also saves
 /// frames through each cut and a contact sheet of them.
 /// </para>
@@ -43,7 +43,9 @@ internal sealed partial class LocomotionReview : Node3D
         new("Stand", 1.0, 0, 0, false),
     ];
 
-    // Ball-carrier cuts for --carry-check. The cut, weave and reversal segments are measured for foot plants.
+    private const string StartFromStop = "Start from stop";
+
+    // Ball-carrier footwork scenarios for --carry-check.
     private static readonly Segment[] CarrierScript =
     [
         new("Stand", 0.6, 0, 0, false),
@@ -53,19 +55,22 @@ internal sealed partial class LocomotionReview : Node3D
         new("Cut back 135", 1.6, 1, -135, true),
         new("Weave", 2.0, 1, -135, true, 50, 1.0),
         new("Reverse 180", 2.0, 1, 45, true),
+        new("Stop", 2.0, 0, 0, false),
+        new(StartFromStop, 1.6, 0.09f, 45, false),
         new("Stop", 1.0, 0, 0, false),
     ];
 
     // Carry and plant thresholds: the ball centre sits about 6 cm in from the forearm and in front of the chest; a
     // planted heel or toe may creep, not skate (in total over one contact, and frame to frame); while the
-    // athlete moves through a cut the feet keep alternating. The 180-degree reversal ends in the in-place Brake plant
-    // and a stop, so its slide is reported rather than gated.
+    // athlete moves through a cut the feet keep alternating. The 180-degree reversal into the Brake plant and the start
+    // from a standstill are held to the same limits.
     private const float MaximumBallToForearmMeters = 0.10f;
     private const float MaximumBallToPalmMeters = 0.20f;
     private const float MinimumBallAheadOfChestMeters = 0.02f;
     private const float ContactHeightMeters = 0.01f;
     private const float MaximumContactSkidMeters = 0.10f;
     private const float MaximumPlantedSlideP90MetersPerSecond = 0.5f;
+    private const float MaximumStartSlideMetersPerSecond = 0.3f;
     private const double MaximumTouchdownGapSeconds = 0.5;
     private const float SteppingSpeedMetersPerSecond = 2.5f;
 
@@ -85,8 +90,10 @@ internal sealed partial class LocomotionReview : Node3D
     private readonly Vector3[] _toes = new Vector3[2];
     private readonly bool[] _planted = new bool[2];
     private readonly float[] _contactSkid = new float[2];
-    private readonly int[] _contactWindow = [-1, -1];
-    private readonly List<(int Window, float Meters)> _skids = [];
+    private int _contactWindow = -1;
+    private float[] _worstContactSkid = [];
+    private float _worstStartSlide;
+    private int _startSlideSamples;
     private double _nextCapture;
     private double _lastMeasured;
     private float _speed;
@@ -172,13 +179,15 @@ internal sealed partial class LocomotionReview : Node3D
             foreach (Segment segment in _script)
             {
                 if (segment.Label.StartsWith("Cut", StringComparison.Ordinal) || segment.Label == "Weave" ||
-                    segment.Label.StartsWith("Reverse", StringComparison.Ordinal))
+                    segment.Label.StartsWith("Reverse", StringComparison.Ordinal) || segment.Label == StartFromStop)
                 {
                     _cutWindows.Add((segment.Label, start, start + segment.Seconds));
                 }
 
                 start += segment.Seconds;
             }
+
+            _worstContactSkid = new float[_cutWindows.Count];
         }
         GD.Print("OPENGRIDIRON_LOCOMOTION_REVIEW_START seconds=" +
             _script.Sum(segment => segment.Seconds).ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
@@ -203,6 +212,7 @@ internal sealed partial class LocomotionReview : Node3D
         PlayerSnapshot to = _current.Players[0];
         _actor.UpdatePose(from, to, _driver.PoseAlpha);
         _actor.AdvanceAnimation(step);
+        _speed = new Vector2(to.VelocityMetersPerSecond.X, to.VelocityMetersPerSecond.Y).Length();
         if (_ball is not null)
         {
             HoldBall(to, step);
@@ -210,9 +220,7 @@ internal sealed partial class LocomotionReview : Node3D
             _skeleton!.Advance(step);
         }
 
-        float speed = new Vector2(to.VelocityMetersPerSecond.X, to.VelocityMetersPerSecond.Y).Length();
-        _speed = speed;
-        _caption.Text = FormattableString.Invariant($"{segment.Label}   {speed:F1} m/s   {_actor.PlayingClip}");
+        _caption.Text = FormattableString.Invariant($"{segment.Label}   {_speed:F1} m/s   {_actor.PlayingClip}");
         TrackCamera((float)step);
     }
 
@@ -325,6 +333,14 @@ internal sealed partial class LocomotionReview : Node3D
         _worstAhead = MathF.Min(_worstAhead, ahead);
         int window = _cutWindows.FindIndex(cut => _elapsed >= cut.Start && _elapsed < cut.End);
         bool inCut = window >= 0;
+        if (window != _contactWindow)
+        {
+            // Count the part of a plant inside each window, including a foot already down at the start.
+            Array.Clear(_contactSkid);
+            _contactWindow = window;
+        }
+
+        bool lowSpeedStart = inCut && _cutWindows[window].Label == StartFromStop && _speed is > 0.15f and <= 1f;
         float floor = _actor.Root.GlobalPosition.Y;
         string[] feet = ["Foot.L", "Foot.R"];
         for (int foot = 0; foot < 2; foot++)
@@ -342,19 +358,21 @@ internal sealed partial class LocomotionReview : Node3D
                 // The same stud's horizontal travel since the last frame, so a heel-to-toe roll is not a skate.
                 Vector3 before = heel.Y <= toe.Y ? _heels[foot] : _toes[foot];
                 float travel = new Vector2(low.X - before.X, low.Z - before.Z).Length();
-                _cutSlides.Add((window, travel / dt));
+                float slide = travel / dt;
+                _cutSlides.Add((window, slide));
                 _contactSkid[foot] += travel;
-            }
+                _worstContactSkid[window] = MathF.Max(_worstContactSkid[window], _contactSkid[foot]);
 
-            if (!planted && _planted[foot] && _contactWindow[foot] >= 0)
-            {
-                _skids.Add((_contactWindow[foot], _contactSkid[foot]));
+                if (lowSpeedStart)
+                {
+                    _worstStartSlide = MathF.Max(_worstStartSlide, slide);
+                    _startSlideSamples++;
+                }
             }
 
             if (planted && !_planted[foot])
             {
                 _contactSkid[foot] = 0;
-                _contactWindow[foot] = window;
                 _touchdowns.Add((_elapsed, foot));
                 if (inCut && foot != _lastStepFoot)
                 {
@@ -422,16 +440,15 @@ internal sealed partial class LocomotionReview : Node3D
         {
             (string label, double start, double end) = _cutWindows[window];
             float[] slides = [.. _cutSlides.Where(slide => slide.Window == window).Select(slide => slide.Speed).Order()];
-            float windowMax = _skids.Where(skid => skid.Window == window).Select(skid => skid.Meters).DefaultIfEmpty(0).Max();
+            float windowMax = _worstContactSkid[window];
             float windowP90 = slides.Length > 0 ? slides[(int)(slides.Length * 0.9)] : float.NaN;
             var steps = _touchdowns.Where(step => step.Time >= start && step.Time < end).ToList();
             int alternations = steps.Where((step, i) => i == 0 || step.Foot != steps[i - 1].Foot).Count();
             double gap = _worstStepGap[window];
-            bool gated = !label.StartsWith("Reverse", StringComparison.Ordinal);
             GD.Print(FormattableString.Invariant(
-                $"OPENGRIDIRON_CARRY_CUT label=\"{label}\" planted_frames={slides.Length} contact_skid_max_m={windowMax:F3} slide_p90_mps={windowP90:F2} alternating_steps={alternations} moving_step_gap_s={gap:F2} slide_gated={gated}"));
-            if (gated && (slides.Length == 0 || !(windowMax <= MaximumContactSkidMeters) ||
-                !(windowP90 <= MaximumPlantedSlideP90MetersPerSecond)))
+                $"OPENGRIDIRON_CARRY_CUT label=\"{label}\" planted_frames={slides.Length} contact_skid_max_m={windowMax:F3} slide_p90_mps={windowP90:F2} alternating_steps={alternations} moving_step_gap_s={gap:F2}"));
+            if (slides.Length == 0 || !(windowMax <= MaximumContactSkidMeters) ||
+                !(windowP90 <= MaximumPlantedSlideP90MetersPerSecond))
             {
                 _failures.Add(FormattableString.Invariant(
                     $"Planted feet skate through \"{label}\": worst contact skid {windowMax:F3} m, p90 {windowP90:F2} m/s."));
@@ -443,13 +460,17 @@ internal sealed partial class LocomotionReview : Node3D
                     $"Feet stopped alternating through \"{label}\": longest gap between steps {gap:F2} s."));
             }
 
-            if (gated)
-            {
-                maxSlide = MathF.Max(maxSlide, windowMax);
-                p90 = MathF.Max(p90, windowP90);
-            }
-
+            maxSlide = MathF.Max(maxSlide, windowMax);
+            p90 = MathF.Max(p90, windowP90);
             worstGap = Math.Max(worstGap, gap);
+        }
+
+        GD.Print(FormattableString.Invariant(
+            $"OPENGRIDIRON_CARRY_START low_speed_planted_frames={_startSlideSamples} slide_max_mps={_worstStartSlide:F2}"));
+        if (_startSlideSamples == 0 || _worstStartSlide > MaximumStartSlideMetersPerSecond)
+        {
+            _failures.Add(FormattableString.Invariant(
+                $"Start from stop had {_startSlideSamples} planted samples below 1 m/s, with peak slide {_worstStartSlide:F2} m/s."));
         }
 
         if (_frames.Count > 0)

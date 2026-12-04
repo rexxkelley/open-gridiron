@@ -16,6 +16,10 @@ internal enum ContactGrip { None, Block, Wrap, Dive }
 internal sealed partial class PlayerHands : SkeletonModifier3D
 {
     private static readonly Vector3 PalmOffset = new(0, 0.055f, 0);
+    // Fingertip on the holder's left glove, measured from the wrist in the imported rig's rest pose.
+    private static readonly Vector3 HoldFingerOffset = new(-0.057f, 0.155f, 0.039f);
+    private const float HoldReachTopMeters = 0.42f;
+    private const float HoldCatchMeters = 0.52f;
     private const float HandoffTuckDurationSeconds = 0.28f;
     private Skeleton3D _skeleton = null!;
     private AnimationPlayer _player = null!;
@@ -41,6 +45,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private float _handoffTuckElapsed;
     private bool _fakeHandoffTuck;
     private bool _alignmentActive;
+    private Vector3? _spotHoldTip;
     private float _pocketWeight;
     // The hold eases to and from the tuck over a quarter second and hands over to the windup in about 0.12 s.
     private const float PocketBlendPerSecond = 4f;
@@ -214,13 +219,25 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private void RefreshActive()
     {
         bool active = _ballGrip != BallGrip.None || _contactRequested || _contactWeight > 0 ||
-            _handoffTargetWeight > 0 || _handoffWeight > 0 || _handoffTuckOrigin.HasValue;
+            _handoffTargetWeight > 0 || _handoffWeight > 0 || _handoffTuckOrigin.HasValue || _spotHoldTip.HasValue;
         if (_alignmentActive != active)
         {
             _alignmentActive = active;
             Active = active;
         }
     }
+
+    /// <summary>The world-space top of the spotted ball, while the holder is in his kneeling pose.</summary>
+    public void SetSpotHold(Vector3? tip)
+    {
+        if (_spotHoldTip != tip)
+        {
+            _spotHoldTip = tip;
+            RefreshActive();
+        }
+    }
+
+    internal Vector3 HoldFingertip => _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(_left.End) * HoldFingerOffset);
 
     public Vector3 Palm(bool right) =>
         _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(right ? _right.End : _left.End) * PalmOffset);
@@ -428,6 +445,12 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         if (_ballGrip != BallGrip.None)
         {
             AlignBallHands();
+            return;
+        }
+
+        if (_spotHoldTip is { } tip)
+        {
+            AlignSpotHold(tip);
             return;
         }
 
@@ -657,6 +680,23 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
         bool right = !LeftTuck;
         AlignPalm(right ? _right : _left, CarryPalm(right), 0.63f, tuck, refine: true, pole: TuckPole(right));
+    }
+
+    private void AlignSpotHold(Vector3 tip)
+    {
+        // Preserve the authored snap catch as the hands rise, then drive the left glove to the ball's tip.
+        float height = Palm(right: false).Y - _actor.GlobalPosition.Y;
+        float weight = 1f - Mathf.SmoothStep(HoldReachTopMeters, HoldCatchMeters, height);
+        if (weight <= 0)
+        {
+            return;
+        }
+
+        Transform3D wrist = _skeleton.GetBoneGlobalPose(_left.End);
+        Vector3 finger = wrist * HoldFingerOffset;
+        Vector3 target = finger + (_skeleton.ToLocal(tip) - finger).LimitLength(0.35f) * weight;
+        // The glove mesh is skinned to the forearm, so solve to the fingertip rather than the wrist socket.
+        _left.Solve(_skeleton, wrist, target, preserveEndOrientation: false, endpoint: finger);
     }
 
     private void AlignPalm(TwoBonePose arm, Vector3 goal, float maxOffset, float weight, bool refine = false,
