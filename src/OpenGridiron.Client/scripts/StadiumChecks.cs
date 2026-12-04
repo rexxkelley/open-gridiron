@@ -545,6 +545,30 @@ internal static class StadiumChecks
             officials.Sync(clean, null, frame);
             Require(!officials.ThrownFlagVisible, "The flag must leave the field once the penalty clears.");
 
+            // A second penalty on a new spot/play must re-throw cleanly rather than reusing the prior landing.
+            const float secondSpotX = -14.0f;
+            var secondFlag = new PenaltyFlag(default, PenaltyKind.DefensivePassInterference, TeamSide.Away, null, 15f,
+                true, false, false, PenaltyEnforcementSpot.SpotOfFoul, secondSpotX, "DPI");
+            ExhibitionSnapshot secondFlagged = clean with
+            {
+                PlayNumber = clean.PlayNumber + 1,
+                Phase = ExhibitionPhase.PenaltyEnforcement,
+                PendingPenalties = ImmutableArray.Create(secondFlag)
+            };
+            officials.Sync(secondFlagged, null, frame);
+            Require(officials.ThrownFlagVisible, "A subsequent penalty must throw a fresh flag.");
+            for (int step = 0; step < 70; step++)
+            {
+                officials.Sync(secondFlagged, null, frame);
+            }
+
+            Vector3 secondLanded = officials.ThrownFlagPosition;
+            Require(secondLanded.Y >= 0f && secondLanded.Y < 0.05f && MathF.Abs(secondLanded.X - secondSpotX) < 0.05f,
+                $"The second penalty flag must land at X={secondSpotX:F2}, got ({secondLanded.X:F2}, {secondLanded.Y:F3}).");
+
+            officials.Sync(clean, null, frame);
+            Require(!officials.ThrownFlagVisible, "The second flag must also clear once resolved.");
+
             GD.Print(string.Create(CultureInfo.InvariantCulture,
                 $"OPENGRIDIRON_PENALTY_FLAG_OK thrower={thrower} landed_x={landed.X:F2} landed_y={landed.Y:F3}"));
         }

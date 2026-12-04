@@ -94,6 +94,8 @@ public sealed partial class Officials : Node3D
     private readonly MeshInstance3D _thrownFlag;
     private OfficialFigure? _flagThrower;
     private bool _penaltyFlagActive;
+    private int _activePenaltyPlayNumber = -1;
+    private PenaltyFlag? _activePenaltyFlag;
     private Vector3 _flagStart;
     private Vector3 _flagEnd;
     private double _flagElapsed;
@@ -529,16 +531,23 @@ public sealed partial class Officials : Node3D
             return;
         }
 
-        if (!_penaltyFlagActive)
+        PenaltyFlag flag = snap.PendingPenalties[0];
+        bool samePenalty = _penaltyFlagActive &&
+            _activePenaltyPlayNumber == snap.PlayNumber &&
+            _activePenaltyFlag == flag;
+        if (!samePenalty)
         {
-            PenaltyFlag flag = snap.PendingPenalties[0];
+            _flagThrower?.SetBeltFlagVisible(true);
             float endLineX = (float)_dimensions.EndLineXMeters;
             float spotX = float.IsFinite(flag.SpotXMeters)
                 ? Math.Clamp(flag.SpotXMeters, -endLineX, endLineX)
                 : ballWorld.X;
             var spot = new Vector3(spotX, FlagLandedYMeters, ballWorld.Z);
             _flagThrower = NearestOfficial(spot);
+            _flagThrower.SetBeltFlagVisible(false);
             _penaltyFlagActive = true;
+            _activePenaltyPlayNumber = snap.PlayNumber;
+            _activePenaltyFlag = flag;
             _flagStart = _flagThrower.Root.Position + new Vector3(0f, FlagThrowHeightMeters, 0f);
             _flagEnd = spot;
             _flagElapsed = 0.0;
@@ -547,13 +556,17 @@ public sealed partial class Officials : Node3D
 
         _flagElapsed = Math.Min(_flagElapsed + dt, FlagFlightSeconds);
         float t = (float)(_flagElapsed / FlagFlightSeconds);
+        float tumble = MathF.Sin(MathF.PI * t);
         _thrownFlag.Position = _flagStart.Lerp(_flagEnd, t) + Vector3.Up * (4f * FlagArcMeters * t * (1f - t));
-        _thrownFlag.Rotation = new Vector3(0f, MathF.PI * 4f * t, 0f);
+        _thrownFlag.Rotation = new Vector3(0.65f * tumble, MathF.PI * 4f * t, 0.4f * tumble);
     }
 
     private void ClearPenaltyFlag()
     {
+        _flagThrower?.SetBeltFlagVisible(true);
         _penaltyFlagActive = false;
+        _activePenaltyPlayNumber = -1;
+        _activePenaltyFlag = null;
         _flagThrower = null;
         _thrownFlag.Visible = false;
     }
@@ -1058,7 +1071,7 @@ public sealed partial class Officials : Node3D
     }
 
     private sealed class OfficialRig(PracticeRig rig, Skeleton3D skeleton, int chest,
-        int leftUpper, int leftForearm, int rightUpper, int rightForearm)
+        int leftUpper, int leftForearm, int rightUpper, int rightForearm, MeshInstance3D beltFlag)
     {
         private const float SprintSpeed = 6.8f;
         private float _armPoseWeight;
@@ -1068,6 +1081,7 @@ public sealed partial class Officials : Node3D
         public string? Playing => rig.Playing;
 
         public bool Visible { set => rig.Visible = value; }
+        public bool BeltFlagVisible { set => beltFlag.Visible = value; }
 
         public Vector3 BonePosition(string bone) =>
             skeleton.ToGlobal(skeleton.GetBoneGlobalPose(skeleton.FindBone(bone)).Origin);
@@ -1120,14 +1134,15 @@ public sealed partial class Officials : Node3D
 
             var flag = new BoneAttachment3D { Name = "FlagSocket", BoneName = "Pelvis" };
             skeleton.AddChild(flag);
-            flag.AddChild(Part("PenaltyFlag", new BoxMesh
+            MeshInstance3D beltFlag = Part("PenaltyFlag", new BoxMesh
             {
                 Size = new Vector3(0.029f, 0.082f, 0.046f), Material = PracticeField.Material(FlagGoldColor)
-            }, new Vector3(0.155f, 0.12f, 0.067f), GeometryInstance3D.ShadowCastingSetting.Off));
+            }, new Vector3(0.155f, 0.12f, 0.067f), GeometryInstance3D.ShadowCastingSetting.Off);
+            flag.AddChild(beltFlag);
 
             rig.SetHeight(1.80f);
             rig.UseManualPlayback();
-            return new OfficialRig(rig, skeleton, chest, leftUpper, leftForearm, rightUpper, rightForearm);
+            return new OfficialRig(rig, skeleton, chest, leftUpper, leftForearm, rightUpper, rightForearm, beltFlag);
         }
 
         private static ArrayMesh DressRig(ArrayMesh playerMesh)
@@ -1287,6 +1302,14 @@ public sealed partial class Officials : Node3D
             if (Rig is { } rig)
             {
                 rig.Visible = !useCapsules;
+            }
+        }
+
+        public void SetBeltFlagVisible(bool visible)
+        {
+            if (Rig is { } rig)
+            {
+                rig.BeltFlagVisible = visible;
             }
         }
 

@@ -61,6 +61,11 @@ internal static class UiPanelFade
         State state = States.GetOrCreateValue(panel);
         if (state.FadingOut)
         {
+            if (onHidden is not null && state.OnHidden is null)
+            {
+                state.OnHidden = onHidden;
+            }
+
             return;
         }
 
@@ -144,7 +149,7 @@ internal static class UiPanelFade
     private static void ReleaseFocusWithin(Control panel)
     {
         Control? focus = panel.IsInsideTree() ? panel.GetViewport()?.GuiGetFocusOwner() : null;
-        if (focus is not null && panel.IsAncestorOf(focus))
+        if (focus is not null && (ReferenceEquals(focus, panel) || panel.IsAncestorOf(focus)))
         {
             focus.ReleaseFocus();
         }

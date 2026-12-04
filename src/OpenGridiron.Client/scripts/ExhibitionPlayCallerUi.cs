@@ -780,6 +780,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         {
             CaptureFocusBeforePause();
             ReleaseMenuFocus();
+            SettleActiveFades();
             _isSuspendedForPause = true;
             Visible = false;
             return;
@@ -1014,7 +1015,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
 
-        bool wasVisible = _returnPanel.Visible;
+        bool wasVisible = _returnPanel.Visible && !UiPanelFade.IsFadingOut(_returnPanel);
         _snapshot = snapshot;
         _committedReturn = committed;
         _returnTitle.Text = kickoff ? "KICKOFF RETURN" : "PUNT RETURN";
@@ -1076,6 +1077,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingTryDefense = false;
         _showingFourthDown = false;
         UiPanelFade.Hide(_callerPanel);
+        SyncMatchupVisibility();
         UiPanelFade.Show(_preSnapPanel);
         Visible = !_isSuspendedForPause;
         Control? focus = GetViewport().GuiGetFocusOwner();
@@ -1439,6 +1441,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public void HideAll()
     {
         UiPanelFade.Hide(_callerPanel);
+        SyncMatchupVisibility();
         UiPanelFade.Hide(_preSnapPanel);
         HideReturnSelection();
         _savedFocusCardKey = null;
@@ -1449,9 +1452,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal void HandleInputForCheck(InputEvent @event) => _UnhandledInput(@event);
 
     /// <summary>Completes running caller-layer fades so checks read settled visibility without frames.</summary>
-    internal void SettleFadesForCheck()
+    internal void SettleFadesForCheck() => SettleActiveFades();
+
+    private void SettleActiveFades()
     {
         UiPanelFade.Settle(_callerPanel);
+        UiPanelFade.Settle(_matchupPanel);
         UiPanelFade.Settle(_preSnapPanel);
         UiPanelFade.Settle(_returnPanel);
     }
@@ -2455,10 +2461,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     /// <summary>The floating previous-play card lives outside the caller sheet, so it follows the sheet's visibility.</summary>
     private void SyncMatchupVisibility()
     {
-        bool show = _matchupWanted && _callerPanel.Visible;
-        if (_matchupPanel.Visible != show)
+        bool show = _matchupWanted && CallerSheetShown;
+        if (show)
         {
-            _matchupPanel.Visible = show;
+            UiPanelFade.Show(_matchupPanel);
+        }
+        else
+        {
+            UiPanelFade.Hide(_matchupPanel);
         }
     }
 
@@ -2733,7 +2743,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
-        if (_callerPanel.IsAncestorOf(owner) || _preSnapPanel.IsAncestorOf(owner))
+        if (_callerPanel.IsAncestorOf(owner) || _preSnapPanel.IsAncestorOf(owner) || _returnPanel.IsAncestorOf(owner))
         {
             _savedFocusControl = owner;
         }
@@ -2766,10 +2776,18 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 firstBtn.GrabFocus();
             }
         }
-        else if (_preSnapPanel.Visible)
+        else if (PreSnapShown)
         {
             if (_savedFocusControl is not null && IsInstanceValid(_savedFocusControl) &&
                 _preSnapPanel.IsAncestorOf(_savedFocusControl) && _savedFocusControl.IsVisibleInTree())
+            {
+                _savedFocusControl.GrabFocus();
+            }
+        }
+        else if (_returnPanel.Visible && !UiPanelFade.IsFadingOut(_returnPanel))
+        {
+            if (_savedFocusControl is not null && IsInstanceValid(_savedFocusControl) &&
+                _returnPanel.IsAncestorOf(_savedFocusControl) && _savedFocusControl.IsVisibleInTree())
             {
                 _savedFocusControl.GrabFocus();
             }
@@ -2787,7 +2805,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
 
         Control? focused = GetViewport()?.GuiGetFocusOwner();
-        if (focused is not null && (_callerPanel.IsAncestorOf(focused) || _preSnapPanel.IsAncestorOf(focused)))
+        if (focused is not null &&
+            (_callerPanel.IsAncestorOf(focused) || _preSnapPanel.IsAncestorOf(focused) || _returnPanel.IsAncestorOf(focused)))
         {
             focused.ReleaseFocus();
         }
