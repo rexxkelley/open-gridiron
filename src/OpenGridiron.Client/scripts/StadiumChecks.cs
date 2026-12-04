@@ -468,6 +468,91 @@ internal static class StadiumChecks
     {
         TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
         CheckOfficials(host, catalog.Teams[1], catalog.Teams[0]);
+        CheckPenaltyFlag(host, catalog.Teams[1], catalog.Teams[0]);
+    }
+
+    /// <summary>
+    /// Deterministic penalty-flag check: a pending flag makes the nearest official throw it, it lands on the turf at
+    /// the foul spot with that official giving the penalty signal, and it leaves the field once the penalty clears.
+    /// </summary>
+    private static void CheckPenaltyFlag(Node3D host, TeamDefinition homeTeam, TeamDefinition awayTeam)
+    {
+        var config = new ExhibitionConfig(
+            HomeTeamId: homeTeam.Id,
+            AwayTeamId: awayTeam.Id,
+            HomeControl: ControlMode.Ai,
+            AwayControl: ControlMode.Ai,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 42,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: true);
+
+        using ExhibitionSessionBundle bundle = ExhibitionFactory.Create(config);
+        var officials = new Officials();
+        host.AddChild(officials);
+
+        try
+        {
+            ExhibitionSnapshot clean = bundle.Match.Snapshot;
+            const double frame = 1.0 / 60.0;
+            officials.Sync(clean, null, frame);
+            Require(!officials.ThrownFlagVisible, "No penalty flag may show before a penalty is pending.");
+
+            const float spotX = 10.0f;
+            var flag = new PenaltyFlag(default, PenaltyKind.OffensiveHolding, TeamSide.Home, null, 10f, false, false,
+                false, PenaltyEnforcementSpot.SpotOfFoul, spotX, "Holding");
+            ExhibitionSnapshot flagged = clean with
+            {
+                Phase = ExhibitionPhase.PenaltyEnforcement,
+                PendingPenalties = ImmutableArray.Create(flag)
+            };
+
+            officials.Sync(flagged, null, frame);
+            Require(officials.ThrownFlagVisible, "A flagged play must throw the penalty flag.");
+            OfficialRole thrower = officials.FlagThrowerRole ?? throw new InvalidOperationException("The flag needs a thrower.");
+            Require(officials.OfficialCurrentSignal(thrower) == OfficialSignal.Penalty,
+                $"{thrower} must give the penalty signal during enforcement.");
+            foreach (OfficialRole role in Enum.GetValues<OfficialRole>())
+            {
+                if (role != thrower)
+                {
+                    Require(officials.OfficialCurrentSignal(role) == OfficialSignal.None,
+                        $"{role} must not give a signal on another official's flag.");
+                }
+            }
+
+            for (int step = 0; step < 30; step++)
+            {
+                officials.Sync(flagged, null, frame);
+            }
+
+            Require(officials.ThrownFlagPosition.Y > 0.3f,
+                $"The flag must be airborne mid-throw, got Y={officials.ThrownFlagPosition.Y:F3}.");
+
+            for (int step = 0; step < 60; step++)
+            {
+                officials.Sync(flagged, null, frame);
+            }
+
+            Vector3 landed = officials.ThrownFlagPosition;
+            Require(landed.Y >= 0f && landed.Y < 0.05f,
+                $"The flag must land on the turf, got Y={landed.Y:F3}.");
+            Require(MathF.Abs(landed.X - spotX) < 0.05f,
+                $"The flag must land at the foul spot X={spotX:F2}, got X={landed.X:F2}.");
+            (Vector3 _, Vector3 rightArm) = officials.OfficialArmRotationsDegrees(thrower);
+            Require(rightArm.Z < -150f, $"The thrower's right arm must be raised for the signal, got {rightArm.Z:F1} deg.");
+
+            officials.Sync(clean, null, frame);
+            Require(!officials.ThrownFlagVisible, "The flag must leave the field once the penalty clears.");
+
+            GD.Print(string.Create(CultureInfo.InvariantCulture,
+                $"OPENGRIDIRON_PENALTY_FLAG_OK thrower={thrower} landed_x={landed.X:F2} landed_y={landed.Y:F3}"));
+        }
+        finally
+        {
+            host.RemoveChild(officials);
+            officials.QueueFree();
+        }
     }
 
     private static void CheckOfficials(Node3D host, TeamDefinition homeTeam, TeamDefinition awayTeam)

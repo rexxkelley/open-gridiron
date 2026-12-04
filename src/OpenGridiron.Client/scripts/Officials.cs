@@ -21,7 +21,9 @@ public enum OfficialSignal
     None,
     Touchdown,
     FirstDown,
-    Incomplete
+    Incomplete,
+    /// <summary>Thrower's penalty signal while a flag is pending enforcement.</summary>
+    Penalty
 }
 
 /// <summary>
@@ -45,6 +47,10 @@ public sealed partial class Officials : Node3D
     private const float WingDownfieldMeters = 15.5f;
     private const float ArmLengthMeters = 0.52f;
     private const float ShoulderHeightMeters = 1.42f;
+    private const double FlagFlightSeconds = 0.9;
+    private const float FlagArcMeters = 1.2f;
+    private const float FlagThrowHeightMeters = 1.35f;
+    private const float FlagLandedYMeters = 0.01f;
 
     private static readonly Color BlackCapColor = new("#15181e");
     private static readonly Color WhiteCapColor = new("#f3f5f8");
@@ -85,6 +91,12 @@ public sealed partial class Officials : Node3D
 
     private readonly FieldDimensions _dimensions;
     private readonly OfficialFigure[] _crew;
+    private readonly MeshInstance3D _thrownFlag;
+    private OfficialFigure? _flagThrower;
+    private bool _penaltyFlagActive;
+    private Vector3 _flagStart;
+    private Vector3 _flagEnd;
+    private double _flagElapsed;
     private bool _initialized;
     private long _lastMatchId = -1;
     private ExhibitionPhase _lastPhase = (ExhibitionPhase)(-1);
@@ -118,6 +130,15 @@ public sealed partial class Officials : Node3D
         {
             AddChild(official.Root);
         }
+
+        _thrownFlag = Part(
+            "ThrownPenaltyFlag",
+            new BoxMesh { Size = new Vector3(0.22f, 0.02f, 0.22f), Material = PracticeField.Material(FlagGoldColor) },
+            Vector3.Zero,
+            GeometryInstance3D.ShadowCastingSetting.Off);
+        _thrownFlag.TopLevel = true;
+        _thrownFlag.Visible = false;
+        AddChild(_thrownFlag);
     }
 
     /// <summary>Whether capsule fallback was explicitly enabled for the crew.</summary>
@@ -161,6 +182,7 @@ public sealed partial class Officials : Node3D
             _initialized = false;
             _lastPhase = snap.Phase;
             ActiveSignal = OfficialSignal.None;
+            ClearPenaltyFlag();
             return;
         }
 
@@ -172,6 +194,7 @@ public sealed partial class Officials : Node3D
             _staleRulingRef = null;
             _signalElapsed = 0;
             _refereeSideSign = 1;
+            ClearPenaltyFlag();
         }
 
         int attackSign = snap.DownDistance.AttackSign < 0 ? -1 : 1;
@@ -198,6 +221,7 @@ public sealed partial class Officials : Node3D
             : attackSign;
 
         UpdateActiveSignal(snap, playSnap, attackSign, carrierIsDefense, goalLineX, sidelineY, dt);
+        UpdatePenaltyFlag(snap, ballWorld, dt);
 
         bool preSnapCamera = snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.PlaySelection or ExhibitionPhase.Overtime;
         Vector3 defaultCamPos = EstimateDefaultCameraPosition(preSnapCamera, losX, playDirSign, carrierOrBall);
@@ -240,6 +264,10 @@ public sealed partial class Officials : Node3D
                 out float targetYaw);
 
             OfficialSignal roleSignal = SignalForRole(official.Role, ActiveSignal);
+            if (ActiveSignal == OfficialSignal.Penalty)
+            {
+                roleSignal = ReferenceEquals(official, _flagThrower) ? OfficialSignal.Penalty : OfficialSignal.None;
+            }
             if (roleSignal == OfficialSignal.FirstDown)
             {
                 // Face downfield so the extended arm points unambiguously in the attack direction.
@@ -332,6 +360,11 @@ public sealed partial class Officials : Node3D
             : (Vector3.Zero, Vector3.Zero);
 
     internal OfficialSignal OfficialCurrentSignal(OfficialRole role) => GetOfficial(role).CurrentSignal;
+
+    /// <summary>Penalty flag, for checks: it must land on the turf (Y near 0) at the foul spot.</summary>
+    internal Vector3 ThrownFlagPosition => _thrownFlag.Position;
+    internal bool ThrownFlagVisible => _thrownFlag.Visible;
+    internal OfficialRole? FlagThrowerRole => _flagThrower?.Role;
 
     internal (Vector3 LeftArmDeg, Vector3 RightArmDeg) OfficialArmRotationsDegrees(OfficialRole role)
     {
@@ -446,6 +479,12 @@ public sealed partial class Officials : Node3D
         float sidelineY,
         double dt)
     {
+        if (snap.Phase == ExhibitionPhase.PenaltyEnforcement && !snap.PendingPenalties.IsDefaultOrEmpty)
+        {
+            ActiveSignal = OfficialSignal.Penalty;
+            return;
+        }
+
         if (snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay)
         {
             _staleRulingRef = snap.LastRuling;
@@ -479,6 +518,63 @@ public sealed partial class Officials : Node3D
         }
 
         ActiveSignal = OfficialSignal.None;
+    }
+
+    /// <summary>Throws the gold penalty flag from the nearest official and lands it on the turf at the foul spot.</summary>
+    private void UpdatePenaltyFlag(ExhibitionSnapshot snap, Vector3 ballWorld, double dt)
+    {
+        if (snap.PendingPenalties.IsDefaultOrEmpty)
+        {
+            ClearPenaltyFlag();
+            return;
+        }
+
+        if (!_penaltyFlagActive)
+        {
+            PenaltyFlag flag = snap.PendingPenalties[0];
+            float endLineX = (float)_dimensions.EndLineXMeters;
+            float spotX = float.IsFinite(flag.SpotXMeters)
+                ? Math.Clamp(flag.SpotXMeters, -endLineX, endLineX)
+                : ballWorld.X;
+            var spot = new Vector3(spotX, FlagLandedYMeters, ballWorld.Z);
+            _flagThrower = NearestOfficial(spot);
+            _penaltyFlagActive = true;
+            _flagStart = _flagThrower.Root.Position + new Vector3(0f, FlagThrowHeightMeters, 0f);
+            _flagEnd = spot;
+            _flagElapsed = 0.0;
+            _thrownFlag.Visible = true;
+        }
+
+        _flagElapsed = Math.Min(_flagElapsed + dt, FlagFlightSeconds);
+        float t = (float)(_flagElapsed / FlagFlightSeconds);
+        _thrownFlag.Position = _flagStart.Lerp(_flagEnd, t) + Vector3.Up * (4f * FlagArcMeters * t * (1f - t));
+        _thrownFlag.Rotation = new Vector3(0f, MathF.PI * 4f * t, 0f);
+    }
+
+    private void ClearPenaltyFlag()
+    {
+        _penaltyFlagActive = false;
+        _flagThrower = null;
+        _thrownFlag.Visible = false;
+    }
+
+    private OfficialFigure NearestOfficial(Vector3 spot)
+    {
+        OfficialFigure nearest = _crew[0];
+        float nearestSq = float.PositiveInfinity;
+        foreach (OfficialFigure official in _crew)
+        {
+            float dx = official.Root.Position.X - spot.X;
+            float dz = official.Root.Position.Z - spot.Z;
+            float distanceSq = dx * dx + dz * dz;
+            if (distanceSq < nearestSq)
+            {
+                nearest = official;
+                nearestSq = distanceSq;
+            }
+        }
+
+        return nearest;
     }
 
     private static OfficialSignal ClassifyRulingSignal(PlayRuling ruling, KickOutcomeSnapshot? lastKick)
@@ -880,6 +976,12 @@ public sealed partial class Officials : Node3D
                     rightTargetDeg = new Vector3(-22f, -32f * wave, -88f);
                     break;
                 }
+
+            case OfficialSignal.Penalty:
+                // Thrower's right arm up with the flag in hand; the left arm stays at the side.
+                leftTargetDeg = new Vector3(0f, 0f, 7f);
+                rightTargetDeg = new Vector3(0f, 0f, -172f);
+                break;
 
             default:
                 {
