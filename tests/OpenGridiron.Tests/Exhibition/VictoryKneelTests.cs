@@ -508,7 +508,7 @@ public sealed class VictoryKneelTests
 
     internal sealed record KneelCall(int Down, int OpponentTimeouts, int RemainingTicks, int PlayClockSeconds);
 
-    /// <summary>Fast-forwards to a 42-second fourth quarter so the leading AI can kneel out the clock.</summary>
+    /// <summary>Fast-forwards to a 55-second fourth quarter so the leading AI must milk and kneel out the clock.</summary>
     private sealed class LateFourthQuarterProgression : IGameProgression
     {
         private readonly ExhibitionGameProgression _inner = new(RulesetCatalog.Pro2025);
@@ -524,7 +524,7 @@ public sealed class VictoryKneelTests
             if (clock.Running && clock.Quarter == 4 && !_q4Trimmed)
             {
                 _q4Trimmed = true;
-                return clock with { RemainingTicks = 42 * Hz, Running = true, TwoMinuteWarningTriggered = true };
+                return clock with { RemainingTicks = 55 * Hz, Running = true, TwoMinuteWarningTriggered = true };
             }
 
             return _inner.TickClock(clock);

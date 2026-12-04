@@ -3149,7 +3149,12 @@ public sealed partial class ExhibitionController : Node3D
         if (_playView is null || _viewOffenseSide != snap.Possession)
         {
             // Removed only after the new actors have picked up the old ones' gait (below).
+            // Rename first so Godot does not auto-rename the replacement ExhibitionPlayWorld sibling.
             retiredWorld = _playWorldRoot;
+            if (retiredWorld is not null)
+            {
+                retiredWorld.Name = "RetiredExhibitionPlayWorld";
+            }
 
             _playWorldRoot = new Node3D { Name = "ExhibitionPlayWorld" };
             AddChild(_playWorldRoot);

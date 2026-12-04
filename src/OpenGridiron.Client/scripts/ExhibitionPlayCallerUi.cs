@@ -715,6 +715,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private bool CallerSheetShown => _callerPanel.Visible && !UiPanelFade.IsFadingOut(_callerPanel);
     /// <summary>Pre-snap bar is on screen and not fading out; its keys and focus follow this, not raw Visible.</summary>
     private bool PreSnapShown => _preSnapPanel.Visible && !UiPanelFade.IsFadingOut(_preSnapPanel);
+    /// <summary>Return strip is on screen and not fading out; controls follow this, not raw Visible.</summary>
+    private bool ReturnShown => _returnPanel.Visible && !UiPanelFade.IsFadingOut(_returnPanel);
     public PlayCallerCatalog Catalog => _catalog;
     public PlayCallerCategory ActiveCategory => _showingOffense ? _offenseCategory : _defenseCategory;
     public string ActiveSubFilter => GetCurrentSubFilter();
@@ -1465,20 +1467,22 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal bool IsReturnSelectionVisible => _returnPanel.Visible;
     internal ReturnVariant? SelectedReturnCallForCheck => _committedReturn;
     internal IReadOnlyList<string> ReturnCallLabelsForCheck =>
-        [.. _returnButtons.Where(static pair => pair.Value.IsVisibleInTree()).Select(static pair => pair.Value.Text)];
+        ReturnShown
+            ? [.. _returnButtons.Where(static pair => pair.Value.IsVisibleInTree()).Select(static pair => pair.Value.Text)]
+            : [];
 
     internal bool HasReturnCallControlForCheck(ReturnVariant variant) =>
-        _returnButtons.TryGetValue(variant, out Button? button) && button.IsVisibleInTree();
+        ReturnShown && _returnButtons.TryGetValue(variant, out Button? button) && button.IsVisibleInTree();
 
     internal bool ActivateReturnCallControlForCheck(ReturnVariant variant) =>
-        _returnButtons.TryGetValue(variant, out Button? button) && !button.Disabled &&
+        ReturnShown && _returnButtons.TryGetValue(variant, out Button? button) && !button.Disabled &&
         PressPreSnapControlForCheck(button);
 
-    internal bool HasStrengthControlForCheck => _preSnapStrengthButton is { } button && button.IsVisibleInTree();
-    internal bool HasPreSnapTimeoutForCheck => _preSnapTimeoutButton.IsVisibleInTree();
-    internal bool HasDefenderSwitchControlForCheck => _preSnapDefenderButton is { } button && button.IsVisibleInTree();
-    internal bool HasFlipControlForCheck => _preSnapFlipButton.IsVisibleInTree() && !_preSnapFlipButton.Disabled;
-    internal bool HasDefenderStepControlForCheck => _repositionButtons.Any(static button => button.IsVisibleInTree());
+    internal bool HasStrengthControlForCheck => PreSnapShown && _preSnapStrengthButton is { } button && button.IsVisibleInTree();
+    internal bool HasPreSnapTimeoutForCheck => PreSnapShown && _preSnapTimeoutButton.IsVisibleInTree();
+    internal bool HasDefenderSwitchControlForCheck => PreSnapShown && _preSnapDefenderButton is { } button && button.IsVisibleInTree();
+    internal bool HasFlipControlForCheck => PreSnapShown && _preSnapFlipButton.IsVisibleInTree() && !_preSnapFlipButton.Disabled;
+    internal bool HasDefenderStepControlForCheck => PreSnapShown && _repositionButtons.Any(static button => button.IsVisibleInTree());
     internal bool HasDefenderRepositionHintForCheck =>
         _preSnapRepositionLabel.Visible && !string.IsNullOrWhiteSpace(_preSnapRepositionLabel.Text);
     internal string DefenderRepositionHintForCheck => _preSnapRepositionLabel.Text;
@@ -1500,28 +1504,30 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal static void ResetSharedPreferencesForCheck() => PlayCallerPreferences.Shared.Reset();
 
     internal bool HasAudibleControlForCheck(string playId) =>
-        _audibleButtonsByPlay.TryGetValue(playId, out Button? button) && button.IsVisibleInTree();
+        PreSnapShown && _audibleButtonsByPlay.TryGetValue(playId, out Button? button) && button.IsVisibleInTree();
 
     internal bool ActivateAudibleControlForCheck(string playId) =>
-        _audibleButtonsByPlay.TryGetValue(playId, out Button? button) && PressPreSnapControlForCheck(button);
+        PreSnapShown && _audibleButtonsByPlay.TryGetValue(playId, out Button? button) && PressPreSnapControlForCheck(button);
 
-    internal bool HasHotRouteControlForCheck => _hotRouteButtons.Any(static button => button.IsVisibleInTree());
+    internal bool HasHotRouteControlForCheck => PreSnapShown && _hotRouteButtons.Any(static button => button.IsVisibleInTree());
 
     internal string HotRouteControlTextForCheck =>
-        _hotRouteButtons.FirstOrDefault(static button => button.IsVisibleInTree())?.Text ?? string.Empty;
+        PreSnapShown ? _hotRouteButtons.FirstOrDefault(static button => button.IsVisibleInTree())?.Text ?? string.Empty : string.Empty;
 
     internal bool ActivateHotRouteControlForCheck() =>
-        PressPreSnapControlForCheck(_hotRouteButtons.FirstOrDefault(static button => button.IsVisibleInTree()));
+        PreSnapShown && PressPreSnapControlForCheck(_hotRouteButtons.FirstOrDefault(static button => button.IsVisibleInTree()));
 
     internal bool HasProtectionSlideControlForCheck(ProtectionSlide slide) =>
-        _slideButtons.TryGetValue(slide, out Button? button) && button.IsVisibleInTree();
+        PreSnapShown && _slideButtons.TryGetValue(slide, out Button? button) && button.IsVisibleInTree();
 
     internal bool ActivateProtectionSlideControlForCheck(ProtectionSlide slide) =>
-        _slideButtons.TryGetValue(slide, out Button? button) && PressPreSnapControlForCheck(button);
+        PreSnapShown && _slideButtons.TryGetValue(slide, out Button? button) && PressPreSnapControlForCheck(button);
 
     private bool PressPreSnapControlForCheck(Button? button)
     {
-        if (_isSuspendedForPause || button is not { } target || !target.IsVisibleInTree())
+        if (_isSuspendedForPause || button is not { } target || !target.IsVisibleInTree() ||
+            (UiPanelFade.IsFadingOut(_preSnapPanel) && _preSnapPanel.IsAncestorOf(target)) ||
+            (UiPanelFade.IsFadingOut(_returnPanel) && _returnPanel.IsAncestorOf(target)))
         {
             return false;
         }
@@ -1710,7 +1716,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
 
         if (@event is InputEventKey { PhysicalKeycode: Key.T } &&
-            (_timeoutButton.IsVisibleInTree() || _preSnapTimeoutButton.IsVisibleInTree()))
+            ((CallerSheetShown && _timeoutButton.IsVisibleInTree()) ||
+             (PreSnapShown && _preSnapTimeoutButton.IsVisibleInTree())))
         {
             TimeoutRequested?.Invoke(_callingTeam);
             GetViewport()?.SetInputAsHandled();

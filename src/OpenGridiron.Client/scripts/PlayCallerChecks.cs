@@ -1176,7 +1176,10 @@ internal static class PlayCallerChecks
             int visitingTimeouts = snap.Score.AwayTimeouts;
             for (int remaining = snap.Score.HomeTimeouts; remaining > 0; remaining--)
             {
-                Require(caller.HasPreSnapTimeoutForCheck, "The defense must offer its remaining timeouts.");
+                bool hasTimeoutControl = controller.Match.Snapshot.Phase == ExhibitionPhase.PreSnap
+                    ? caller.HasPreSnapTimeoutForCheck
+                    : caller.IsTimeoutControlVisibleForCheck;
+                Require(hasTimeoutControl, "The defense must offer its remaining timeouts.");
                 caller.HandleInputForCheck(KeyPress(Key.T));
                 ExhibitionCommit timeout = controller.AdvanceOneAuthoritativeTick();
                 Require(timeout.After.Score.HomeTimeouts == remaining - 1 &&
@@ -1185,6 +1188,7 @@ internal static class PlayCallerChecks
             }
 
             Require(!caller.HasPreSnapTimeoutForCheck &&
+                    !caller.IsTimeoutControlVisibleForCheck &&
                     !controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.CallTimeout),
                 "Both the control and the authority must refuse a timeout when the defense has none left.");
         }
