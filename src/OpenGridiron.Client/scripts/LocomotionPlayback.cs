@@ -22,9 +22,11 @@ internal sealed class LocomotionPlayback
     };
 
     private static readonly float[] ForwardStance = [0.58f, 0.36f, 0.28f, 0.22f];
-    // Stride cadence limits, in cycles (two steps) per second.
-    private const float MinimumCadence = 0.55f;
+    // Cycles (two steps) per second. A near-stationary turn still needs steps around the body.
+    private const float SpinCadence = 0.55f;
     private const float MaximumCadence = 2.6f;
+    // Normalized phase at which the left foot is under the hips in the slow forward gaits (mid-stance of the walk).
+    private const double LeftMidStancePhase = 0.27;
     private readonly Node3D model;
     private readonly AnimationPlayer player;
     private readonly IReadOnlyDictionary<string, StringName> clips;
@@ -152,12 +154,21 @@ internal sealed class LocomotionPlayback
             bool matchPhase = !snap && wasPlaying && nominalSpeed > 0 && current is not null &&
                 NominalSpeeds.TryGetValue(current, out float outgoingSpeed) && outgoingSpeed > 0;
             double phase = matchPhase ? player.CurrentAnimationPosition / player.CurrentAnimationLength : 0;
+            bool start = !snap && wasPlaying && IsForwardGait(gait) && current == "Idle";
+            if (start)
+            {
+                // Stepping off from a stand: the foot that stands closest to where the gait draws it stays planted
+                // at mid-stance and the other takes the first step, instead of the cycle opening on a heel strike
+                // half a stride ahead of a planted foot.
+                phase = LeftMidStancePhase + (_feet?.LeftFootDisplaced == true ? 0.5 : 0);
+            }
+
             double blend = snap ? 0 : CrossfadeSeconds(current, gait);
             _fadeSeconds = Math.Max(blend, 0.05);
             player.Play(animation, blend);
             _feet?.NotifyGaitTransition(snap);
             _feet?.SetGait(gait);
-            if (matchPhase)
+            if (matchPhase || start)
             {
                 player.Seek(phase * player.CurrentAnimationLength, update: false);
             }
@@ -173,9 +184,9 @@ internal sealed class LocomotionPlayback
         if (forward)
         {
             // Blend neighbouring gaits by speed and step at the cadence that makes the blended stride match the
-            // ground speed, so stride length and cadence both change smoothly instead of jumping at thresholds.
+            // ground speed, including walking away from a stop. Only a fast turn needs a minimum cadence.
             float cadence = Mathf.Clamp(GaitBlendModifier.Blend(rigSpeed, _forwardSpeeds, _forwardStrides, _weights),
-                MinimumCadence, MaximumCadence);
+                MathF.Abs(motion.YawRateRadiansPerSecond) > 2f ? SpinCadence : 0f, MaximumCadence);
             float stance = 0;
             for (int i = 0; i < _weights.Length; i++)
             {
@@ -235,7 +246,9 @@ internal sealed class LocomotionPlayback
         // The plant is in place: start it only once the rest of the stop fits under the set feet. Until then the
         // gait keeps stepping while it slows, and a cut that keeps its speed steps through without planting.
         float stoppingDistance = rigSpeed * rigSpeed / (2 * -motion.SpeedChangePerSecond);
-        if (stoppingDistance > PlantReachMeters)
+        // The authored plant steps into the stop with the left foot, half a stride ahead; a left cleat still on the
+        // turf would be dragged through that step, so keep stepping until it lifts.
+        if (stoppingDistance > PlantReachMeters || _feet?.LeftFootPlanted == true)
         {
             return false;
         }

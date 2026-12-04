@@ -237,10 +237,24 @@ internal static class SpecialTeamsChecks
                 kick: new KickIntent(KickKind.FieldGoal, 0.95f, 0f, 0.56f)), "The field-goal kick must be admitted.");
 
             controller.AdvanceOneTickPresentingForCheck();
+            bool checkedSpot = false;
             for (int tick = 0; tick < 420 && controller.Match.Snapshot.Phase == ExhibitionPhase.LivePlay; tick++)
             {
                 controller.StepKickPresentationForCheck(StepSeconds);
+                if (!checkedSpot && controller.KickPresentationForCheck is { } holding &&
+                    holding.LiveSnapshotForCheck is { Phase: KickLivePhase.Setup, ElapsedTicks: >= 60 } setup)
+                {
+                    Vector3 spot = PracticeField.Point(setup.Ball.PositionMeters) with { Y = 0 };
+                    Vector3 drawn = holding.BallPositionForCheck;
+                    float groundGap = (drawn with { Y = 0 }).DistanceTo(spot);
+                    Require(groundGap < 0.001f && holding.StrikePoint is { } strike && strike.DistanceTo(drawn) < 0.001f,
+                        "The held ball and the kicker's target must share the committed spot.");
+                    GD.Print(FormattableString.Invariant($"OPENGRIDIRON_PLACE_SPOT_OK ground_gap_m={groundGap:F3}"));
+                    checkedSpot = true;
+                }
             }
+
+            Require(checkedSpot, "The field-goal fixture must reach the hold before the strike.");
 
             ExhibitionSnapshot whistle = controller.Match.Snapshot;
             Require(whistle.KickLive?.Outcome?.ResultKind == KickResultKind.Good &&
@@ -696,7 +710,7 @@ internal static class SpecialTeamsChecks
         }
     }
 
-    /// <summary>The holder kneels 0.70 m right of and 0.15 m behind the spot with the ball point-down under his hand.</summary>
+    /// <summary>The holder's glove reaches the point-down ball from the committed kneeling alignment.</summary>
     private static void CheckHolder(Node3D scene, int direction)
     {
         Quaternion hold = ExhibitionKickPresentation.HoldRotation(direction);
@@ -709,7 +723,7 @@ internal static class SpecialTeamsChecks
         Require(laces.Dot(aim) > 0.9f, "The held ball's laces must face the goal.");
 
         double heading = direction > 0 ? 0 : -Math.PI;
-        var spot = new FieldPoint(0, -direction * ExhibitionKickPresentation.HoldTowardHolderMeters, 0);
+        var spot = new FieldPoint(0, 0, 0);
         var holderAt = new FieldPoint(-direction * 0.15f, -direction * 0.70f, 0);
         var pose = new PlayerSnapshot(new EntityId(2), new PlayerId(2), new TeamId(1), holderAt, default, heading);
         var actor = new ContactActor(scene, pose, Colors.White, allowRig: true, 1.80f, 0.30f, "H");
@@ -718,10 +732,11 @@ internal static class SpecialTeamsChecks
             Require(actor.HasRig, "The holder check needs the rigged athlete.");
             actor.UpdatePose(pose, pose, 1);
             actor.SetSpecialStance(ContactAnimationPlan.HolderKneel);
+            actor.SetSpecialHoldTip(ExhibitionKickPresentation.HoldTip(spot, direction));
             actor.UpdateMotion(PracticeMotion.From(pose, pose, StepSeconds, LocomotionProfiles.WideReceiver), snap: true);
             actor.PlaySpecialTeamsAction(ContactAnimationPlan.HolderPlace, 50f / 60f);
             var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
-            var skeleton = (Skeleton3D)actor.Root.FindChildren("*", "Skeleton3D", owned: false).Single();
+            PlayerHands hands = actor.Hands ?? throw new InvalidOperationException("The holder needs rigged hands.");
             for (int step = 0; step < 8; step++)
             {
                 // Past the 0.06 s blend into the hold.
@@ -729,17 +744,17 @@ internal static class SpecialTeamsChecks
                 player.Advance(StepSeconds);
             }
 
-            int hand = skeleton.FindBone("HandSocket.L");
-            Require(hand >= 0, "The rig must expose HandSocket.L.");
-            Vector3 handWorld = skeleton.GlobalTransform * skeleton.GetBoneGlobalPose(hand).Origin;
+            // This synchronous fixture does not run a scene frame. Evaluate the hand modifier after the clip.
+            hands._ProcessModificationWithDelta(StepSeconds);
             Vector3 center = PracticeField.Point(spot) + Vector3.Up * 0.14f * MathF.Cos(ExhibitionKickPresentation.HoldTiltRadians);
             Vector3 top = center + along * 0.14f;
-            float gap = handWorld.DistanceTo(top);
+            float palmGap = hands.Palm(right: false).DistanceTo(top);
+            float fingerGap = hands.HoldFingertip.DistanceTo(top);
             string side = direction > 0 ? "+x" : "-x";
             GD.Print(FormattableString.Invariant(
-                $"OPENGRIDIRON_KICK_POSE holder{side}: clip={actor.PlayingClip} hand-to-ball-top={gap:F3} hand={handWorld} top={top} root={actor.Root.Position}"));
-            // HandSocket.L is mid-palm; the fingertip reaches about 0.12 m further down onto the point of the ball.
-            Require(gap < 0.13f, $"The holder's hand must be on the held ball (gap {gap:F3} m, clip {actor.PlayingClip}).");
+                $"OPENGRIDIRON_KICK_POSE holder{side}: clip={actor.PlayingClip} palm_gap_m={palmGap:F3} fingertip_gap_m={fingerGap:F3}"));
+            Require(palmGap <= 0.12f && fingerGap <= 0.025f,
+                $"The holder's glove must reach the ball tip (palm {palmGap:F3} m, fingertip {fingerGap:F3} m).");
         }
         finally
         {

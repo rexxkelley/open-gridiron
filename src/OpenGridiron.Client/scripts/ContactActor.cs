@@ -1120,6 +1120,14 @@ internal sealed class ContactActor
     /// </summary>
     public void SetSpecialStance(string? clip) => _specialStance = clip;
 
+    public void SetSpecialHoldTip(Vector3 tip)
+    {
+        if (_rig is not null)
+        {
+            _rig.HoldTip = tip;
+        }
+    }
+
     public string? SpecialStance => _specialStance;
 
     /// <summary>Plays a special-teams action such as the hold or the long snap from its start.</summary>
@@ -1776,6 +1784,7 @@ internal sealed class ContactRig
     }
 
     public PlayerHands? Hands { get; }
+    public Vector3? HoldTip { get; set; }
     public BodyPolishModifier? BodyPolish { get; }
     public TackleRagdollModifier? Ragdoll { get; }
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
@@ -2371,6 +2380,7 @@ internal sealed class ContactRig
             return;
         }
 
+        Hands?.SetSpotHold(Playing is ContactAnimationPlan.HolderKneel or ContactAnimationPlan.HolderPlace ? HoldTip : null);
         _locomotion.AdvanceLean(delta);
         if (_ragdollFade > 0 && Ragdoll is { } fading)
         {

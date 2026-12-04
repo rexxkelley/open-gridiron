@@ -1890,7 +1890,7 @@ public sealed partial class ExhibitionController : Node3D
             _liveStrikeLeg = kicker is not null && _activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? actor)
                 ? ExhibitionKickLeg.Attach(actor.Root)
                 : null;
-            PresentLiveKickSpecialists(kind, kicker, live, attackSign);
+            PresentLiveKickSpecialists(kind, kicker, live, line, attackSign);
             ApplyCarriedKickStances(stances);
             _playWorldRoot?.Show();
             _playView?.SetPaused(false);
@@ -2154,7 +2154,8 @@ public sealed partial class ExhibitionController : Node3D
     /// or punter at the mark, the snapper (the kicking player nearest the ball) whipping it back, and for a place
     /// kick the holder (the deepest kicking player after the kicker) catching and spotting it. Kickoffs have none.
     /// </summary>
-    private void PresentLiveKickSpecialists(KickKind kind, PlayerSnapshot? kicker, KickLiveSnapshot live, int attackSign)
+    private void PresentLiveKickSpecialists(KickKind kind, PlayerSnapshot? kicker, KickLiveSnapshot live, float line,
+        int attackSign)
     {
         _liveKickSpecialists.Clear();
         _liveKickStriker = null;
@@ -2194,6 +2195,8 @@ public sealed partial class ExhibitionController : Node3D
         if (holder is not null && _activePlayActors.TryGetValue(holder.PlayerId, out ContactActor? holdActor))
         {
             holdActor.SetSpecialStance(ContactAnimationPlan.HolderKneel);
+            holdActor.SetSpecialHoldTip(ExhibitionKickPresentation.HoldTip(
+                ExhibitionKickPresentation.Origin(kind, line, attackSign), attackSign));
             holdActor.PlaySpecialTeamsAction(ContactAnimationPlan.HolderPlace, elapsed);
             _liveKickSpecialists.Add(holdActor);
         }

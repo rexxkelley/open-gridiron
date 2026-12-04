@@ -1307,14 +1307,9 @@ internal sealed class ExhibitionKickPresentation
     /// <summary>Place-kick hold: point down, top tilted back toward the kicker.</summary>
     internal const float HoldTiltRadians = 12f * MathF.PI / 180f;
 
-    /// <summary>
-    /// The HolderPlace clip sets the left wrist 0.15 m inside the 0.70 m spot (content/assets/source/m3/animation.py
-    /// HOLD_SPOT), so the fingertip, not the wrist, reaches the point of the ball there.
-    /// </summary>
-    internal const float HoldTowardHolderMeters = 0.15f;
-
     /// <summary>Half the football's length (content/assets/source/m2/build_football.py).</summary>
     private const float BallHalfLengthMeters = 0.14f;
+    private static readonly float HeldBallHeightMeters = BallHalfLengthMeters * MathF.Cos(HoldTiltRadians);
 
     // A punter catches the snap in front of the hands, then drops the ball onto the foot.
     private const float PuntHoldAheadMeters = 0.50f;
@@ -1393,10 +1388,7 @@ internal sealed class ExhibitionKickPresentation
             float down = Math.Clamp((0.55f - ball.Z) / 0.38f, 0f, 1f);
             down = Mathf.SmoothStep(0f, 1f, down);
             rotation = rotation.Slerp(HoldRotation(_direction), down);
-            ball.Z = Mathf.Lerp(ball.Z, BallHalfLengthMeters * MathF.Cos(HoldTiltRadians), down);
-            // The holder kneels on the kicker's right (simulation -Y when kicking toward +X); stand the ball under
-            // his fingertip rather than at the far edge of his reach.
-            ball.Y -= _direction * HoldTowardHolderMeters * down;
+            ball.Z = Mathf.Lerp(ball.Z, HeldBallHeightMeters, down);
             StrikePoint = PracticeField.Point(ball);
         }
         else if (current.Phase == KickLivePhase.Setup)
@@ -1446,6 +1438,9 @@ internal sealed class ExhibitionKickPresentation
         Vector3 laces = (aim * MathF.Cos(HoldTiltRadians) + Vector3.Up * MathF.Sin(HoldTiltRadians)).Normalized();
         return new Basis(along, laces, along.Cross(laces)).GetRotationQuaternion();
     }
+
+    internal static Vector3 HoldTip(FieldPoint spot, int direction) =>
+        PracticeField.Point(spot with { Z = HeldBallHeightMeters }) + HoldRotation(direction) * Vector3.Right * BallHalfLengthMeters;
 
     private FieldPoint _puntStrike;
     private FieldPoint _liveLaunchBall;
@@ -1984,6 +1979,11 @@ internal sealed class ExhibitionKickPresentation
         actor.UpdatePose(pose, pose, 1);
         actor.UpdateMotion(motion, snap);
         actor.SetSpecialStance(SpecialStance(i));
+        if (i == 1 && _kind is KickKind.FieldGoal or KickKind.ExtraPoint)
+        {
+            actor.SetSpecialHoldTip(HoldTip(Origin(_kind, _line, _direction), _direction));
+        }
+
         if (_kick is not null && !IsTee(_kind))
         {
             // The scripted snap leaves the line at 0.08 s and reaches the holder's hands at 0.46 s; the hold clip

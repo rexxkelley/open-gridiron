@@ -24,7 +24,7 @@ All clips are in place at 60 FPS on the shared 19-joint rig. They are authored i
 | `CelebrateTeam` | 1.8 s | No | Hop 29, Pump 70 | Teammates hop with both arms up, then two fist pumps. |
 | `Dejected` | 3.0 s | Yes | Set 1 | Hands on hips, head hung, three heavy breaths and a weight shift onto one leg. |
 
-The holder's pose follows the live field-goal alignment in `LiveKickPlay.PlaceKick`. The holder is 0.70 m to the right of the spot and 0.15 m behind it, and the right-footed kicker comes from the left. The spot is just out of reach of a kneeling arm at that distance (0.05 m short), so the left wrist stops above it instead of on the turf.
+The holder's pose follows the live field-goal alignment in `LiveKickPlay.PlaceKick`. The holder is 0.70 m to the right of the spot and 0.15 m behind it, and the right-footed kicker comes from the left. A two-bone shoulder and elbow solve aligns the left glove's fingertip to the top of the ball in the kneel and hold. The authored catch takes over as the hands rise for the snap. The ball and the kicker's strike target share the committed horizontal spot.
 
 ## Client wiring
 
