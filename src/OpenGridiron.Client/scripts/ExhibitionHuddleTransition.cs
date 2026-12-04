@@ -9,28 +9,64 @@ namespace OpenGridiron.Client;
 /// <summary>Samples an independent set of actor poses between two formations.</summary>
 /// <param name="carryStartVelocity">Each player leaves <paramref name="start"/> at his published velocity (a
 /// Hermite start tangent) instead of from rest, so an after-play walk flows into the huddle jog.</param>
-internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnapshot end, float duration,
-    Transform3D startCamera, bool breaking, bool carryStartVelocity = false)
+internal sealed class ExhibitionHuddleTransition
 {
+    private const float MaxSpeedMetersPerSecond = 9f;
+    private readonly MatchSnapshot _start;
+    private readonly MatchSnapshot _end;
+    private readonly FieldPoint[] _carry;
+    private readonly float[] _travelTimes;
+    private readonly float _duration;
     private float _elapsed;
 
-    public bool Breaking { get; } = breaking;
-    public float Progress => Math.Clamp(_elapsed / duration, 0, 1);
+    public ExhibitionHuddleTransition(MatchSnapshot start, MatchSnapshot end, float duration,
+        Transform3D startCamera, bool breaking, bool carryStartVelocity = false)
+    {
+        _start = start;
+        _end = end;
+        StartCamera = startCamera;
+        Breaking = breaking;
+        _carry = new FieldPoint[end.Players.Count];
+        _travelTimes = new float[end.Players.Count];
+        _duration = duration;
+        for (int i = 0; i < _travelTimes.Length; i++)
+        {
+            float distance = FieldPoint.Distance(start.Players[i].PositionMeters, end.Players[i].PositionMeters);
+            FieldPoint carry = carryStartVelocity ? start.Players[i].VelocityMetersPerSecond with { Z = 0 } : default;
+            float speed = Math.Min(carry.Length(), MaxSpeedMetersPerSecond);
+            _carry[i] = speed > 0 ? FieldPoint.Normalize(carry) * speed : default;
+            // Smoothstep peaks at 1.5 times average speed. The Hermite carry derivative is positive
+            // in the first third (where its weight plus smoothstep's normalized speed is <= 1),
+            // and contributes at most one third of the carry speed in the remaining two thirds.
+            float minTime = 1.5f * distance / (MaxSpeedMetersPerSecond - speed / 3f);
+            float desiredTime = breaking ? duration : Math.Clamp(distance / 5f + 0.35f, 0.55f, duration);
+            _travelTimes[i] = Math.Max(minTime, desiredTime);
+            _duration = Math.Max(_duration, _travelTimes[i]);
+        }
+
+        if (breaking)
+        {
+            Array.Fill(_travelTimes, _duration);
+        }
+    }
+
+    public bool Breaking { get; }
+    public float Progress => Math.Clamp(_elapsed / _duration, 0, 1);
     public bool Complete => Progress >= 1;
-    public Transform3D StartCamera { get; } = startCamera;
+    public Transform3D StartCamera { get; }
 
     public void Advance(double seconds) => _elapsed += (float)seconds;
 
     public MatchSnapshot Sample()
     {
-        var players = new PlayerSnapshot[end.Players.Count];
+        var players = new PlayerSnapshot[_end.Players.Count];
         for (int i = 0; i < players.Length; i++)
         {
-            PlayerSnapshot from = start.Players[i];
-            PlayerSnapshot to = end.Players[i];
+            PlayerSnapshot from = _start.Players[i];
+            PlayerSnapshot to = _end.Players[i];
             FieldPoint path = to.PositionMeters - from.PositionMeters;
             // Nearby players settle first. Distant players use the full allotted walk-in.
-            float travelTime = Breaking ? duration : Math.Clamp(path.Length() / 5f + 0.35f, 0.55f, duration);
+            float travelTime = _travelTimes[i];
             float t = Math.Clamp(_elapsed / travelTime, 0, 1);
             if (t >= 1)
             {
@@ -44,7 +80,7 @@ internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnaps
             double heading = Mathf.LerpAngle((float)from.HeadingRadians, (float)travelHeading, intoStride);
             heading = FieldCoordinates.NormalizeHeadingRadians(
                 Mathf.LerpAngle((float)heading, (float)to.HeadingRadians, intoStance));
-            FieldPoint carry = carryStartVelocity ? from.VelocityMetersPerSecond with { Z = 0 } : FieldPoint.Zero;
+            FieldPoint carry = _carry[i];
             float lead = t * (1 - t) * (1 - t);
             players[i] = new PlayerSnapshot(to.EntityId, to.PlayerId, to.TeamId,
                 from.PositionMeters + path * Ease(t) + carry * (travelTime * lead),
@@ -52,7 +88,7 @@ internal sealed class ExhibitionHuddleTransition(MatchSnapshot start, MatchSnaps
         }
 
         // A nonzero visual tick avoids the practice view's tick-zero line stance during the jog.
-        return new MatchSnapshot(end.MatchId, new SimulationTick(1), players);
+        return new MatchSnapshot(_end.MatchId, new SimulationTick(1), players);
     }
 
     public static float Ease(float t) => t * t * (3 - 2 * t);

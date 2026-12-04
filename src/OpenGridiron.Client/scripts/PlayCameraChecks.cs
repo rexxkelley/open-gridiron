@@ -26,12 +26,40 @@ internal static class PlayCameraChecks
         CheckBehindOffenseFramingAndPullback();
         CheckTightenedLiveFraming();
         CheckStableBetweenPlayFraming();
+        CheckOverviewGlide();
         CheckPassTrackingThroughCatchWindowAndDeadBall();
         CheckTurnoverInterceptionAndFumbleRecovery();
         CheckTurnoverImmediateTackleAndPenaltyReset();
         CheckTurnoverCameraRelativeInputContinuity();
         CheckCutawayTriggersAndFraming();
         GD.Print("OPENGRIDIRON_CAMERA_CHECKS_OK behind_offense=True pullback=True stable_between_play=True pass_tracking=True turnover_reorientation=True cutaway_framing=True");
+    }
+
+    private static void CheckOverviewGlide()
+    {
+        var down = new DownDistanceState(1, 10, 15, 25, false, -1, false, false);
+        Transform3D penalty = ExhibitionHuddleTransition.CameraAt(down, 8f);
+        Transform3D stadium = new Transform3D(Basis.Identity, new Vector3(0, 34, 44))
+            .LookingAt(Vector3.Zero, Vector3.Up);
+        Transform3D shot = new Transform3D(Basis.Identity, new Vector3(-49, 2, -18))
+            .LookingAt(new Vector3(-45, 0, -15), Vector3.Up);
+        float peak = 0;
+        foreach (Transform3D target in new[] { penalty, stadium, penalty, stadium })
+        {
+            for (int frame = 0; frame < 300 && !shot.IsEqualApprox(target); frame++)
+            {
+                Transform3D next = ExhibitionController.StepOverviewCamera(shot, target, StepDt);
+                float step = shot.Origin.DistanceTo(next.Origin);
+                float turn = shot.Basis.GetRotationQuaternion().AngleTo(next.Basis.GetRotationQuaternion());
+                Require(step <= 0.601f && turn <= 0.054f, "The overview must glide without a camera cut.");
+                peak = Math.Max(peak, step);
+                shot = next;
+            }
+
+            Require(shot.IsEqualApprox(target), "The overview glide must arrive at its target.");
+        }
+
+        GD.Print(string.Create(CultureInfo.InvariantCulture, $"OPENGRIDIRON_OVERVIEW_GLIDE_OK peak_step_m={peak:F3}"));
     }
 
     /// <summary>GF-15: only scores, turnovers and 20+ yard gains cut away; the lens is low, close and in bounds.</summary>

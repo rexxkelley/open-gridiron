@@ -38,6 +38,7 @@ internal static class AfterPlayChecks
         CheckTurnoverAndReactions(host);
         CheckPositionBodyTypes(host);
         CheckExhibitionHandOff(host);
+        CheckExhibitionHandOff(host, snapOnly: true);
     }
 
     private static void CheckGroundedPassBounce()
@@ -603,9 +604,39 @@ internal static class AfterPlayChecks
         carry.Advance(3);
         Require(carry.Complete && carry.Sample().Players.SequenceEqual(target.Players),
             "The huddle jog must still land exactly on the huddle.");
+
+        MatchSnapshot distant = Whistle(static (_, p) => With(p,
+            position: p.PositionMeters + new FieldPoint(98, 12, 0), velocity: FieldPoint.Zero));
+        float gatherSpeed = CheckTransitionSpeed(new ExhibitionHuddleTransition(walking, distant, 3f,
+            Transform3D.Identity, breaking: false, carryStartVelocity: true));
+        float breakSpeed = CheckTransitionSpeed(new ExhibitionHuddleTransition(walking, target, 0.35f,
+            Transform3D.Identity, breaking: true, carryStartVelocity: true));
+        GD.Print(string.Create(CultureInfo.InvariantCulture,
+            $"OPENGRIDIRON_HUDDLE_SPEED_OK gather_mps={gatherSpeed:F3} break_mps={breakSpeed:F3}"));
     }
 
-    private static void CheckExhibitionHandOff(Node3D host)
+    private static float CheckTransitionSpeed(ExhibitionHuddleTransition transition)
+    {
+        float peak = 0;
+        MatchSnapshot previous = transition.Sample();
+        for (int frame = 0; frame < 1800 && !transition.Complete; frame++)
+        {
+            transition.Advance(Frame);
+            MatchSnapshot current = transition.Sample();
+            peak = Math.Max(peak, MaxPoseStep(previous, current) / Frame);
+            Require(current.Players.All(static p => Speed(p) <= 9.5f), "Huddle pose velocity exceeded the speed cap.");
+            previous = current;
+        }
+
+        Require(transition.Complete && peak <= 9.5f, $"Huddle positions must settle at a capped pace (peak={peak:F3} m/s).");
+        return peak;
+    }
+
+    private static float MaxPoseStep(MatchSnapshot previous, MatchSnapshot current) =>
+        previous.Players.Zip(current.Players).Max(static pair =>
+            FieldPoint.Distance(pair.First.PositionMeters, pair.Second.PositionMeters));
+
+    private static void CheckExhibitionHandOff(Node3D host, bool snapOnly = false)
     {
         TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
         var config = new ExhibitionConfig(
@@ -670,6 +701,7 @@ internal static class AfterPlayChecks
                     Speed(Pose(snap.ActivePlaySnapshot, scorer.Value)) > 2f)
                 {
                     VerifyScoringCatch(controller, afterPlay, scorer);
+                    VerifyTryKickoffHandOff(controller);
                     scoringCatch = true;
                     continue;
                 }
@@ -688,6 +720,11 @@ internal static class AfterPlayChecks
                 {
                     (rose, maxRootDrop) = VerifyPresentedAfterPlay(controller, afterPlay);
                     flowed = VerifyHandOffToHuddle(controller);
+                    if (flowed && snapOnly)
+                    {
+                        VerifyQueuedSnap(controller);
+                        return;
+                    }
                 }
                 else if (flowed && !keyboardSkip)
                 {
@@ -711,6 +748,52 @@ internal static class AfterPlayChecks
         {
             host.RemoveChild(controller);
             controller.QueueFree();
+        }
+    }
+
+    private static void VerifyQueuedSnap(ExhibitionController controller)
+    {
+        controller.PresentHuddleBreakForCheck = true;
+        try
+        {
+            // Finish the gather without advancing the seeded match or allowing the AI to choose early.
+            for (int frame = 0; frame < 240; frame++)
+            {
+                controller.PresentActivePlay(Frame);
+            }
+
+            for (int tick = 0; tick < 120 && !controller.IsHuddleBreakForCheck; tick++)
+            {
+                controller.AdvanceOneTickPresentingForCheck();
+            }
+
+            Require(controller.IsHuddleBreakForCheck && controller.HuddlePoseForCheck is not null,
+                "The seeded selection must start a huddle break.");
+            controller.PresentActivePlay(Frame);
+            MatchSnapshot previous = controller.HuddlePoseForCheck!;
+            Require(controller.TrySubmitGameCommand(controller.Match.Snapshot.Possession, ExhibitionCommandKind.Snap),
+                "The snap input should be queued during a break.");
+            ExhibitionCommit waiting = controller.AdvanceOneTickPresentingForCheck();
+            Require(waiting.After.Phase == ExhibitionPhase.PreSnap, "A queued snap must wait for the break.");
+            float peak = 0;
+            for (int frame = 0; frame < 240 && controller.IsHuddleBreakForCheck; frame++)
+            {
+                // Drive presentation separately so the AI's independently scheduled snap cannot mask this input.
+                controller.PresentActivePlay(Frame);
+                MatchSnapshot current = controller.HuddlePoseForCheck ?? waiting.After.ActivePlaySnapshot!;
+                peak = Math.Max(peak, MaxPoseStep(previous, current));
+                previous = current;
+            }
+
+            Require(!controller.IsHuddleBreakForCheck && peak <= 0.35f,
+                $"A mid-break snap must let the actors finish their paths (peak={peak:F3} m).");
+            Require(controller.AdvanceOneTickPresentingForCheck().After.Phase == ExhibitionPhase.LivePlay,
+                "The queued snap must reach authority on the first tick after the team is set.");
+            GD.Print(string.Create(CultureInfo.InvariantCulture, $"OPENGRIDIRON_QUEUED_SNAP_OK peak_step_m={peak:F3}"));
+        }
+        finally
+        {
+            controller.PresentHuddleBreakForCheck = false;
         }
     }
 
@@ -741,6 +824,59 @@ internal static class AfterPlayChecks
             "The scored play must celebrate through the try transition with the authoritative touchdown ruling.");
         GD.Print(string.Create(CultureInfo.InvariantCulture,
             $"OPENGRIDIRON_SCORE_FOLLOW_THROUGH_OK coast_m={carry:F2} settled_s={plan.ElapsedSeconds:F2}"));
+    }
+
+    private static void VerifyTryKickoffHandOff(ExhibitionController controller)
+    {
+        for (int frame = 0; frame < 360 && controller.Match.Snapshot.Phase != ExhibitionPhase.PlaySelection; frame++)
+        {
+            controller._Process(Frame);
+        }
+
+        ExhibitionSnapshot selection = controller.Match.Snapshot;
+        Require(selection.Phase == ExhibitionPhase.PlaySelection && selection.DownDistance.IsTryAttempt &&
+            controller.TrySubmitGameCommand(selection.Possession, ExhibitionCommandKind.SelectOffensePlay,
+                playId: "shotgun-inside-zone"), "The scoring fixture must call a scrimmage try.");
+        AfterPlayChoreography? tryPlan = null;
+        ExhibitionPhase? previousPhase = null;
+        var phases = new List<string>();
+        for (int frame = 0; frame < 1200; frame++)
+        {
+            if (controller.Match.Snapshot.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap or
+                ExhibitionPhase.LivePlay)
+            {
+                controller.AdvanceOneTickPresentingForCheck();
+            }
+            else
+            {
+                controller._Process(Frame);
+            }
+
+            ExhibitionSnapshot snap = controller.Match.Snapshot;
+            if (previousPhase != snap.Phase)
+            {
+                phases.Add($"{snap.Phase}/{snap.SelectedOffensePlayId}/{controller.AfterPlayForCheck?.Outcome}");
+                previousPhase = snap.Phase;
+            }
+
+            if (snap.Phase == ExhibitionPhase.DeadBall && snap.DownDistance.IsTryAttempt)
+            {
+                tryPlan = controller.AfterPlayForCheck;
+            }
+
+            if (snap is { Phase: ExhibitionPhase.BetweenPlays, DownDistance.IsKickoff: true })
+            {
+                Require(tryPlan is not null && controller.AfterPlayForCheck == tryPlan,
+                    $"The committed kickoff must retain the scrimmage try's after-play ({string.Join(", ", phases)}).");
+                if (tryPlan!.Settled)
+                {
+                    GD.Print("OPENGRIDIRON_TRY_KICKOFF_HANDOFF_OK after_play_settled=True");
+                    return;
+                }
+            }
+        }
+
+        throw new InvalidOperationException("The scrimmage try did not present through the kickoff ruling.");
     }
 
     private static void VerifyOutOfBoundsPass(ExhibitionController controller, AfterPlayChoreography plan)

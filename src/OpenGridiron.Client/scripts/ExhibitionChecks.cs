@@ -605,10 +605,17 @@ internal static class ExhibitionChecks
         var transition = new ExhibitionHuddleTransition(huddle, formation, 1.1f, Transform3D.Identity, breaking: true);
         Require(transition.Sample().Players.Select(static p => p.PositionMeters)
             .SequenceEqual(huddle.Players.Select(static p => p.PositionMeters)), "Break must start at huddle poses.");
-        transition.Advance(0.55);
-        Require(transition.Sample().Players.Any(static p => p.VelocityMetersPerSecond.Length() > 1),
-            "Break must provide locomotion velocities.");
-        transition.Advance(0.55);
+        bool jogged = false;
+        for (int frame = 0; frame < 360 && !transition.Complete; frame++)
+        {
+            transition.Advance(1.0 / 60);
+            IReadOnlyList<PlayerSnapshot> poses = transition.Sample().Players;
+            Require(poses.All(static p => p.VelocityMetersPerSecond.Length() <= 9.5f),
+                "Formation travel must stay within the huddle speed cap.");
+            jogged |= poses.Any(static p => p.VelocityMetersPerSecond.Length() > 1);
+        }
+
+        Require(jogged, "Break must provide locomotion velocities.");
         Require(transition.Complete && transition.Sample().Players.SequenceEqual(formation.Players) && formation.Tick.Value == 0,
             "Break must land exactly on the committed, unmodified tick-zero formation.");
 

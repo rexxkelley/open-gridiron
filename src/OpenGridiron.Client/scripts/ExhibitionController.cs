@@ -57,6 +57,10 @@ public sealed partial class ExhibitionController : Node3D
     private ExhibitionHuddleTransition? _huddle;
     private MatchSnapshot? _huddlePose;
     private TeamSide? _huddlePoseOffense;
+    private (MatchId Match, int Play, TeamSide Team)? _queuedSnap;
+    private (Transform3D Transform, float Fov)? _overviewTarget;
+    private ColorRect? _sceneFade;
+    private Tween? _sceneFadeTween;
     // After the whistle: presentation-only choreography seeded from the last committed play snapshot. It is
     // discarded when the huddle gather or the next committed pre-snap snapshot takes over.
     private AfterPlayChoreography? _afterPlay;
@@ -293,6 +297,8 @@ public sealed partial class ExhibitionController : Node3D
     internal MatchSnapshot? AfterPlayPoseForCheck => _afterPlayPose;
     internal Vector3? BallVisualPositionForCheck => _playView?.BallVisualPosition;
     internal bool IsHuddleGatherForCheck => _huddle is { Breaking: false };
+    internal bool IsHuddleBreakForCheck => _huddle is { Breaking: true };
+    internal bool PresentHuddleBreakForCheck { get; set; }
     internal MatchSnapshot? HuddlePoseForCheck => _huddlePose;
     internal bool IsAfterPlayCameraGlideForCheck => _afterPlayCameraGlideStart >= 0;
     internal float FinishSecondsForCheck => _finishSeconds;
@@ -385,7 +391,8 @@ public sealed partial class ExhibitionController : Node3D
         // Pause automatic ticking while waiting on human modal/menu choices (play clock still ticks in PlaySelection/PreSnap!).
         bool holdForModal = snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final ||
             (snap.Phase is ExhibitionPhase.CoinToss or ExhibitionPhase.OvertimeCoinToss &&
-             ControlOf(TeamSide.Away) == ControlMode.Human);
+             (ControlOf(TeamSide.Away) == ControlMode.Human ||
+              _overviewTarget is not null && snap.Phase == ExhibitionPhase.OvertimeCoinToss));
 
         if (!holdForModal)
         {
@@ -541,6 +548,17 @@ public sealed partial class ExhibitionController : Node3D
     private ExhibitionCommit AdvanceOneAuthoritativeTick(bool presentTransitions)
     {
         ExhibitionSnapshot before = _bundle.Match.Snapshot;
+        if (_queuedSnap is { } queued && _huddle is not { Breaking: true })
+        {
+            // A pre-snap adjustment may already own this tick's command slot.
+            if (queued != (before.MatchId, before.PlayNumber, before.Possession) ||
+                before.Phase != ExhibitionPhase.PreSnap ||
+                TrySubmitGameCommand(queued.Team, ExhibitionCommandKind.Snap))
+            {
+                _queuedSnap = null;
+            }
+        }
+
         if (before.KickLive is { } liveKick)
         {
             SubmitLiveKickInputs(before, liveKick);
@@ -574,6 +592,13 @@ public sealed partial class ExhibitionController : Node3D
         ReturnVariant? returnCall = null)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        if (kind == ExhibitionCommandKind.Snap && _huddle is { Breaking: true } &&
+            snap.Phase == ExhibitionPhase.PreSnap && team == snap.Possession)
+        {
+            _queuedSnap = (snap.MatchId, snap.PlayNumber, team);
+            return true;
+        }
+
         long nextSeq = checked(_gameCommandSeq[(int)team] + 1);
         var command = new ExhibitionCommand(
             SchemaVersion: 1,
@@ -602,14 +627,10 @@ public sealed partial class ExhibitionController : Node3D
         if (_bundle.Match.Submit(team, command))
         {
             _gameCommandSeq[(int)team] = nextSeq;
-            if (kind is ExhibitionCommandKind.Snap or ExhibitionCommandKind.Audible)
-            {
-                FinishHuddleBreak();
-            }
-
             if (kind == ExhibitionCommandKind.Snap)
             {
                 _hud.HideBanner();
+                _playView?.OnSnapAudio();
             }
 
             return true;
@@ -703,7 +724,6 @@ public sealed partial class ExhibitionController : Node3D
             {
                 _hud.ShowBanner("HOT ROUTE!", FormattableString.Invariant($"P{option.Slot + 1} {option.Route}"),
                     new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
-                FinishHuddleBreak();
             }
         };
 
@@ -715,17 +735,12 @@ public sealed partial class ExhibitionController : Node3D
             {
                 _hud.ShowBanner("PROTECTION SLIDE", slide.ToString().ToUpperInvariant(),
                     new Color(TeamFor(snap.Possession).PrimaryColorHex), 1.2);
-                FinishHuddleBreak();
             }
         };
 
         _playCaller.ManualMotionRequested += motion =>
         {
-            if (TrySubmitGameCommand(_bundle.Match.Snapshot.Possession, ExhibitionCommandKind.ManualMotion,
-                motion: motion))
-            {
-                FinishHuddleBreak();
-            }
+            TrySubmitGameCommand(_bundle.Match.Snapshot.Possession, ExhibitionCommandKind.ManualMotion, motion: motion);
         };
 
         _playCaller.ReturnCallRequested += call =>
@@ -802,10 +817,7 @@ public sealed partial class ExhibitionController : Node3D
             ExhibitionSnapshot snap = _bundle.Match.Snapshot;
             if (snap.Phase == ExhibitionPhase.PreSnap && ControlOf(snap.Possession) == ControlMode.Human)
             {
-                if (TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.Snap))
-                {
-                    _playView?.OnSnapAudio();
-                }
+                TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.Snap);
             }
         };
 
@@ -1012,9 +1024,24 @@ public sealed partial class ExhibitionController : Node3D
             BeginAfterPlayCameraGlide(after);
         }
 
+        bool returnedToCallerForTimeout = commit.Before.Phase == ExhibitionPhase.PreSnap &&
+            after.Phase == ExhibitionPhase.PlaySelection &&
+            commit.Events.Any(static ev => ev.Kind == ExhibitionEventKind.TimeoutCalled);
         if (after.Phase != ExhibitionPhase.PreSnap)
         {
-            FinishHuddleBreak();
+            _queuedSnap = null;
+            if (after.Phase == ExhibitionPhase.LivePlay && _huddle is { Breaking: true, Complete: false })
+            {
+                // An authoritative AI snap can beat a long reform. Hide the handoff to live actors.
+                HideSceneReset();
+                FinishHuddleBreak();
+            }
+            else if (_huddle is { Breaking: true } && !returnedToCallerForTimeout)
+            {
+                _huddle = null;
+                _huddlePose = null;
+                _huddlePoseOffense = null;
+            }
         }
 
         if (_skipFinishBannerHold || !presentTransitions)
@@ -1023,7 +1050,10 @@ public sealed partial class ExhibitionController : Node3D
             _skipFinishBannerHold = false;
         }
 
-        if (after.ActivePlaySnapshot is { } activeSnap)
+        // The ruling may change possession while still publishing the old play's runner.
+        // That snapshot belongs to the whistle actors until the next formation is committed.
+        if (after.ActivePlaySnapshot is { } activeSnap &&
+            after.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall)
         {
             EnsurePlayViewBound(after, activeSnap);
         }
@@ -1063,27 +1093,33 @@ public sealed partial class ExhibitionController : Node3D
             PresentCommitReactions(commit);
         }
 
-        if (commit.Before.Phase == ExhibitionPhase.PreSnap && after.Phase == ExhibitionPhase.PlaySelection &&
-            commit.Events.Any(static ev => ev.Kind == ExhibitionEventKind.TimeoutCalled))
+        if (returnedToCallerForTimeout)
         {
             BeginTimeoutHuddle(presentTransitions);
         }
 
         if (presentTransitions && _pendingGather && after.Phase == ExhibitionPhase.PlaySelection && !after.DownDistance.IsKickoff)
         {
-            BeginHuddleGather(after);
+            bool changedEnds = commit.Before.Phase == ExhibitionPhase.QuarterBreak &&
+                commit.Before.DownDistance.AttackSign != after.DownDistance.AttackSign;
+            BeginHuddleGather(after, changedEnds);
             _pendingGather = false;
         }
 
-        // A failed scrimmage try can schedule a kickoff while its dead pass is still falling.
-        bool finishingPassBeforeKickoff = after.Phase == ExhibitionPhase.BetweenPlays &&
-            _afterPlay is { Skipped: false, BallStillMoving: true };
+        // Keep the safety or try celebration (including a failed try's dead ball) through the ruling.
+        bool finishingBeforeKickoff = after.Phase == ExhibitionPhase.BetweenPlays;
         if (after.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
-            ExhibitionPhase.OvertimeCoinToss || after.DownDistance.IsKickoff && !finishingPassBeforeKickoff)
+            ExhibitionPhase.OvertimeCoinToss || after.DownDistance.IsKickoff && !finishingBeforeKickoff)
         {
             _pendingGather = false;
             _huddle = null;
             _huddlePose = null;
+            if (after.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
+                ExhibitionPhase.OvertimeCoinToss)
+            {
+                PositionOverviewCamera(after);
+            }
+
             DiscardAfterPlay();
         }
 
@@ -1100,7 +1136,7 @@ public sealed partial class ExhibitionController : Node3D
         _kickMeter.Close();
         _fourthDownResolvedPlay = -1;
         _lastUiStateKey = null;
-        FinishHuddleBreak();
+        _huddle = null;
         if (_kickPresentation is { Showing: true, Playing: false } kickView)
         {
             _huddlePose = kickView.CapturePoses();
@@ -1195,13 +1231,14 @@ public sealed partial class ExhibitionController : Node3D
             _fourthDownResolvedPlay = -1;
         }
 
-        if (snap.ActivePlaySnapshot is { } activeSnap)
+        if (snap.ActivePlaySnapshot is { } activeSnap &&
+            snap.Phase is ExhibitionPhase.PreSnap or ExhibitionPhase.LivePlay or ExhibitionPhase.DeadBall)
         {
             EnsurePlayViewBound(snap, activeSnap);
         }
         else if (!IsPresentingKick && PreviewKickKind(snap) is null && _huddle is null &&
                  snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
-                     ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak)
+                     ExhibitionPhase.OvertimeCoinToss or ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak)
         {
             PositionOverviewCamera(snap);
         }
@@ -2356,25 +2393,83 @@ public sealed partial class ExhibitionController : Node3D
 
         if (after.ActivePlaySnapshot is null && _huddle is null)
         {
-            PositionOverviewCamera(after);
+            PositionOverviewCamera(after, cutFromKick: true);
         }
     }
 
-    private void PositionOverviewCamera(ExhibitionSnapshot snap)
+    private void PositionOverviewCamera(ExhibitionSnapshot snap, bool cutFromKick = false)
     {
-        if (snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
-            ExhibitionPhase.OvertimeCoinToss)
+        bool stadium = snap.Phase is ExhibitionPhase.Halftime or ExhibitionPhase.Final or ExhibitionPhase.CoinToss or
+            ExhibitionPhase.OvertimeCoinToss or ExhibitionPhase.QuarterBreak;
+        Transform3D target = stadium
+            ? new Transform3D(Basis.Identity, new Vector3(0f, 34f, 44f)).LookingAt(Vector3.Zero, Vector3.Up)
+            : ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+        float fov = stadium ? 75f : ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+        if (cutFromKick && !stadium)
         {
-            _overviewCamera.Fov = 75f;
-            _overviewCamera.LookAtFromPosition(new Vector3(0f, 34f, 44f), Vector3.Zero, Vector3.Up);
-        }
-        else
-        {
-            _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+            _overviewTarget = null;
+            _overviewCamera.GlobalTransform = target;
+            _overviewCamera.Fov = fov;
+            _overviewCamera.MakeCurrent();
+            return;
         }
 
+        if (GetViewport().GetCamera3D() is { } current && current != _overviewCamera)
+        {
+            _overviewCamera.GlobalTransform = current.GlobalTransform;
+            _overviewCamera.Fov = current.Fov;
+        }
+
+        _cutaway.End();
+        _overviewTarget = (target, fov);
         _overviewCamera.MakeCurrent();
+    }
+
+    private void AdvanceOverviewCamera(double delta)
+    {
+        if (_overviewTarget is not { } target || !_overviewCamera.Current || _paused || delta <= 0)
+        {
+            return;
+        }
+
+        float seconds = (float)Math.Min(delta, 0.1);
+        _overviewCamera.GlobalTransform = StepOverviewCamera(_overviewCamera.GlobalTransform, target.Transform, seconds);
+        _overviewCamera.Fov = Mathf.MoveToward(_overviewCamera.Fov, target.Fov, 30f * seconds);
+        if (_overviewCamera.GlobalTransform.IsEqualApprox(target.Transform) && _overviewCamera.Fov == target.Fov)
+        {
+            _overviewTarget = null;
+        }
+    }
+
+    internal static Transform3D StepOverviewCamera(Transform3D from, Transform3D to, float seconds)
+    {
+        float distance = from.Origin.DistanceTo(to.Origin);
+        float radians = from.Basis.GetRotationQuaternion().AngleTo(to.Basis.GetRotationQuaternion());
+        float progress = Math.Min(1f, Math.Min(36f * seconds / Math.Max(distance, 0.001f),
+            Mathf.Pi * seconds / Math.Max(radians, 0.001f)));
+        return progress >= 1f ? to : from.InterpolateWith(to, progress);
+    }
+
+    private void HideSceneReset()
+    {
+        if (!_presentationEnabled)
+        {
+            return;
+        }
+
+        if (_sceneFade is null)
+        {
+            var layer = new CanvasLayer { Layer = 10 };
+            AddChild(layer);
+            _sceneFade = new ColorRect { MouseFilter = Control.MouseFilterEnum.Ignore };
+            layer.AddChild(_sceneFade);
+            _sceneFade.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        }
+
+        _sceneFade.Color = Colors.Black;
+        _sceneFadeTween?.Kill();
+        _sceneFadeTween = CreateTween();
+        _sceneFadeTween.TweenProperty(_sceneFade, "color:a", 0f, 0.18).SetDelay(0.05);
     }
 
     /// <summary>
@@ -2432,11 +2527,11 @@ public sealed partial class ExhibitionController : Node3D
             ? KickKind.ExtraPoint : null;
     }
 
-    private void BeginHuddleGather(ExhibitionSnapshot snap)
+    private void BeginHuddleGather(ExhibitionSnapshot snap, bool changedEnds)
     {
-        // A settled after-play hands its walking poses and velocities straight into the huddle jog. After a skip,
-        // downed players are stood up by the reset as before.
-        bool flowing = _huddlePose is null && _afterPlayPose is not null && _afterPlay is { Skipped: false, Settled: true };
+        bool cut = changedEnds || _afterPlay is { Skipped: true };
+        bool flowing = !cut && (_huddlePose is not null ||
+            _afterPlayPose is not null && _afterPlay is { Settled: true });
         MatchSnapshot? from = _huddlePose ?? _afterPlayPose ?? _currentPlaySnapshot;
         TeamSide? fromOffense = _huddlePoseOffense ?? _viewOffenseSide;
         DiscardAfterPlay();
@@ -2447,18 +2542,28 @@ public sealed partial class ExhibitionController : Node3D
 
         MatchSnapshot target = ExhibitionHuddleTransition.Gather(from, snap.DownDistance, fromOffense != snap.Possession,
             snap.BallSpotYMeters);
-        float distance = 0;
-        for (int i = 0; i < from.Players.Count; i++)
+        if (cut)
         {
-            distance = Math.Max(distance, FieldPosition.Distance(from.Players[i].PositionMeters, target.Players[i].PositionMeters));
+            HideSceneReset();
+            _overviewTarget = null;
+            _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+            _overviewCamera.MakeCurrent();
+        }
+        else
+        {
+            PositionOverviewCamera(snap);
         }
 
-        Transform3D stableCamera = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
-        _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-        _overviewCamera.GlobalTransform = stableCamera;
-        _overviewCamera.MakeCurrent();
+        // Changing ends transfers the scene while the screen is covered. There is no cross-field jog.
+        if (changedEnds)
+        {
+            from = target;
+        }
+
+        float distance = FarthestMove(from, target);
         _huddle = new ExhibitionHuddleTransition(from, target, Math.Clamp(distance / 6 + 0.35f, 1.1f, 3.0f),
-            stableCamera, breaking: false, carryStartVelocity: flowing);
+            _overviewCamera.GlobalTransform, breaking: false, carryStartVelocity: flowing);
         _huddlePose = _huddle.Sample();
         _huddlePoseOffense = fromOffense;
         if (!_gatherWithKickActors)
@@ -2492,8 +2597,8 @@ public sealed partial class ExhibitionController : Node3D
         bool possessionChanged = interception || recoveredBy is { } recoverer && recoverer.Value > offenseSlots;
         bool incomplete = Has(SimulationEventKind.PassReleased) && !Has(SimulationEventKind.CatchCompleted) &&
             !interception && recoveredBy is null;
-        // A flag can overturn a score, and a try has its own result presentation.
-        bool clearScore = commit.After.PendingPenalties.IsDefaultOrEmpty && !commit.Before.DownDistance.IsTryAttempt;
+        // A flag can overturn a score.
+        bool clearScore = commit.After.PendingPenalties.IsDefaultOrEmpty;
         PlayerId? scorer = clearScore ? Last(SimulationEventKind.Touchdown) : null;
         AfterPlayOutcome outcome = scorer is not null ? AfterPlayOutcome.Touchdown
             : clearScore && Has(SimulationEventKind.Safety) ? AfterPlayOutcome.Safety
@@ -2644,7 +2749,8 @@ public sealed partial class ExhibitionController : Node3D
         view.Present(previous, current, 1, _motions, _paused, CommandRejection.None, string.Empty);
         ApplyPlayActorCues(snap, current);
         view.TrackCamera(seconds, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
-        if (!_presentationEnabled || _cutaway.Present(!afterPlay.Skipped && _cutaway.Subject is { } subject &&
+        if (snap.Phase is ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak ||
+            !_presentationEnabled || _cutaway.Present(!afterPlay.Skipped && _cutaway.Subject is { } subject &&
                 _activePlayActors.TryGetValue(subject, out ContactActor? subjectActor) ? subjectActor.Root.GlobalPosition : null,
                 seconds, view.Camera))
         {
@@ -2772,14 +2878,15 @@ public sealed partial class ExhibitionController : Node3D
 
         // An audible, flip or strength call on the same down re-forms the unit already standing at the line: walk
         // the players from the formation on screen to the new one rather than resetting them onto it.
-        MatchSnapshot? reform = _presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap && _playView is not null &&
+        bool presentBreak = _presentationEnabled || PresentHuddleBreakForCheck;
+        MatchSnapshot? reform = presentBreak && snap.Phase == ExhibitionPhase.PreSnap && _playView is not null &&
             _viewOffenseSide == snap.Possession && _boundPreSnapPlayNumber == snap.PlayNumber &&
             _afterPlay is null && _huddle is null or { Breaking: true } && activeSnap.Players.Count == 22
                 ? (_huddle is { Breaking: true } ? _huddlePose : _currentPlaySnapshot) is { Players.Count: 22 } shown
                     ? ExhibitionHuddleTransition.WithFormationRoster(shown, activeSnap, rolesSwapped: false)
                     : null
                 : null;
-        if (reform is not null && FarthestMove(reform, activeSnap) < 0.05f)
+        if (_huddle is not { Breaking: true } && reform is not null && FarthestMove(reform, activeSnap) < 0.05f)
         {
             reform = null; // a hot route or slide moves nobody; keep the pre-snap view as it is
         }
@@ -2844,10 +2951,15 @@ public sealed partial class ExhibitionController : Node3D
         bool carryBreakVelocity = _huddlePose is not null || _afterPlay is { Skipped: false, Settled: true };
         MatchSnapshot? fromHuddle = _huddlePose ?? (_afterPlay is not null ? _afterPlayPose : null);
         TeamSide? fromOffense = _huddlePose is not null ? _huddlePoseOffense : _viewOffenseSide;
-        MatchSnapshot? breakStart = reform ?? (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap &&
+        MatchSnapshot? breakStart = reform ?? (presentBreak && snap.Phase == ExhibitionPhase.PreSnap &&
             fromHuddle is { Players.Count: 22 } && activeSnap.Players.Count == 22
             ? ExhibitionHuddleTransition.WithFormationRoster(fromHuddle, activeSnap, fromOffense != snap.Possession)
             : null);
+        if (breakStart is not null && _afterPlay is { Skipped: true })
+        {
+            HideSceneReset();
+        }
+
         DiscardAfterPlay();
 
         // Rebuild PlayView when possession flips so offense/defense uniform colors always match the teams!
@@ -2923,9 +3035,9 @@ public sealed partial class ExhibitionController : Node3D
             _kickPresentation?.Hide();
             _playWorldRoot?.Show();
             _gatherWithKickActors = false;
-            Transform3D breakStartCamera = reform is not null
-                ? _playView.Camera.GlobalTransform
-                : ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+            Camera3D camera = GetViewport().GetCamera3D() ?? _overviewCamera;
+            Transform3D breakStartCamera = camera.GlobalTransform;
+            _overviewTarget = null;
             float breakDuration = reform is not null
                 ? ReformSeconds(start, activeSnap)
                 : ExhibitionHuddleTransition.BreakDurationSeconds(snap.PlayClock, ExhibitionMatch.TickRateHz);
@@ -2933,13 +3045,19 @@ public sealed partial class ExhibitionController : Node3D
                 breaking: true, carryStartVelocity: carryBreakVelocity);
             _huddlePose = start;
             _huddlePoseOffense = snap.Possession;
-            _overviewCamera.Fov = reform is not null ? _playView.Camera.Fov : ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+            _overviewCamera.Fov = camera.Fov;
             _overviewCamera.GlobalTransform = breakStartCamera;
             _overviewCamera.MakeCurrent();
         }
-        else if (_presentationEnabled && snap.Phase == ExhibitionPhase.PreSnap)
+        else if (snap.Phase == ExhibitionPhase.PreSnap)
         {
-            _playView.Camera.MakeCurrent();
+            _huddle = null;
+            _huddlePose = null;
+            _huddlePoseOffense = null;
+            if (_presentationEnabled)
+            {
+                _playView.Camera.MakeCurrent();
+            }
         }
 
         PresentActivePlay(0.016);
@@ -2972,6 +3090,7 @@ public sealed partial class ExhibitionController : Node3D
     internal void PresentActivePlay(double delta)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        AdvanceOverviewCamera(delta);
         _officials.Sync(snap, _currentPlaySnapshot, _paused ? 0 : delta);
         if (_presentationEnabled)
         {
@@ -3039,6 +3158,11 @@ public sealed partial class ExhibitionController : Node3D
             {
                 _playView.Camera.MakeCurrent();
             }
+        }
+        else if (PresentHuddleBreakForCheck && _huddle is not null)
+        {
+            PresentHuddle(snap, delta);
+            return;
         }
         else if (_afterPlay is not null && _huddle is null && _playView is not null)
         {
@@ -3115,12 +3239,6 @@ public sealed partial class ExhibitionController : Node3D
         Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
         if (transition.Complete)
         {
-            if (!transition.Breaking)
-            {
-                _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-                _overviewCamera.GlobalTransform = cameraTarget;
-            }
-
             return;
         }
 
@@ -3171,12 +3289,13 @@ public sealed partial class ExhibitionController : Node3D
             }
         }
 
-        _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.SampleCamera(
-            transition.StartCamera, cameraTarget, transition.Breaking, transition.Progress);
-        _overviewCamera.Fov = transition.Breaking
-            ? Mathf.Lerp(ExhibitionHuddleTransition.BetweenPlayFovDegrees, targetFov,
-                ExhibitionHuddleTransition.Ease(transition.Progress))
-            : ExhibitionHuddleTransition.BetweenPlayFovDegrees;
+        if (transition.Breaking)
+        {
+            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.SampleCamera(
+                transition.StartCamera, cameraTarget, breaking: true, transition.Progress);
+            _overviewCamera.Fov = Mathf.Lerp(ExhibitionHuddleTransition.BetweenPlayFovDegrees, targetFov,
+                ExhibitionHuddleTransition.Ease(transition.Progress));
+        }
     }
 
     private void HandlePreSnapInput(InputEvent @event, ExhibitionSnapshot snap)
@@ -3210,11 +3329,7 @@ public sealed partial class ExhibitionController : Node3D
         switch (command)
         {
             case PlayCommand.Snap when ControlOf(snap.Possession) == ControlMode.Human:
-                if (TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.Snap))
-                {
-                    _playView?.OnSnapAudio();
-                }
-
+                TrySubmitGameCommand(snap.Possession, ExhibitionCommandKind.Snap);
                 GetViewport().SetInputAsHandled();
                 break;
             case PlayCommand.FocusNext when ControlOf(OtherTeam(snap.Possession)) == ControlMode.Human:
