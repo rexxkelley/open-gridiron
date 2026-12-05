@@ -1,9 +1,6 @@
 """Shape-preserving curves for in-place football action targets."""
 
 from bisect import bisect_right
-from math import atan2
-
-from mathutils import Quaternion, Vector
 
 
 def smooth_band(value, low, high):
@@ -63,22 +60,3 @@ def sample(keys, t, cyclic):
     return {channel: _value(p0[channel], p1[channel], p2[channel], p3[channel],
                             start - left_time, span, right_time - stop, u)
             for channel in p1}
-
-
-def elbow_plane(direction, pole, previous, maximum_step):
-    """Transport the elbow bend across frames and limit roll near IK singularities."""
-    preferred = pole - direction * pole.dot(direction)
-    if previous is None:
-        if preferred.length_squared < 1e-6:
-            up = Vector((0, 0, -1))
-            preferred = up - direction * up.dot(direction)
-        return preferred.normalized()
-
-    previous_axis, previous_bend = previous
-    bend = previous_axis.rotation_difference(direction) @ previous_bend
-    if preferred.length_squared < 1e-6:
-        return bend
-    preferred.normalize()
-    angle = atan2(direction.dot(bend.cross(preferred)), bend.dot(preferred))
-    step = max(-maximum_step, min(maximum_step, angle))
-    return (Quaternion(direction, step) @ bend).normalized()

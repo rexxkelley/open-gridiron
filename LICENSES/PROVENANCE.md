@@ -15,6 +15,8 @@ Every external or generated asset, package, and dataset must be recorded here pe
 
 The M7 in-game pose review updated the forward gait base and lateral shuffle for `m1.practice-player` in the existing Blender source and GLB. The rig, materials and input assets are the same.
 
+The 2026-12-05 limb anatomy pass regenerated `m2.passing-assets` (`player-actions.blend` and `player-actions.glb`) and `m3.player-contact` from their existing scripts. Elbows and knees now bend about their rest hinges, and the celebration, prone and wrap keys were re-authored. The inputs, rig and materials are the same. See [M7 animation polish](../docs/milestones/M7-animation-polish.md#2026-12-05-limb-anatomy-pass).
+
 ## NuGet Dependencies (Pinned in `Directory.Packages.props` and `OpenGridiron.Client.csproj`)
 
 | Package | Version | Scope | License | Purpose |

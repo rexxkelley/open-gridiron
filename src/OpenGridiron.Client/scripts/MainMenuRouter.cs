@@ -80,6 +80,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--limb-check", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(RunLimbChecks));
+            return;
+        }
+
         if (args.Contains("--presnap-check", StringComparer.Ordinal))
         {
             CallDeferred(nameof(RunPreSnapChecks));
@@ -964,6 +970,20 @@ public sealed partial class MainMenuRouter : Node3D
         try
         {
             PreSnapTransitionChecks.Run(this);
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private void RunLimbChecks()
+    {
+        try
+        {
+            LimbAnatomyChecks.Run(this);
             GetTree().Quit(0);
         }
         catch (Exception error)

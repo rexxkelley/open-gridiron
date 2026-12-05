@@ -110,3 +110,70 @@ The 60 Hz carrier cut fixture measured 19 mm of maximum contact skid across its 
 & $godot --resolution 800x500 --path src/OpenGridiron.Client -- --animation-review --clip-stills "$PWD/TestResults/clip-poses"
 & $godot --resolution 800x500 --path src/OpenGridiron.Client -- --animation-review --review-angle alt --clip-stills "$PWD/TestResults/clip-poses-side"
 ```
+
+## 2026-12-05 limb anatomy pass
+
+Elbows and knees are hinges. The scored touchdown celebration folded both forearms backward over the elbow. A sweep of every clip and every runtime two-bone solve found the same class of defect elsewhere. All changes are presentation only.
+
+### Defects found
+
+| Where | Defect |
+|---|---|
+| Uncorrected M2 and M3 clips (stances, blocks, catches, celebrations, wraps) | The upper arm and forearm (thigh and shin) each turned by their own shortest arc. The mesh's elbow crease could end up facing away from the bend. `CelebrateScore` and `CelebrateTeam` folded both elbows backward. `Carry`, `CatchRun`, `CatchElevated`, `BlockShed`, `BrokenTackle` and `Stumble` folded one. `WrapDrivenDown` folded both knees backward. |
+| Prone and diving clips (`FallForward`, `Grounded`, `GetUp`, `TackleDive`, `CarrierDive`) | Knee poles pointed the knees up off the turf. The thighs turned about 180 degrees at the hip, and the feet turned back against the shins. |
+| Throws, carrier moves and tackle variations | Palm targets rolled the forearm up to 179 degrees against the elbow. That collapsed the elbow skin. |
+| Celebrations | The hand keys passed within 2 cm of the shoulder, so the elbow jumped about 40 cm in one frame. Peak elbow steps were 51 and 94 degrees per 60 Hz sample, past the documented 40-degree limit. |
+| `TwoBonePose` (hand fits, the carry tuck, planted knees, kick legs) | Shortest-arc turns twisted the joint whenever a pole moved the bend plane. An inward elbow pole bent the arm 75 degrees backward. |
+| `CelebrateTurnover`, built at load | The clip was solved while the rig was outside the scene tree. The skeleton returned rest-pose global transforms, so the raised arm was solved from a rest arm. Its nine sparse keys also interpolated each bone separately through a large swing. Its "knees forward" bias actually swung the thighs back. Once solved correctly, that would have turned the hips 180 degrees. |
+
+### Changes
+
+- **Hinge-consistent limbs** (`content/assets/source/action_limbs.py`, M2 and M3 `animation.py`). Every arm and leg solve turns both bones so the rest hinge lands on the solved bend plane. Elbow and knee directions are measured as a roll from a zero-roll swing out of the scapular plane or the rest leg. They stay within 115 degrees at the shoulder and 45 at the hip. The roll eases across frames without passing through the back of the joint's range. A heuristic elbow pole fades to zero roll where it lines up with the arm. Forearm twist stays within 85 degrees of the hinge.
+- **Turf clearance.** A knee that would sink below 7.5 cm rolls aside within the hip range. It starts rolling 12 cm above that height, so the eased roll arrives before the hard limit takes over.
+- **Re-authored keys.** Prone and diving knees point at the turf, and the ground pose extends its legs. The rear knee in `WrapDriveFinish` turns in before the drop, using a new per-leg `knee_pole` pair. `CelebrateTeam` gathers its fists in front of the belly and pumps to the ribs. `CelebrateScore` loads back, swings forward low and leaps into a V.
+- **Runtime solve** (`TwoBonePose.cs`). The solve aligns both bones to the upper bone's rest hinge and keeps the animated forearm twist. It sets child rotations from the parent rotation it just computed, not a re-read global pose.
+- **Turnover celebration** (`ContactActor.cs`). The rig joins the tree before its borrowed clips attach. The clip is baked at 30 Hz with outward, downward and backward elbow poles and forward knee poles in place of the old limb biases. Each solve starts from the current bone poses, not the rest transforms.
+- **Godot check** (`LimbAnatomyChecks.cs`, `--limb-check`, also in the after-play suite). It samples every clip on the production rig and applies the Blender audit's hinge angle, hinge-plane and roll limits. It then drives the solve with poles along all six axes and a twisted throwing forearm. It fails against the previous solver (an elbow bent 75 degrees backward) and on backward-pointing turnover knees (161 degrees of roll).
+
+### Measurements
+
+| Measure | Before | After |
+|---|---:|---:|
+| M2 clips over the limb limits (`check_limb_anatomy.py`) | 9 of 12 | 0 |
+| M3 clips over the limb limits | 24 of 46 | 0 |
+| Worst elbow hinge angle, M2 and M3 (negative bends backward) | -180.0 degrees | +11.5 degrees |
+| Worst knee hinge angle, M3 | -179.4 degrees | +15.8 degrees |
+| Worst forearm twist against the elbow | 178.9 degrees | 85.0 degrees |
+| Worst hip roll from zero | 179.9 degrees | 45.0 degrees |
+| `CelebrateScore` / `CelebrateTeam` peak elbow step (`check_motion_quality.py`) | 50.7 / 93.9 degrees | 21.7 / 23.8 degrees |
+| Largest single-frame M3 joint turn | 179.3 degrees (`CelebrateTeam`) | 34.7 degrees |
+| Godot rig, 69 clips at 30 Hz: worst elbow / knee hinge angle | not checked | +6.8 / +14.0 degrees |
+| Godot rig, 69 clips at 30 Hz: worst elbow / knee roll from zero | not checked | 115.0 / 45.0 degrees |
+| `TwoBonePose.Solve` with a pole, including the skeleton pose refresh (mean of three runs, macOS arm64) | 2.26 us | 2.86 us |
+
+The solve adds about 0.6 us. Each player runs at most four pole-driven solves a frame (both hands and both planted feet), so 22 players add at most about 0.05 ms a frame. M3 turf clearance is unchanged, and the lowest vertex in every swept clip stays at or above the turf. M1 locomotion has no backward bends and is unchanged. Its forward-kinematic arms leave the measured hinge plane by up to 45 degrees, and its shortest-arc knees by up to 24 degrees. Both read correctly on screen, and the audit allows them.
+
+### Reproduce
+
+```powershell
+$limbs = 'content/assets/source/check_limb_anatomy.py'
+blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m2/build_actions.py
+blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m3/build_contact.py
+blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m2/check_m2.py
+blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m3/check_m3.py
+blender -b --factory-startup content/assets/source/m1/player.blend --python-exit-code 1 --python $limbs -- --enforce
+blender -b --factory-startup content/assets/source/m2/player-actions.blend --python-exit-code 1 --python $limbs -- --enforce
+blender -b --factory-startup content/assets/source/m3/player-contact.blend --python-exit-code 1 --python $limbs -- --enforce
+& $godot --headless --path src/OpenGridiron.Client --import
+& $godot --headless --path src/OpenGridiron.Client -- --limb-check   # OPENGRIDIRON_LIMB_ANATOMY_OK
+```
+
+Omit `--enforce` to measure an earlier revision, and pass `--clip <name>` to audit one action. The motion audit commands under [Reproduce](#reproduce) still pass at their documented thresholds.
+
+### Limitations
+
+- The zero-roll reference is a swing from the scapular plane or the rest leg. It is not a full shoulder or hip joint model. The 115-degree and 45-degree roll limits guard against broken poses; they do not tune style.
+- The hips in `WrapDriveFinish` stay low against the carrier, so the rear knee reaches the turf turned 45 degrees inward. A square kneel needs higher hips and a new paired-contact alignment.
+- The M1 locomotion clips keep their hand-tuned forward-kinematic arms and shortest-arc legs.
+- The ragdoll in `TackleRagdollModifier` keeps its own joint limits. Officials' signal arms are straight, so they have no bend to invert.
+- `--contact-check` stops at its foot-plant assertion. A planted cleat travels 5.23 cm against a 5.08 cm limit, half the uncorrected 10.16 cm. The committed solver and assets measure the same, so this predates the pass; with that one limit relaxed, the rest of the contact suite passes.
