@@ -762,9 +762,12 @@ internal sealed class PlayView
 
         _world.ApplyPoses(previous.Players, current.Players, 1f);
         _world.CommitLive(previous.Players, current.Players, carrier, _liveMotions);
-        if (carrier is { } receiver && current.Phase == KickLivePhase.Return && previous.Ball.Carrier is null)
+        if (carrier is { } receiver && current.Phase == KickLivePhase.Return && previous.Ball.Carrier is null &&
+            previous.Ball.PositionMeters.Z < 0.55f)
         {
-            _world.Actors.GetValueOrDefault(receiver)?.PlayCatch(previous.Ball.PositionMeters.Z);
+            // A scoop still needs the low full-body pose. A kick caught higher up uses the two-hand gather while
+            // the current moving or standing leg pose continues.
+            _world.Actors.GetValueOrDefault(receiver)?.PlayCatch(previous.Ball.PositionMeters.Z, CatchKind.Low);
         }
 
         UpdateMotion(_liveMotions, paused: false, snap: false);

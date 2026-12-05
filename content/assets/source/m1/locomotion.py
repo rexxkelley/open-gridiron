@@ -29,20 +29,20 @@ GAITS = {
 #   cross: forearm turn toward the sternum at the front of the swing.
 FORWARD = {
     "Walk": dict(lead=.45, bob=.019, heel=.075, knee=.045, strike=-15, flat=0, push=26, heel_off=.52,
-                 width=.104, sway=.020, pelvis_twist=5, chest_twist=6, hip_roll=4.0, rock=1.0,
+                 width=.116, sway=.020, pelvis_twist=5, chest_twist=6, hip_roll=4.0, rock=1.0,
                  arm=(14, 18), elbow=(30, 14), spread=-19, palm=10, cross=6, recovery=(.30, .56, .86)),
     "Jog": dict(lead=.40, bob=.028, heel=.27, knee=.17, strike=-6, flat=0, push=30, heel_off=.44,
-                width=.094, sway=.014, pelvis_twist=8, chest_twist=11, hip_roll=4.0, rock=1.4,
+                 width=.117, sway=.014, pelvis_twist=8, chest_twist=11, hip_roll=4.0, rock=1.4,
                 arm=(22, 34), elbow=(98, 80), spread=-15, palm=-28, cross=30, recovery=(.36, .64, .87)),
     "Run": dict(lead=.37, bob=.030, heel=.38, knee=.25, strike=0, flat=0, push=34, heel_off=.38,
-                width=.088, sway=.012, pelvis_twist=10, chest_twist=13, hip_roll=4.5, rock=1.6,
+                 width=.119, sway=.012, pelvis_twist=10, chest_twist=13, hip_roll=4.5, rock=1.6,
                 arm=(26, 40), elbow=(102, 76), spread=-15, palm=-30, cross=34, recovery=(.36, .64, .87)),
-    "Sprint": dict(lead=.33, bob=.024, heel=.50, knee=.34, strike=9, flat=4, push=40, heel_off=.26,
-                   width=.082, sway=.010, pelvis_twist=12, chest_twist=15, hip_roll=5.0, rock=2.0,
+    "Sprint": dict(lead=.33, bob=.024, heel=.46, knee=.32, strike=9, flat=4, push=40, heel_off=.26,
+                   width=.125, sway=.010, pelvis_twist=12, chest_twist=15, hip_roll=5.0, rock=2.0,
                    arm=(36, 50), elbow=(112, 70), spread=-13, palm=-30, cross=36, recovery=(.34, .62, .86)),
 }
 TRANSITIONS = {"Brake": (21, 4.0), "CutLeft": (18, 4.5), "CutRight": (18, 4.5)}
-STRAFE_CONTACT_SPEED = 1.65
+STRAFE_CONTACT_SPEED = 1.30
 
 
 def ease(value):
@@ -332,7 +332,7 @@ def cyclic(rig, boot_vertices, name, t):
             roll = toe_angle * (1 - ease(recovery / .46)) + heel_angle * ease((recovery - .60) / .40)
         if lateral:
             # Wide athletic shuffle base with clear knee bend and separation.
-            x = .43 * s + travel * stride * (STRAFE_CONTACT_SPEED / speed)
+            x = .348 * s + travel * stride * (STRAFE_CONTACT_SPEED / speed)
             feet.append(boot(boot_vertices, side, x, .085 * s, height, roll * .24))
         else:
             stance_w = .165 if reverse else .148
@@ -340,10 +340,10 @@ def cyclic(rig, boot_vertices, name, t):
         arm_phase = cos(tau * (phase - .04))
         if lateral:
             # Coiled athletic defensive ready hands during lateral shuffle.
-            arms(rig, side, s, -28 + swing * arm_phase, 88 - 8 * arm_phase, 18, inward_yaw=14)
+            arms(rig, side, s, -17 + .55 * swing * arm_phase, 70 - 7 * arm_phase, -6, inward_yaw=9)
         elif reverse:
             # Compact DB backpedal pump biased forward to keep weight over toes.
-            arms(rig, side, s, -18 + swing * arm_phase, 94 - 12 * arm_phase, 11, inward_yaw=12)
+            arms(rig, side, s, -12 + .68 * swing * arm_phase, 82 - 10 * arm_phase, -7, inward_yaw=9)
         elif name == "Walk":
             arms(rig, side, s, swing * arm_phase + 2, 24 - 10 * arm_phase, 7, inward_yaw=6)
         else:
@@ -370,7 +370,7 @@ def idle(rig, boot_vertices, t):
     feet = []
     for side, s in SIDES:
         feet.append(boot(boot_vertices, side, s * .215, .072 * s, 0, 0))
-        arms(rig, side, s, -16 + 3 * s + 2.5 * breath, 52 - 3 * breath, 10, inward_yaw=10)
+        arms(rig, side, s, -10 + 2 * s + 2.5 * breath, 40 - 3 * breath, -13, inward_yaw=8)
     plant_feet(rig, feet)
 
 
@@ -401,8 +401,9 @@ def transition(rig, boot_vertices, name, t):
             lift = .20 * sin(pi * catch_up)
             roll = 22 * (1 - catch_up)
         feet.append(boot(boot_vertices, side, s * width, forward, lift, roll))
-        arm_swing = -14 + 4 * s + (46 if planted else -38) * load
-        arms(rig, side, s, arm_swing, 66 + 24 * load, 18 * load + 9, inward_yaw=12 * (1 - load))
+        # Keep the hands below the face while the feet absorb the stop or change direction.
+        arm_swing = -12 + 3 * s + (25 if planted else -22) * load
+        arms(rig, side, s, arm_swing, 52 + 18 * load, -9 + 14 * load, inward_yaw=10)
     plant_feet(rig, feet)
 
 

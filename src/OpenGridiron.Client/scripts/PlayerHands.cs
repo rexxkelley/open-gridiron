@@ -74,6 +74,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     internal float PocketWeight => _pocketWeight;
     internal float TuckWeight => _tuckWeight;
     internal float HandoffTargetWeight => _handoffTargetWeight;
+    internal bool HandoffPoseActive => _handoffWeight > 0.01f || _handoffTuckOrigin.HasValue;
     internal bool FakeHandoffTuckActive => _fakeHandoffTuck && _handoffTuckOrigin.HasValue;
 
     public static PlayerHands? Attach(Node3D model, AnimationPlayer player)

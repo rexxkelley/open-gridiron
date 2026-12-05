@@ -20,12 +20,12 @@ Actions are sampled at 60 FPS. Durations exclude the duplicated end sample. In c
 | Jog | 0.733 | 3.4 | Yes | Stance 0–36%, midfoot contact, short flight between contacts |
 | Run | 0.700 | 5.8 | Yes | Stance 0–28%, midfoot contact and heel recovery |
 | Sprint | 0.633 | 8.5 | Yes | Stance 0–22%, forefoot contact, high heel recovery and longer flight |
-| StrafeLeft / StrafeRight | 0.800 | 3.0 | Yes | Stance 0–55%. The lateral ankle path covers 1.65 m/s at native playback and preserves at least 12 cm between ankles at authored samples |
+| StrafeLeft / StrafeRight | 0.800 | 3.0 | Yes | Stance 0–55%. The lateral ankle path covers 1.30 m/s at native playback and preserves at least 12 cm between ankles at authored samples |
 | Backpedal | 0.800 | 2.7 | Yes | Stance 0–55%, reversed travel with forward torso lean |
 | Brake | 0.700 | 4.0 | No | Left lead, reach to 27%, plant through 48%, recover to ready stance |
 | CutLeft / CutRight | 0.600 | 4.5 | No | Named side leads, lateral plant 27–48%, weight returns to ready stance |
 
-The table lists the contract's classification speeds. The forward gaits are authored at 1.5, 3.4, 4.8 and 6.8 m/s; the client blends them by ground speed on one shared foot phase (see the [M7 locomotion pass](M7-locomotion-polish.md)). Strafe plays at its authored contact speed of 1.65 m/s and the client caps shuffle cadence at 2.4x. The [M7 animation pass](M7-animation-polish.md) adds bounded foot planting during moving gait stance.
+The table lists the contract's classification speeds. The forward gaits are authored at 1.5, 3.4, 4.8 and 6.8 m/s. The client blends them by ground speed on one shared foot phase (see the [M7 locomotion pass](M7-locomotion-polish.md)). Strafe plays at its authored contact speed of 1.30 m/s and the client caps shuffle cadence at 3x. The [M7 animation pass](M7-animation-polish.md) adds bounded foot planting during moving gait stance.
 
 ## Continuous locomotion in Godot
 

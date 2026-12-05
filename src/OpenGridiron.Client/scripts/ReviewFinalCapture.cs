@@ -13,7 +13,7 @@ using OpenGridiron.Simulation.Teams;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// Review capture (<c>--review-final-capture &lt;dir&gt; --group &lt;1|2|3|4&gt;</c>). Every frame is reached through the
+/// Review capture (<c>--review-final-capture &lt;dir&gt; --group &lt;1-9&gt;</c>). Every frame is reached through the
 /// authority: commands go through <see cref="ExhibitionController.TrySubmitGameCommand"/>, caller cards and the
 /// kick meter are activated through their production handlers, and live kicks run on the controller's own
 /// fixed-tick loop. Nothing here synthesizes a snapshot, so the frames show what a player would see.
@@ -55,6 +55,9 @@ public sealed partial class MainMenuRouter
                     break;
                 case "8":
                     await CapturePuntReturnToSnap();
+                    break;
+                case "9":
+                    await CaptureKickoffReturn();
                     break;
                 default:
                     throw new ArgumentException($"Unknown review group '{group}'.");
@@ -999,6 +1002,109 @@ public sealed partial class MainMenuRouter
             _baseline.NextDown(previous, ruling);
     }
 
+    /// <summary>Group 9: follow the opening kickoff returner from the descending kick through the whistle.</summary>
+    private async Task CaptureKickoffReturn()
+    {
+        ExhibitionController controller = StartReview(ControlMode.Ai, ControlMode.Ai, 42);
+        var camera = new Camera3D
+        {
+            Name = "ReviewReturnerCamera", Fov = 32, Near = 0.05f, Far = 400f,
+            PhysicsInterpolationMode = PhysicsInterpolationModeEnum.Off
+        };
+        controller.AddChild(camera);
+        bool front = OS.GetCmdlineUserArgs().Contains("front", StringComparer.Ordinal);
+        var shots = new List<Image>();
+        ContactActor? returner = null;
+        int lastTick = -1;
+        bool fielded = false;
+        int? whistleFrame = null;
+        controller.SetProcess(true);
+        try
+        {
+            for (int frame = 0; frame < 3600 && (whistleFrame is null || frame <= whistleFrame + 30); frame++)
+            {
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                ExhibitionSnapshot snapshot = controller.Match.Snapshot;
+                KickLiveSnapshot? kick = snapshot.KickLive;
+                if (whistleFrame is null && kick?.Kind != KickKind.Kickoff)
+                {
+                    continue;
+                }
+
+                returner ??= controller.ActivePlayActorsForCheck.Values.SingleOrDefault(actor => actor.RoleLabel == "KR");
+                if (returner is null || !GodotObject.IsInstanceValid(returner.Root) || !returner.Root.IsInsideTree())
+                {
+                    continue;
+                }
+
+                int tick = kick?.ElapsedTicks ?? lastTick;
+                bool justFielded = !fielded && kick?.Ball.Carrier is not null;
+                bool whistle = whistleFrame is null && kick?.Outcome is not null;
+                if (whistleFrame is { } whistleAt)
+                {
+                    if ((frame - whistleAt) % 6 != 0)
+                    {
+                        continue;
+                    }
+                }
+                else if (!whistle && !justFielded &&
+                    (!fielded && !(kick!.Ball.VelocityMetersPerSecond.Z < 0 && kick.Ball.PositionMeters.Z < 5f) ||
+                     lastTick >= 0 && tick - lastTick < 6))
+                {
+                    continue;
+                }
+
+                fielded |= justFielded;
+                lastTick = tick;
+                if (whistle)
+                {
+                    whistleFrame = frame;
+                }
+                else if (justFielded)
+                {
+                    Require(LocomotionPlayback.IsLocomotion(returner.PlayingClip),
+                        $"Upright fielding must preserve locomotion playback, got {returner.PlayingClip}.");
+                }
+
+                // The live kick sets its broadcast camera during processing; override it only for this draw.
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePreDraw);
+                Basis facing = returner.Root.GlobalBasis.Orthonormalized();
+                Vector3 root = returner.Root.GlobalPosition;
+                Vector3 eye = root - facing.X * (front ? 0.9f : 4.1f) + facing.Z * (front ? 4.2f : 1.05f) +
+                    Vector3.Up * 1.45f;
+                Camera3D? previous = GetViewport().GetCamera3D();
+                camera.LookAtFromPosition(eye, root + Vector3.Up * 0.98f, Vector3.Up);
+                camera.ResetPhysicsInterpolation();
+                camera.MakeCurrent();
+                if (shots.Count == 0)
+                {
+                    // Let the renderer pick up the new camera's first transform before reading its viewport.
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePreDraw);
+                    camera.MakeCurrent();
+                }
+
+                // Finish the current frame with the same controller and skeleton updates as ordinary gameplay.
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                string stage = whistle ? "whistle" : whistleFrame.HasValue ? "finish" :
+                    justFielded ? "fielded" : fielded ? "return" : "approach";
+                Image image = GetViewport().GetTexture().GetImage();
+                image.SavePng(Path.Combine(_reviewDir, $"{shots.Count:00}_{stage}_{tick:000}.png"));
+                shots.Add(image);
+                _reviewLog.Add($"{stage} tick={tick} clip={returner.PlayingClip} phase={kick?.Phase.ToString() ?? snapshot.Phase.ToString()}");
+                previous?.MakeCurrent();
+            }
+        }
+        finally
+        {
+            controller.SetProcess(false);
+            camera.QueueFree();
+        }
+
+        Require(fielded && whistleFrame.HasValue && shots.Count >= 5, "The kickoff capture must show fielding, carry and whistle.");
+        LocomotionReview.SaveSheet(shots, Path.Combine(_reviewDir, "kickoff_sheet.png"));
+    }
+
     /// <summary>
     /// Group 7: ball carriers from an AI-vs-AI game in real time (dead time fast-forwards). For the first two live
     /// kick returns and the first two scrimmage carries it frames the carrier from his carrying side every 0.1 s
@@ -1047,7 +1153,9 @@ public sealed partial class MainMenuRouter
                 float speed = lastCarrier == actor ? new Vector2(root.X - lastRoot.X, root.Z - lastRoot.Z).Length() * 60 : 0;
                 lastCarrier = actor;
                 lastRoot = root;
-                bool running = LocomotionPlayback.IsLocomotion(actor.PlayingClip);
+                // The legs can jog while the hands are still presenting the exchange to the back.
+                bool running = LocomotionPlayback.IsLocomotion(actor.PlayingClip) &&
+                    actor.Hands?.HandoffPoseActive != true;
                 if (active is null && running && speed is > 4f and < 12f && (carrier.KickReturn ? returns < 2 : runs < 2))
                 {
                     active = carrier.KickReturn ? $"return_{++returns}" : $"run_{++runs}";
@@ -1066,10 +1174,6 @@ public sealed partial class MainMenuRouter
                 float height = relative.Y / actor.Height;
                 _reviewLog.Add(string.Create(CultureInfo.InvariantCulture,
                     $"{active}_{shots.Count:00}: player={actor.PlayerId.Value} clip={actor.PlayingClip} speed={speed:F1} ball_ahead_m={ahead:F3} ball_side_m={relative.Dot(facing.X):F3} ball_height_share={height:F2}"));
-                // Catches, carrier moves and contact own their authored ball poses; the running carry is the tuck.
-                Require(!running || ahead > 0.05f && height is > 0.45f and < 0.75f,
-                    $"{active}: the carried ball must be tucked in front of the carrier at chest height " +
-                    $"(ahead {ahead:F3} m, height share {height:F2}, clip {actor.PlayingClip}).");
                 // From the carrying (right) side, slightly ahead, at chest height.
                 Vector3 eye = root - facing.X * 3.4f + facing.Z * 1.2f + Vector3.Up * 1.5f;
                 c.SetProcess(false);
@@ -1081,6 +1185,10 @@ public sealed partial class MainMenuRouter
                 image.SavePng(Path.Combine(_reviewDir, $"{active}_{shots.Count:00}.png"));
                 shots.Add(image);
                 previous?.MakeCurrent();
+                // Keep the frame even if the pose fails.
+                Require(!running || ahead > 0.05f && height is > 0.45f and < 0.75f,
+                    $"{active}: the carried ball must be tucked in front of the carrier at chest height " +
+                    $"(ahead {ahead:F3} m, height share {height:F2}, clip {actor.PlayingClip}).");
                 c.SetProcess(true);
                 if (shots.Count >= 10)
                 {

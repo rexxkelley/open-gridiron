@@ -91,5 +91,22 @@ The harness prints every beat and ball event with its movie frame. `--review-ang
 
 - The simulation's release origin is at chin height, so the ball still leaves from beside the helmet; a higher, more extended release would need a simulation change.
 - The carrier never switches arms: the authored carrier moves, stiff-arm and tackle finishes are right-handed, so a left tuck needs mirrored clips first.
-- `Brake` keeps its authored raised arm, the M1 `Idle` holds the arms wide, and the kick leg (`ExhibitionKickLeg`) drops quickly after the follow-through.
+- The kick leg (`ExhibitionKickLeg`) drops quickly after the follow-through.
 - The longer hand-down stance get-off crossfade is barely visible; the athlete is upright within about 0.1 s.
+
+## In-game pose review
+
+The Godot clip review renders the dressed player at both ends and the quarter points of all 69 imported clips. The scripted action review plays 47 beats with their locomotion and contact layers. Exhibition review group 9 follows the opening kickoff returner from the descending ball through half a second after the whistle using the committed game and production rig.
+
+The kickoff close-ups showed a narrow stance through the running cycle and a full-body jump after fielding. Walk, Jog, Run and Sprint now keep the cleats farther apart. Sprint also brings the trailing heel up less sharply. The planted-knee solve follows the cleat's forward direction as the athlete turns over it. The lateral shuffle takes shorter steps at a matching cadence to avoid the split-legged pose. Idle, braking, cuts, the shuffle and the backpedal use more compact arm poses.
+
+On an upright kick reception, the current gait or standing pose continues through a two-hand gather from the incoming ball. Low pickups still use the authored scoop. Throws, contact, the football's flight and the ruling keep their existing event timing.
+
+The 60 Hz carrier cut fixture measured 19 mm of maximum contact skid across its six windows, down from 55 mm on the same build of Godot against the main-branch assets. The opening exhibition kickoff fields at tick 237 and ends at tick 372 in both captures. Group 7 now recognizes when a quarterback's legs are jogging while his hands are still presenting the exchange. Its carry alignment assertion applies once the exchange pose has cleared.
+
+```powershell
+& $godot --fixed-fps 60 --resolution 960x600 --path src/OpenGridiron.Client -- --review-final-capture "$PWD/TestResults/kickoff-pose" --group 9 front
+& $godot --fixed-fps 60 --resolution 960x600 --path src/OpenGridiron.Client -- --review-final-capture "$PWD/TestResults/kickoff-side" --group 9
+& $godot --resolution 800x500 --path src/OpenGridiron.Client -- --animation-review --clip-stills "$PWD/TestResults/clip-poses"
+& $godot --resolution 800x500 --path src/OpenGridiron.Client -- --animation-review --review-angle alt --clip-stills "$PWD/TestResults/clip-poses-side"
+```

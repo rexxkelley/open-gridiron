@@ -117,8 +117,16 @@ internal sealed partial class AnimationReview : Node3D
         _caption.AddThemeColorOverride("font_outline_color", Colors.Black);
         _caption.AddThemeConstantOverride("outline_size", 6);
         layer.AddChild(_caption);
-        _script = BuildScript();
         string[] args = OS.GetCmdlineUserArgs();
+        int stillsAt = Array.IndexOf(args, "--clip-stills");
+        if (stillsAt >= 0 && stillsAt + 1 < args.Length)
+        {
+            SetProcess(false);
+            CaptureClipStills(args[stillsAt + 1]);
+            return;
+        }
+
+        _script = BuildScript();
         int beatsAt = Array.IndexOf(args, "--beats");
         if (beatsAt >= 0 && beatsAt + 1 < args.Length && args[beatsAt + 1].Split('-') is [var from, var to] &&
             int.TryParse(from, out int first) && int.TryParse(to, out int last) && first >= 1 && last >= first)
@@ -130,6 +138,55 @@ internal sealed partial class AnimationReview : Node3D
 
         GD.Print(FormattableString.Invariant(
             $"OPENGRIDIRON_ANIM_REVIEW_START beats={_script.Count} seconds={_script.Sum(beat => beat.Seconds):F1} angle={(_alternate ? "alt" : "primary")} rig={_actor.RigSource}"));
+    }
+
+    // Sample the imported tracks on the dressed game rig. The scripted review plays the gameplay-driven layers.
+    private async void CaptureClipStills(string outputDir)
+    {
+        try
+        {
+            Directory.CreateDirectory(outputDir);
+            var player = (AnimationPlayer)_actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+            var skeleton = (Skeleton3D)_actor.Root.FindChildren("*", "Skeleton3D", owned: false).Single();
+            foreach (SkeletonModifier3D modifier in skeleton.GetChildren().OfType<SkeletonModifier3D>())
+            {
+                modifier.Active = false;
+            }
+
+            player.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
+            Basis facing = _actor.Root.GlobalBasis.Orthonormalized();
+            Vector3 root = _actor.Root.GlobalPosition;
+            Vector3 eye = _alternate ? -facing.X * 3.6f + facing.Z * 0.9f : facing.X * 1.45f + facing.Z * 3.5f;
+            _camera.LookAtFromPosition(root + eye + Vector3.Up * 1.45f, root + Vector3.Up * 1.05f, Vector3.Up);
+            string[] names = [.. player.GetAnimationList().Where(name => name != "RESET").Order(StringComparer.Ordinal)];
+            foreach (string name in names)
+            {
+                string clip = name[(name.LastIndexOf('/') + 1)..];
+                double duration = player.GetAnimation(name).Length;
+                var shots = new List<Image>(5);
+                player.Play(name);
+                for (int sample = 0; sample <= 4; sample++)
+                {
+                    double seconds = duration * sample / 4;
+                    player.Seek(seconds, update: true);
+                    _caption.Text = FormattableString.Invariant($"{clip}   {seconds:F3} / {duration:F3} s");
+                    await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                    Image shot = GetViewport().GetTexture().GetImage();
+                    shot.SavePng(Path.Combine(outputDir, $"{clip}_{sample}.png"));
+                    shots.Add(shot);
+                }
+
+                LocomotionReview.SaveSheet(shots, Path.Combine(outputDir, clip + "_sheet.png"));
+            }
+
+            GD.Print($"OPENGRIDIRON_CLIP_STILLS_OK clips={names.Length} samples={5 * names.Length} dir={outputDir}");
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
     }
 
     /// <summary>A fresh authoritative runner puts the athlete back at the drill spot for the next section.</summary>

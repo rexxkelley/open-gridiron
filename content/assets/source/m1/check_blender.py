@@ -62,9 +62,11 @@ def check():
             scene.frame_set(step + 1)
             root = rig.pose.bones["Root"]
             assert root.head.length < 1e-6 and root.rotation_quaternion.angle < 1e-6
+            separation = rig.pose.bones["Foot.L"].head.x - rig.pose.bones["Foot.R"].head.x
             if name.startswith("Strafe"):
-                separation = rig.pose.bones["Foot.L"].head.x - rig.pose.bones["Foot.R"].head.x
-                assert separation >= .12, (name, step, separation)
+                assert .12 <= separation <= 1.25, (name, step, separation)
+            elif name in ("Walk", "Jog", "Run", "Sprint"):
+                assert separation >= .22, (name, step, separation)
             for bone in rig.pose.bones:
                 pose = bone.matrix.copy()
                 if step == 0:

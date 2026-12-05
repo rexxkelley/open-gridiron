@@ -16,8 +16,8 @@ internal sealed class LocomotionPlayback
         ["Jog"] = 3.4f,
         ["Run"] = 4.8f,
         ["Sprint"] = 6.8f,
-        ["StrafeLeft"] = 1.65f,
-        ["StrafeRight"] = 1.65f,
+        ["StrafeLeft"] = 1.30f,
+        ["StrafeRight"] = 1.30f,
         ["Backpedal"] = 2.7f
     };
 
@@ -201,7 +201,7 @@ internal sealed class LocomotionPlayback
         else
         {
             float scale = nominalSpeed > 0 ? rigSpeed / nominalSpeed : 1;
-            float maximum = gait is "StrafeLeft" or "StrafeRight" ? 2.4f : 1.8f;
+            float maximum = gait is "StrafeLeft" or "StrafeRight" ? 3f : 1.8f;
             player.SpeedScale = Mathf.Clamp(scale, 0.3f, maximum);
             _blend?.SetBlend(_weights, player.SpeedScale / (float)Math.Max(player.CurrentAnimationLength, 0.01),
                 forward: false, (float)_fadeSeconds);

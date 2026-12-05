@@ -140,7 +140,7 @@ internal sealed class PassingBallVisual
 
     public void Update(PassingSnapshot? previous, PassingSnapshot? current, SimulationTick tick, float alpha,
         double stepSeconds, PlayerHands? ownerHands, string? clip, float ownerHeight,
-        bool showLandingReticle = true)
+        bool showLandingReticle = true, Vector3? fieldingPoint = null)
     {
         if (current?.Ball is not { } ball || !PassingVisualMath.IsFinite(ball.PositionMeters) ||
             !PassingVisualMath.IsFinite(ball.Orientation))
@@ -159,11 +159,11 @@ internal sealed class PassingBallVisual
         PlayerHands? releasing = launch ? _releaseHands ?? _heldHands : null;
         if (ball.Owner != _displayOwner || snap)
         {
-            _gatherPoint = !snap && ball.Owner.HasValue && prior is { } incoming
+            _gatherPoint = fieldingPoint ?? (!snap && ball.Owner.HasValue && prior is { } incoming
                 ? incoming.Owner is not null && _root.Visible
                     ? _root.GlobalPosition
                     : from + PracticeField.Point(incoming.VelocityMetersPerSecond) * (float)(stepSeconds * 0.5)
-                : null;
+                : null);
             _gatherTick = tick.Value;
             _displayOwner = ball.Owner;
         }
@@ -288,7 +288,7 @@ internal sealed class PassingBallVisual
                  (clip is null || LocomotionPlayback.IsGait(clip)))
         {
             float settle = Mathf.SmoothStep(0.035f, 0.18f, gatherAge);
-            Vector3 tucked = hands.TuckBall(out _);
+            Vector3 tucked = hands.CarryPalm();
             hands.SetBallGrip(BallGrip.TwoHands, arrival.Lerp(tucked, settle), twoHandMix: 1 - settle);
         }
         else if (ContactAnimationPlan.IsCarrierAction(clip))

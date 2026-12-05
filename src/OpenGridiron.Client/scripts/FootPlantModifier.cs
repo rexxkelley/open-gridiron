@@ -206,6 +206,10 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
             return;
         }
 
-        leg.Chain.Solve(skeleton, animatedFoot, local * (ankle + offset), preserveEndOrientation: true);
+        // Aim the knee over the toes. Projecting the animated knee against a displaced ankle can flip the bend
+        // plane as the old plant falls behind the hip in a turn, even when the cleat is still pointing forward.
+        Vector3 kneeForward = sole.Z with { Y = 0 };
+        leg.Chain.Solve(skeleton, animatedFoot, local * (ankle + offset), preserveEndOrientation: true,
+            pole: local.Basis * kneeForward);
     }
 }

@@ -869,7 +869,7 @@ internal sealed class ExhibitionKickPresentation
         }
         else
         {
-            PresentLiveBall(current);
+            PresentLiveBall(current, previous);
         }
 
         UpdateLiveVisualCues(current);
@@ -1358,7 +1358,7 @@ internal sealed class ExhibitionKickPresentation
     /// place-kick hold stands the ball point-down on the spot with the laces out. Both blend back to the committed
     /// position, which the flight follows exactly.
     /// </summary>
-    private void PresentLiveBall(KickLiveSnapshot current)
+    private void PresentLiveBall(KickLiveSnapshot current, KickLiveSnapshot previous)
     {
         KickBallSnapshot snapshot = current.Ball;
         if (snapshot.Carrier is not null && _liveCarrier is { Hands: { } hands } carrier &&
@@ -1368,8 +1368,13 @@ internal sealed class ExhibitionKickPresentation
             var held = new PassingSnapshot(new BallSnapshot(new FootballId(1), BallPhase.Possessed, carrier.PlayerId,
                 snapshot.PositionMeters, snapshot.VelocityMetersPerSecond, System.Numerics.Quaternion.Identity,
                 FieldPoint.Zero), new SimulationTick(Math.Max(1, current.ElapsedTicks)), default);
+            // Begin the two-hand gather at the incoming ball without interrupting the player's footwork.
+            Vector3? fieldingPoint = _heldBall is null && previous.Ball.Carrier is null &&
+                current.Phase == KickLivePhase.Return
+                ? PracticeField.Point(previous.Ball.PositionMeters)
+                : null;
             _ball.Update(_heldBall ?? held, held, held.PhaseStartedTick, 1, 1.0 / ExhibitionMatch.TickRateHz, hands,
-                carrier.PlayingClip, carrier.Height, showLandingReticle: false);
+                carrier.PlayingClip, carrier.Height, showLandingReticle: false, fieldingPoint: fieldingPoint);
             _heldBall = held;
             return;
         }
