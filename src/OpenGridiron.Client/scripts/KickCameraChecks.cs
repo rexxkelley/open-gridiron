@@ -29,6 +29,7 @@ internal static class KickCameraChecks
 
         CheckKickoffReturnFramingMath();
         CheckReturnCameraGoalpostClearance();
+        CheckDeepPuntSetupClearsGoalpost();
         CheckPlaceKickUprightFramingMath();
         CheckLiveKickPresentationAndNextCameraHandoff(host, baseSnapshot);
         CheckKickoffHudTiming(host, baseSnapshot.Config);
@@ -638,10 +639,12 @@ internal static class KickCameraChecks
                     Require(panel.Visible == penalized, "Only a qualifying kickoff foul should show the flag HUD.");
                     if (penalized)
                     {
-                        string expected = outcome.ResultKind == KickResultKind.OutOfBounds
-                            ? nameof(PenaltyKind.KickoffOutOfBounds) : nameof(PenaltyKind.KickoffShortOfLandingZone);
-                        string title = panel.GetChild<VBoxContainer>(0).GetChild<Label>(0).Text;
-                        Require(title.Contains(expected, StringComparison.Ordinal), "The flag HUD must name the committed foul.");
+                        string expected = ExhibitionResultCueProjector.FormatPenaltyName(
+                            outcome.ResultKind == KickResultKind.OutOfBounds
+                                ? PenaltyKind.KickoffOutOfBounds : PenaltyKind.KickoffShortOfLandingZone);
+                        string title = controller.Hud.PenaltyTitleForCheck;
+                        Require(title.Contains(expected, StringComparison.Ordinal),
+                            $"The flag HUD must name the committed foul ('{title}', expected '{expected}').");
                     }
 
                     flagShows += panel.Visible && !wasVisible ? 1 : 0;
@@ -669,6 +672,39 @@ internal static class KickCameraChecks
         string label = FormattableString.Invariant($"Q1  {seconds / 60:00}:{seconds % 60:00}");
         Require(controller.Hud.ScoreboardSummary.Contains(label, StringComparison.Ordinal),
             $"Kickoff scoreboard must display {label}, got {controller.Hud.ScoreboardSummary}.");
+    }
+
+    /// <summary>
+    /// A punt from deep in its own end keeps the setup lens in front of the kicking end line (never behind its own
+    /// goalpost) with the punter and the snap in shot; a punt from the field of play keeps the centred setup lens.
+    /// </summary>
+    private static void CheckDeepPuntSetupClearsGoalpost()
+    {
+        var rules = new RulesetDefinition();
+        float endLine = (float)FieldDimensions.Reference.EndLineXMeters;
+        float goalLine = (float)FieldDimensions.Reference.GoalLineXMeters;
+        foreach (int dir in new[] { 1, -1 })
+        {
+            foreach (float yards in new[] { 2f, 5f, 8f, 11f, 15f, 20f, 25f, 35f })
+            {
+                float line = dir * (-goalLine + yards * (float)FootballUnits.MetersPerYard);
+                FieldPoint origin = ExhibitionKickPresentation.Origin(KickKind.Punt, line, dir);
+                var landing = new FieldPoint(line + dir * 40f, 0f, 0.12f);
+                KickCameraPose setup = ExhibitionKickPresentation.SolveCameraPose(
+                    KickKind.Punt, dir, origin, origin, null, landing, landing, KickResultKind.Returned,
+                    0f, 4.2f, 1f, rules.CrossbarHeightMeters, rules.WidthMeters * 0.5f, Aspect16x9);
+                string stage = string.Create(CultureInfo.InvariantCulture, $"DeepPunt_dir{dir}_own{yards:F0}");
+                Require(-setup.Position.X * dir <= endLine - ExhibitionKickPresentation.KickingEndLineMarginMeters + 0.01f,
+                    $"The punt setup lens must stay in front of the kicking end line ({stage}, x={setup.Position.X:F2}).");
+                RequireInFrame(setup, PracticeField.Point(origin) with { Y = 0.9f }, Aspect16x9, 0.92f, 0.9f, $"{stage}_Punter");
+                RequireInFrame(setup, PracticeField.Point(new FieldPoint(line, 0f, 0.5f)), Aspect16x9, 0.92f, 0.9f,
+                    $"{stage}_Snap");
+                if (yards >= 25f)
+                {
+                    Require(MathF.Abs(setup.Position.Z) < 0.01f, $"A punt from the field keeps the centred setup lens ({stage}).");
+                }
+            }
+        }
     }
 
     private static void RequireInFrame(in KickCameraPose pose, Vector3 worldPoint, float aspect,

@@ -183,15 +183,23 @@ internal static partial class StadiumPresentation
             float blades = octave(p * vec2(1.0, 0.6), 31.0, footprint);
             float grain = octave(p, 14.0, footprint);
             float scuff = smoothstep(0.62, 0.9, noise(p * 4.1) * 0.5 + noise(p * 13.0) * 0.5);
-            vec3 col = art.rgb * (0.82 + 0.18 * blades) * (0.92 + 0.08 * grain);
-            col = mix(col, vec3(0.2, 0.34, 0.15), scuff * 0.12);
+            // Paint soaks into turf instead of sitting on it like a decal: the art is held to field-paint
+            // brightness, slightly muted, shaded by the blades as deeply as the grass, and worn where it is
+            // scuffed, so the emblem belongs to the field rather than glowing above it.
+            float lum = dot(art.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 paint = mix(vec3(lum), art.rgb, 0.86) * 0.8;
+            vec3 col = paint * (0.7 + 0.3 * blades) * (0.9 + 0.1 * grain);
+            col = mix(col, vec3(0.2, 0.34, 0.15), scuff * 0.22);
             ALBEDO = col;
             ALPHA = art.a;
             ALPHA_SCISSOR_THRESHOLD = 0.5;
             ALPHA_ANTIALIASING_EDGE = 0.4;
             ALPHA_TEXTURE_COORDINATE = UV * logo_size;
-            ROUGHNESS = 0.8;
-            SPECULAR = 0.3;
+            ROUGHNESS = 0.86;
+            SPECULAR = 0.25;
+            vec2 g = ground_gradient(blades * 0.012, p);
+            NORMAL_MAP = normalize(vec3(0.5 - g.x * 0.5, 0.5 - g.y * 0.5, 1.0));
+            NORMAL_MAP_DEPTH = 0.5;
         }
         """;
 }

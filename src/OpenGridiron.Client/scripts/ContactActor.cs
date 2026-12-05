@@ -25,6 +25,7 @@ internal sealed class ContactActor
     private readonly Node3D _capsule;
     private readonly Node3D _capsuleBody;
     private readonly Label3D _label;
+    private readonly MeshInstance3D _namePlate;
     private readonly Label3D _debugLabel;
     private readonly Node3D _bar;
     private readonly MeshInstance3D _barFill;
@@ -210,17 +211,26 @@ internal sealed class ContactActor
 
         _root.AddChild(_carrierIndicator);
 
+        // Broadcast name tag: a bold uppercase surname on a rounded dark plate whose bottom rule takes the tag's
+        // colour (gold carrier, yellow controlled, amber/red when tired). It draws over bodies so the carrier's name
+        // never disappears behind a pile, and the plate is the label's child so hiding the label hides both.
         _label = new Label3D
         {
             Text = _identity,
             Position = new Vector3(0, _height + 0.56f, 0),
             Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
-            PixelSize = 0.0072f,
-            FontSize = 28,
-            OutlineSize = 6,
-            OutlineModulate = new Color(0.03f, 0.05f, 0.08f, 0.92f),
-            Modulate = Colors.White
+            Font = UiTheme.Heading,
+            PixelSize = NameTagPixelSize,
+            FontSize = NameTagFontSize,
+            Uppercase = true,
+            OutlineSize = 4,
+            OutlineModulate = new Color(0.02f, 0.03f, 0.05f, 0.85f),
+            Modulate = Colors.White,
+            NoDepthTest = true,
+            RenderPriority = 2
         };
+        _namePlate = BillboardPlate.Create("NamePlate");
+        _label.AddChild(_namePlate);
         _root.AddChild(_label);
         _debugLabel = new Label3D
         {
@@ -486,7 +496,16 @@ internal sealed class ContactActor
             : _stamina <= 0.28f ? new Color("#ff8f8f")
             : _stamina <= 0.55f ? new Color("#ffd39c")
             : Colors.White;
+        if (_label.Visible)
+        {
+            BillboardPlate.FitTag(_namePlate, _label, _isBallCarrier || _selected || _stamina <= 0.55f
+                ? _label.Modulate
+                : new Color(1f, 1f, 1f, 0.55f));
+        }
     }
+
+    private const int NameTagFontSize = 44;
+    private const float NameTagPixelSize = 0.005f;
 
     private void AttachCapsuleJerseyNumbers(float collisionRadius)
     {
@@ -594,6 +613,18 @@ internal sealed class ContactActor
     }
 
     public void UpdateMotion(PracticeMotion motion, bool snap) => _rig?.UpdateLocomotion(motion, snap);
+
+    /// <summary>
+    /// Starts the held state loop (a stance <see cref="ApplyState"/> chose) when nothing else drives locomotion, such
+    /// as a held pre-snap. A rig already playing its state, or busy with a one-shot, is left alone. Presentation only.
+    /// </summary>
+    public void SettleIntoState()
+    {
+        if (_rig is { StateClip: { } state, HasActiveOneShot: false } rig && rig.Playing != state)
+        {
+            rig.UpdateLocomotion(default, snap: false);
+        }
+    }
 
     /// <summary>
     /// A rebuilt presentation actor standing where <paramref name="previous"/> stood picks up its gait loop, stride
@@ -764,6 +795,31 @@ internal sealed class ContactActor
 
         UpdateDebugText();
     }
+
+    /// <summary>
+    /// Keeps the name tag over the body: at standing height on the feet, and low over the resting body (wherever a
+    /// tackle carried it) while the player is on the turf, so a sacked or piled-up carrier's name never floats a
+    /// metre above an empty spot. Eased so the tag glides rather than pops. Presentation only.
+    /// </summary>
+    public void PlaceNameTag()
+    {
+        if (!_label.Visible)
+        {
+            return;
+        }
+
+        Vector3 target = new(0f, _height + 0.56f, 0f);
+        if (OnGround)
+        {
+            (Vector3 offset, _) = RestingBody();
+            Vector3 local = _root.GlobalBasis.Inverse() * offset;
+            target = new Vector3(local.X, GroundedNameTagHeight, local.Z);
+        }
+
+        _label.Position = _label.Position.Lerp(target, 0.2f);
+    }
+
+    private const float GroundedNameTagHeight = 1.05f;
 
     public void SetVisualYawTarget(float radians) => _rig?.SetVisualYawTarget(radians);
 

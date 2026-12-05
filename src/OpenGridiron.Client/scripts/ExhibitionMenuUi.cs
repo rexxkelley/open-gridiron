@@ -61,6 +61,9 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
     private readonly Label _homeIdentityLabel;
     private readonly Button _homeControlButton;
 
+    private TeamCardDetail? _awayDetail;
+    private TeamCardDetail? _homeDetail;
+
     private readonly Button _quarterLengthButton;
     private readonly Button _overtimeButton;
 
@@ -663,35 +666,97 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
 
         var logo = new TextureRect
         {
-            CustomMinimumSize = new Vector2(76, 76),
+            CustomMinimumSize = new Vector2(84, 84),
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
             SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter
         };
         selectorRow.AddChild(logo);
 
-        var nameLabel = new Label
+        // City over a large team name, with the abbreviation as a team-colored chip (no wrapped "NAME (ABR)").
+        var nameStack = new VBoxContainer
         {
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            Alignment = BoxContainer.AlignmentMode.Center
+        };
+        nameStack.AddThemeConstantOverride("separation", 0);
+        selectorRow.AddChild(nameStack);
+        Label cityLabel = UiTheme.Text(string.Empty, UiTheme.Label, 13, UiTheme.TextSecondary, uppercase: true);
+        cityLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        nameStack.AddChild(cityLabel);
+        var nameLabel = new Label
+        {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
+            ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
+            CustomMinimumSize = new Vector2(120, 0)
         };
-        UiTheme.Style(nameLabel, UiTheme.Display, 22, UiTheme.TextPrimary, uppercase: true);
-        selectorRow.AddChild(nameLabel);
+        UiTheme.Style(nameLabel, UiTheme.Display, 32, UiTheme.TextPrimary, uppercase: true);
+        nameStack.AddChild(nameLabel);
+        var abbrChip = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        StyleBoxFlat abbrStyle = UiTheme.Fill(UiTheme.Accent, radius: 4, height: 2, width: 14);
+        abbrChip.AddThemeStyleboxOverride("panel", abbrStyle);
+        Label abbrLabel = UiTheme.Text(string.Empty, UiTheme.Label, 11, UiTheme.TextOnLight, uppercase: true);
+        abbrChip.AddChild(abbrLabel);
+        nameStack.AddChild(abbrChip);
 
         Button nextBtn = CreateMenuButton("▶");
         nextBtn.CustomMinimumSize = new Vector2(44, 44);
         nextBtn.Pressed += () => CycleTeam(isHome, 1);
         selectorRow.AddChild(nextBtn);
 
-        var identityLabel = new Label
+        // Coaching identity: the style as a chip, then pass, blitz and tempo as meters in the team color.
+        var identityRow = new HBoxContainer();
+        identityRow.AddThemeConstantOverride("separation", 14);
+        vbox.AddChild(identityRow);
+        var styleChip = new PanelContainer { SizeFlagsVertical = Control.SizeFlags.ShrinkCenter };
+        StyleBoxFlat styleChipStyle = UiTheme.Fill(new Color(1f, 1f, 1f, 0.06f), radius: 11, height: 6, width: 22);
+        styleChipStyle.BorderColor = UiTheme.HairlineStrong;
+        styleChipStyle.SetBorderWidthAll(1);
+        styleChip.AddThemeStyleboxOverride("panel", styleChipStyle);
+        var identityLabel = new Label { HorizontalAlignment = HorizontalAlignment.Center };
+        UiTheme.Style(identityLabel, UiTheme.Label, 10, UiTheme.TextPrimary, uppercase: true);
+        styleChip.AddChild(identityLabel);
+        identityRow.AddChild(styleChip);
+        var meters = new (ColorRect Fill, ColorRect Track, Label Value)[3];
+        string[] meterNames = ["PASS", "BLITZ", "TEMPO"];
+        for (int i = 0; i < meters.Length; i++)
         {
-            AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            HorizontalAlignment = HorizontalAlignment.Center
-        };
-        UiTheme.Style(identityLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
-        vbox.AddChild(identityLabel);
+            var meter = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            meter.AddThemeConstantOverride("separation", 3);
+            var heading = new HBoxContainer();
+            Label name = UiTheme.Text(meterNames[i], UiTheme.Label, 9, UiTheme.TextMuted, uppercase: true);
+            name.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+            heading.AddChild(name);
+            Label value = UiTheme.Text(string.Empty, UiTheme.Heading, 12, UiTheme.TextPrimary);
+            heading.AddChild(value);
+            meter.AddChild(heading);
+            var bar = new HBoxContainer { CustomMinimumSize = new Vector2(0, 4) };
+            bar.AddThemeConstantOverride("separation", 0);
+            var fill = new ColorRect { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 4) };
+            var rest = new ColorRect
+            {
+                Color = new Color(1f, 1f, 1f, 0.1f),
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(0, 4)
+            };
+            bar.AddChild(fill);
+            bar.AddChild(rest);
+            meter.AddChild(bar);
+            identityRow.AddChild(meter);
+            meters[i] = (fill, rest, value);
+        }
+
+        var detail = new TeamCardDetail(cityLabel, abbrLabel, abbrStyle, meters);
+        if (isHome)
+        {
+            _homeDetail = detail;
+        }
+        else
+        {
+            _awayDetail = detail;
+        }
 
         Button controlBtn = CreateMenuButton(isHome ? "Control: HUMAN" : "Control: AI");
         controlBtn.Pressed += () =>
@@ -856,18 +921,46 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         TeamDefinition away = _teams[_awayTeamIndex];
         TeamDefinition home = _teams[_homeTeamIndex];
 
-        _awayCardStyle.BorderColor = new Color(away.PrimaryColorHex);
-        _awayLogo.Texture = GetTeamLogo(away);
-        _awayNameLabel.Text = $"{away.City}\n{away.Name} ({away.Abbreviation})";
-        _awayIdentityLabel.Text = FormatCoachingIdentity(away);
+        RefreshTeamCard(away, _awayCardStyle, _awayLogo, _awayNameLabel, _awayIdentityLabel, _awayDetail);
         _awayControlButton.Text = _awayControl == ControlMode.Human ? "Control: HUMAN" : "Control: AI";
-
-        _homeCardStyle.BorderColor = new Color(home.PrimaryColorHex);
-        _homeLogo.Texture = GetTeamLogo(home);
-        _homeNameLabel.Text = $"{home.City}\n{home.Name} ({home.Abbreviation})";
-        _homeIdentityLabel.Text = FormatCoachingIdentity(home);
+        RefreshTeamCard(home, _homeCardStyle, _homeLogo, _homeNameLabel, _homeIdentityLabel, _homeDetail);
         _homeControlButton.Text = _homeControl == ControlMode.Human ? "Control: HUMAN" : "Control: AI";
     }
+
+    private void RefreshTeamCard(TeamDefinition team, StyleBoxFlat style, TextureRect logo, Label name, Label identity,
+        TeamCardDetail? detail)
+    {
+        Color color = Color.HtmlIsValid(team.PrimaryColorHex) ? new Color(team.PrimaryColorHex) : UiTheme.Accent;
+        // Dark team colors are lifted so the chip, meters and wash stay visible on the dark card.
+        Color lifted = color.Luminance < 0.3f ? color.Lightened(0.32f) : color;
+        style.BorderColor = color;
+        style.BgColor = UiTheme.SurfaceRaised.Lerp(new Color(lifted, 1f), 0.12f);
+        logo.Texture = GetTeamLogo(team);
+        name.Text = team.Name;
+        identity.Text = CoachingStyle(team.Tendencies);
+        if (detail is null)
+        {
+            return;
+        }
+
+        detail.City.Text = team.City;
+        detail.Abbreviation.Text = team.Abbreviation;
+        detail.AbbreviationStyle.BgColor = lifted;
+        detail.Abbreviation.AddThemeColorOverride("font_color", UiTheme.ContrastOn(lifted));
+        float[] values = [team.Tendencies.PassRate, team.Tendencies.BlitzRate, team.Tendencies.Tempo];
+        for (int i = 0; i < detail.Meters.Length; i++)
+        {
+            float v = Math.Clamp(values[i], 0f, 1f);
+            (ColorRect fill, ColorRect rest, Label value) = detail.Meters[i];
+            fill.Color = lifted;
+            fill.SizeFlagsStretchRatio = MathF.Max(0.001f, v);
+            rest.SizeFlagsStretchRatio = MathF.Max(0.001f, 1f - v);
+            value.Text = string.Create(CultureInfo.InvariantCulture, $"{v * 100f:0}%");
+        }
+    }
+
+    private sealed record TeamCardDetail(Label City, Label Abbreviation, StyleBoxFlat AbbreviationStyle,
+        (ColorRect Fill, ColorRect Track, Label Value)[] Meters);
 
     private void RefreshMatchSettings()
     {
@@ -899,16 +992,11 @@ public sealed partial class ExhibitionMenuUi : CanvasLayer
         FeelConfigChanged?.Invoke(_feel);
     }
 
-    private static string FormatCoachingIdentity(TeamDefinition team)
-    {
-        CoachingTendencies t = team.Tendencies;
-        string style = t.PassRate >= 0.60f ? "Air Raid"
+    private static string CoachingStyle(CoachingTendencies t) =>
+        t.PassRate >= 0.60f ? "Air Raid"
             : t.PassRate <= 0.45f ? "Power Run"
             : t.BlitzRate >= 0.34f ? "Pressure Defense"
             : "Pro-Style Balanced";
-        return string.Create(CultureInfo.InvariantCulture,
-            $"{style}  ·  Pass {t.PassRate * 100f:0}%  ·  Blitz {t.BlitzRate * 100f:0}%  ·  Tempo {t.Tempo * 100f:0}%");
-    }
 
     private static HSlider AddSliderRow(VBoxContainer parent, string labelText)
     {

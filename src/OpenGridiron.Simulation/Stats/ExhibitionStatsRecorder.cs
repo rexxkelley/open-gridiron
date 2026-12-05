@@ -28,6 +28,7 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
     private ScoreState _score = new(0, 0, [0, 0, 0, 0], [0, 0, 0, 0], 0, 0);
     private bool _hasCommit;
     private DriveAccumulator? _drive;
+    private ExhibitionPlayCommit? _creditingPlay;
     private TeamSide? _pendingDriveTeam;
     private long _pendingDriveTicks;
     private PlayOutcomeKind _lastDriveResult = PlayOutcomeKind.NoPlay;
@@ -56,7 +57,15 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
 
             if (commit.Play is { } play)
             {
-                RecordPlay(commit, play);
+                _creditingPlay = play;
+                try
+                {
+                    RecordPlay(commit, play);
+                }
+                finally
+                {
+                    _creditingPlay = null;
+                }
             }
 
             CloseDriveAtBreak(commit.Events);
@@ -937,6 +946,7 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
             return;
         }
 
+        player = RosterIdentity(player);
         if (!_players.TryGetValue((team, player.Value), out PlayerAccumulator? accumulator))
         {
             accumulator = new PlayerAccumulator(team, player);
@@ -944,6 +954,28 @@ public sealed class ExhibitionStatsRecorder : IExhibitionStatsRecorder
         }
 
         credit(accumulator);
+    }
+
+    /// <summary>
+    /// Maps a play-local id (offense slots first, then defense) to the roster player who filled that slot, so a
+    /// player's line accumulates across every snap they take. Without lineups the play-local id is kept.
+    /// </summary>
+    private PlayerId RosterIdentity(PlayerId playLocal)
+    {
+        if (_creditingPlay is not { } play || play.OffenseLineup.IsDefaultOrEmpty || play.DefenseLineup.IsDefaultOrEmpty)
+        {
+            return playLocal;
+        }
+
+        int slot = playLocal.Value - 1;
+        int offenseCount = play.OffenseLineup.Length;
+        if (slot < offenseCount)
+        {
+            return play.OffenseLineup[slot].PlayerId;
+        }
+
+        slot -= offenseCount;
+        return slot < play.DefenseLineup.Length ? play.DefenseLineup[slot].PlayerId : playLocal;
     }
 
     private sealed class TeamAccumulator(TeamSide team)

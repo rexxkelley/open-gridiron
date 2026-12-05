@@ -203,6 +203,15 @@ public sealed partial class MainMenuRouter
 
     private static TeamSide Other(TeamSide side) => side == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
 
+    /// <summary>
+    /// Calls a return through whichever control the receiver is shown: the pre-snap return strip, or the merged
+    /// special-teams caller's return cards (the kick-return sheet a human receiver now gets before the kick).
+    /// </summary>
+    private static bool ActivateReturnCall(ExhibitionController c, ReturnVariant variant) =>
+        c.PlayCaller.ActivateReturnCallControlForCheck(variant) ||
+        c.PlayCaller.FocusCardByKeyForCheck("return-" + variant.ToString().ToLowerInvariant()) &&
+        c.PlayCaller.ActivateFocusedCardForCheck();
+
     private async Task CaptureGroupOne()
     {
         // 1. Opening coin toss, human visitor kicks: kickoff call, meter, live kickoff.
@@ -247,7 +256,7 @@ public sealed partial class MainMenuRouter
         Step(c, static s => s.DownDistance.IsKickoff && s.Phase == ExhibitionPhase.PreSnap, 400, "AI kickoff presnap");
         c.PresentActivePlay(0);
         await Shot("05_kickoff_return_strip", c, $"strip={c.PlayCaller.IsReturnSelectionVisible}");
-        Require(c.PlayCaller.ActivateReturnCallControlForCheck(ReturnVariant.Left), "kickoff return call control failed");
+        Require(ActivateReturnCall(c, ReturnVariant.Left), "kickoff return call control failed");
         c.AdvanceOneAuthoritativeTick();
         c.PresentActivePlay(0);
         await Shot("05b_kickoff_return_called_left", c);
@@ -272,7 +281,7 @@ public sealed partial class MainMenuRouter
         Step(c, static s => s.Phase == ExhibitionPhase.PreSnap, 120, "punt presnap");
         c.PresentActivePlay(0);
         await Shot("08_punt_meter_with_return_strip", c, $"meter={c.KickMeter.IsActive} strip={c.PlayCaller.IsReturnSelectionVisible}");
-        Require(c.PlayCaller.ActivateReturnCallControlForCheck(ReturnVariant.FairCatch), "fair catch control failed");
+        Require(ActivateReturnCall(c, ReturnVariant.FairCatch), "fair catch control failed");
         c.AdvanceOneAuthoritativeTick();
         c.PresentActivePlay(0);
         await Shot("08b_punt_fair_catch_called", c, $"meter={c.KickMeter.IsActive}");

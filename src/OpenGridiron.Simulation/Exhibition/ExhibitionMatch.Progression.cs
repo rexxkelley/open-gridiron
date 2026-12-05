@@ -219,7 +219,7 @@ public sealed partial class ExhibitionMatch
         _lastRuling = ruling;
         _lastKick = _pendingKick;
         _playCommit = new ExhibitionPlayCommit(offense, start, ruling,
-            [.. _history], [.. _simulationEvents], _pendingKick);
+            [.. _history], [.. _simulationEvents], _pendingKick, _activeOffenseLineup, _activeDefenseLineup);
         Emit(ExhibitionEventKind.PlayRuled, offense, ruling: ruling);
         if (ruling.PointsAwarded > 0 && ruling.ScoringTeam is { } scorer)
         {

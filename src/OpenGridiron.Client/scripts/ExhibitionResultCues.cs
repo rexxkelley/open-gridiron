@@ -810,7 +810,7 @@ internal static class ExhibitionResultCueProjector
         TeamSide offSide = snapshot.Possession;
         TeamDefinition offDef = offSide == TeamSide.Home ? home : away;
         TeamGameStats offStats = offSide == TeamSide.Home ? boxScore.Home : boxScore.Away;
-        PlayerGameStats? qb = boxScore.Players.FirstOrDefault(p => p.Team == offSide && p.Player.Value == 1);
+        PlayerGameStats? qb = LeadPasser(boxScore, offSide);
 
         string qbText = qb is not null && (qb.PassAttempts > 0 || qb.SacksTaken > 0)
             ? string.Create(CultureInfo.InvariantCulture,
@@ -842,7 +842,7 @@ internal static class ExhibitionResultCueProjector
         TeamSide offSide = snapshot.Possession;
         TeamGameStats offStats = offSide == TeamSide.Home ? boxScore.Home : boxScore.Away;
         TeamDefinition offDef = offSide == TeamSide.Home ? home : away;
-        PlayerGameStats? offQb = boxScore.Players.FirstOrDefault(p => p.Team == offSide && p.Player.Value == 1);
+        PlayerGameStats? offQb = LeadPasser(boxScore, offSide);
         int offSacksTaken = boxScore.Players.Where(p => p.Team == offSide).Sum(static p => p.SacksTaken);
 
         string driveChip = FormatDriveChip(snapshot, activeDrive, home, away, showDeveloperReadouts: true);
@@ -856,6 +856,22 @@ internal static class ExhibitionResultCueProjector
             : string.Create(CultureInfo.InvariantCulture,
                 $"DEF SACKS {teamStats.Sacks} · OPP {offDef.Abbreviation} {offStats.TotalYards:0}y ({offStats.NetPassingYards:0}p/{offStats.RushingYards:0}r) · 1ST {offStats.FirstDowns} · TO {offStats.Turnovers}");
         return $"{driveChip}  |  {sideDetail}";
+    }
+
+    /// <summary>The team's busiest passer: box-score lines are keyed by roster identity, not by the QB slot.</summary>
+    private static PlayerGameStats? LeadPasser(ExhibitionBoxScore boxScore, TeamSide team)
+    {
+        PlayerGameStats? best = null;
+        foreach (PlayerGameStats player in boxScore.Players)
+        {
+            if (player.Team == team && (player.PassAttempts > 0 || player.SacksTaken > 0) &&
+                (best is null || player.PassAttempts > best.PassAttempts))
+            {
+                best = player;
+            }
+        }
+
+        return best;
     }
 
     public static string FormatDriveSummary(DriveSummary drive)
@@ -959,7 +975,7 @@ internal static class ExhibitionResultCueProjector
         _ => kick.Kind == KickKind.Punt ? "PUNT DOWNED" : "KICK DOWNED"
     };
 
-    private static string FormatPenaltyName(PenaltyKind kind) => kind switch
+    internal static string FormatPenaltyName(PenaltyKind kind) => kind switch
     {
         PenaltyKind.FalseStart => "FALSE START",
         PenaltyKind.Offside => "OFFSIDE",

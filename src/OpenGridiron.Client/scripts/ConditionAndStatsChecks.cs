@@ -499,6 +499,11 @@ internal static class ConditionAndStatsChecks
                     sawHalftime = true;
                     Require(controller.Hud.IsHalftimeVisible && !controller.Hud.IsQuarterEndCardVisible,
                         "GF-08: Halftime must show only the existing halftime summary and never a duplicate quarter-end card.");
+                    PostgameSummaryView half = controller.Hud.HalftimeForCheck;
+                    Require(half.ResultTextForCheck.StartsWith("HALFTIME", StringComparison.Ordinal) &&
+                            half.StatRowCountForCheck == 10 && half.LineScoreColumnsForCheck >= 6,
+                        $"The halftime summary must show the first-half result, line score and team stats " +
+                        $"('{half.ResultTextForCheck}', {half.StatRowCountForCheck} rows, {half.LineScoreColumnsForCheck} columns).");
                     controller.TrySubmitGameCommand(TeamSide.Home, ExhibitionCommandKind.AdvancePhase);
                 }
 

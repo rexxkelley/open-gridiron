@@ -75,6 +75,7 @@ internal static class PlayCameraChecks
             !ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.OutOfBounds, false, 6) &&
             !ExhibitionCutawayCamera.IsSignificant(AfterPlayOutcome.Other, false, -4),
             "Routine plays must never cut away.");
+        RunEndLineClearance();
         float shot = ExhibitionCutawayCamera.ShotSeconds;
         Require(shot is >= 1f and <= 2f && shot < 1.1f + AfterPlayMinimumHoldForCheck,
             "The cutaway must last 1-2 s and fit inside the shortest whistle-plus-after-play beat.");
@@ -120,12 +121,72 @@ internal static class PlayCameraChecks
                     }
 
                     Require(end.Origin.DistanceTo(chest) < start.Origin.DistanceTo(chest) - 1f, "Cutaway must push in.");
+
+                    // An official standing where the default lens would go, and a pursuer on its sight line, must
+                    // turn the lens to another bearing that still obeys every framing rule above.
+                    Vector3 defaultEnd = ExhibitionCutawayCamera.Frame(subject, sign, 1).Origin;
+                    Vector3 defaultStart = start.Origin;
+                    var crowd = new List<Vector3>
+                    {
+                        new(defaultEnd.X, 0, defaultEnd.Z),
+                        new((defaultStart.X + x) * 0.5f, 0, (defaultStart.Z + z) * 0.5f),
+                        subject
+                    };
+                    float bearing = ExhibitionCutawayCamera.ChooseBearing(subject, sign, crowd);
+                    foreach (float progress in new[] { 0f, 1f })
+                    {
+                        Transform3D frame = ExhibitionCutawayCamera.Frame(subject, sign, progress, bearing);
+                        Vector3 eye = frame.Origin;
+                        float range = new Vector2(eye.X - x, eye.Z - z).Length();
+                        Require(ExhibitionCutawayCamera.Clearance(subject, eye, crowd) >= 1.1f,
+                            $"Cutaway lens must keep clear of nearby bodies (bearing={bearing}, eye={eye}).");
+                        Require(eye.Y is > 0.8f and < 2f && range is > 5f and < 8f && (eye.X - x) * sign > 0 &&
+                                (MathF.Abs(eye.Z) <= sideline - 3f || MathF.Abs(eye.Z) < MathF.Abs(z)),
+                            $"An avoiding cutaway must keep the framing rules (bearing={bearing}, eye={eye}).");
+                    }
                 }
             }
         }
     }
 
     private const float AfterPlayMinimumHoldForCheck = 0.6f;
+
+    /// <summary>
+    /// The end-line clearance keeps any pulled-back lens in front of the end line (never among the goalpost uprights)
+    /// at the same distance where it can, and leaves poses in the field of play untouched.
+    /// </summary>
+    internal static void RunEndLineClearance()
+    {
+        float endLine = (float)FieldDimensions.Reference.EndLineXMeters;
+        foreach (int sign in new[] { 1, -1 })
+        {
+            float yaw = sign > 0 ? 0f : MathF.PI;
+            foreach (float aimX in new[] { -50f, -44f, -40f, -36f, -20f, 0f })
+            {
+                foreach (float distance in new[] { 16f, 22f, 28f })
+                {
+                    var aim = new Vector3(aimX * sign, 0.75f, 3f);
+                    (float d, float p) = PlayCameraRig.ClearEndLine(aim, distance, 27.5f, yaw);
+                    float horizontal = MathF.Cos(Mathf.DegToRad(p)) * d;
+                    float lensX = aim.X - sign * horizontal;
+                    Require(MathF.Abs(lensX) <= endLine - PlayCameraRig.EndLineClearanceMeters + 0.01f,
+                        $"A play camera lens must stay in front of the end line (aim {aim.X:F1}, lens {lensX:F2}).");
+                    Require(p <= PlayCameraRig.MaxEndLineClearPitchDegrees + 0.01f && p >= 27.5f - 0.01f,
+                        $"End-line clearance must only tilt the lens up to its cap (pitch {p:F1}).");
+                    if (p < PlayCameraRig.MaxEndLineClearPitchDegrees - 0.01f)
+                    {
+                        Require(MathF.Abs(d - distance) < 0.001f, "Clearance must keep the framing distance while it can.");
+                    }
+
+                    if (aim.X * sign - MathF.Cos(Mathf.DegToRad(27.5f)) * distance > -(endLine - PlayCameraRig.EndLineClearanceMeters))
+                    {
+                        Require(MathF.Abs(d - distance) < 0.001f && MathF.Abs(p - 27.5f) < 0.001f,
+                            "A lens already in front of the end line must be left alone.");
+                    }
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// GF-15 in a seeded AI-vs-AI game through the presenting path: cutaways arm on scores, turnovers and long

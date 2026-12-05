@@ -70,9 +70,16 @@ public interface ISituationalAiCoach
 }
 
 /// <summary>Official play facts following enforcement, for downstream statistics and film.</summary>
+/// <remarks>
+/// Play-local player ids are offense slots 1..N followed by defense slots N+1..; when the scrimmage lineups are
+/// present, slot <c>i</c> of each lineup is the roster player behind that play-local id. They are empty for
+/// special-teams snaps and synthetic fixtures, in which case consumers keep the play-local id.
+/// </remarks>
 public sealed record ExhibitionPlayCommit(
     TeamSide Offense, DownDistanceState StartingSituation, PlayRuling Ruling,
-    ImmutableArray<MatchSnapshot> History, ImmutableArray<SimulationEvent> SimulationEvents, KickOutcomeSnapshot? Kick);
+    ImmutableArray<MatchSnapshot> History, ImmutableArray<SimulationEvent> SimulationEvents, KickOutcomeSnapshot? Kick,
+    ImmutableArray<RosterPlayerDefinition> OffenseLineup = default,
+    ImmutableArray<RosterPlayerDefinition> DefenseLineup = default);
 
 public sealed record ExhibitionCommit(
     ExhibitionSnapshot Before, ExhibitionSnapshot After, ImmutableArray<ExhibitionEvent> Events,

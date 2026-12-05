@@ -47,6 +47,7 @@ internal sealed class PlayView
     private readonly Label3D _quarterbackLabel;
     private readonly Label3D _passProfileCue;
     private readonly List<(PlayerId Player, Label3D Label)> _receiverBadges = [];
+    private readonly Dictionary<Label3D, MeshInstance3D> _receiverBadgePlates = [];
     private readonly Node3D _controlledIndicator;
     private readonly StaminaRing _controlledStamina = new("ControlledStamina");
     private readonly StandardMaterial3D _controlledRingMaterial;
@@ -844,6 +845,8 @@ internal sealed class PlayView
         UpdateHud(current, paused, message);
     }
 
+    public void SettleStances() => _world.SettleStances();
+
     public void UpdateMotion(IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, bool snap)
     {
         _world.UpdateMotion(motions, paused, snap);
@@ -1178,6 +1181,10 @@ internal sealed class PlayView
                     _options.Offense.Concept is PlayConcept.PlayAction or PlayConcept.Bootleg;
                 float clearance = phase == PlayPhase.PreSnap && nearMiddle && !fakeBack ? 2f : 1.18f;
                 badge.Position = Vector3.Up * (actor.Height + clearance);
+                if (_receiverBadgePlates.TryGetValue(badge, out MeshInstance3D? plate))
+                {
+                    BillboardPlate.FitBadge(plate, badge, isSelected ? badge.Modulate : new Color(1f, 1f, 1f, 0.45f));
+                }
             }
         }
 
@@ -1345,6 +1352,7 @@ internal sealed class PlayView
         }
 
         _receiverBadges.Clear();
+        _receiverBadgePlates.Clear();
         _eligibleOrder.Clear();
         foreach (PlayerId eligible in PlayRouteGeometry.EligibleReceivers(_options, alignment))
         {
@@ -1368,13 +1376,18 @@ internal sealed class PlayView
                 Text = PlayControls.ReceiverBadgeLabel(index, gamepadConnected),
                 Billboard = BaseMaterial3D.BillboardModeEnum.Enabled,
                 NoDepthTest = true,
-                PixelSize = 0.0115f,
+                RenderPriority = 2,
+                PixelSize = 0.0105f,
                 FontSize = 38,
-                OutlineSize = 9,
+                OutlineSize = 3,
                 Modulate = new Color("#e8f4ff"),
                 Position = new Vector3(0, actor.Height + 1.18f, 0),
                 Visible = false
             };
+            // A ringed button badge behind the binding, like a controller prompt, instead of a bare outlined digit.
+            MeshInstance3D plate = BillboardPlate.Create("ReceiverBadgePlate");
+            badge.AddChild(plate);
+            _receiverBadgePlates[badge] = plate;
             actor.Root.AddChild(badge);
             _receiverBadges.Add((player, badge));
         }

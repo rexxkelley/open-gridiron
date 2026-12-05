@@ -253,6 +253,8 @@ internal sealed class PlayCameraRig
             _hasLiveAimPoint = true;
         }
 
+        (desiredDistance, desiredPitch) = ClearEndLine(desiredAim, desiredDistance, desiredPitch, _orbitYaw);
+
         if (!_initialized || snap)
         {
             _aimPoint = desiredAim;
@@ -751,6 +753,42 @@ internal sealed class PlayCameraRig
             float.IsFinite(ballPosition.X) ? ballPosition.X : 0f,
             float.IsFinite(ballPosition.Y) ? Mathf.Clamp(ballPosition.Y, 0.8f, 2.2f) : 1.0f,
             float.IsFinite(ballPosition.Z) ? ballPosition.Z : 0f);
+
+    /// <summary>
+    /// Near a goal line the framing pull-back can carry the lens past the end line, where the goalpost uprights fill
+    /// the frame from both sides. The lens then tilts higher over the same aim point at the same distance, so the
+    /// framing holds and the posts stay behind it; only past <see cref="MaxEndLineClearPitchDegrees"/> does it also
+    /// come closer. Everywhere else the pose is unchanged.
+    /// </summary>
+    internal static (float Distance, float Pitch) ClearEndLine(Vector3 aim, float distance, float pitchDegrees, float orbitYaw)
+    {
+        float limit = (float)FieldDimensions.Reference.EndLineXMeters - EndLineClearanceMeters;
+        float towardX = -MathF.Cos(orbitYaw);
+        if (MathF.Abs(towardX) < 0.05f)
+        {
+            return (distance, pitchDegrees);
+        }
+
+        float pitch = Mathf.DegToRad(Mathf.Clamp(pitchDegrees, 10f, 80f));
+        float horizontal = MathF.Cos(pitch) * distance;
+        float room = ((towardX > 0f ? limit : -limit) - aim.X) / towardX;
+        if (horizontal <= room)
+        {
+            return (distance, pitchDegrees);
+        }
+
+        room = MathF.Max(room, 0.5f);
+        float clearPitch = Mathf.RadToDeg(MathF.Acos(Math.Clamp(room / MathF.Max(distance, 0.001f), 0f, 1f)));
+        if (clearPitch <= MaxEndLineClearPitchDegrees)
+        {
+            return (distance, MathF.Max(pitchDegrees, clearPitch));
+        }
+
+        return (room / MathF.Cos(Mathf.DegToRad(MaxEndLineClearPitchDegrees)), MaxEndLineClearPitchDegrees);
+    }
+
+    internal const float EndLineClearanceMeters = 1.5f;
+    internal const float MaxEndLineClearPitchDegrees = 62f;
 
     private static Vector3 OffsetForYaw(float distance, float pitchDegrees, float orbitYaw)
     {

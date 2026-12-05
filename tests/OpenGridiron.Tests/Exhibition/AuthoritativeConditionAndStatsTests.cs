@@ -111,6 +111,15 @@ public sealed class AuthoritativeConditionAndStatsTests
         Assert.True(sawHalftimeRecovery, "Halftime break must recover fatigue.");
         Assert.True(sawActiveDrive, "ExhibitionStatsRecorder must expose active in-progress drive summaries.");
 
+        // Box-score lines carry roster identities, never play-local slot ids, so a player's game line spans snaps.
+        ExhibitionBoxScore box = bundleA.Stats.BuildBoxScore();
+        Assert.NotEmpty(box.Players);
+        Assert.All(box.Players, stats =>
+        {
+            TeamDefinition team = stats.Team == TeamSide.Home ? bundleA.Match.HomeTeam! : bundleA.Match.AwayTeam!;
+            Assert.Contains(team.Roster, roster => roster.PlayerId == stats.Player);
+        });
+
         // Also verify PreviewLineup matches active lineup when no fatigue rotation occurred.
         TeamConditionSummary homeSummary = bundleA.Match.GetTeamCondition(TeamSide.Home);
         TeamConditionSummary awaySummary = bundleA.Match.GetTeamCondition(TeamSide.Away);

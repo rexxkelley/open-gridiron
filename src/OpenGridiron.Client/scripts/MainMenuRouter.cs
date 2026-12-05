@@ -373,7 +373,8 @@ public sealed partial class MainMenuRouter : Node3D
 
             _exhibition.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
                 tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive);
-            for (int i = 0; i < 400; i++)
+            // The opening kickoff (walk-up, kick, return and spot) runs well past 400 ticks; wait for the first down.
+            for (int i = 0; i < 6000; i++)
             {
                 ExhibitionSnapshot snap = _exhibition.Match.Snapshot;
                 if (snap.DownDistance.IsKickoff && snap.Phase is ExhibitionPhase.PlaySelection or ExhibitionPhase.PreSnap &&
@@ -576,7 +577,9 @@ public sealed partial class MainMenuRouter : Node3D
                 _exhibition.AdvanceOneAuthoritativeTick();
             }
 
-            await WaitFramesAsync(4);
+            // The summary counts the scores up and grows its stat bars; capture the settled card.
+            await ToSignal(GetTree().CreateTimer(1.4), SceneTreeTimer.SignalName.Timeout);
+            await WaitFramesAsync(2);
             SaveViewportPng(Path.Combine(outputDir, "07_postgame_boxscore.png"));
 
             GD.Print($"OPENGRIDIRON_EXHIBITION_CAPTURE_OK dir={outputDir}");

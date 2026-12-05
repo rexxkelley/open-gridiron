@@ -141,20 +141,10 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private readonly Button _resumeBtn;
 
     // Halftime summary
-    private readonly Control _halftimeRoot;
-    private readonly Label _halftimeScoreLabel;
-    private readonly RichTextLabel _halftimeStatsLabel;
-    private readonly Button _halftimeContinueBtn;
+    private readonly PostgameSummaryView _halftime;
 
     // Postgame box score
-    private readonly Control _postgameRoot;
-    private readonly Label _postgameTitleLabel;
-    private readonly TextureRect _postgameAwayLogo;
-    private readonly TextureRect _postgameHomeLogo;
-    private readonly Label _postgameScoreLabel;
-    private readonly RichTextLabel _postgameReportText;
-    private readonly Label _exportStatusLabel;
-    private readonly Button _rematchBtn;
+    private readonly PostgameSummaryView _postgame;
 
     public ExhibitionHud()
     {
@@ -388,11 +378,16 @@ public sealed partial class ExhibitionHud : CanvasLayer
         (_pauseLayer, _pauseRoot, _resumeBtn) = BuildPauseMenu();
 
         // 6. Halftime Summary
-        (_halftimeRoot, _halftimeScoreLabel, _halftimeStatsLabel, _halftimeContinueBtn) = BuildHalftimeModal();
+        _halftime = new PostgameSummaryView(halftime: true);
+        AddChild(_halftime);
+        _halftime.ContinueRequested += () => AdvancePhaseRequested?.Invoke();
 
         // 7. Postgame Box Score
-        (_postgameRoot, _postgameTitleLabel, _postgameAwayLogo, _postgameHomeLogo, _postgameScoreLabel,
-            _postgameReportText, _exportStatusLabel, _rematchBtn) = BuildPostgameModal();
+        _postgame = new PostgameSummaryView();
+        AddChild(_postgame);
+        _postgame.ExportRequested += () => ExportReportRequested?.Invoke();
+        _postgame.RematchRequested += () => RematchRequested?.Invoke();
+        _postgame.MainMenuRequested += () => MainMenuRequested?.Invoke();
     }
 
     public event Action<CoinTossCall, CoinTossChoice>? CoinTossSubmitted;
@@ -411,8 +406,12 @@ public sealed partial class ExhibitionHud : CanvasLayer
     public bool IsCoinTossVisible => _coinTossRoot.Visible && !UiPanelFade.IsFadingOut(_coinTossRoot);
     public bool IsPenaltyPromptVisible => _penaltyPanel.Visible && _penaltyButtonsRow.Visible &&
         !UiPanelFade.IsFadingOut(_penaltyPanel);
-    public bool IsHalftimeVisible => _halftimeRoot.Visible && !UiPanelFade.IsFadingOut(_halftimeRoot);
-    public bool IsPostgameVisible => _postgameRoot.Visible && !UiPanelFade.IsFadingOut(_postgameRoot);
+    public bool IsHalftimeVisible => _halftime.Visible && !UiPanelFade.IsFadingOut(_halftime);
+    internal PostgameSummaryView HalftimeForCheck => _halftime;
+    internal string PenaltyTitleForCheck => _penaltyTitle.Text;
+    public bool IsPostgameVisible => _postgame.Visible && !UiPanelFade.IsFadingOut(_postgame);
+
+    internal PostgameSummaryView PostgameForCheck => _postgame;
     public string ScoreboardSummary =>
         $"{_awayAbbrLabel.Text} {_awayScoreLabel.Text} - {_homeAbbrLabel.Text} {_homeScoreLabel.Text} | {_quarterClockLabel.Text} | {_downDistanceLabel.Text}";
     internal string PlayClockText => _playClockLabel.Text;
@@ -1152,11 +1151,13 @@ public sealed partial class ExhibitionHud : CanvasLayer
         ArgumentNullException.ThrowIfNull(offendingTeam);
         ArgumentNullException.ThrowIfNull(decidingTeam);
 
-        _penaltyTitle.Text = $"FLAG ON THE PLAY · {flag.Kind} ({offendingTeam.Abbreviation})";
+        _penaltyTitle.Text = ExhibitionResultCueProjector.FormatPenaltyName(flag.Kind);
         string distance = flag.Kind == PenaltyKind.DefensivePassInterference
             ? "Spot foul"
             : flag.Yardage.ToString("0", CultureInfo.InvariantCulture) + " yds";
-        _penaltyDetail.Text = $"{distance} · {flag.Reason}";
+        _penaltyDetail.Text = string.IsNullOrWhiteSpace(flag.Reason)
+            ? $"{offendingTeam.Abbreviation} · {distance}"
+            : $"{offendingTeam.Abbreviation} · {distance} · {flag.Reason}";
         _penaltyButtonsRow.Visible = humanDecides;
         UiPanelFade.Show(_penaltyPanel);
         if (humanDecides && IsInsideTree())
@@ -1209,28 +1210,16 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
         HideQuarterEndCard();
         HideQbIntroCard();
-        _halftimeScoreLabel.Text = string.Create(CultureInfo.InvariantCulture,
-            $"{away.City} {away.Name}  {snapshot.Score.AwayScore}   —   {snapshot.Score.HomeScore}  {home.City} {home.Name}");
-        _halftimeStatsLabel.Text = FormatStatTable(away.Abbreviation, home.Abbreviation,
-        [
-            ("TOTAL YARDS", Whole(boxScore.Away.TotalYards), Whole(boxScore.Home.TotalYards)),
-            ("PASSING YARDS", Whole(boxScore.Away.NetPassingYards), Whole(boxScore.Home.NetPassingYards)),
-            ("RUSHING YARDS", Whole(boxScore.Away.RushingYards), Whole(boxScore.Home.RushingYards)),
-            ("FIRST DOWNS", boxScore.Away.FirstDowns.ToString(CultureInfo.InvariantCulture),
-                boxScore.Home.FirstDowns.ToString(CultureInfo.InvariantCulture)),
-            ("TURNOVERS", boxScore.Away.Turnovers.ToString(CultureInfo.InvariantCulture),
-                boxScore.Home.Turnovers.ToString(CultureInfo.InvariantCulture)),
-            ("PENALTIES", boxScore.Away.Penalties.ToString(CultureInfo.InvariantCulture),
-                boxScore.Home.Penalties.ToString(CultureInfo.InvariantCulture))
-        ]);
-        UiPanelFade.Show(_halftimeRoot);
+        _halftime.Present(snapshot, boxScore, home, away, ExhibitionMenuUi.LoadTeamLogoTexture(home),
+            ExhibitionMenuUi.LoadTeamLogoTexture(away));
+        UiPanelFade.Show(_halftime);
         if (IsInsideTree())
         {
-            _halftimeContinueBtn.GrabFocus();
+            _halftime.Rematch.GrabFocus();
         }
     }
 
-    public void HideHalftime() => UiPanelFade.Hide(_halftimeRoot);
+    public void HideHalftime() => UiPanelFade.Hide(_halftime);
 
     public void ShowPostgame(ExhibitionSnapshot snapshot, ExhibitionBoxScore boxScore,
         TeamDefinition home, TeamDefinition away, Texture2D? homeLogo, Texture2D? awayLogo)
@@ -1242,28 +1231,17 @@ public sealed partial class ExhibitionHud : CanvasLayer
 
         HideQuarterEndCard();
         HideQbIntroCard();
-        string winnerText = snapshot.IsTie
-            ? "FINAL · TIE GAME"
-            : snapshot.Winner == TeamSide.Home
-                ? $"FINAL · {home.City.ToUpperInvariant()} {home.Name.ToUpperInvariant()} WIN"
-                : $"FINAL · {away.City.ToUpperInvariant()} {away.Name.ToUpperInvariant()} WIN";
-        _postgameTitleLabel.Text = winnerText;
-        _postgameAwayLogo.Texture = awayLogo;
-        _postgameHomeLogo.Texture = homeLogo;
-        _postgameScoreLabel.Text = string.Create(CultureInfo.InvariantCulture,
-            $"{away.Abbreviation} {snapshot.Score.AwayScore}   —   {snapshot.Score.HomeScore} {home.Abbreviation}");
-        _postgameReportText.Text = GameReportExporter.FormatSummaryText(boxScore, snapshot, home, away);
-        _exportStatusLabel.Text = string.Empty;
-        UiPanelFade.Show(_postgameRoot);
+        _postgame.Present(snapshot, boxScore, home, away, homeLogo, awayLogo);
+        UiPanelFade.Show(_postgame);
         if (IsInsideTree())
         {
-            _rematchBtn.GrabFocus();
+            _postgame.Rematch.GrabFocus();
         }
     }
 
-    public void HidePostgame() => UiPanelFade.Hide(_postgameRoot);
+    public void HidePostgame() => UiPanelFade.Hide(_postgame);
 
-    public void SetExportStatus(string message) => _exportStatusLabel.Text = message;
+    public void SetExportStatus(string message) => _postgame.SetExportStatus(message);
 
     private (PanelContainer Panel, StyleBoxFlat Style, TextureRect Crest, Label Title, Label TeamAbbr,
         Label PlaysValue, Label PlaysUnit, Label YardsValue, Label TopValue) BuildScoringDriveCard()
@@ -1795,12 +1773,25 @@ public sealed partial class ExhibitionHud : CanvasLayer
         vbox.AddThemeConstantOverride("separation", 8);
         panel.AddChild(vbox);
 
+        // Kicker, the foul as the headline, then team, yardage and the official's reason.
+        var kicker = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
+        kicker.AddThemeConstantOverride("separation", 8);
+        var flagSwatch = new PanelContainer
+        {
+            CustomMinimumSize = new Vector2(14, 10),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+        };
+        flagSwatch.AddThemeStyleboxOverride("panel", UiTheme.Slanted(new Color("#ffd400"), skew: 0.35f, marginX: 6, marginY: 4));
+        kicker.AddChild(flagSwatch);
+        kicker.AddChild(UiTheme.Text("FLAG ON THE PLAY", UiTheme.Label, 11, new Color("#ffd400"), uppercase: true));
+        vbox.AddChild(kicker);
+
         var title = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        UiTheme.Style(title, UiTheme.Display, 20, new Color("#ffd400"), uppercase: true);
+        UiTheme.Style(title, UiTheme.Display, 28, UiTheme.TextPrimary, uppercase: true);
         vbox.AddChild(title);
 
         var detail = new Label { HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart };
-        UiTheme.Style(detail, UiTheme.Body, 13, UiTheme.TextPrimary);
+        UiTheme.Style(detail, UiTheme.Label, 12, UiTheme.TextSecondary, uppercase: true);
         vbox.AddChild(detail);
 
         var row = new HBoxContainer();
@@ -1919,177 +1910,6 @@ public sealed partial class ExhibitionHud : CanvasLayer
         }
 
         return (pauseLayer, overlayRoot, resume);
-    }
-
-    private (Control Root, Label ScoreLabel, RichTextLabel StatsLabel, Button ContinueBtn) BuildHalftimeModal()
-    {
-        var center = new CenterContainer
-        {
-            Name = "HalftimeModal",
-            AnchorLeft = 0,
-            AnchorRight = 1,
-            AnchorTop = 0,
-            AnchorBottom = 1,
-            Visible = false
-        };
-        AddChild(center);
-
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(600, 0) };
-        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreateModalStyle(UiTheme.Gold));
-        center.AddChild(card);
-
-        var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 12);
-        card.AddChild(vbox);
-
-        vbox.AddChild(ModalKicker("END OF 2ND QUARTER"));
-        var title = new Label { Text = "HALFTIME SUMMARY", HorizontalAlignment = HorizontalAlignment.Center };
-        UiTheme.Style(title, UiTheme.Display, 30, UiTheme.TextPrimary, uppercase: true);
-        vbox.AddChild(title);
-
-        var score = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        UiTheme.Style(score, UiTheme.Heading, 18, UiTheme.TextPrimary, uppercase: true);
-        vbox.AddChild(score);
-
-        var stats = new RichTextLabel
-        {
-            Name = "HalftimeStatTable",
-            CustomMinimumSize = new Vector2(0, 200),
-            FitContent = true,
-            ScrollActive = false,
-            BbcodeEnabled = true
-        };
-        stats.AddThemeFontOverride("normal_font", UiTheme.Body);
-        stats.AddThemeFontOverride("bold_font", UiTheme.Display);
-        stats.AddThemeFontSizeOverride("normal_font_size", 14);
-        stats.AddThemeFontSizeOverride("bold_font_size", 18);
-        stats.AddThemeConstantOverride("table_h_separation", 18);
-        stats.AddThemeConstantOverride("table_v_separation", 6);
-        vbox.AddChild(stats);
-
-        Button cont = ExhibitionMenuUi.CreateMenuButton("Start 2nd Half", primary: true);
-        cont.Pressed += () => AdvancePhaseRequested?.Invoke();
-        vbox.AddChild(cont);
-
-        return (center, score, stats, cont);
-    }
-
-    private (Control Root, Label Title, TextureRect AwayLogo, TextureRect HomeLogo, Label Score,
-        RichTextLabel Report, Label ExportStatus, Button RematchBtn) BuildPostgameModal()
-    {
-        var center = new CenterContainer
-        {
-            Name = "PostgameModal",
-            AnchorLeft = 0,
-            AnchorRight = 1,
-            AnchorTop = 0,
-            AnchorBottom = 1,
-            Visible = false
-        };
-        AddChild(center);
-
-        var card = new PanelContainer { CustomMinimumSize = new Vector2(820, 580) };
-        card.AddThemeStyleboxOverride("panel", ExhibitionMenuUi.CreateModalStyle(UiTheme.Accent));
-        center.AddChild(card);
-
-        var vbox = new VBoxContainer();
-        vbox.AddThemeConstantOverride("separation", 10);
-        card.AddChild(vbox);
-
-        vbox.AddChild(ModalKicker("POSTGAME · BOX SCORE"));
-        var title = new Label { Text = "FINAL", HorizontalAlignment = HorizontalAlignment.Center };
-        UiTheme.Style(title, UiTheme.Display, 26, UiTheme.TextPrimary, uppercase: true);
-        vbox.AddChild(title);
-
-        var scoreRow = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center };
-        scoreRow.AddThemeConstantOverride("separation", 16);
-        vbox.AddChild(scoreRow);
-
-        var awayLogo = new TextureRect
-        {
-            CustomMinimumSize = new Vector2(72, 72),
-            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
-        };
-        scoreRow.AddChild(awayLogo);
-
-        var score = new Label { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-        UiTheme.Style(score, UiTheme.Display, 40, UiTheme.TextPrimary);
-        scoreRow.AddChild(score);
-
-        var homeLogo = new TextureRect
-        {
-            CustomMinimumSize = new Vector2(72, 72),
-            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
-        };
-        scoreRow.AddChild(homeLogo);
-
-        var reportFont = new SystemFont
-        {
-            FontNames = ["Consolas", "Cascadia Mono", "DejaVu Sans Mono", "Courier New", "monospace"]
-        };
-        var report = new RichTextLabel
-        {
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
-            CustomMinimumSize = new Vector2(0, 320),
-            SelectionEnabled = true
-        };
-        report.AddThemeFontOverride("normal_font", reportFont);
-        report.AddThemeFontSizeOverride("normal_font_size", 13);
-        report.AddThemeColorOverride("default_color", UiTheme.TextSecondary);
-        var reportStyle = UiTheme.Tile(new Color("#ffffff08"), UiTheme.Hairline, borderWidth: 1, margin: 12);
-        report.AddThemeStyleboxOverride("normal", reportStyle);
-        vbox.AddChild(report);
-
-        var exportStatus = new Label { HorizontalAlignment = HorizontalAlignment.Center };
-        UiTheme.Style(exportStatus, UiTheme.Label, 11, UiTheme.Positive, uppercase: true);
-        vbox.AddChild(exportStatus);
-
-        var actions = new HBoxContainer();
-        actions.AddThemeConstantOverride("separation", 12);
-        vbox.AddChild(actions);
-
-        Button exportBtn = ExhibitionMenuUi.CreateMenuButton("Export Box Score JSON");
-        exportBtn.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        exportBtn.Pressed += () => ExportReportRequested?.Invoke();
-        actions.AddChild(exportBtn);
-
-        Button rematch = ExhibitionMenuUi.CreateMenuButton("Rematch", primary: true);
-        rematch.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        rematch.Pressed += () => RematchRequested?.Invoke();
-        actions.AddChild(rematch);
-
-        Button menu = ExhibitionMenuUi.CreateMenuButton("Main Menu");
-        menu.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
-        menu.Pressed += () => MainMenuRequested?.Invoke();
-        actions.AddChild(menu);
-
-        return (center, title, awayLogo, homeLogo, score, report, exportStatus, rematch);
-    }
-
-    private static string Whole(float yards) =>
-        MathF.Round(yards).ToString("0", CultureInfo.InvariantCulture);
-
-    /// <summary>Three-column BBCode stat table: label, away value, home value; header row in team abbreviations.</summary>
-    internal static string FormatStatTable(string awayAbbr, string homeAbbr, IReadOnlyList<(string Label, string Away, string Home)> rows)
-    {
-        string muted = UiTheme.TextMuted.ToHtml(false);
-        string secondary = UiTheme.TextSecondary.ToHtml(false);
-        var sb = new StringBuilder();
-        sb.Append("[table=3]");
-        sb.Append(CultureInfo.InvariantCulture, $"[cell expand=3][color=#{muted}]STAT[/color][/cell]");
-        sb.Append(CultureInfo.InvariantCulture, $"[cell expand=1][right][b]{awayAbbr}[/b][/right][/cell]");
-        sb.Append(CultureInfo.InvariantCulture, $"[cell expand=1][right][b]{homeAbbr}[/b][/right][/cell]");
-        foreach ((string label, string away, string home) in rows)
-        {
-            sb.Append(CultureInfo.InvariantCulture, $"[cell][color=#{secondary}]{label}[/color][/cell]");
-            sb.Append(CultureInfo.InvariantCulture, $"[cell][right]{away}[/right][/cell]");
-            sb.Append(CultureInfo.InvariantCulture, $"[cell][right]{home}[/right][/cell]");
-        }
-
-        sb.Append("[/table]");
-        return sb.ToString();
     }
 
     private static string FormatTimeoutPips(int remaining, int maxTimeouts = 3)

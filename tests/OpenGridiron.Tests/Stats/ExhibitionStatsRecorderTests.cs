@@ -6,6 +6,7 @@ using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
 using OpenGridiron.Simulation.Rules;
 using OpenGridiron.Simulation.Stats;
+using OpenGridiron.Simulation.Teams;
 using OpenGridiron.Tests.Rules;
 using Xunit;
 using Xunit.Abstractions;
@@ -594,6 +595,47 @@ public sealed class ExhibitionStatsRecorderTests(ITestOutputHelper output)
         recorder.Reset();
         Assert.Null(recorder.GetLastExecutedCall());
         Assert.Empty(recorder.GetPlayCallUsage(TeamSide.Home, offense: true));
+    }
+
+    [Fact]
+    public void ScrimmageLineupsCreditRosterIdentitiesAcrossSlots()
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDirectory(
+            Path.Combine(ExhibitionFactory.FindDefaultContentBaseDirectory(), "teams"));
+        ImmutableArray<RosterPlayerDefinition> homeRoster = catalog.Get("ironworks-forge").Roster;
+        ImmutableArray<RosterPlayerDefinition> awayRoster = catalog.Get("cascadia-timber").Roster;
+        ImmutableArray<RosterPlayerDefinition> offenseA = [.. homeRoster.Take(11)];
+        // The same receiver moves from slot 3 to slot 4 on the next snap; the receiver keeps one line.
+        ImmutableArray<RosterPlayerDefinition> offenseB =
+            [offenseA[0], offenseA[1], offenseA[3], offenseA[2], .. offenseA.Skip(4)];
+        ImmutableArray<RosterPlayerDefinition> defense = [.. awayRoster.Take(11)];
+        RosterPlayerDefinition receiver = offenseA[2];
+        RosterPlayerDefinition tackler = defense[3];
+
+        var recorder = new ExhibitionStatsRecorder();
+        ExhibitionCommit first = BuildCommit(TeamSide.Home, Down(1, 25),
+            Ruling(PlayOutcomeKind.CompletedPass, yards: 8, completion: true),
+            [Fact(SimulationEventKind.PassReleased, 1), Fact(SimulationEventKind.CatchCompleted, 3),
+                Fact(SimulationEventKind.CarrierDowned, 3)],
+            target: new PlayerId(3), lastTackler: new PlayerId(15), ballOwner: new PlayerId(3),
+            playNumber: 1, ticksBefore: 60000, ticksAfter: 59940);
+        ExhibitionCommit second = BuildCommit(TeamSide.Home, Down(2, 33),
+            Ruling(PlayOutcomeKind.CompletedPass, yards: 5, completion: true),
+            [Fact(SimulationEventKind.PassReleased, 1), Fact(SimulationEventKind.CatchCompleted, 4),
+                Fact(SimulationEventKind.CarrierDowned, 4)],
+            target: new PlayerId(4), lastTackler: new PlayerId(15), ballOwner: new PlayerId(4),
+            playNumber: 2, ticksBefore: 59940, ticksAfter: 59880);
+        recorder.Record(first with { Play = first.Play! with { OffenseLineup = offenseA, DefenseLineup = defense } });
+        recorder.Record(second with { Play = second.Play! with { OffenseLineup = offenseB, DefenseLineup = defense } });
+
+        ExhibitionBoxScore box = recorder.BuildBoxScore();
+        PlayerGameStats passer = Player(box, TeamSide.Home, offenseA[0].PlayerId.Value);
+        Assert.Equal(2, passer.PassCompletions);
+        PlayerGameStats catcher = Player(box, TeamSide.Home, receiver.PlayerId.Value);
+        Assert.Equal(2, catcher.Receptions);
+        Assert.Equal(13f, catcher.ReceivingYards, 3);
+        Assert.Equal(2, Player(box, TeamSide.Away, tackler.PlayerId.Value).Tackles);
+        Assert.DoesNotContain(box.Players, static stats => stats.Player.Value <= 22);
     }
 
     private static ExhibitionCommit Called(ExhibitionCommit commit, string offensePlayId, string defensePlayId) =>

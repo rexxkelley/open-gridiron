@@ -331,6 +331,16 @@ internal static class ExhibitionChecks
             Require(finalSnap.Phase == ExhibitionPhase.Final,
                 $"AI-vs-AI match did not reach Final within {maxTicks} ticks (stopped at {finalSnap.Phase} Q{finalSnap.GameClock.Quarter}).");
             Require(aiController.Hud.IsPostgameVisible, "Postgame Box Score modal must be visible at Final.");
+            PostgameSummaryView postgame = aiController.Hud.PostgameForCheck;
+            int periods = Math.Max(4, Math.Max(finalSnap.Score.HomeQuarterScores.Length, finalSnap.Score.AwayQuarterScores.Length));
+            Require(postgame.ResultTextForCheck.StartsWith("FINAL", StringComparison.Ordinal) &&
+                postgame.StatRowCountForCheck == 10 && postgame.LineScoreColumnsForCheck == periods + 2,
+                $"The postgame summary must show the result, line score and ten team stats " +
+                $"({postgame.ResultTextForCheck}, rows={postgame.StatRowCountForCheck}, cols={postgame.LineScoreColumnsForCheck}).");
+            string leaders = postgame.LeadersTextForCheck;
+            Require(leaders.Contains("YDS", StringComparison.Ordinal) &&
+                (finalSnap.Score.HomeScore + finalSnap.Score.AwayScore == 0 || !leaders.Contains("No scoring", StringComparison.Ordinal)),
+                $"The postgame summary must list game leaders and the scoring summary ({leaders}).");
             Require(sawTackleFinish && sawLiveBreak,
                 $"The seeded exhibition must show a paired tackle finish and a live break " +
                 $"(paired_finish={sawTackleFinish}, live_break={sawLiveBreak}, broken={brokenTackles}).");

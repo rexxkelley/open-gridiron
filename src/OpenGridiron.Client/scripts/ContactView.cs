@@ -479,6 +479,11 @@ internal sealed class ContactView
         }
 
         PresentBodyPolish(activeHandoff);
+        foreach (ContactActor actor in _actors.Values)
+        {
+            actor.PlaceNameTag();
+        }
+
         _snapBall = false;
         var hud = (current.Tick.Value, paused, drivenPlayer, explicitTarget, rejection, message, lastContact);
         if (_manageHud && (_hudDirty || _lastHud != hud))
@@ -493,6 +498,15 @@ internal sealed class ContactView
             ActorFor(tackler) is { } hintActor)
         {
             _tackleHint.Position = hintActor.Root.Position + Vector3.Up * (hintActor.Height + 0.95f);
+        }
+    }
+
+    /// <summary>Starts every actor's chosen stance loop where no motion update will (see <see cref="ContactActor.SettleIntoState"/>).</summary>
+    public void SettleStances()
+    {
+        foreach (ContactActor actor in _actors.Values)
+        {
+            actor.SettleIntoState();
         }
     }
 

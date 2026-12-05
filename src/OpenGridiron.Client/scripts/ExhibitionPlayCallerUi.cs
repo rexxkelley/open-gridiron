@@ -34,6 +34,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly Label _emptyStateLabel;
     private readonly HBoxContainer _footerRow;
     private readonly Label _hintLabel;
+    private readonly HBoxContainer _legendRow;
+    private readonly VBoxContainer _inspectorFacts;
+    private readonly PanelContainer _driveChip;
+    private readonly PanelContainer _conditionChip;
+    private readonly StyleBoxFlat _conditionChipStyle;
+    private IReadOnlyList<KeyPlayerCondition> _inspectorKeyPlayers = [];
     private readonly Button _timeoutButton;
     private readonly Button _lastSecondKickButton;
 
@@ -241,30 +247,35 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         };
         topRow.AddChild(_timeoutButton);
 
-        // Situational stats & unit condition strip (read-only)
+        // Drive and unit-condition chips (read-only): the running drive on the left, lineup freshness on the right.
         var infoRow = new HBoxContainer { Name = "CallerInfoStrip" };
-        infoRow.AddThemeConstantOverride("separation", 12);
+        infoRow.AddThemeConstantOverride("separation", 8);
         vbox.AddChild(infoRow);
 
+        _driveChip = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _driveChip.AddThemeStyleboxOverride("panel", InfoChipStyle(new Color(1f, 1f, 1f, 0.05f)));
+        infoRow.AddChild(_driveChip);
         _statsSummaryLabel = new Label
         {
             Name = "CallerStatsSummaryLabel",
-            Text = string.Empty,
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+            Text = string.Empty
         };
-        UiTheme.Style(_statsSummaryLabel, UiTheme.Label, 10, UiTheme.TextMuted, uppercase: true);
-        infoRow.AddChild(_statsSummaryLabel);
+        UiTheme.Style(_statsSummaryLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
+        _driveChip.AddChild(_statsSummaryLabel);
+        infoRow.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
 
+        _conditionChipStyle = InfoChipStyle(new Color(UiTheme.Positive, 0.1f));
+        _conditionChip = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _conditionChip.AddThemeStyleboxOverride("panel", _conditionChipStyle);
+        infoRow.AddChild(_conditionChip);
         _conditionLabel = new Label
         {
             Name = "CallerConditionLabel",
             Text = "UNIT COND: 100% AVG",
-            HorizontalAlignment = HorizontalAlignment.Right,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+            HorizontalAlignment = HorizontalAlignment.Right
         };
         UiTheme.Style(_conditionLabel, UiTheme.Label, 10, UiTheme.Positive, uppercase: true);
-        infoRow.AddChild(_conditionLabel);
+        _conditionChip.AddChild(_conditionLabel);
 
         _opponentInfoLabel = new Label
         {
@@ -333,7 +344,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         // Top-level Category Tabs row (visible on BOTH offense and defense)
         _tabsRow = new HBoxContainer { Name = "CategoryTabsRow" };
-        _tabsRow.AddThemeConstantOverride("separation", 2);
+        _tabsRow.AddThemeConstantOverride("separation", 0);
         vbox.AddChild(_tabsRow);
 
         // Secondary Sub-Filter pill row (visible on Formation and Concept tabs)
@@ -467,6 +478,14 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         UiTheme.Style(_inspectorCoachReason, UiTheme.Label, 10, UiTheme.Accent, uppercase: true);
         inspBox.AddChild(_inspectorCoachReason);
 
+        // The raw condition/usage/assignment lines stay as text (checks and tooltips read them); the inspector
+        // draws them as route chips, key-player stamina chips and compact fact rows instead of colon prose.
+        _inspectorFacts = new VBoxContainer { Name = "InspectorFacts", SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        _inspectorFacts.AddThemeConstantOverride("separation", 6);
+        inspBox.AddChild(_inspectorFacts);
+        var rawText = new VBoxContainer { Name = "InspectorRawText", Visible = false };
+        inspBox.AddChild(rawText);
+
         _inspectorConditionLabel = new Label
         {
             Name = "InspectorConditionLabel",
@@ -475,7 +494,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Visible = false
         };
         UiTheme.Style(_inspectorConditionLabel, UiTheme.Body, 11, UiTheme.Positive);
-        inspBox.AddChild(_inspectorConditionLabel);
+        rawText.AddChild(_inspectorConditionLabel);
 
         _inspectorUsageLabel = new Label
         {
@@ -485,7 +504,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             Visible = false
         };
         UiTheme.Style(_inspectorUsageLabel, UiTheme.Body, 11, UiTheme.TextSecondary);
-        inspBox.AddChild(_inspectorUsageLabel);
+        rawText.AddChild(_inspectorUsageLabel);
 
         _inspectorSummary = new Label
         {
@@ -494,7 +513,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             SizeFlagsVertical = Control.SizeFlags.ExpandFill
         };
         UiTheme.Style(_inspectorSummary, UiTheme.Body, 11, UiTheme.TextSecondary);
-        inspBox.AddChild(_inspectorSummary);
+        rawText.AddChild(_inspectorSummary);
 
         _inspectorFavoriteButton = ExhibitionMenuUi.CreateMenuButton("☆ Favorite (F / Y)");
         _inspectorFavoriteButton.CustomMinimumSize = new Vector2(0, 28);
@@ -515,7 +534,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         UiTheme.Style(_hintLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
+        _hintLabel.Visible = false;
         _footerRow.AddChild(_hintLabel);
+        _legendRow = new HBoxContainer { Name = "ControlLegend", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _legendRow.AddThemeConstantOverride("separation", 14);
+        _footerRow.AddChild(_legendRow);
+        SetHint(_hintLabel.Text);
 
         // Compact pre-snap card (bottom right): play and adjustments on top, audible chips that wrap instead of
         // stretching the card, then flip, timeout and snap, and a one-line control hint.
@@ -875,7 +899,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
         _callerHeader.Text = showTryChoice
             ? $"{team.Abbreviation} · PAT / 2-POINT CONVERSION"
-            : $"{team.Abbreviation} · {(isOffense ? "OFFENSE PLAY CALLER" : "DEFENSE PLAY CALLER")}";
+            : $"{team.Abbreviation} · {(isOffense ? "OFFENSE" : "DEFENSE")}";
         _situationLabel.Text = FormatSituation(snapshot);
         ApplyCallerInfoStrip();
         ApplyMatchupAndOpponentInfo();
@@ -1971,7 +1995,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _tabsRow.Visible = false;
             _subFiltersRow.Visible = false;
             _playGrid.Columns = 2;
-            _hintLabel.Text = "←/→ or D-pad Select  ·  Enter/A Confirm";
+            SetHint("←/→ or D-pad: Select  |  Enter/A: Confirm");
 
             var stdItem = new PlayCallerCardItem(
                 Key: "kickoff-standard",
@@ -2013,7 +2037,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _tabsRow.Visible = false;
             _subFiltersRow.Visible = false;
             _playGrid.Columns = 2;
-            _hintLabel.Text = "←/→ or D-pad Select  ·  Enter/A Confirm";
+            SetHint("←/→ or D-pad: Select  |  Enter/A: Confirm");
 
             PlayDefinition block = _tryBlock!;
             PlayDefinition safe = _trySafe!;
@@ -2060,7 +2084,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 ? [ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right]
                 : [ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right, ReturnVariant.FairCatch];
             _playGrid.Columns = calls.Length;
-            _hintLabel.Text = "←/→ or D-pad Select  ·  Enter/A Call the return";
+            SetHint("←/→ or D-pad: Select  |  Enter/A: Call the return");
             foreach (ReturnVariant call in calls)
             {
                 PlayCallerCardItem item = ReturnCallCard(call, _returnOnlyKickoff);
@@ -2083,9 +2107,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 _tabsRow.Visible = true;
                 _playGrid.Columns = 3;
                 // Only the offense can flip (the authority rejects a defensive flip), so the defense hint omits it.
-                _hintLabel.Text =
+                SetHint(
                     "D-Pad/Arrows: Browse  |  Enter/A: Call  |  Q/E or LB/RB: Category  |  Z/C or LT/RT: Filter  |  F/Y: Favorite" +
-                    (_showingOffense ? "  |  R/R3: Flip pre-snap" : string.Empty);
+                    (_showingOffense ? "  |  R/R3: Flip pre-snap" : string.Empty));
 
                 // Bumper hint left
                 _tabsRow.AddChild(CreateKeyGlyph("Q/LB"));
@@ -2441,7 +2465,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _inspectorSummary.Text = string.Empty;
             _inspectorUsageLabel.Visible = false;
             _inspectorUsageLabel.Text = string.Empty;
+            _inspectorKeyPlayers = [];
             _inspectorFavoriteButton.Visible = false;
+            RebuildInspectorFacts();
             return;
         }
 
@@ -2458,6 +2484,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         UpdateInspectorCondition(item);
         UpdateInspectorUsage(item);
         _inspectorSummary.Text = item.DetailSummary;
+        RebuildInspectorFacts();
 
         bool canFavorite = !_showingTryDefense && item.Play is not null;
         _inspectorFavoriteButton.Visible = canFavorite;
@@ -2638,6 +2665,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private void UpdateInspectorUsage(PlayCallerCardItem item)
     {
         var lines = new List<string>(3);
+        _inspectorKeyPlayers = [];
         if (item.Play is { } play && item.Metadata is { } meta && _insightSource is not null)
         {
             ImmutableArray<PlayCallUsage> usage = _insightSource.GetPlayCallUsage(_callingTeam, _showingOffense);
@@ -2658,7 +2686,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         if (item.Play is { } keyPlay && _lineupPreview?.Invoke(keyPlay) is { } resolved)
         {
-            string key = PlayCallerInsights.FormatKeyPlayers(PlayCallerPublicInfo.KeyPlayers(resolved, _teamCondition));
+            IReadOnlyList<KeyPlayerCondition> keyPlayers = PlayCallerPublicInfo.KeyPlayers(resolved, _teamCondition);
+            _inspectorKeyPlayers = keyPlayers;
+            string key = PlayCallerInsights.FormatKeyPlayers(keyPlayers);
             if (key.Length > 0)
             {
                 lines.Add(key);
@@ -2671,9 +2701,11 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
     private void ApplyCallerInfoStrip()
     {
-        _statsSummaryLabel.Text = _statsSummary;
+        _statsSummaryLabel.Text = DriveChipText(_statsSummary);
         _conditionLabel.Visible = !_showingKickoff && !_showingTryDefense;
-        _statsSummaryLabel.Visible = _conditionLabel.Visible && !string.IsNullOrWhiteSpace(_statsSummary);
+        _conditionChip.Visible = _conditionLabel.Visible;
+        _statsSummaryLabel.Visible = _conditionLabel.Visible && _statsSummaryLabel.Text.Length > 0;
+        _driveChip.Visible = _statsSummaryLabel.Visible;
         if (!_conditionLabel.Visible)
         {
             return;
@@ -2706,6 +2738,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                 ? new Color("#ffd36e")
                 : new Color("#9be8a6");
         _conditionLabel.AddThemeColorOverride("font_color", color);
+        _conditionChipStyle.BgColor = new Color(color, 0.1f);
+        _conditionChipStyle.BorderColor = new Color(color, 0.35f);
     }
 
     private void UpdateInspectorCondition(PlayCallerCardItem item)
@@ -3042,6 +3076,202 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _ => variant.ToString().ToUpperInvariant()
     };
 
+    /// <summary>Sets the footer's controls: the plain text stays for checks, the legend draws key glyphs.</summary>
+    private void SetHint(string hint)
+    {
+        _hintLabel.Text = hint;
+        ClearChildren(_legendRow);
+        foreach (string part in hint.Split("  |  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int colon = part.IndexOf(": ", StringComparison.Ordinal);
+            var pair = new HBoxContainer();
+            pair.AddThemeConstantOverride("separation", 6);
+            if (colon > 0)
+            {
+                pair.AddChild(CreateKeyGlyph(part[..colon]));
+                pair.AddChild(UiTheme.Text(part[(colon + 2)..], UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true));
+            }
+            else
+            {
+                pair.AddChild(UiTheme.Text(part, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true));
+            }
+
+            _legendRow.AddChild(pair);
+        }
+    }
+
+    /// <summary>"DRIVE #3 (CAS): 4 plays, 27 yds, 2:05  |  QB ..." becomes "DRIVE 3 · 4 PLAYS · 27 YDS · 2:05".</summary>
+    private static string DriveChipText(string summary)
+    {
+        if (string.IsNullOrWhiteSpace(summary))
+        {
+            return string.Empty;
+        }
+
+        string drive = summary.Split("  |  ", 2)[0].Trim();
+        if (drive.StartsWith("KICKOFF", StringComparison.Ordinal))
+        {
+            return string.Empty;
+        }
+
+        int colon = drive.IndexOf(": ", StringComparison.Ordinal);
+        if (colon < 0)
+        {
+            return drive;
+        }
+
+        string head = drive[..colon];
+        string body = drive[(colon + 2)..];
+        if (body.StartsWith("0 plays", StringComparison.Ordinal))
+        {
+            return "NEW DRIVE";
+        }
+
+        int paren = head.IndexOf(" (", StringComparison.Ordinal);
+        string name = (paren > 0 ? head[..paren] : head).Replace("#", string.Empty, StringComparison.Ordinal);
+        return $"{name} · {body.Replace(", ", " · ", StringComparison.Ordinal)}";
+    }
+
+    /// <summary>Redraws the inspector's detail block from the focused play's text and key-player conditions.</summary>
+    private void RebuildInspectorFacts()
+    {
+        ClearChildren(_inspectorFacts);
+        string summary = _inspectorSummary.Text;
+        const string routesPrefix = "Routes: ";
+        if (summary.StartsWith(routesPrefix, StringComparison.Ordinal))
+        {
+            var chips = new HFlowContainer();
+            chips.AddThemeConstantOverride("h_separation", 4);
+            chips.AddThemeConstantOverride("v_separation", 4);
+            foreach (string part in summary[routesPrefix.Length..].Split(" · ", StringSplitOptions.TrimEntries))
+            {
+                chips.AddChild(part.EndsWith(" in pro", StringComparison.Ordinal)
+                    ? FactChip(part.Replace(" in pro", " IN PROTECTION", StringComparison.Ordinal), quiet: true)
+                    : FactChip(part, quiet: false));
+            }
+
+            _inspectorFacts.AddChild(chips);
+        }
+        else if (summary.Length > 0)
+        {
+            Label line = UiTheme.Text(summary, UiTheme.Body, 12, UiTheme.TextSecondary);
+            line.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            _inspectorFacts.AddChild(line);
+        }
+
+        if (_inspectorKeyPlayers.Count > 0)
+        {
+            var players = new HBoxContainer();
+            players.AddThemeConstantOverride("separation", 4);
+            foreach (KeyPlayerCondition player in _inspectorKeyPlayers.Take(4))
+            {
+                players.AddChild(KeyPlayerChip(player));
+            }
+
+            _inspectorFacts.AddChild(players);
+        }
+
+        Color conditionColor = _inspectorConditionLabel.GetThemeColor("font_color");
+        IEnumerable<string> lines = _inspectorConditionLabel.Text.Split('\n')
+            .Concat(_inspectorUsageLabel.Text.Split('\n'));
+        foreach (string raw in lines)
+        {
+            if (raw.Length == 0 || raw.StartsWith("Key: ", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            int colon = raw.IndexOf(": ", StringComparison.Ordinal);
+            string key = colon > 0 ? raw[..colon] : string.Empty;
+            string value = (colon > 0 ? raw[(colon + 2)..] : raw)
+                .Replace(" plays in book", " in book", StringComparison.Ordinal)
+                .Replace(" play in book", " in book", StringComparison.Ordinal);
+            Color color = key switch
+            {
+                "Lineup" or "Unit Condition" => conditionColor,
+                "Sub" => UiTheme.Warning,
+                _ => UiTheme.TextSecondary
+            };
+            _inspectorFacts.AddChild(FactRow(key == "Unit Condition" ? "Unit" : key, value, color));
+        }
+    }
+
+    private static HBoxContainer FactRow(string key, string value, Color color)
+    {
+        var row = new HBoxContainer();
+        row.AddThemeConstantOverride("separation", 8);
+        Label head = UiTheme.Text(key, UiTheme.Label, 9, UiTheme.TextMuted, uppercase: true);
+        head.CustomMinimumSize = new Vector2(62, 0);
+        row.AddChild(head);
+        Label body = UiTheme.Text(value, UiTheme.Body, 11, color);
+        body.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        body.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        row.AddChild(body);
+        return row;
+    }
+
+    private static PanelContainer FactChip(string text, bool quiet)
+    {
+        var chip = new PanelContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        StyleBoxFlat style = UiTheme.Fill(quiet ? new Color(0, 0, 0, 0) : new Color(1f, 1f, 1f, 0.07f), radius: 5);
+        style.BorderColor = new Color(1f, 1f, 1f, quiet ? 0.1f : 0.06f);
+        style.SetBorderWidthAll(1);
+        style.ContentMarginLeft = 7;
+        style.ContentMarginRight = 7;
+        style.ContentMarginTop = 1;
+        style.ContentMarginBottom = 1;
+        chip.AddThemeStyleboxOverride("panel", style);
+        chip.AddChild(UiTheme.Text(text, UiTheme.Label, 9, quiet ? UiTheme.TextMuted : UiTheme.TextPrimary, uppercase: true));
+        return chip;
+    }
+
+    /// <summary>"#7 QB" over a thin stamina bar in green, amber or red; an unavailable player reads OUT.</summary>
+    private static PanelContainer KeyPlayerChip(KeyPlayerCondition player)
+    {
+        float stamina = Math.Clamp(player.Stamina, 0f, 1f);
+        Color band = player.Unavailable || stamina <= 0.35f ? UiTheme.Danger
+            : stamina <= 0.65f ? UiTheme.Warning
+            : UiTheme.Positive;
+        var chip = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore };
+        StyleBoxFlat style = UiTheme.Fill(new Color(1f, 1f, 1f, 0.05f), radius: 6);
+        style.ContentMarginLeft = 7;
+        style.ContentMarginRight = 7;
+        style.ContentMarginTop = 3;
+        style.ContentMarginBottom = 5;
+        chip.AddThemeStyleboxOverride("panel", style);
+        var stack = new VBoxContainer();
+        stack.AddThemeConstantOverride("separation", 3);
+        chip.AddChild(stack);
+        var top = new HBoxContainer();
+        top.AddThemeConstantOverride("separation", 4);
+        top.AddChild(UiTheme.Text(string.Create(CultureInfo.InvariantCulture, $"#{player.Player.JerseyNumber}"),
+            UiTheme.Heading, 13, UiTheme.TextPrimary));
+        Label role = UiTheme.Text(player.Unavailable ? "OUT" : PlayCallerInsights.RoleAbbreviation(player.Role),
+            UiTheme.Label, 9, player.Unavailable ? UiTheme.Danger : UiTheme.TextMuted, uppercase: true);
+        role.VerticalAlignment = VerticalAlignment.Center;
+        top.AddChild(role);
+        stack.AddChild(top);
+        var bar = new HBoxContainer { CustomMinimumSize = new Vector2(0, 3) };
+        bar.AddThemeConstantOverride("separation", 0);
+        bar.AddChild(new ColorRect
+        {
+            Color = band,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = MathF.Max(0.001f, stamina),
+            CustomMinimumSize = new Vector2(0, 3)
+        });
+        bar.AddChild(new ColorRect
+        {
+            Color = new Color(1f, 1f, 1f, 0.1f),
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsStretchRatio = MathF.Max(0.001f, 1f - stamina),
+            CustomMinimumSize = new Vector2(0, 3)
+        });
+        stack.AddChild(bar);
+        chip.TooltipText = string.Create(CultureInfo.InvariantCulture, $"{player.Player.Name} · {stamina * 100f:0}%");
+        return chip;
+    }
+
     private static StyleBoxFlat CreateCardStyle(Color bg, Color border, int borderWidth) =>
         UiTheme.Tile(bg, border, borderWidth, margin: 0);
 
@@ -3052,26 +3282,54 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         return chip;
     }
 
-    /// <summary>Text tab; the active category is a white selector with ink text.</summary>
+    /// <summary>
+    /// Underline tab: every tab sits on one hairline baseline and the active category lifts out of it with an accent
+    /// rule and a faint wash, instead of a solid block.
+    /// </summary>
     private static Button CreateTabButton(string label, bool active)
     {
         var tab = new Button
         {
             Text = label,
-            CustomMinimumSize = new Vector2(0, 28),
+            CustomMinimumSize = new Vector2(0, 30),
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
         };
         tab.AddThemeFontOverride("font", UiTheme.Heading);
-        tab.AddThemeFontSizeOverride("font_size", 12);
-        Color idle = new("#00000000");
-        tab.AddThemeStyleboxOverride("normal", UiTheme.ButtonFill(active ? UiTheme.TextPrimary : idle));
-        tab.AddThemeStyleboxOverride("hover", UiTheme.ButtonFill(active ? UiTheme.TextPrimary : new Color("#ffffff14")));
-        tab.AddThemeStyleboxOverride("pressed", UiTheme.ButtonFill(UiTheme.TextPrimary));
-        Color text = active ? UiTheme.TextOnLight : UiTheme.TextSecondary;
+        tab.AddThemeFontSizeOverride("font_size", 13);
+        tab.AddThemeStyleboxOverride("normal", TabStyle(active ? new Color(UiTheme.Accent, 0.08f) : new Color(0, 0, 0, 0), active));
+        tab.AddThemeStyleboxOverride("hover", TabStyle(active ? new Color(UiTheme.Accent, 0.12f) : new Color(1f, 1f, 1f, 0.05f), active));
+        tab.AddThemeStyleboxOverride("pressed", TabStyle(new Color(UiTheme.Accent, 0.14f), true));
+        tab.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
+        Color text = active ? UiTheme.TextPrimary : UiTheme.TextMuted;
         tab.AddThemeColorOverride("font_color", text);
-        tab.AddThemeColorOverride("font_hover_color", active ? UiTheme.TextOnLight : UiTheme.TextPrimary);
-        tab.AddThemeColorOverride("font_pressed_color", UiTheme.TextOnLight);
+        tab.AddThemeColorOverride("font_hover_color", UiTheme.TextPrimary);
+        tab.AddThemeColorOverride("font_pressed_color", UiTheme.TextPrimary);
         return tab;
+    }
+
+    private static StyleBoxFlat TabStyle(Color fill, bool active) => new()
+    {
+        BgColor = fill,
+        BorderColor = active ? UiTheme.Accent : UiTheme.Hairline,
+        BorderWidthBottom = active ? 3 : 1,
+        CornerRadiusTopLeft = 6,
+        CornerRadiusTopRight = 6,
+        ContentMarginLeft = 8,
+        ContentMarginRight = 8,
+        ContentMarginTop = 4,
+        ContentMarginBottom = active ? 3 : 5
+    };
+
+    private static StyleBoxFlat InfoChipStyle(Color fill)
+    {
+        StyleBoxFlat style = UiTheme.Fill(fill, radius: 10);
+        style.BorderColor = new Color(1f, 1f, 1f, 0.08f);
+        style.SetBorderWidthAll(1);
+        style.ContentMarginLeft = 10;
+        style.ContentMarginRight = 10;
+        style.ContentMarginTop = 2;
+        style.ContentMarginBottom = 2;
+        return style;
     }
 
     /// <summary>Secondary filter chip under the tabs.</summary>
@@ -3080,19 +3338,18 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         var chip = new Button { Text = label, CustomMinimumSize = new Vector2(0, 22) };
         chip.AddThemeFontOverride("font", UiTheme.Label);
         chip.AddThemeFontSizeOverride("font_size", 10);
-        StyleBoxFlat normal = UiTheme.ButtonFill(selected ? new Color("#ffffff26") : new Color("#ffffff0a"));
+        // Rounded pills: the selected filter is an accent-tinted capsule, the rest are quiet glass.
+        StyleBoxFlat normal = UiTheme.Fill(selected ? new Color(UiTheme.Accent, 0.16f) : new Color(1f, 1f, 1f, 0.04f), radius: 11);
         normal.ContentMarginTop = 3;
         normal.ContentMarginBottom = 3;
-        normal.ContentMarginLeft = 10;
-        normal.ContentMarginRight = 10;
-        if (selected)
-        {
-            normal.BorderColor = UiTheme.Accent;
-            normal.BorderWidthBottom = 2;
-        }
+        normal.ContentMarginLeft = 11;
+        normal.ContentMarginRight = 11;
+        normal.BorderColor = selected ? new Color(UiTheme.Accent, 0.8f) : new Color(1f, 1f, 1f, 0.08f);
+        normal.SetBorderWidthAll(1);
 
         StyleBoxFlat hover = (StyleBoxFlat)normal.Duplicate();
-        hover.BgColor = new Color("#ffffff21");
+        hover.BgColor = selected ? new Color(UiTheme.Accent, 0.22f) : new Color(1f, 1f, 1f, 0.09f);
+        chip.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
         chip.AddThemeStyleboxOverride("normal", normal);
         chip.AddThemeStyleboxOverride("hover", hover);
         chip.AddThemeColorOverride("font_color", selected ? UiTheme.TextPrimary : UiTheme.TextSecondary);

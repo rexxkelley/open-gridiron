@@ -34,6 +34,57 @@ internal static class PreSnapTransitionChecks
             $"crowd_min_gap_m={crowdGap:F2} break_end_speed_ratio={rampRatio:F2}"));
         CheckHumanCallerFlow(host);
         CheckHumanOffenseFastForward(host);
+        CheckHeldPreSnapStances(host);
+    }
+
+    /// <summary>
+    /// A formation bound at the line without a break (presentation switched on at the snap spot, as the graphics
+    /// review does): with the snap held, every player in a stance state must play it. Nothing but the pre-snap
+    /// settle drives locomotion here, so without it every skill player stood on Idle.
+    /// </summary>
+    private static void CheckHeldPreSnapStances(Node3D host)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        var config = new ExhibitionConfig(catalog.Teams[0].Id, catalog.Teams[1].Id, ControlMode.Human, ControlMode.Human,
+            RulesetCatalog.Pro2025, Seed: 42, QuarterLengthSeconds: 900, OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        controller.SetProcess(false);
+        try
+        {
+            PlayCallerChecks.AdvanceToFirstScrimmagePlaySelection(controller, CoinTossChoice.Receive);
+            TeamSide attack = controller.Match.Snapshot.Possession;
+            TeamSide defend = attack == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
+            Require(controller.TrySubmitGameCommand(attack, ExhibitionCommandKind.SelectOffensePlay, playId: "shotgun-outside-zone"),
+                "The offense call must be admitted.");
+            controller.AdvanceOneAuthoritativeTick();
+            controller.PresentActivePlay(Frame);
+            Require(controller.TrySubmitGameCommand(defend, ExhibitionCommandKind.SelectDefensePlay, playId: "base-43-cover2"),
+                "The defense call must be admitted.");
+            for (int i = 0; i < 600 && controller.Match.Snapshot.Phase != ExhibitionPhase.PreSnap; i++)
+            {
+                controller.AdvanceOneAuthoritativeTick();
+                controller.PresentActivePlay(Frame);
+            }
+
+            Require(controller.Match.Snapshot.Phase == ExhibitionPhase.PreSnap, "The fixture must reach the line.");
+            for (int frame = 0; frame < 30; frame++)
+            {
+                controller.PresentActivePlay(Frame);
+            }
+
+            List<ContactActor> staged = [.. controller.ActivePlayActorsForCheck.Values.Where(static a => a.StateClip is not null)];
+            List<string> idle = [.. staged.Where(static a => a.PlayingClip != a.StateClip)
+                .Select(static a => $"{a.RoleLabel}:{a.StateClip}/{a.PlayingClip}")];
+            Require(staged.Count >= 18 && idle.Count == 0,
+                $"A held pre-snap must show every stance ({staged.Count} staged, not playing: {string.Join(' ', idle)}).");
+            GD.Print(string.Create(CultureInfo.InvariantCulture, $"OPENGRIDIRON_PRESNAP_STANCES_OK staged={staged.Count}"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
     }
 
     /// <summary>
@@ -672,6 +723,7 @@ internal static class PreSnapTransitionChecks
                 $"The play clock must run fast through the break ({drained} ticks in {realTicks:F0} real ticks).");
             Require(breakEndClock >= ExhibitionController.FastForwardPlayClockFloorTicks - 1,
                 $"The fast-forward must leave the human real time to snap ({breakEndClock} ticks left).");
+
             GD.Print(string.Create(CultureInfo.InvariantCulture,
                 $"OPENGRIDIRON_PRESNAP_FASTFORWARD_OK break_real_s={breakRealSeconds:F2} playback_x={maxRate:F2} " +
                 $"clock_drained_s={drained / (float)ExhibitionMatch.TickRateHz:F2} " +

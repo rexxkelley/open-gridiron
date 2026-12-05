@@ -293,7 +293,7 @@ public static class PlayCallerInsights
         _ => kind.ToString()
     };
 
-    private static string RoleAbbreviation(PositionRole role) => role switch
+    internal static string RoleAbbreviation(PositionRole role) => role switch
     {
         PositionRole.Quarterback => "QB",
         PositionRole.RunningBack => "RB",

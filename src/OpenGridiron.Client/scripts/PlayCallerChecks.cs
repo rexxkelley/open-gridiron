@@ -1590,13 +1590,17 @@ internal static class PlayCallerChecks
             try
             {
                 AdvanceToFirstScrimmagePlaySelection(controller);
+                // Present like the game does from the call onward, so the pre-kick view starts at the call.
+                controller.EnablePresentationForCheck();
                 ExhibitionSnapshot snap = controller.Match.Snapshot;
                 Require(snap.DownDistance.Down == 4, $"Expected a forced fourth down, got {snap.DownDistance.Down}.");
                 string key = kind == KickKind.FieldGoal ? "fourth-field-goal" : "fourth-punt";
                 Require(controller.PlayCaller.FocusCardByKeyForCheck(key) &&
                         controller.PlayCaller.ActivateFocusedCardForCheck(), $"The {key} card must activate.");
                 controller.AdvanceOneAuthoritativeTick();
+                controller.PresentActivePlay(1.0 / 60.0);
                 controller.AdvanceOneAuthoritativeTick();
+                controller.PresentActivePlay(1.0 / 60.0);
                 snap = controller.Match.Snapshot;
                 (string blockCall, string safeCall) = controller.RepresentativePlaceKickDefenseCalls();
                 Require(controller.Match.DefensePlaybook[blockCall].Assignments
@@ -1632,6 +1636,25 @@ internal static class PlayCallerChecks
                     Require(controller.PlayCaller.IsReturnSelectionVisible,
                         "The punt-receiving team must keep the return strip.");
                 }
+
+                // With the kick called and the unit set, the aiming view must be the pre-kick shot: nothing else may
+                // keep the screen (the play world's unposed camera once left it on the turf at midfield).
+                for (int i = 0; i < 240 && controller.Match.Snapshot.Phase != ExhibitionPhase.PreSnap; i++)
+                {
+                    controller.AdvanceOneAuthoritativeTick();
+                    controller.PresentActivePlay(1.0 / 60.0);
+                }
+
+                for (int frame = 0; frame < 20; frame++)
+                {
+                    controller.PresentActivePlay(1.0 / 60.0);
+                }
+
+                Camera3D? shown = controller.GetViewport().GetCamera3D();
+                Require(controller.Match.Snapshot.Phase == ExhibitionPhase.PreSnap &&
+                        controller.KickPresentationForCheck is { Showing: true } preview &&
+                        shown == preview.CameraForCheck && shown.GlobalPosition.Y > 1.5f,
+                    $"The {kind} aiming view must be the pre-kick shot (camera {shown?.Name} at {shown?.GlobalPosition}).");
             }
             finally
             {

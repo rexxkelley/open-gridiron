@@ -383,6 +383,23 @@ public sealed partial class Officials : Node3D
 
     internal Vector3 OfficialPosition(OfficialRole role) => GetOfficial(role).Root.Position;
 
+    /// <summary>Appends every visible official's world position (for presentation cameras that avoid them).</summary>
+    internal void AppendVisibleOfficialPositions(List<Vector3> into)
+    {
+        if (!Visible)
+        {
+            return;
+        }
+
+        foreach (OfficialFigure official in _crew)
+        {
+            if (official.Root.Visible)
+            {
+                into.Add(official.Root.GlobalPosition);
+            }
+        }
+    }
+
     internal Vector3 OfficialTargetPosition(OfficialRole role) => GetOfficial(role).TargetPosition;
 
     internal bool OfficialIsVisible(OfficialRole role) => Visible && GetOfficial(role).Root.Visible;

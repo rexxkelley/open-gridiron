@@ -326,17 +326,22 @@ internal sealed class ExhibitionHuddleTransition
             : StandardBreakSeconds;
 
     /// <summary>
-    /// Stable behind-offense between-play camera framing both huddles and the line of scrimmage cleanly
-    /// above the bottom play-caller panel with zero orbit or lateral swing.
+    /// Stable behind-offense between-play camera with zero orbit or lateral swing. With the caller sheet up
+    /// (<paramref name="open"/> = 0) it frames both huddles and the line of scrimmage above the bottom panel; with no
+    /// sheet (<paramref name="open"/> = 1) the same lens tilts downfield so the offense's huddle sits low, the defense
+    /// mid-frame and the stadium across the top, instead of leaving the lower half of the screen empty turf. Values
+    /// between ease the tilt as the sheet opens and closes.
     /// </summary>
-    public static Transform3D CameraAt(DownDistanceState down, float ballSpotYMeters = 0f)
+    public static Transform3D CameraAt(DownDistanceState down, float ballSpotYMeters = 0f, float open = 0f)
     {
         int direction = down.AttackSign < 0 ? -1 : 1;
         float line = LineX(down);
+        float t = Ease(Math.Clamp(open, 0f, 1f));
         // Godot Z is negative simulation Y (ADR-019), so the shot stays behind the ball on either hash.
-        Vector3 focus = new(line - direction * 3.8f, -1.0f, -ballSpotYMeters);
+        Vector3 panelFocus = new(line - direction * 3.8f, -1.0f, -ballSpotYMeters);
+        Vector3 openFocus = new(line + direction * 4.5f, 0f, -ballSpotYMeters);
         Vector3 position = new(line - direction * 20.0f, 9.4f, -ballSpotYMeters);
-        return new Transform3D(Basis.Identity, position).LookingAt(focus, Vector3.Up);
+        return new Transform3D(Basis.Identity, position).LookingAt(panelFocus.Lerp(openFocus, t), Vector3.Up);
     }
 
     /// <summary>

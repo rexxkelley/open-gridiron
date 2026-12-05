@@ -337,6 +337,20 @@ public sealed partial class ExhibitionController : Node3D
     internal float FinishSecondsForCheck => _finishSeconds;
     internal double PhaseHoldSecondsForCheck => _phaseHoldSeconds;
     internal ExhibitionCutawayCamera CutawayForCheck => _cutaway;
+    private float _overviewOpen;
+
+    /// <summary>Every player and official on the field, for the cutaway lens to keep clear of (presentation only).</summary>
+    private List<Vector3> CutawayObstacles()
+    {
+        var bodies = new List<Vector3>(_activePlayActors.Count + 7);
+        foreach (ContactActor actor in _activePlayActors.Values)
+        {
+            bodies.Add(actor.Root.GlobalPosition);
+        }
+
+        _officials.AppendVisibleOfficialPositions(bodies);
+        return bodies;
+    }
     internal Officials OfficialsForCheck => _officials;
 
     /// <summary>Feeds one input event through the controller's skip/advance input handler for headless checks.</summary>
@@ -1496,7 +1510,7 @@ public sealed partial class ExhibitionController : Node3D
                     PreviewKickKind(snap) is null)
                 {
                     _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-                    _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+                    _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters, _overviewOpen);
                     _overviewCamera.MakeCurrent();
                 }
 
@@ -2790,7 +2804,7 @@ public sealed partial class ExhibitionController : Node3D
             ExhibitionPhase.OvertimeCoinToss or ExhibitionPhase.QuarterBreak;
         Transform3D target = stadium
             ? new Transform3D(Basis.Identity, new Vector3(0f, 34f, 44f)).LookingAt(Vector3.Zero, Vector3.Up)
-            : ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+            : ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters, _overviewOpen);
         float fov = stadium ? 75f : ExhibitionHuddleTransition.BetweenPlayFovDegrees;
         if (cutFromKick && !stadium)
         {
@@ -2934,7 +2948,7 @@ public sealed partial class ExhibitionController : Node3D
             HideSceneReset();
             _overviewTarget = null;
             _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+            _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters, _overviewOpen);
             _overviewCamera.MakeCurrent();
         }
         else
@@ -3112,7 +3126,7 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
-        Transform3D target = ExhibitionHuddleTransition.CameraAt(after.DownDistance, after.BallSpotYMeters);
+        Transform3D target = ExhibitionHuddleTransition.CameraAt(after.DownDistance, after.BallSpotYMeters, _overviewOpen);
         if ((_afterPlayCameraFrom ?? _playView.Camera.GlobalTransform).Origin.DistanceTo(target.Origin) > 95f)
         {
             return;
@@ -3177,7 +3191,7 @@ public sealed partial class ExhibitionController : Node3D
         if (snap.Phase is ExhibitionPhase.PenaltyEnforcement or ExhibitionPhase.QuarterBreak ||
             !_presentationEnabled || _cutaway.Present(!afterPlay.Skipped && _cutaway.Subject is { } subject &&
                 _activePlayActors.TryGetValue(subject, out ContactActor? subjectActor) ? subjectActor.Root.GlobalPosition : null,
-                seconds, view.Camera))
+                seconds, view.Camera, _cutaway.NeedsAim ? CutawayObstacles() : null))
         {
             return;
         }
@@ -3193,7 +3207,7 @@ public sealed partial class ExhibitionController : Node3D
                 (afterPlay.ElapsedSeconds - _afterPlayCameraGlideStart) / Math.Max(0.05f, _afterPlayCameraGlideSeconds),
                 0f, 1f));
             _overviewCamera.GlobalTransform = (_afterPlayCameraFrom ?? view.Camera.GlobalTransform).InterpolateWith(
-                ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters), progress);
+                ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters, _overviewOpen), progress);
             _overviewCamera.Fov = Mathf.Lerp(_afterPlayCameraFrom is null ? view.Camera.Fov : _afterPlayCameraFromFov,
                 ExhibitionHuddleTransition.BetweenPlayFovDegrees, progress);
             _overviewCamera.MakeCurrent();
@@ -3614,6 +3628,10 @@ public sealed partial class ExhibitionController : Node3D
     internal void PresentActivePlay(double delta)
     {
         ExhibitionSnapshot snap = _bundle.Match.Snapshot;
+        // The between-play lens frames above the caller sheet while it is up and tilts down to the huddles when it
+        // is not; ease rather than cut as the sheet opens and closes.
+        float openTarget = _playCaller.IsPlayCallerVisible ? 0f : 1f;
+        _overviewOpen = _paused ? _overviewOpen : Mathf.MoveToward(_overviewOpen, openTarget, (float)delta * 2.6f);
         AdvanceOverviewCamera(delta);
         AdvanceBallRelay(snap, _paused ? 0 : delta);
         _officials.Sync(snap, _currentPlaySnapshot, _paused ? 0 : delta);
@@ -3697,7 +3715,7 @@ public sealed partial class ExhibitionController : Node3D
             if (snap.Phase == ExhibitionPhase.PlaySelection && !snap.DownDistance.IsKickoff)
             {
                 _overviewCamera.Fov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;
-                _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+                _overviewCamera.GlobalTransform = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters, _overviewOpen);
                 _overviewCamera.MakeCurrent();
                 return;
             }
@@ -3776,6 +3794,12 @@ public sealed partial class ExhibitionController : Node3D
             CommandRejection.None, string.Empty, _protectBallHeld ? controlled : null, hasHumanControl);
         ApplyPlayActorCues(snap, _currentPlaySnapshot);
         bool preSnap = phase == PlayPhase.PreSnap;
+        if (preSnap && !_paused)
+        {
+            // A held pre-snap commits no play steps, so nothing else drives locomotion once the break has finished
+            // (and its reset left every rig on Idle): start the stance each actor's state now names.
+            _playView.SettleStances();
+        }
         _playView.TrackCamera(delta,
             preSnap ? _feel.PreSnapDistanceMeters : _feel.FollowDistanceMeters,
             preSnap ? _feel.PreSnapPitchDegrees : _feel.FollowPitchDegrees,
@@ -3785,7 +3809,7 @@ public sealed partial class ExhibitionController : Node3D
     private void PresentHuddle(ExhibitionSnapshot snap, double delta)
     {
         ExhibitionHuddleTransition transition = _huddle!;
-        Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters);
+        Transform3D cameraTarget = ExhibitionHuddleTransition.CameraAt(snap.DownDistance, snap.BallSpotYMeters, _overviewOpen);
         if (transition.Complete)
         {
             if (transition.Breaking)

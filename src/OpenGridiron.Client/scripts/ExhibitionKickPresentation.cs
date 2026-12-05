@@ -48,6 +48,7 @@ internal sealed class ExhibitionKickPresentation
     private readonly ExhibitionKickLeg? _leg;
     private readonly Node3D _landingZoneRoot;
     private readonly MeshInstance3D _landingZoneFill;
+    private readonly ShaderMaterial _landingZoneFillMaterial;
     private readonly MeshInstance3D _landingZoneGoalEdge;
     private readonly MeshInstance3D _landingZoneFrontEdge;
     private readonly MultiMeshInstance3D _landingZoneTicks;
@@ -149,13 +150,16 @@ internal sealed class ExhibitionKickPresentation
         // Issue #39: Dynamic-kickoff landing zone overlay + advisory projected catch/landing cue.
         _landingZoneRoot = new Node3D { Name = "KickoffLandingZone", Visible = false };
         _root.AddChild(_landingZoneRoot);
-        var zoneFillMat = PracticeField.Material(new Color("#36c5f4") with { A = 0.16f });
-        zoneFillMat.Transparency = BaseMaterial3D.TransparencyEnum.Alpha;
+        // Broadcast-style overlay rather than a lit tinted slab: faint diagonal hatching across the zone that
+        // brightens toward its goal-line and front edges and fades out at the sidelines, unshaded so stadium
+        // lighting never turns it into a solid teal block.
+        _landingZoneFillMaterial = new ShaderMaterial { Shader = new Shader { Code = LandingZoneFillShader } };
+        _landingZoneFillMaterial.SetShaderParameter("zone_size", new Vector2(18.288f, 48.768f));
         _landingZoneFill = new MeshInstance3D
         {
             Name = "LandingZoneFill",
             Position = new Vector3(0f, 0.020f, 0f),
-            Mesh = new PlaneMesh { Size = new Vector2(18.288f, 48.768f), Material = zoneFillMat },
+            Mesh = new PlaneMesh { Size = new Vector2(18.288f, 48.768f), Material = _landingZoneFillMaterial },
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         };
         _landingZoneRoot.AddChild(_landingZoneFill);
@@ -456,6 +460,7 @@ internal sealed class ExhibitionKickPresentation
             _crossbarHeight == crossbarHeight && _goalpostHalfWidth == halfWidth;
         if (sameSpot && !kindChanged && ReferenceEquals(alignment, _alignment))
         {
+            ReclaimCamera();
             UpdateKickoffVisualCues();
             AdvanceKickoffFade((float)Math.Max(0, delta));
             if (_gliding)
@@ -471,6 +476,7 @@ internal sealed class ExhibitionKickPresentation
             // A different call at the same spot (punt to field goal, a new block look): the unit walks to its new
             // alignment instead of snapping there.
             _kind = kind;
+            ReclaimCamera();
             SetAlignment(alignment);
             _landingZoneBounds = KickoffCueMath.ComputeLandingZone(_ruleset, _direction, FieldDimensions.Reference.WidthMeters);
             ApplyRosterIdentities();
@@ -532,6 +538,21 @@ internal sealed class ExhibitionKickPresentation
             }
 
             _gliding = true;
+        }
+    }
+
+    /// <summary>
+    /// The pre-kick view owns the screen for as long as it previews. Another camera can take over meanwhile (the play
+    /// world rebuilding its own camera for the called formation), and that camera sits unposed at the field origin, so
+    /// the aiming view dropped to a turf-level shot. Every preview frame therefore takes the screen back.
+    /// </summary>
+    internal Camera3D CameraForCheck => _camera;
+
+    private void ReclaimCamera()
+    {
+        if (!_camera.Current)
+        {
+            _camera.MakeCurrent();
         }
     }
 
@@ -1617,6 +1638,7 @@ internal sealed class ExhibitionKickPresentation
         if (_landingZoneFill.Mesh is PlaneMesh fillPlane)
         {
             fillPlane.Size = new Vector2(_landingZoneBounds.LengthMeters, _landingZoneBounds.WidthMeters);
+            _landingZoneFillMaterial.SetShaderParameter("zone_size", fillPlane.Size);
         }
 
         _landingZoneFill.Position = new Vector3(_landingZoneBounds.CenterXMeters, 0.020f, 0f);
@@ -1828,6 +1850,10 @@ internal sealed class ExhibitionKickPresentation
             ? new Vector3(originG.X - dir * 18.5f, 5.4f, 0f)
             : new Vector3(originG.X - dir * 13.5f, 5.0f, 0f);
         Vector3 setupFocus = new(originG.X + dir * 14.0f, 1.0f, 0f);
+        if (kind == KickKind.Punt)
+        {
+            (setupPos, setupFocus) = ClearKickingGoalpost(setupPos, setupFocus, dir);
+        }
 
         if (flightSeconds <= 0f)
         {
@@ -1899,6 +1925,29 @@ internal sealed class ExhibitionKickPresentation
     /// line, so its orientation never changes, and the clearance weight eases in over a returner-depth band instead of
     /// switching mid-shot.
     /// </summary>
+    /// <summary>
+    /// A punt from deep in its own end would put the setup lens behind the kicking team's end line, with the goalpost
+    /// splitting the frame. The lens holds just in front of the end line instead, rising and swinging toward the main
+    /// (+Z) sideline in proportion to how far back it would have been, so the punter, the snap and the coverage stay
+    /// in shot. Punts from the field of play are unchanged.
+    /// </summary>
+    internal static (Vector3 Position, Vector3 Focus) ClearKickingGoalpost(Vector3 position, Vector3 focus, int dir)
+    {
+        float limit = (float)FieldDimensions.Reference.EndLineXMeters - KickingEndLineMarginMeters;
+        float behind = -position.X * dir - limit;
+        if (behind <= 0f)
+        {
+            return (position, focus);
+        }
+
+        float swing = Math.Clamp(behind / 8f, 0f, 1f);
+        var held = new Vector3(-dir * limit, position.Y + 4.5f * swing, position.Z + 9f * swing);
+        var aim = new Vector3(focus.X - dir * 4f * swing, focus.Y, focus.Z);
+        return (held, aim);
+    }
+
+    internal const float KickingEndLineMarginMeters = 1.2f;
+
     internal static Vector3 ClearReceivingGoalpost(Vector3 cameraPos, Vector3 focus, int dir, float returnerDepthMeters)
     {
         float clearX = (float)FieldDimensions.Reference.EndLineXMeters - GoalpostClearanceMeters;
@@ -1963,6 +2012,26 @@ internal sealed class ExhibitionKickPresentation
         float neededDepth = MathF.Max(MathF.Max(vertical / verticalSlope, lateral / horizontalSlope), minSubjectDepth);
         return neededDepth - depthFromTarget;
     }
+
+    private const string LandingZoneFillShader = """
+        shader_type spatial;
+        render_mode unshaded, blend_mix, cull_disabled, shadows_disabled, depth_draw_never;
+
+        uniform vec4 tint : source_color = vec4(0.37, 0.88, 1.0, 1.0);
+        uniform vec2 zone_size = vec2(18.288, 48.768);
+
+        void fragment() {
+            vec2 m = UV * zone_size;
+            float toEdge = min(m.x, zone_size.x - m.x);
+            float glow = exp(-toEdge * 0.55);
+            float stripe = fract((m.x + m.y) / 1.5);
+            float aa = fwidth((m.x + m.y) / 1.5) * 1.5;
+            float hatch = smoothstep(0.8 - aa, 0.8 + aa, stripe) * (1.0 - smoothstep(0.97 - aa, 0.97 + aa, stripe));
+            float sides = smoothstep(0.0, 2.5, m.y) * smoothstep(0.0, 2.5, zone_size.y - m.y);
+            ALBEDO = tint.rgb;
+            ALPHA = (0.02 + 0.06 * hatch + 0.2 * glow) * sides;
+        }
+        """;
 
     private static KickCameraPose BuildCameraPose(Vector3 position, Vector3 lookTarget, float fovDegrees)
     {

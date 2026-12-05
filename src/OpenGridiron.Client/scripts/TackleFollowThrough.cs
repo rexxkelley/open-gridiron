@@ -1372,7 +1372,8 @@ internal sealed class TackleFollowThrough
 }
 
 /// <summary>
-/// Lightweight, zero-allocation pooled turf-blade and rubber-crumb spray emitted when a tackled body impacts the grass.
+/// Lightweight, zero-allocation pooled spray of torn grass blades and a little soil, emitted when a tackled body impacts
+/// the natural-grass field (no rubber crumb: these stadiums play on grass).
 /// Purely cosmetic presentation; never affects gameplay state.
 /// </summary>
 [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001", Justification =
@@ -1393,9 +1394,10 @@ internal sealed class TackleTurfSpray
 
     public TackleTurfSpray(Node3D scene)
     {
+        // Thin blade-shaped slivers rather than chunky cubes, so a burst reads as torn grass, not debris.
         var crumb = new BoxMesh
         {
-            Size = new Vector3(0.032f, 0.018f, 0.044f),
+            Size = new Vector3(0.012f, 0.005f, 0.055f),
             Material = new StandardMaterial3D
             {
                 VertexColorUseAsAlbedo = true,
@@ -1412,7 +1414,7 @@ internal sealed class TackleTurfSpray
         for (int i = 0; i < Capacity; i++)
         {
             _mesh.SetInstanceTransform(i, new Transform3D(Basis.Identity.Scaled(Vector3.Zero), Vector3.Zero));
-            _mesh.SetInstanceColor(i, (i & 1) == 0 ? new Color("#1d4f28") : new Color("#1b1f22"));
+            _mesh.SetInstanceColor(i, SprayColor(i));
         }
 
         _instance = new MultiMeshInstance3D
@@ -1452,12 +1454,21 @@ internal sealed class TackleTurfSpray
             _maxLife[idx] = 0.42f + NextFloat() * 0.34f;
             _life[idx] = _maxLife[idx];
             _scale[idx] = 0.70f + NextFloat() * 0.85f;
-            _mesh.SetInstanceColor(idx, (k % 3) == 0 ? new Color("#266332") : new Color("#1c2023"));
+            _mesh.SetInstanceColor(idx, SprayColor(k));
         }
 
         _activeCount = Capacity;
         _instance.Visible = true;
     }
+
+    /// <summary>Mostly grass greens in a few shades, with every fourth sliver a clod of dark soil.</summary>
+    private static Color SprayColor(int index) => (index % 4) switch
+    {
+        0 => new Color("#3f7d31"),
+        1 => new Color("#4f9139"),
+        2 => new Color("#2e6427"),
+        _ => new Color("#4a3a27")
+    };
 
     public void Advance(float dt)
     {

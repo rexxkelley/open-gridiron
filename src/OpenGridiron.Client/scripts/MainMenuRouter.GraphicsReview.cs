@@ -151,6 +151,7 @@ public sealed partial class MainMenuRouter
             await MeasureGpu("sideline_closeup");
             await Shot("04_broadcast_wide", new Vector3(ball.X, 16f, 52f), ball + new Vector3(0, 0, -2f), 34f);
             await Shot("05_stadium_overview", new Vector3(-20f, 34f, 50f), new Vector3(6f, 0, 0), 55f);
+            await Shot("05b_midfield_paint", new Vector3(-6f, 11f, 21f), new Vector3(0f, 0f, 0.5f), 40f);
             await Shot("06_endzone_ground", new Vector3(-62f, 1.6f, 10f), new Vector3(-20f, 6f, -6f), 62f);
             await Shot("07_player_portrait", ball + new Vector3(1.5f, 1.6f, 4.5f), ball + new Vector3(0, 1.2f, 0), 30f);
             // Helmet emblem, framed side-on from the first helmet decal in the scene.
