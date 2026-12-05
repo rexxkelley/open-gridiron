@@ -25,6 +25,8 @@ internal sealed partial class VideoBoards : Node3D
     private const double SignFlashSeconds = 4.0;
     private const double DefaultRibbonEventSeconds = 5.5;
     private const double ScoreRibbonSeconds = 6.5;
+    private const int ScoreFontSize = 210;
+    private const float ScoreBoxWidth = 222f;
 
     private readonly ExhibitionMatch _match;
     private readonly TeamDefinition _home;
@@ -509,8 +511,8 @@ internal sealed partial class VideoBoards : Node3D
             ? string.Empty
             : SituationDisplayFormatter.FormatDownDistance(snapshot);
         int maxTimeouts = clock.IsOvertime ? snapshot.Config.Ruleset.OvertimeTimeouts : snapshot.Config.Ruleset.TimeoutsPerHalf;
-        _awayScore.Text = snapshot.Score.AwayScore.ToString(CultureInfo.InvariantCulture);
-        _homeScore.Text = snapshot.Score.HomeScore.ToString(CultureInfo.InvariantCulture);
+        ShowScore(_awayScore, snapshot.Score.AwayScore);
+        ShowScore(_homeScore, snapshot.Score.HomeScore);
         _period.Text = period;
         _clock.Text = showClock ? string.Create(CultureInfo.InvariantCulture, $"{seconds / 60}:{seconds % 60:00}") : "";
         _situation.Text = situation;
@@ -596,8 +598,11 @@ internal sealed partial class VideoBoards : Node3D
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered
         });
-        Label score = AddLabel(panel, UiTheme.Display, 210, UiTheme.ContrastOn(primary.Darkened(0.4f)),
-            new Rect2(left ? 248 : 0, 20, 222, 250), "0");
+        Label score = AddLabel(panel, UiTheme.Display, ScoreFontSize, UiTheme.ContrastOn(primary.Darkened(0.4f)),
+            new Rect2(left ? 248 : 0, 20, ScoreBoxWidth, 250), "0");
+        // Never trim a score to "1…": the font shrinks to fit instead (ShowScore).
+        score.ClipText = false;
+        score.TextOverrunBehavior = TextServer.OverrunBehavior.NoTrimming;
         ball = new ColorRect { Position = new Vector2(left ? 268 : 20, 286), Size = new Vector2(182, 10), Color = new Color("#ffb347") };
         panel.AddChild(ball);
         var pips = new ColorRect[3];
@@ -610,6 +615,37 @@ internal sealed partial class VideoBoards : Node3D
         timeouts = pips;
         return score;
     }
+
+    private static void ShowScore(Label label, int score)
+    {
+        string text = score.ToString(CultureInfo.InvariantCulture);
+        if (label.Text == text)
+        {
+            return;
+        }
+
+        label.Text = text;
+        label.AddThemeFontSizeOverride("font_size", FitScoreFontSize(text));
+    }
+
+    /// <summary>
+    /// Largest font size, up to <see cref="ScoreFontSize"/>, at which <paramref name="text"/> fits the score box
+    /// with a little margin. Two- and three-digit scores shrink rather than clip.
+    /// </summary>
+    internal static int FitScoreFontSize(string text)
+    {
+        const float usable = ScoreBoxWidth - 18f;
+        float measured = UiTheme.Display.GetStringSize(text, HorizontalAlignment.Left, -1, ScoreFontSize).X;
+        if (measured <= 1f)
+        {
+            measured = text.Length * ScoreFontSize * 0.62f; // No text server: assume a typical display digit.
+        }
+
+        return measured <= usable ? ScoreFontSize : Math.Max(64, (int)MathF.Floor(ScoreFontSize * usable / measured));
+    }
+
+    internal string AwayScoreTextForCheck => _awayScore.Text;
+    internal int AwayScoreFontSizeForCheck => _awayScore.GetThemeFontSize("font_size");
 
     private Control BuildCelebration()
     {

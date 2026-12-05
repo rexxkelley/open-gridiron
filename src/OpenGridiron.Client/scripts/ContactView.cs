@@ -49,6 +49,7 @@ internal sealed class ContactView
     private readonly Vector2 _halfExtents;
     private readonly bool _manageHud;
     private readonly bool _playMode;
+    private IReadOnlySet<PlayerId>? _setOnMarks;
     private readonly int _tickRate;
     private readonly HashSet<PlayerId> _offensiveLine = [];
     private readonly HashSet<PlayerId> _defensiveLine = [];
@@ -1731,12 +1732,18 @@ internal sealed class ContactView
         float speed = motions is not null && motions.TryGetValue(id, out PracticeMotion motion)
             ? motion.Speed
             : PracticeField.Point(PoseFor(_current, id)?.VelocityMetersPerSecond ?? default).Length();
-        bool linedUp = _playMode && _current.Tick.Value == 0;
+        bool linedUp = _playMode && (_current.Tick.Value == 0 || _setOnMarks?.Contains(id) == true);
         bool isOl = (linedUp && _offensiveLine.Contains(id)) || ContactRoles.IsLineBattleBlocker(_options, id);
         bool isDl = (linedUp && _defensiveLine.Contains(id)) || ContactRoles.IsLineBattleRusher(_options, id);
         actor.ApplyState(contact, protect, isCarrier, engagement, isOl, isDl, speed,
             preSnapReady: linedUp && !isOl && !isDl);
     }
+
+    /// <summary>
+    /// Players already standing on their formation marks while the rest of the unit is still breaking: they take their
+    /// stance now instead of waiting for the whole unit (null clears it). Presentation only.
+    /// </summary>
+    public void SetPlayersOnMarks(IReadOnlySet<PlayerId>? players) => _setOnMarks = players;
 
     private bool ContactDebugVisible => _debugMode is ContactDebug.Contact or ContactDebug.All;
 

@@ -106,6 +106,7 @@ public sealed partial class Officials : Node3D
     private PlayRuling? _staleRulingRef;
     private double _signalElapsed;
     private double _walkPhase;
+    private (OfficialRole Role, Vector3 Position, float Yaw, SpotterPose Pose)? _spotter;
 
     public Officials() : this(FieldDimensions.Reference)
     {
@@ -150,6 +151,24 @@ public sealed partial class Officials : Node3D
     public OfficialSignal ActiveSignal { get; private set; } = OfficialSignal.None;
 
     internal int CrewCount => _crew.Length;
+
+    /// <summary>The official who spots the ball when none is closer to it (and the default relay official).</summary>
+    internal const OfficialRole BallSpotter = OfficialRole.Umpire;
+
+    /// <summary>
+    /// The official nearest a dead ball, who collects it and relays it to the spot (on a long return that is rarely
+    /// the umpire).
+    /// </summary>
+    internal OfficialRole RelayOfficialFor(Vector3 ball) => NearestOfficial(ball).Role;
+
+    /// <summary>
+    /// Hands one official to the presentation's ball relay for the next <see cref="Sync"/>: he stands where the relay
+    /// put him, faces its way and holds his arms for the ball. Cleared each sync; call it every frame it applies.
+    /// </summary>
+    internal void DriveSpotter(OfficialRole role, Vector3 position, float yaw, SpotterPose pose) =>
+        _spotter = (role, new Vector3(position.X, 0f, position.Z), yaw, pose);
+
+    internal float OfficialYaw(OfficialRole role) => GetOfficial(role).Root.Rotation.Y;
 
     /// <summary>Toggles between skinned referees and simplified capsule stand-ins.</summary>
     public void SetCapsuleFallback(bool useCapsules)
@@ -248,8 +267,28 @@ public sealed partial class Officials : Node3D
         bool enteringPreSnap = snap.Phase == ExhibitionPhase.PreSnap && _lastPhase != ExhibitionPhase.PreSnap;
         bool snapImmediate = !_initialized || dt <= 0.0 || enteringPreSnap;
 
+        var spotter = _spotter;
+        _spotter = null;
         foreach (OfficialFigure official in _crew)
         {
+            if (spotter is { } drive && official.Role == drive.Role)
+            {
+                Vector3 from = official.Root.Position;
+                float fromYaw = official.Root.Rotation.Y;
+                bool place = !_initialized || dt <= 0.0;
+                official.SpeedMetersPerSecond = place ? 0f : (drive.Position - from).Length() / MathF.Max((float)dt, 0.0001f);
+                official.Root.Position = drive.Position;
+                official.TargetPosition = drive.Position;
+                official.Root.Rotation = new Vector3(0f, drive.Yaw, 0f);
+                ApplySpotterPose(official, drive.Pose, dt, place);
+                if (dt > 0 || place)
+                {
+                    official.UpdateRig(from, fromYaw, dt, place);
+                }
+
+                continue;
+            }
+
             ComputeTargetPose(
                 official.Role,
                 snap.Phase,
@@ -966,6 +1005,7 @@ public sealed partial class Officials : Node3D
     private void ApplySignalPose(OfficialFigure official, OfficialSignal signal, double dt, bool snapImmediate)
     {
         official.CurrentSignal = signal;
+        official.HoldArms = false;
 
         Vector3 leftTargetDeg;
         Vector3 rightTargetDeg;
@@ -1017,6 +1057,39 @@ public sealed partial class Officials : Node3D
             Vector3 right = official.RightShoulder.RotationDegrees.Lerp(rightTargetDeg, alpha);
             official.SetArmRotationsDegrees(left, right);
         }
+    }
+
+    /// <summary>
+    /// Ball-relay arms: both hands up to take a toss, the right arm low and forward to carry the ball at the hip, and
+    /// reaching further down to set it at the spot. Held poses keep the walk's arm swing off the carrying arm.
+    /// </summary>
+    private void ApplySpotterPose(OfficialFigure official, SpotterPose pose, double dt, bool snapImmediate)
+    {
+        official.HoldArms = false;
+        if (pose == SpotterPose.None)
+        {
+            ApplySignalPose(official, OfficialSignal.None, dt, snapImmediate);
+            return;
+        }
+
+        (Vector3 left, Vector3 right) = pose switch
+        {
+            SpotterPose.Receive => (new Vector3(-62f, 0f, 14f), new Vector3(-62f, 0f, -14f)),
+            SpotterPose.Carry => (new Vector3(0f, 0f, 7f), new Vector3(-40f, 0f, -4f)),
+            _ => (new Vector3(-14f, 0f, 7f), new Vector3(-22f, 0f, -4f))
+        };
+        // Held arms override the walk's arm swing on the rig, like a signal.
+        official.CurrentSignal = OfficialSignal.None;
+        official.HoldArms = true;
+        if (snapImmediate || dt <= 0.0)
+        {
+            official.SetArmRotationsDegrees(left, right);
+            return;
+        }
+
+        float alpha = 1f - MathF.Exp(-14f * (float)dt);
+        official.SetArmRotationsDegrees(official.LeftShoulder.RotationDegrees.Lerp(left, alpha),
+            official.RightShoulder.RotationDegrees.Lerp(right, alpha));
     }
 
     private static float LookYaw(Vector3 from, Vector3 to)
@@ -1295,6 +1368,7 @@ public sealed partial class Officials : Node3D
         public Vector3 TargetPosition { get; set; }
         public float SpeedMetersPerSecond { get; set; }
         public OfficialSignal CurrentSignal { get; set; }
+        public bool HoldArms { get; set; }
 
         public void SetCapsuleFallback(bool useCapsules)
         {
@@ -1327,7 +1401,7 @@ public sealed partial class Officials : Node3D
                 float speedChange = snap ? 0f : (SpeedMetersPerSecond - _previousSpeed) / (float)dt;
                 float yaw = Root.Rotation.Y;
                 float yawRate = snap ? 0f : Mathf.Wrap(yaw - previousYaw, -Mathf.Pi, Mathf.Pi) / (float)dt;
-                rig.Update(velocity, yaw, speedChange, yawRate, dt, snap, CurrentSignal != OfficialSignal.None,
+                rig.Update(velocity, yaw, speedChange, yawRate, dt, snap, CurrentSignal != OfficialSignal.None || HoldArms,
                     LeftShoulder.RotationDegrees, RightShoulder.RotationDegrees);
             }
 

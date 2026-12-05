@@ -356,6 +356,7 @@ internal static class ExhibitionChecks
 
         CheckCelebrationAndTurnoverTriggers(host, catalog);
         AfterPlayChecks.Run(host);
+        PreSnapTransitionChecks.Run(host);
         HomeFieldPressureChecks.Run(host);
         StadiumChecks.Run(host);
         PlayAudioChecks.Run(host);

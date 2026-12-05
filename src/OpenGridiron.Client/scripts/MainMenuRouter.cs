@@ -80,6 +80,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--presnap-check", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(RunPreSnapChecks));
+            return;
+        }
+
         if (args.Contains("--play-caller-scroll-check", StringComparer.Ordinal))
         {
             CallDeferred(nameof(RunPlayCallerScrollCheck));
@@ -651,13 +657,16 @@ public sealed partial class MainMenuRouter : Node3D
             await Suggestions("01_short_yardage", Situation(3, 480, 3, 1, 38, 10, 10));
             ExhibitionSnapshot fourth = Situation(1, 600, 4, 8, 25, 7, 7);
             controller.Hud.UpdateScoreboard(fourth, controller.HomeTeam, controller.AwayTeam);
-            caller.ShowFourthDownDecision(fourth, TeamSide.Home, home, fieldGoalAvailable: false);
+            caller.ShowPlaySelection(fourth, TeamSide.Home, isOffense: true, home,
+                controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false,
+                specialTeamsKicks: [KickKind.Punt]);
             await Save("02_fourth_down_punt");
             await Suggestions("03_fourth_down_go", fourth);
             ExhibitionSnapshot fieldGoal = Situation(2, 420, 4, 6, 78, 10, 10);
             controller.Hud.UpdateScoreboard(fieldGoal, controller.HomeTeam, controller.AwayTeam);
-            caller.ShowFourthDownDecision(fieldGoal,
-                TeamSide.Home, home, fieldGoalAvailable: true);
+            caller.ShowPlaySelection(fieldGoal, TeamSide.Home, isOffense: true, home,
+                controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false,
+                specialTeamsKicks: [KickKind.Punt, KickKind.FieldGoal]);
             await Save("04_fourth_down_field_goal");
             await Suggestions("05_end_of_half", Situation(2, 32, 1, 10, 42, 17, 10));
             await Suggestions("06_late_lead", Situation(4, 200, 2, 6, 40, 24, 17));
@@ -943,6 +952,20 @@ public sealed partial class MainMenuRouter : Node3D
         catch (Exception ex)
         {
             GD.PushError($"OPENGRIDIRON_OFFICIALS_CHECK_FAIL {ex}");
+            GetTree().Quit(1);
+        }
+    }
+
+    private void RunPreSnapChecks()
+    {
+        try
+        {
+            PreSnapTransitionChecks.Run(this);
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
             GetTree().Quit(1);
         }
     }

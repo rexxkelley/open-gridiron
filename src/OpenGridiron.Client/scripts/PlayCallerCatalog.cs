@@ -28,7 +28,7 @@ public enum PlayCardActionKind
     SpecialTeamsKick,
     SpecialTeamsDefense,
     TryOption,
-    GoForIt
+    ReturnCall
 }
 
 /// <summary>Structured presentation metadata derived directly from a committed <see cref="PlayDefinition"/>.</summary>
@@ -67,7 +67,8 @@ public sealed record PlayCallerCardItem(
     PlayMetadata? Metadata,
     KickKind? KickKind = null,
     TryOption? TryOption = null,
-    string? SpecialTeamsPlayId = null);
+    string? SpecialTeamsPlayId = null,
+    ReturnVariant? ReturnCall = null);
 
 /// <summary>Coach recommendation for a phase-specific decision card, with the reason tied to the current situation.</summary>
 public sealed record PlayCallerDecisionAdvice(

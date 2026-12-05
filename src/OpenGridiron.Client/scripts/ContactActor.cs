@@ -52,6 +52,7 @@ internal sealed class ContactActor
     private bool _identitySuppressed;
     private bool _isBallCarrier;
     private bool _showControlledGroundRing;
+    private readonly StaminaRing _controlledStamina = new("ActorControlledStamina");
     private bool _debugVisible;
     private bool _downed;
     private string _downedClip = ContactAnimationPlan.Grounded;
@@ -170,6 +171,7 @@ internal sealed class ContactActor
             MaterialOverride = _controlledChevronMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
+        _controlledIndicator.AddChild(_controlledStamina.Root);
         _root.AddChild(_controlledIndicator);
 
         _carrierMaterial = new StandardMaterial3D
@@ -307,6 +309,7 @@ internal sealed class ContactActor
     public float Stamina => _stamina;
     public bool IsBallCarrier => _isBallCarrier;
     public bool ControlledRingVisible => _controlledIndicator.Visible;
+    internal float ControlledStaminaShown => _controlledStamina.Shown;
     public bool CarrierRingVisible => _carrierIndicator.Visible;
     public string IdentityText => _label.Text;
     public bool IdentityVisible => _label.Visible;
@@ -321,6 +324,7 @@ internal sealed class ContactActor
         _jerseyNumber = identity.RosterPlayer.JerseyNumber;
         _roleLabel = identity.RoleLabel;
         _stamina = Math.Clamp(identity.Stamina, 0f, 1f);
+        _controlledStamina.SetStamina(_stamina);
         _identity = identity.FormatOverheadText(isControlled: false, isBallCarrier: false);
         ApplyVisualDimensions();
         UpdateJerseyLabelsText();
@@ -440,6 +444,7 @@ internal sealed class ContactActor
         }
 
         _controlledIndicator.Visible = isControlled && showControlledGroundRing;
+        _controlledStamina.SetStamina(_stamina);
         if (_controlledIndicator.Visible && controlledAccent is { } accent)
         {
             _controlledRingMaterial.AlbedoColor = new Color(accent, 0.88f);

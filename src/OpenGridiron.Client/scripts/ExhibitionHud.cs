@@ -44,15 +44,6 @@ public sealed partial class ExhibitionHud : CanvasLayer
     private double _firstDownFlashElapsed;
     private Color _firstDownFlashColor = UiTheme.Positive;
 
-    // Compact bottom-left active player / ball-carrier / stamina / wear pill
-    private readonly PanelContainer _identityPanel;
-    private readonly StyleBoxFlat _identityStyle;
-    private readonly Label _identityControlledLabel;
-    private readonly Label _identityCarrierLabel;
-    private readonly ProgressBar _identityStaminaBar;
-    private readonly StyleBoxFlat _identityStaminaFill;
-    private readonly Label _identityStaminaLabel;
-    private readonly Label _identityConditionLabel;
     private PlayClockVisualState _lastPlayClockState = PlayClockVisualState.Inactive;
 
     // Compact top-left drive & situational match stats pill (GF-02: hidden by default behind GameplayFeelConfig)
@@ -301,94 +292,6 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _homeTimeoutsLabel.VerticalAlignment = VerticalAlignment.Center;
         subRow.AddChild(_homeTimeoutsLabel);
 
-        // 1b. Bottom-left player card: controlled player, ball carrier, stamina meter and condition.
-        _identityStyle = UiTheme.SidePanel(UiTheme.Offense, accentWidth: 4);
-        _identityStyle.ContentMarginLeft = 12;
-        _identityStyle.ContentMarginRight = 14;
-        _identityStyle.ContentMarginTop = 8;
-        _identityStyle.ContentMarginBottom = 8;
-        _identityPanel = new PanelContainer
-        {
-            Name = "ActivePlayerIdentityPill",
-            AnchorLeft = 0f,
-            AnchorRight = 0f,
-            AnchorTop = 1f,
-            AnchorBottom = 1f,
-            OffsetLeft = 16,
-            OffsetRight = 352,
-            OffsetTop = -98,
-            OffsetBottom = -14,
-            GrowVertical = Control.GrowDirection.Begin,
-            Visible = false,
-            MouseFilter = Control.MouseFilterEnum.Ignore
-        };
-        _identityPanel.AddThemeStyleboxOverride("panel", _identityStyle);
-        AddChild(_identityPanel);
-
-        var idVbox = new VBoxContainer();
-        idVbox.AddThemeConstantOverride("separation", 4);
-        _identityPanel.AddChild(idVbox);
-
-        _identityControlledLabel = new Label
-        {
-            Name = "ControlledIdentityLabel",
-            Text = string.Empty,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
-        };
-        UiTheme.Style(_identityControlledLabel, UiTheme.Heading, 15, UiTheme.TextPrimary);
-        idVbox.AddChild(_identityControlledLabel);
-
-        _identityCarrierLabel = new Label
-        {
-            Name = "CarrierIdentityLabel",
-            Text = string.Empty,
-            Visible = false,
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
-        };
-        UiTheme.Style(_identityCarrierLabel, UiTheme.Heading, 12, UiTheme.Gold);
-        idVbox.AddChild(_identityCarrierLabel);
-
-        var staminaRow = new HBoxContainer();
-        staminaRow.AddThemeConstantOverride("separation", 8);
-        idVbox.AddChild(staminaRow);
-
-        staminaRow.AddChild(UiTheme.Text("STAMINA", UiTheme.Label, 9, UiTheme.TextMuted));
-
-        _identityStaminaBar = new ProgressBar
-        {
-            Name = "IdentityStaminaBar",
-            MinValue = 0,
-            MaxValue = 100,
-            Value = 100,
-            ShowPercentage = false,
-            CustomMinimumSize = new Vector2(140, 5),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
-            MouseFilter = Control.MouseFilterEnum.Ignore
-        };
-        _identityStaminaFill = UiTheme.Fill(UiTheme.Positive, radius: 1);
-        _identityStaminaBar.AddThemeStyleboxOverride("fill", _identityStaminaFill);
-        staminaRow.AddChild(_identityStaminaBar);
-
-        _identityStaminaLabel = new Label
-        {
-            Name = "IdentityStaminaLabel",
-            Text = "100%",
-            CustomMinimumSize = new Vector2(36, 0),
-            HorizontalAlignment = HorizontalAlignment.Right
-        };
-        UiTheme.Style(_identityStaminaLabel, UiTheme.Display, 12, UiTheme.Positive);
-        staminaRow.AddChild(_identityStaminaLabel);
-
-        _identityConditionLabel = new Label
-        {
-            Name = "IdentityConditionLabel",
-            Text = "FRESH · 0% wear",
-            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
-        };
-        UiTheme.Style(_identityConditionLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
-        idVbox.AddChild(_identityConditionLabel);
-
         // 1c. Top-left drive ticker (clear of the top-center scorebug and banner).
         StyleBoxFlat statsStyle = UiTheme.SidePanel(UiTheme.HairlineStrong, accentWidth: 2);
         statsStyle.ContentMarginTop = 5;
@@ -519,11 +422,6 @@ public sealed partial class ExhibitionHud : CanvasLayer
     internal string HomePossessionText => _homePossDot.Text;
     internal string AwayTimeoutsText => _awayTimeoutsLabel.Text;
     internal string HomeTimeoutsText => _homeTimeoutsLabel.Text;
-    internal bool IsIdentityCueVisible => _identityPanel.Visible;
-    internal string ControlledIdentityText => _identityControlledLabel.Text;
-    internal string CarrierIdentityText => _identityCarrierLabel.Text;
-    internal double IdentityStaminaValue => _identityStaminaBar.Value;
-    internal string IdentityConditionText => _identityConditionLabel.Text;
     internal bool IsMatchStatsVisible => _matchStatsPanel.Visible;
     internal string MatchStatsText => _matchStatsLabel.Text;
     internal bool ShowDeveloperHudEnabled => _feel.ShowDeveloperHud;
@@ -627,7 +525,7 @@ public sealed partial class ExhibitionHud : CanvasLayer
                  {
                      ("scorebug", _scorebugPanel), ("banner", _bannerPanel), ("ticker", _matchStatsPanel),
                      ("scoring-drive", _scoringDrivePanel), ("quarter-end", _quarterEndPanel),
-                     ("qb-intro", _qbIntroPanel), ("player-card", _identityPanel),
+                     ("qb-intro", _qbIntroPanel),
                      ("pressure-cue", _homeFieldPressureCue.Panel)
                  })
         {
@@ -906,58 +804,6 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _matchStatsPanel.Visible = visible;
         _matchStatsLabel.Text = visible ? _latestMatchStatsText : string.Empty;
         PositionQbIntroCard();
-    }
-
-    internal void UpdatePlayerIdentity(
-        ActorRosterIdentity? controlled,
-        ActorRosterIdentity? carrier,
-        bool controllingDefense,
-        bool visible,
-        string leverage = "")
-    {
-        if (!visible || (controlled is null && carrier is null))
-        {
-            _identityPanel.Visible = false;
-            return;
-        }
-
-        _identityPanel.Visible = true;
-        _identityStyle.BorderColor = controllingDefense ? UiTheme.Defense : UiTheme.Offense;
-        bool samePlayer = controlled is not null && carrier is not null &&
-            controlled.SlotPlayerId == carrier.SlotPlayerId;
-
-        if (controlled is not null)
-        {
-            _identityControlledLabel.Text = controlled.FormatHudBadge(isControlled: true, isBallCarrier: samePlayer);
-            _identityControlledLabel.Visible = true;
-        }
-        else
-        {
-            _identityControlledLabel.Visible = false;
-        }
-
-        if (carrier is not null && !samePlayer)
-        {
-            _identityCarrierLabel.Text = carrier.FormatHudBadge(isControlled: false, isBallCarrier: true);
-            _identityCarrierLabel.Visible = true;
-        }
-        else
-        {
-            _identityCarrierLabel.Visible = false;
-        }
-
-        ActorRosterIdentity primary = (controlled ?? carrier)!;
-        float stamina = Math.Clamp(primary.Stamina, 0f, 1f);
-        int pct = Math.Clamp((int)MathF.Round(stamina * 100f), 0, 100);
-        _identityStaminaBar.Value = pct;
-        _identityStaminaLabel.Text = string.Create(CultureInfo.InvariantCulture, $"{pct}%");
-        Color staminaColor = pct <= 28 ? UiTheme.Danger : pct <= 60 ? UiTheme.Gold : UiTheme.Positive;
-        _identityStaminaLabel.AddThemeColorOverride("font_color", staminaColor);
-        _identityStaminaFill.BgColor = staminaColor;
-        string condition = primary.FormatConditionDetail();
-        _identityConditionLabel.Text = leverage.Length > 0 ? $"{condition}  ·  {leverage}" : condition;
-        _identityConditionLabel.AddThemeColorOverride("font_color",
-            primary.Substitution is not null || pct <= 28 ? UiTheme.Gold : UiTheme.TextSecondary);
     }
 
     internal void ShowResultCue(ExhibitionResultCue cue)
@@ -1270,7 +1116,6 @@ public sealed partial class ExhibitionHud : CanvasLayer
         _qbIntroMatchId = -1;
         Array.Clear(_qbIntroShown);
         Array.Clear(_qbIntroDisplayCount);
-        _identityPanel.Visible = false;
         _latestMatchStatsText = string.Empty;
         _latestBoxScore = null;
         _latestHomeTeam = null;

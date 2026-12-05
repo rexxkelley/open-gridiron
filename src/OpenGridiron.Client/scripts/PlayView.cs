@@ -48,6 +48,7 @@ internal sealed class PlayView
     private readonly Label3D _passProfileCue;
     private readonly List<(PlayerId Player, Label3D Label)> _receiverBadges = [];
     private readonly Node3D _controlledIndicator;
+    private readonly StaminaRing _controlledStamina = new("ControlledStamina");
     private readonly StandardMaterial3D _controlledRingMaterial;
     private readonly StandardMaterial3D _controlledChevronMaterial;
     private readonly MeshInstance3D _targetRing;
@@ -163,6 +164,7 @@ internal sealed class PlayView
             MaterialOverride = _controlledChevronMaterial,
             CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
         });
+        _controlledIndicator.AddChild(_controlledStamina.Root);
         scene.AddChild(_controlledIndicator);
 
         _targetRingMaterial = new StandardMaterial3D
@@ -390,6 +392,9 @@ internal sealed class PlayView
 
     /// <summary>Set for clock plays (kneel, spike), which have no receiver target: hides badges and the target ring.</summary>
     public bool SuppressPassPrompts { get; set; }
+
+    /// <summary>Players on their marks during a break take their stance before the rest arrive (null clears).</summary>
+    public void SetPlayersOnMarks(IReadOnlySet<PlayerId>? players) => _world.SetPlayersOnMarks(players);
     public bool FilmOverlayVisible => _filmOverlay.Visible;
     public bool PageVisible => _page.Visible;
     public string StatusText => _status.Text;
@@ -397,6 +402,8 @@ internal sealed class PlayView
     public IReadOnlyList<string> PlayLog => _playLog;
     public string QuarterbackReadText => _quarterbackLabel.Text;
     public PlayerId FocusPlayer => _focus;
+    internal bool ControlledRingVisible => _controlledIndicator.Visible;
+    internal float ControlledStaminaShown => _controlledStamina.Shown;
     public ContactCameraMode CameraMode => _world.CameraMode;
     internal float PlayArtPullbackBlend => _world.PlayCameraRig.PullbackBlend;
     internal bool PassTrackingActive => _world.PlayCameraRig.PassTrackingActive;
@@ -1104,6 +1111,7 @@ internal sealed class PlayView
             _controlledRingMaterial.AlbedoColor = new Color(ringColor, pulse);
             _controlledChevronMaterial.AlbedoColor = new Color(ringColor, 0.96f);
             _controlledIndicator.Scale = Vector3.One * ringScale;
+            _controlledStamina.SetStamina(focusActor.Stamina);
             _controlledIndicator.Visible = true;
         }
         else

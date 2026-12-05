@@ -89,8 +89,60 @@ internal static class ReturnCallChecks
             }
 
             VerifyPuntReturnMenu(host, scrimmage, catalog.Teams[0]);
+            VerifyKickReturnSheetAgainstAi(host, catalog);
             GD.Print(string.Create(CultureInfo.InvariantCulture,
-                $"OPENGRIDIRON_RETURN_CALLS_OK kickoff={displayed} displayed=executed puntFairCatch=True scrimmageHidden=True"));
+                $"OPENGRIDIRON_RETURN_CALLS_OK kickoff={displayed} displayed=executed puntFairCatch=True scrimmageHidden=True aiKickoffSheet=True"));
+        }
+        finally
+        {
+            host.RemoveChild(controller);
+            controller.QueueFree();
+        }
+    }
+
+    /// <summary>
+    /// Against an AI kicker the receiving human calls the return from the play-caller sheet (Middle, Left, Right),
+    /// not from the top-right strip, and the card's call is the one the authority commits.
+    /// </summary>
+    private static void VerifyKickReturnSheetAgainstAi(Node3D host, TeamCatalog catalog)
+    {
+        var config = new ExhibitionConfig(
+            HomeTeamId: catalog.Teams[1].Id,
+            AwayTeamId: catalog.Teams[0].Id,
+            HomeControl: ControlMode.Ai,
+            AwayControl: ControlMode.Human,
+            Ruleset: RulesetCatalog.Pro2025,
+            Seed: 42,
+            QuarterLengthSeconds: 120,
+            OvertimeEnabled: false);
+        var controller = new ExhibitionController(config, GameplayFeelConfig.Default);
+        host.AddChild(controller);
+        try
+        {
+            StepUntil(controller, static snapshot => snapshot.Phase == ExhibitionPhase.CoinToss, 30, "CoinToss");
+            Require(controller.TrySubmitGameCommand(TeamSide.Away, ExhibitionCommandKind.ChooseCoinToss,
+                tossCall: CoinTossCall.Heads, tossChoice: CoinTossChoice.Receive),
+                "The coin toss must be admitted for the human away team.");
+            ExhibitionPlayCallerUi caller = controller.PlayCaller;
+            StepUntil(controller, snapshot => snapshot.DownDistance.IsKickoff &&
+                caller.VisibleCards.Any(static card => card.ActionKind == PlayCardActionKind.ReturnCall), 600,
+                "KickReturnSheet");
+            caller.SettleFadesForCheck();
+            Require(caller.IsPlayCallerVisible && !caller.IsReturnSelectionVisible,
+                "Against an AI kicker the return calls must be in the caller sheet, with no top-right strip.");
+            Require(caller.VisibleCards.Select(static card => card.ReturnCall)
+                    .SequenceEqual(new ReturnVariant?[] { ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right }) &&
+                    caller.CallerHeaderForCheck.EndsWith("KICK RETURN", StringComparison.Ordinal),
+                $"The kick-return sheet must offer Middle, Left and Right (header '{caller.CallerHeaderForCheck}').");
+            Require(caller.FocusCardByKeyForCheck("return-right") && caller.ActivateFocusedCardForCheck(),
+                "The Kick Return Right card must activate.");
+            controller.AdvanceOneAuthoritativeTick();
+            Require(controller.Match.Snapshot.ReturnCall == ReturnVariant.Right,
+                $"The authority must commit the Right card's call, got {controller.Match.Snapshot.ReturnCall}.");
+            caller.SettleFadesForCheck();
+            Require(!caller.VisibleCards.Any(static card => card.ActionKind == PlayCardActionKind.ReturnCall) ||
+                    !caller.IsPlayCallerVisible,
+                "The return sheet must close once the call is committed.");
         }
         finally
         {

@@ -244,6 +244,25 @@ internal sealed class AfterPlayChoreography
 
     public float GetUpAt(PlayerId player) => _index.TryGetValue(player, out int i) ? _tracks[i].GetUpAt : -1;
 
+    /// <summary>
+    /// The player at whistle index <paramref name="index"/> is on his feet and walking off: past his coast, get-up
+    /// and any reaction, so a presentation spacing layer may step him around others without fighting a clip.
+    /// </summary>
+    public bool IsWalkingOff(int index)
+    {
+        if (index < 0 || index >= _tracks.Length)
+        {
+            return false;
+        }
+
+        Track track = _tracks[index];
+        float t = ElapsedSeconds;
+        bool upright = track.GetUpAt < 0 || t >= track.GetUpAt + GetUpSeconds;
+        bool reacting = track.Reaction != AfterPlayReaction.None && t >= track.ReactAt &&
+            t < track.ReactAt + track.ReactHold;
+        return upright && !reacting && t >= track.MoveAt && t >= track.CoastSeconds;
+    }
+
     public AfterPlayReaction ReactionFor(PlayerId player) =>
         _index.TryGetValue(player, out int i) ? _tracks[i].Reaction : AfterPlayReaction.None;
 

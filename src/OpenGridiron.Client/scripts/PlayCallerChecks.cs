@@ -391,53 +391,72 @@ internal static class PlayCallerChecks
         host.AddChild(menuCaller);
         try
         {
-            menuCaller.ShowFourthDownDecision(puntSnap, TeamSide.Home, home, fieldGoalAvailable: true);
+            // Fourth down is the regular playbook with Punt and Field Goal pinned in front: no go-for-it step.
+            KickKind[] fourthKicks = [KickKind.Punt, KickKind.FieldGoal];
+            menuCaller.ShowPlaySelection(puntSnap, TeamSide.Home, isOffense: true, home,
+                offenseBook, defenseBook, showTryChoice: false, specialTeamsKicks: fourthKicks);
             Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-punt",
-                "The punt decision must focus the recommended punt card.");
+                "The punt situation must focus the recommended pinned punt card.");
+            Require(menuCaller.VisibleCards.Take(2).Select(static card => card.Key)
+                        .SequenceEqual(["fourth-punt", "fourth-field-goal"]) &&
+                    menuCaller.VisibleCards.Any(static card => card.ActionKind == PlayCardActionKind.OffensePlay) &&
+                    menuCaller.VisibleCards.All(static card => card.Key != "fourth-go"),
+                "Fourth down must pin Punt and Field Goal in front of the scrimmage plays, without a go-for-it card.");
             PlayCallerCardItem puntCard = menuCaller.VisibleCards.Single(static card => card.Key == "fourth-punt");
             Require(puntCard.CoachReason == puntAdvice.CoachReason,
                 "The fourth-down punt card must display the situational coach pick.");
             Require(puntCard.DetailSummary == puntAdvice.Detail,
                 "The fourth-down punt card must display the situational rationale.");
 
-            Require(menuCaller.FocusCardByKeyForCheck("fourth-go"),
-                "The player must be able to move focus away from the recommended fourth-down card.");
+            string scrimmageKey = menuCaller.VisibleCards.First(static card =>
+                card.ActionKind == PlayCardActionKind.OffensePlay).Key;
+            Require(menuCaller.FocusCardByKeyForCheck(scrimmageKey),
+                "The player must be able to move focus from the pinned punt to a scrimmage play.");
             ExhibitionSnapshot tickingPuntSnap = puntSnap with
             {
                 GameClock = puntSnap.GameClock with { RemainingTicks = puntSnap.GameClock.RemainingTicks - 60 }
             };
-            menuCaller.ShowFourthDownDecision(tickingPuntSnap, TeamSide.Home, home, fieldGoalAvailable: true);
-            Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-go",
+            menuCaller.ShowPlaySelection(tickingPuntSnap, TeamSide.Home, isOffense: true, home,
+                offenseBook, defenseBook, showTryChoice: false, specialTeamsKicks: fourthKicks);
+            Require(menuCaller.GetCurrentFocusedCardKey() == scrimmageKey,
                 "A clock refresh on fourth down must keep the player's current choice.");
 
-            menuCaller.ShowFourthDownDecision(fgSnap, TeamSide.Home, home, fieldGoalAvailable: true);
+            menuCaller.ShowPlaySelection(fgSnap, TeamSide.Home, isOffense: true, home,
+                offenseBook, defenseBook, showTryChoice: false, specialTeamsKicks: fourthKicks);
             Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-field-goal",
-                "The field-goal decision must focus the recommended kick card.");
+                "The field-goal situation must focus the recommended kick card.");
             PlayCallerCardItem fgCard = menuCaller.VisibleCards.Single(static card => card.Key == "fourth-field-goal");
             Require(fgCard.CoachReason == fgAdvice.CoachReason,
                 "The field-goal card must display the coach pick.");
             Require(fgCard.DetailSummary == fgAdvice.Detail,
                 "The field-goal card must display the distance rationale.");
 
-            menuCaller.ShowFourthDownDecision(goSnap, TeamSide.Home, home, fieldGoalAvailable: true);
-            Require(menuCaller.GetCurrentFocusedCardKey() == "fourth-go",
-                "The go-for-it decision must focus the recommended go card.");
+            menuCaller.ShowPlaySelection(goSnap, TeamSide.Home, isOffense: true, home,
+                offenseBook, defenseBook, showTryChoice: false, specialTeamsKicks: fourthKicks);
+            PlayCallerCardItem? goFocus = menuCaller.VisibleCards.SingleOrDefault(card =>
+                card.Key == menuCaller.GetCurrentFocusedCardKey());
+            Require(goFocus?.ActionKind == PlayCardActionKind.OffensePlay,
+                $"A go-for-it situation must focus a scrimmage play, got '{menuCaller.GetCurrentFocusedCardKey()}'.");
             Require(menuCaller.InspectorDiagramModel?.Strokes.All(static stroke =>
                     stroke.Kind != DiagramStrokeKind.KickTrajectory) == true,
-                "The Go For It card must not show a kick trajectory.");
-            PlayCallerCardItem goCard = menuCaller.VisibleCards.Single(static card => card.Key == "fourth-go");
-            Require(goCard.CoachReason == goAdvice.CoachReason,
-                "The go-for-it card must display the coach pick.");
+                "A focused scrimmage play must not show a kick trajectory.");
+            Require(menuCaller.VisibleCards.Where(static card => card.KickKind is not null)
+                    .All(static card => card.CoachReason is null),
+                "When the coach says go for it, the pinned kicks must not carry the coach pick.");
 
+            // The try is the playbook with the extra point pinned in front; any scrimmage play goes for two.
             menuCaller.ShowPlaySelection(trySnap, TeamSide.Home, isOffense: true, home,
                 offenseBook, defenseBook, showTryChoice: true);
-            Require(menuCaller.GetCurrentFocusedCardKey() == "try-2pt",
-                "The try menu must focus the recommended two-point card.");
-            PlayCallerCardItem tryCard = menuCaller.VisibleCards.Single(static card => card.Key == "try-2pt");
-            Require(tryCard.CoachReason == tryAdvice.CoachReason,
-                "The two-point card must display the try chart coach pick.");
-            Require(tryCard.DetailSummary == tryAdvice.Detail,
-                "The two-point card must display the try chart rationale.");
+            PlayCallerCardItem patCard = menuCaller.VisibleCards[0];
+            Require(patCard.Key == "try-pat" && patCard.TryOption == TryOption.ExtraPoint &&
+                    menuCaller.VisibleCards.Skip(1).Any(static card => card.ActionKind == PlayCardActionKind.OffensePlay) &&
+                    menuCaller.VisibleCards.All(static card => card.Key != "try-2pt"),
+                "The try must pin the extra point in front of the scrimmage plays, without a two-point card.");
+            Require(menuCaller.VisibleCards.Single(card => card.Key == menuCaller.GetCurrentFocusedCardKey())
+                    .ActionKind == PlayCardActionKind.OffensePlay,
+                "When the chart says go for two, the try must focus a scrimmage play.");
+            Require(patCard.CoachReason is { } patReason && patReason.Contains(tryAdvice.CoachReason, StringComparison.Ordinal),
+                $"The pinned extra point must carry the try chart's go-for-two pick, got '{patCard.CoachReason}'.");
         }
         finally
         {
@@ -783,19 +802,25 @@ internal static class PlayCallerChecks
                 caller.DefensePlaySelected -= lookSpy;
             }
 
-            // The fourth-down decision menu replaces the old pre-snap Punt button.
+            // Fourth down: Punt and Field Goal are pinned cards in the regular playbook (no go-for-it step).
             KickKind? requestedKick = null;
-            bool goForIt = false;
+            string? scrimmageCall = null;
+            ReturnVariant? returnCall = null;
             Action<KickKind> kickSpy = kind => requestedKick = kind;
-            Action goSpy = () => goForIt = true;
+            Action<string> playSpy = id => scrimmageCall = id;
+            Action<ReturnVariant> returnSpy = call => returnCall = call;
             caller.SpecialTeamsKickRequested += kickSpy;
-            caller.GoForItRequested += goSpy;
+            caller.OffensePlaySelected += playSpy;
+            caller.ReturnPlaySelected += returnSpy;
             try
             {
-                caller.ShowFourthDownDecision(snap, offense, offenseTeam, fieldGoalAvailable: true);
-                Require(caller.VisibleCards.Select(static card => card.Key)
-                        .SequenceEqual(["fourth-punt", "fourth-field-goal", "fourth-go"]),
-                    "Fourth-down menu must show punt, field goal and go-for-it.");
+                caller.ShowPlaySelection(snap, offense, isOffense: true, offenseTeam,
+                    controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false,
+                    specialTeamsKicks: [KickKind.Punt, KickKind.FieldGoal]);
+                Require(caller.VisibleCards.Take(2).Select(static card => card.Key)
+                        .SequenceEqual(["fourth-punt", "fourth-field-goal"]) &&
+                        caller.VisibleCards.Count(static card => card.ActionKind == PlayCardActionKind.SpecialTeamsKick) == 2,
+                    "Fourth-down caller must pin punt and field goal once each, ahead of the plays.");
                 Require(caller.FocusCardByKeyForCheck("fourth-field-goal"), "Must focus the field-goal card.");
                 Require(caller.ActivateFocusedCardForCheck() && requestedKick == KickKind.FieldGoal,
                     "The field-goal card must request a field-goal kick.");
@@ -803,17 +828,39 @@ internal static class PlayCallerChecks
                 Require(caller.FocusCardByKeyForCheck("fourth-punt") && caller.ActivateFocusedCardForCheck() &&
                         requestedKick == KickKind.Punt,
                     "The punt card must request a punt.");
-                Require(caller.FocusCardByKeyForCheck("fourth-go") && caller.ActivateFocusedCardForCheck() && goForIt,
-                    "The go-for-it card must return to the scrimmage caller.");
+                string playKey = caller.VisibleCards.First(static card => card.ActionKind == PlayCardActionKind.OffensePlay).Key;
+                Require(caller.FocusCardByKeyForCheck(playKey) && caller.ActivateFocusedCardForCheck() &&
+                        scrimmageCall == playKey,
+                    "A scrimmage play on the fourth-down sheet must be callable directly.");
 
-                caller.ShowFourthDownDecision(snap, offense, offenseTeam, fieldGoalAvailable: false);
+                caller.ShowPlaySelection(snap, offense, isOffense: true, offenseTeam,
+                    controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false,
+                    specialTeamsKicks: [KickKind.Punt]);
                 Require(caller.VisibleCards.All(static card => card.Key != "fourth-field-goal"),
-                    "Out-of-range fourth downs must hide the field-goal card.");
+                    "Out-of-range fourth downs must not pin the field-goal card.");
+
+                // The receiving defense sees its return calls pinned in front of the defensive playbook.
+                caller.ShowPlaySelection(snap, defense, isOffense: false, defenseTeam,
+                    controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: false,
+                    returnCalls: [ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right, ReturnVariant.FairCatch]);
+                Require(caller.VisibleCards.Take(4).All(static card => card.ActionKind == PlayCardActionKind.ReturnCall) &&
+                        caller.VisibleCards.Skip(4).Any(static card => card.ActionKind == PlayCardActionKind.DefensePlay),
+                    "Fourth-down defense must pin the four return calls in front of the defensive plays.");
+                Require(caller.FocusCardByKeyForCheck("return-left") && caller.ActivateFocusedCardForCheck() &&
+                        returnCall == ReturnVariant.Left,
+                    "The Punt Return Left card must request a left return.");
+
+                // A kickoff return is its own short sheet: three directions, no fair catch.
+                caller.ShowReturnCallSelection(snap, defense, defenseTeam, kickoff: true);
+                Require(caller.VisibleCards.Select(static card => card.ReturnCall)
+                        .SequenceEqual(new ReturnVariant?[] { ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right }),
+                    "The kick-return sheet must offer Middle, Left and Right only.");
             }
             finally
             {
                 caller.SpecialTeamsKickRequested -= kickSpy;
-                caller.GoForItRequested -= goSpy;
+                caller.OffensePlaySelected -= playSpy;
+                caller.ReturnPlaySelected -= returnSpy;
             }
         }
         finally
@@ -930,12 +977,12 @@ internal static class PlayCallerChecks
 
         caller.ShowPlaySelection(snap, offSide, isOffense: true, offTeam,
             controller.Match.OffensePlaybook, controller.Match.DefensePlaybook, showTryChoice: true);
-        Require(caller.FocusCardByKeyForCheck("try-2pt"), "Must focus 2-Point Conversion option.");
+        Require(caller.FocusCardByKeyForCheck("try-pat"), "Must focus the pinned Extra Point option.");
         controller.HandleUnhandledInputForCheck(KeyPress(Key.Escape));
         Require(hud.IsPauseMenuVisible && caller.IsSuspendedForPause,
             "Pause during Try selection must suspend caller cleanly.");
         hud.ResumeButtonForCheck.EmitSignal(BaseButton.SignalName.Pressed);
-        Require(!hud.IsPauseMenuVisible && caller.GetCurrentFocusedCardKey() == "try-2pt",
+        Require(!hud.IsPauseMenuVisible && caller.GetCurrentFocusedCardKey() == "try-pat",
             "Resuming during Try selection must restore exact prior Try card focus.");
 
         // 4. Pause during PRE-SNAP: verify Resume never triggers an accidental Snap!
@@ -1409,10 +1456,12 @@ internal static class PlayCallerChecks
                 Require(!timeoutCaller.IsTimeoutControlVisibleForCheck,
                     "No-timeout state must hide the caller timeout control.");
 
-                timeoutCaller.ShowFourthDownDecision(
+                timeoutCaller.ShowPlaySelection(
                     CreateSituationSnapshot(controller, quarter: 4, remainingSeconds: 40, down: 4, yardsToGain: 8f,
                         ownYards: 62f, homeScore: 20, awayScore: 24, possession: TeamSide.Home),
-                    TeamSide.Home, controller.HomeTeam, fieldGoalAvailable: true);
+                    TeamSide.Home, isOffense: true,
+                    controller.HomeTeam, controller.Match.OffensePlaybook, controller.Match.DefensePlaybook,
+                    showTryChoice: false, specialTeamsKicks: [KickKind.Punt, KickKind.FieldGoal]);
                 Require(timeoutCaller.IsTimeoutControlVisibleForCheck,
                     "A fourth-down PlaySelection timeout must remain accessible to the caller.");
 

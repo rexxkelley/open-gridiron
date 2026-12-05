@@ -704,7 +704,7 @@ public sealed partial class MainMenuRouter
                 $"caller={ui.IsPlayCallerVisible} presnap={ui.IsPreSnapBarVisible} strip={ui.IsReturnSelectionVisible} " +
                 $"meter={c.KickMeter.IsActive} pen={c.Hud.IsPenaltyPromptVisible} half={c.Hud.IsHalftimeVisible} " +
                 $"post={c.Hud.IsPostgameVisible} toss={c.Hud.IsCoinTossVisible} banner={c.Hud.BannerVisible} " +
-                $"card={c.Hud.IsIdentityCueVisible} ticker={c.Hud.IsMatchStatsVisible} prev={ui.IsPreviousMatchupVisible}");
+                $"ticker={c.Hud.IsMatchStatsVisible} prev={ui.IsPreviousMatchupVisible}");
             string state = $"{s.Phase}|{kind}|{s.Possession}|{overlays}";
             if (state != lastState)
             {
@@ -720,7 +720,6 @@ public sealed partial class MainMenuRouter
                 int modals = new[] { ui.IsPlayCallerVisible, c.KickMeter.IsActive, c.Hud.IsPenaltyPromptVisible,
                     c.Hud.IsHalftimeVisible, c.Hud.IsPostgameVisible, c.Hud.IsCoinTossVisible }.Count(static v => v);
                 if (modals > 1) problems.Add($"{modals} modal surfaces stacked");
-                if (ui.IsPlayCallerVisible && c.Hud.IsIdentityCueVisible) problems.Add("identity card under the caller");
                 // Measure after a layout pass; rects read in the same tick as a visibility change are stale.
                 await WaitFramesAsync(2);
                 problems.AddRange(OverlappingSurfaces(c));

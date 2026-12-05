@@ -33,7 +33,7 @@ internal static class FieldIdentityChecks
         CheckPlayerCardGate();
 
         GD.Print("OPENGRIDIRON_FIELD_IDENTITY_CHECKS_OK kickoff_lz=True los_ltg_clock=True roster_identity=True " +
-            "down_plate=True chain_crew=True player_card=True");
+            "down_plate=True chain_crew=True stamina_ring=True");
     }
 
     private static void CheckKickoffLandingZoneAndCatchProjection(Node3D host, ExhibitionSnapshot baseSnapshot)
@@ -592,9 +592,9 @@ internal static class FieldIdentityChecks
                     Require(catcherActor.CarrierRingVisible &&
                             catcherActor.IdentityText == catcherId.LastName,
                         "Receiver catch must activate the ball-carrier ring and a last-name-only label.");
-                    Require(offController.Hud.IsIdentityCueVisible &&
-                            offController.Hud.ControlledIdentityText.Contains($"#{catcherId.RosterPlayer.JerseyNumber}", StringComparison.Ordinal),
-                        "HUD identity pill must display catching receiver's roster jersey and name.");
+                    Require(catcherActor.Selected &&
+                            offController.ActivePlayActorsForCheck.Values.Count(static a => a.Selected) == 1,
+                        "Control must pass to the catching receiver, and only him.");
                     sawReceiverCatchCarrier = true;
                     break;
                 }
@@ -624,11 +624,8 @@ internal static class FieldIdentityChecks
                     defCarrierActor.CarrierRingVisible && !defCarrierActor.ControlledRingVisible &&
                     defCarrierActor.IdentityVisible && defCarrierActor.IdentityText == defId.LastName,
                 "Turnover must keep controlled chevron ring distinct from defensive ball-carrier diamond ring and show the carrier's last name.");
-            offController.Hud.UpdatePlayerIdentity(qbId, defId, controllingDefense: false, visible: true);
-            Require(offController.Hud.IsIdentityCueVisible &&
-                    offController.Hud.ControlledIdentityText.Contains($"#{qbId.RosterPlayer.JerseyNumber}", StringComparison.Ordinal) &&
-                    offController.Hud.CarrierIdentityText.Contains($"#{defId.RosterPlayer.JerseyNumber}", StringComparison.Ordinal),
-                "HUD identity pill must distinguish controlled player from opposing ball carrier on turnover.");
+            Require(MathF.Abs(qbActor.ControlledStaminaShown - 0.95f) < 0.006f,
+                "The controlled ring's stamina arc must show the controlled player's stamina.");
         }
         finally
         {
@@ -689,7 +686,7 @@ internal static class FieldIdentityChecks
                     !defController.Match.Snapshot.DownDistance.IsKickoff)
                 {
                     defController.PresentActivePlay(StepDt);
-                    string beforeSwitch = defController.Hud.ControlledIdentityText;
+                    PlayerId? beforeSwitch = defController.PlayFocusForCheck;
                     for (int t = 0; t < 20 && defController.Match.Snapshot.Phase == ExhibitionPhase.LivePlay; t++)
                     {
                         defController.AdvanceOneAuthoritativeTick();
@@ -699,9 +696,10 @@ internal static class FieldIdentityChecks
                     {
                         defController.HandleLivePlayInputForCheck(new InputEventKey { PhysicalKeycode = Key.Tab, Pressed = true });
                         defController.PresentActivePlay(StepDt);
-                        string afterSwitch = defController.Hud.ControlledIdentityText;
-                        Require(!string.IsNullOrWhiteSpace(beforeSwitch) && !string.IsNullOrWhiteSpace(afterSwitch),
-                            "Human defense must populate controlled defender identity before and after switch.");
+                        PlayerId? afterSwitch = defController.PlayFocusForCheck;
+                        Require(beforeSwitch is not null && afterSwitch is not null &&
+                                defController.ControlledStaminaRingForCheck is not null,
+                            "Human defense must keep a controlled defender, with his ring and stamina arc, before and after switch.");
                         sawDefenderSwitch = true;
                         break;
                     }

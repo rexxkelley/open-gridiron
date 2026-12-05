@@ -326,6 +326,14 @@ internal static class StadiumChecks
                 "VideoBoards._Ready must bind its SubViewport texture onto LedRibbon.");
 
             boards.SyncForCheck();
+            foreach (string score in new[] { "7", "28", "105" })
+            {
+                int size = VideoBoards.FitScoreFontSize(score);
+                float width = UiTheme.Display.GetStringSize(score, HorizontalAlignment.Left, -1, size).X;
+                Require(width <= 222f && size >= 64,
+                    $"Video board score '{score}' must fit its 222 px box; font {size} measures {width:0} px.");
+            }
+
             var seenRibbons = new HashSet<string>(StringComparer.Ordinal);
             bool sawSignFlash = false;
             bool sawThirdDownDefense = false;

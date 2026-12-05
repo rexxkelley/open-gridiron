@@ -1,6 +1,6 @@
 # Practice client
 
-Build from the repository root with the pinned .NET SDK and Godot .NET editor. A normal launch opens 11v11 practice. Pass `-- --movement` to open the M1 movement drill.
+Build from the repository root with the pinned .NET SDK and Godot .NET editor. A normal launch opens the main menu. Pass `-- --play` for 11v11 practice or `-- --movement` for the M1 movement drill.
 
 ```powershell
 dotnet build OpenGridiron.sln -c Debug
@@ -13,6 +13,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --exhibition-check
 & $godot --headless --path src/OpenGridiron.Client -- --after-play-check
+& $godot --headless --path src/OpenGridiron.Client -- --presnap-check
 & $godot --headless --path src/OpenGridiron.Client -- --special-teams-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
 & $godot --headless --path src/OpenGridiron.Client res://scenes/BootstrapSmoke.tscn -- --smoke-exit
@@ -362,7 +363,7 @@ overloaded fronts and assignment-independent protection reads.
 
 ## M5 play-selection practice session
 
-A normal launch or `--play` opens an 11v11 practice session. Each play joins one offense fixture and one defense fixture
+`--play` (or Practice from the main menu) opens an 11v11 practice session. Each play joins one offense fixture and one defense fixture
 from the same versioned playbook, constructs a fresh `PlayDrill` runner, and starts at tick zero with
 the pre-snap selection overlay. The overlay lists the practice selection and can be changed before the
 snap; the authority still plans all 22 participants after the snap.
@@ -589,11 +590,16 @@ Run the seeded authority scenarios with
 `dotnet test tests/OpenGridiron.Tests -c Release --filter FullyQualifiedName~BatchFiveDefenseScenarios --logger "console;verbosity=detailed"`.
 Exact 11v11 play recordings use backend `m4-play-v7`. Record fresh tapes for this backend.
 `--exhibition-check` exercises a live broken tackle with retained possession and a paired finish at the whistle.
-Phase-specific special teams are selected in the play caller: a kicked try opens a two-card PAT
-defense menu (`field-goal-block` / `field-goal-safe`) before the offense kick meter, and fourth
-down opens a Punt / Field Goal / Go For It decision instead of the old pre-snap Punt and FG
-buttons. The receiving human also gets a separate return strip: kickoff offers Middle / Left /
-Right, and a fourth-down punt look adds Fair Catch. The committed call reaches the authority and
+Special teams are ordinary cards in the one play caller; there is no separate Go For It, Go For Two
+or Kick/Punt step. On a try the offense grid leads with a `PAT` card (marked `COACH: GO FOR TWO`
+when the chart advises two); any scrimmage card called on a try is a two-point attempt. On fourth
+down the grid leads with `Punt` and, in range, `Field Goal` (the coach's pick is focused), followed
+by the scrimmage plays. A kicked try still opens the two-card PAT defense menu (`field-goal-block` /
+`field-goal-safe`). A human defense on fourth down sees Return Middle / Left / Right / Fair Catch
+cards in its own grid; calling one also commits the safe kick-defense look, and calling a scrimmage
+defense is a normal call. Against an AI kickoff or AI punt the receiving human gets a Kick Return /
+Punt Return sheet of the same cards. The top-right return strip only remains for a human-vs-human
+kick. The committed call reaches the authority and
 the live kick executes it. Fakes and trick plays are still not executed by the authority because
 there is no fake-kick mechanic, so the menus intentionally omit them; see
 [Return calls (#37)](#return-calls-37).
@@ -665,8 +671,10 @@ caller while a kick is still possible:
 
 | Phase | Offered calls | Where |
 |---|---|---|
-| Kickoff PlaySelection or PreSnap | Middle, Left, Right | Top-right return strip, even when the kicking caller is also open |
-| Fourth-down PlaySelection or PreSnap punt look | Middle, Left, Right, Fair Catch | Top-right return strip beside the 4th-down decision or defensive pre-snap bar |
+| Kickoff PlaySelection or PreSnap, AI kicker | Middle, Left, Right | Kick Return sheet in the play caller |
+| Fourth-down PlaySelection, human defense | Middle, Left, Right, Fair Catch | Return cards ahead of the defensive plays |
+| AI punt look in PreSnap | Middle, Left, Right, Fair Catch | Punt Return sheet in the play caller |
+| Human-vs-human kick | as above | Top-right return strip |
 
 The strip sends `ExhibitionCommandKind.ReturnCall`; it never moves a player. The authority checks
 the receiving team, human control, the kick phase, the fair-catch restriction and the one-call
@@ -713,9 +721,9 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
    current situation (for example `3RD & 1 · QB SNEAK`). The inspector repeats the `★` rationale.
    Move focus with the D-pad/arrows and press A to call the focused suggestion immediately.
 2. Run on first down and throw a short pass on second down to force a fourth down. The fourth-down
-   menu shows Punt / Field Goal / Go For It with a `COACH PICK` on the recommended card and a
-   distance/field-position explanation in the inspector. Choose Go For It and confirm the
-   Suggestions grid contains only scrimmage conversion plays, never another punt or field goal.
+   grid leads with Punt and Field Goal cards (the coach's pick is focused, with a
+   distance/field-position explanation in the inspector), followed by the scrimmage plays. Call a
+   scrimmage play to go for it.
 3. Reach the two-minute warning of the second quarter with a lead. The Suggestions grid leads with
    a run whose inspector reads `Q2 ... · RUN OUT THE HALF`.
 4. Take a lead into the fourth quarter with under five minutes left. The offense Suggestions grid
@@ -862,6 +870,51 @@ award points, set the spot, and choose the next phase.
 The standalone `--after-play-check` runs the same check as the exhibition suite. It samples
 incomplete-pass, tackle, and touchdown motion at 60 Hz and drives a seeded exhibition through a
 scoring catch, a pass that leaves the field in the air, get-ups, huddle handoff, and input skips.
+
+### Between plays: ball relay, early play call and spacing
+
+After the whistle the ball is not floated to the spot. The official nearest the dead ball (usually the umpire)
+moves in for it: a carrier tosses it to him once he is up and close, and a loose ball is picked up once it stops
+bouncing. As soon as the play-call screen opens nobody waits for that walk-in: the official appears a step from the
+spot with the ball and sets it down (0.45 s). This relay (`BallSpotRelay`) runs on its own clock and never paces the
+players, and nothing waits for it.
+
+With a human playing, the play caller opens as soon as the play is over. It does not wait for the after-play to
+settle or for the huddle to form. A play called before the huddle forms hurries the unit in, breaks together and
+jogs to the line, easing off over the last stretch. A player too far out to make the huddle goes straight to his
+spot, and each player takes his stance as soon as he is on his mark.
+
+The break to the line is fast-forwarded when a human called the play: it plays back 1.8 to 3 times faster (aiming
+at about 2 s on screen), and the authority ticks up to 8 times real time meanwhile, so the play clock (and a running
+game clock) drains as if the unit had taken the usual time to get set. The fast-forward stops with 10 s on the play
+clock, and is off in hurry-up. Against an AI offense the clock can only run on through what is left of the AI's
+2 s ready window (the AI snaps 2 s into PreSnap), so it drains about 2 s and the AI snaps as its unit sets. An
+AI-only game keeps the unhurried break and frozen clock.
+
+`CrowdSpacing` keeps bodies apart during the walk-off, gather and break:
+- Walkers veer around each other ahead of time and around players standing still.
+- A new overlap is stepped out of over a few frames. Bodies already tangled at the whistle are never shoved apart.
+- Every offset eases out so each mark is still reached exactly.
+
+None of this writes gameplay state.
+
+The standalone `--presnap-check` runs the same check as the exhibition suite. It checks the relay (toss, loose ball,
+and appearing at the spot when the caller opens), crowd spacing on crossing paths, and the hurried break's speed
+ramp. It then frames a seeded human-defense-vs-AI exhibition and checks:
+- The caller opens before the huddle forms.
+- The official appears with the ball once the call is up and sets it within 0.6 s.
+- The play clock keeps running through the break, and the AI never snaps before its unit is set.
+- Bodies keep apart.
+- Neither roots (measured on the break's own timeline) nor the ball jump, apart from the appear frame.
+
+A human-offense exhibition then checks that the break plays back at least 1.8 times faster, finishes within 3.5 s,
+drains the play clock at least three times faster than real time, and leaves at least 10 s for the human to snap.
+It prints `OPENGRIDIRON_PRESNAP_FASTFORWARD_OK`.
+
+The controlled player's ring carries a stamina arc (`StaminaRing`): full and green when fresh, shrinking from both
+ends toward the back and turning gold at 60% and red at 28%. Only the selected player shows it; the old bottom-left
+player card is gone. The compact pre-snap card at the bottom right shows the call, the controls hint, audible and
+adjustment chips that wrap, and Flip / Timeout / Snap.
 
 ## Special-teams presentation
 

@@ -75,8 +75,10 @@ internal static class ConditionAndStatsChecks
             ContactActor qbActor = controller.ActivePlayActorsForCheck[new PlayerId(1)];
             Require(MathF.Abs(qbActor.Stamina - authBefore.Stamina) < 0.0005f,
                 "On-field ContactActor stamina must match ExhibitionMatch authoritative stamina.");
-            Require(Math.Abs(controller.Hud.IdentityStaminaValue - Math.Round(authBefore.Stamina * 100f)) <= 1.0,
-                "HUD ActivePlayerIdentityPill stamina must match ExhibitionMatch authoritative stamina.");
+            // The stamina gauge lives in the controlled player's ground ring (the bottom-left card is gone).
+            Require(controller.PlayFocusForCheck is { } focus && controller.ControlledStaminaRingForCheck is { } ring &&
+                    MathF.Abs(ring - controller.ActivePlayActorsForCheck[focus].Stamina) <= 0.0051f,
+                "Controlled player's ground ring must show that player's authoritative stamina.");
 
             // Snap and run a live play so players exert energy & accumulate wear!
             Require(controller.TrySubmitGameCommand(offSide, ExhibitionCommandKind.Snap), "Snap failed.");

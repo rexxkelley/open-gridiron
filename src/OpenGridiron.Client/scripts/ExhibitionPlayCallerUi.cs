@@ -65,11 +65,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private readonly PanelContainer _preSnapPanel;
     private readonly StyleBoxFlat _preSnapStyle;
     private readonly Label _preSnapTitle;
+    private readonly Label _preSnapPlayLabel;
+    private readonly Label _preSnapHintLabel;
     private readonly Label _preSnapConditionLabel;
     private readonly Label _preSnapRepositionLabel;
-    private readonly HBoxContainer _audibleRow;
+    private readonly HFlowContainer _audibleRow;
     private readonly Button _preSnapFlipButton;
-    private readonly HBoxContainer _adjustmentRow;
+    private readonly HFlowContainer _adjustmentRow;
     private readonly Button _preSnapTimeoutButton;
     private PlayDefinition? _tryBlock;
     private PlayDefinition? _trySafe;
@@ -116,8 +118,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     private bool _showingTryChoice;
     private bool _showingKickoff;
     private bool _showingTryDefense;
-    private bool _showingFourthDown;
-    private bool _fieldGoalAvailable;
+    private bool _showingReturnOnly;
+    private bool _returnOnlyKickoff;
+    private IReadOnlyList<KickKind> _pinnedKicks = [];
+    private IReadOnlyList<ReturnVariant> _pinnedReturns = [];
     private bool _canOnside;
     private ExhibitionSnapshot? _snapshot;
     private IReadOnlyDictionary<string, PlayDefinition>? _offenseBook;
@@ -513,23 +517,36 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         UiTheme.Style(_hintLabel, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
         _footerRow.AddChild(_hintLabel);
 
-        // Compact Pre-Snap Audible & Action bar (bottom-center, thin strip).
-        _preSnapStyle = UiTheme.Panel(UiTheme.Accent, accentWidth: 3, background: new Color("#070b11e8"));
-        _preSnapStyle.ContentMarginLeft = 14;
-        _preSnapStyle.ContentMarginRight = 14;
-        _preSnapStyle.ContentMarginTop = 8;
-        _preSnapStyle.ContentMarginBottom = 8;
+        // Compact pre-snap card (bottom right): play and adjustments on top, audible chips that wrap instead of
+        // stretching the card, then flip, timeout and snap, and a one-line control hint.
+        _preSnapStyle = new StyleBoxFlat
+        {
+            BgColor = new Color("#070b11e6"),
+            BorderColor = UiTheme.Accent,
+            BorderWidthLeft = 3,
+            CornerRadiusTopLeft = 10,
+            CornerRadiusTopRight = 10,
+            CornerRadiusBottomLeft = 10,
+            CornerRadiusBottomRight = 10,
+            ContentMarginLeft = 14,
+            ContentMarginRight = 12,
+            ContentMarginTop = 9,
+            ContentMarginBottom = 9,
+            ShadowColor = new Color(0, 0, 0, 0.35f),
+            ShadowSize = 10,
+            AntiAliasing = true
+        };
 
         _preSnapPanel = new PanelContainer
         {
             Name = "PreSnapBar",
-            AnchorLeft = 0.5f,
-            AnchorRight = 0.5f,
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
             AnchorTop = 1f,
             AnchorBottom = 1f,
-            OffsetLeft = -460,
-            OffsetRight = 460,
-            OffsetTop = -128,
+            OffsetLeft = -16 - PreSnapPanelDesignWidth,
+            OffsetRight = -16,
+            OffsetTop = -120,
             OffsetBottom = -14,
             GrowHorizontal = Control.GrowDirection.Begin,
             GrowVertical = Control.GrowDirection.Begin,
@@ -539,25 +556,34 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         AddChild(_preSnapPanel);
 
         var preVbox = new VBoxContainer();
-        preVbox.AddThemeConstantOverride("separation", 6);
+        preVbox.AddThemeConstantOverride("separation", 5);
         _preSnapPanel.AddChild(preVbox);
 
         _preSnapTitle = new Label
         {
-            Text = "PRE-SNAP · AUDIBLES & SNAP",
-            HorizontalAlignment = HorizontalAlignment.Center
+            Text = "PRE-SNAP",
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
         };
-        UiTheme.Style(_preSnapTitle, UiTheme.Label, 10, UiTheme.TextSecondary, uppercase: true);
+        UiTheme.Style(_preSnapTitle, UiTheme.Label, 9, UiTheme.TextSecondary, uppercase: true);
         preVbox.AddChild(_preSnapTitle);
+
+        _preSnapPlayLabel = new Label
+        {
+            Name = "PreSnapPlayLabel",
+            Text = string.Empty,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        UiTheme.Style(_preSnapPlayLabel, UiTheme.Heading, 15, UiTheme.TextPrimary);
+        preVbox.AddChild(_preSnapPlayLabel);
 
         _preSnapConditionLabel = new Label
         {
             Name = "PreSnapConditionLabel",
             Text = string.Empty,
-            HorizontalAlignment = HorizontalAlignment.Center,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis,
             Visible = false
         };
-        UiTheme.Style(_preSnapConditionLabel, UiTheme.Label, 10, UiTheme.Gold, uppercase: true);
+        UiTheme.Style(_preSnapConditionLabel, UiTheme.Label, 9, UiTheme.Gold, uppercase: true);
         preVbox.AddChild(_preSnapConditionLabel);
 
         // Persistent #23 hint: the controller fills it from the committed snapshot and pending step each tick.
@@ -565,25 +591,33 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         {
             Name = "PreSnapRepositionLabel",
             Text = string.Empty,
-            HorizontalAlignment = HorizontalAlignment.Center,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             Visible = false
         };
         UiTheme.Style(_preSnapRepositionLabel, UiTheme.Body, 11, UiTheme.Info);
         preVbox.AddChild(_preSnapRepositionLabel);
 
+        _audibleRow = new HFlowContainer { Name = "PreSnapAudibleRow", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+        _audibleRow.AddThemeConstantOverride("h_separation", 5);
+        _audibleRow.AddThemeConstantOverride("v_separation", 5);
+        preVbox.AddChild(_audibleRow);
+
+        _adjustmentRow = new HFlowContainer
+        {
+            Name = "PreSnapAdjustmentRow",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            Visible = false
+        };
+        _adjustmentRow.AddThemeConstantOverride("h_separation", 5);
+        _adjustmentRow.AddThemeConstantOverride("v_separation", 5);
+        preVbox.AddChild(_adjustmentRow);
+
         var preRow = new HBoxContainer();
-        preRow.AddThemeConstantOverride("separation", 8);
+        preRow.AddThemeConstantOverride("separation", 6);
         preVbox.AddChild(preRow);
 
-        _audibleRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        _audibleRow.AddThemeConstantOverride("separation", 6);
-        preRow.AddChild(_audibleRow);
-
-        _preSnapFlipButton = ExhibitionMenuUi.CreateMenuButton("FLIP (R/R3)");
+        _preSnapFlipButton = PreSnapChip("FLIP (R/R3)");
         _preSnapFlipButton.Name = "PreSnapFlipButton";
-        _preSnapFlipButton.CustomMinimumSize = new Vector2(104, 32);
-        _preSnapFlipButton.AddThemeFontSizeOverride("font_size", 12);
         _preSnapFlipButton.Pressed += () =>
         {
             if (!_isSuspendedForPause && !_preSnapFlipButton.Disabled)
@@ -593,17 +627,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         };
         preRow.AddChild(_preSnapFlipButton);
 
-        _adjustmentRow = new HBoxContainer
-        {
-            Name = "PreSnapAdjustmentRow",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            Visible = false
-        };
-        _adjustmentRow.AddThemeConstantOverride("separation", 6);
-        preVbox.AddChild(_adjustmentRow);
-
-        _preSnapTimeoutButton = ExhibitionMenuUi.CreateMenuButton("TO (T)");
-        _preSnapTimeoutButton.CustomMinimumSize = new Vector2(82, 32);
+        _preSnapTimeoutButton = PreSnapChip("TO (T)");
         _preSnapTimeoutButton.Pressed += () =>
         {
             if (!_isSuspendedForPause)
@@ -612,9 +636,10 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         };
         preRow.AddChild(_preSnapTimeoutButton);
+        preRow.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, MouseFilter = Control.MouseFilterEnum.Ignore });
 
-        _preSnapSnapButton = ExhibitionMenuUi.CreateMenuButton("SNAP (Enter/A)", primary: true);
-        _preSnapSnapButton.CustomMinimumSize = new Vector2(150, 32);
+        _preSnapSnapButton = PreSnapChip("SNAP (Enter/A)", primary: true);
+        _preSnapSnapButton.CustomMinimumSize = new Vector2(132, 28);
         _preSnapSnapButton.Pressed += () =>
         {
             if (!_isSuspendedForPause)
@@ -623,6 +648,15 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         };
         preRow.AddChild(_preSnapSnapButton);
+
+        _preSnapHintLabel = new Label
+        {
+            Name = "PreSnapHintLabel",
+            Text = string.Empty,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart
+        };
+        UiTheme.Style(_preSnapHintLabel, UiTheme.Label, 9, UiTheme.TextMuted, uppercase: true);
+        preVbox.AddChild(_preSnapHintLabel);
 
         // #37 return strip, anchored top-right so it never covers the kicking team's caller or kick meter.
         StyleBoxFlat returnStyle = UiTheme.Panel(UiTheme.Gold, accentWidth: 3, background: UiTheme.SurfaceSolid);
@@ -695,7 +729,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     public event Action<ReturnVariant>? ReturnCallRequested;
     public event Action<KickKind>? SpecialTeamsKickRequested;
     public event Action<TryOption>? TryOptionSelected;
-    public event Action? GoForItRequested;
+    /// <summary>A return-call card (kick return, punt return or fair catch) was chosen in the caller sheet.</summary>
+    public event Action<ReturnVariant>? ReturnPlaySelected;
     public event Action<DefensiveStrengthCall>? DefensiveStrengthRequested;
     public event Action? DefenderSwitchRequested;
     public event Action? FlipRequested;
@@ -730,7 +765,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     internal string StatsSummaryText => _statsSummaryLabel.Text;
     internal string InspectorConditionText => _inspectorConditionLabel.Text;
     internal string PreSnapConditionText => _preSnapConditionLabel.Text;
-    internal string PreSnapTitleForCheck => _preSnapTitle.Text;
+    internal string PreSnapTitleForCheck => $"{_preSnapTitle.Text} · {_preSnapPlayLabel.Text} · {_preSnapHintLabel.Text}";
     internal string InspectorUsageText => _inspectorUsageLabel.Text;
     internal string OpponentInfoText => _opponentInfoLabel.Visible ? _opponentInfoLabel.Text : string.Empty;
     internal bool IsPreviousMatchupVisible => _matchupPanel.Visible;
@@ -803,7 +838,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         bool showTryChoice,
         TeamConditionSummary? condition = null,
         Func<PlayDefinition, DepthChartResolution?>? lineupPreview = null,
-        string? statsSummary = null)
+        string? statsSummary = null,
+        IReadOnlyList<KickKind>? specialTeamsKicks = null,
+        IReadOnlyList<ReturnVariant>? returnCalls = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
@@ -812,7 +849,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         string? focusKey = CallerSheetShown && _snapshot?.PlayNumber == snapshot.PlayNumber &&
             _snapshot.DownDistance == snapshot.DownDistance && _showingOffense == isOffense &&
-            !_showingFourthDown && _showingTryChoice == showTryChoice
+            !_showingReturnOnly && _showingTryChoice == showTryChoice
             ? GetCurrentFocusedCardKey()
             : null;
         bool kickHadFocus = _lastSecondKickButton.HasFocus();
@@ -826,7 +863,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingTryChoice = showTryChoice;
         _showingKickoff = false;
         _showingTryDefense = false;
-        _showingFourthDown = false;
+        _showingReturnOnly = false;
+        _pinnedKicks = isOffense && !showTryChoice ? specialTeamsKicks ?? [] : [];
+        _pinnedReturns = !isOffense ? returnCalls ?? [] : [];
         _offenseBook = offenseBook;
         _defenseBook = defenseBook;
 
@@ -848,6 +887,12 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         PlayCallerCardItem? lastSecondKick = isOffense && !showTryChoice && callingTeam == snapshot.Possession
             ? PlayCallerCatalog.RecommendLastSecondFieldGoal(snapshot, team)
             : null;
+        // A pinned field-goal card already offers the kick; the shortcut button would duplicate it.
+        if (_pinnedKicks.Contains(KickKind.FieldGoal))
+        {
+            lastSecondKick = null;
+        }
+
         bool kickWasVisible = _lastSecondKickButton.Visible;
         _lastSecondKickButton.Visible = lastSecondKick is not null;
         if (lastSecondKick is not null)
@@ -885,7 +930,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingTryChoice = false;
         _showingKickoff = true;
         _showingTryDefense = false;
-        _showingFourthDown = false;
+        _showingReturnOnly = false;
         _canOnside = canOnside;
 
         UiPanelFade.Hide(_preSnapPanel);
@@ -938,7 +983,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _showingTryChoice = false;
         _showingKickoff = false;
         _showingTryDefense = true;
-        _showingFourthDown = false;
+        _showingReturnOnly = false;
 
         UiPanelFade.Hide(_preSnapPanel);
         UiPanelFade.Show(_callerPanel);
@@ -956,51 +1001,154 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
     }
 
     /// <summary>
-    /// Fourth-down decision menu. Punt and field goal feed the existing kick command; Go For It returns to the
-    /// normal scrimmage caller. Fakes and return variants are absent because the authority has no executed
-    /// behavior for them yet.
+    /// Receiving-team return call as plays in the caller sheet: Middle, Left and Right (and Fair Catch on a punt).
+    /// Used when the receiving human has nothing else to call: a kickoff, or a punt the AI has already lined up.
+    /// The card only dispatches the typed return command; the authority validates and executes it.
     /// </summary>
-    public void ShowFourthDownDecision(
+    public void ShowReturnCallSelection(
         ExhibitionSnapshot snapshot,
-        TeamSide offenseTeam,
+        TeamSide receivingTeam,
         TeamDefinition team,
-        bool fieldGoalAvailable,
+        bool kickoff,
         TeamConditionSummary? condition = null,
         string? statsSummary = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(team);
 
-        string? focusKey = CallerSheetShown && _showingFourthDown &&
-            _snapshot?.PlayNumber == snapshot.PlayNumber && _snapshot.DownDistance == snapshot.DownDistance
+        string? focusKey = CallerSheetShown && _showingReturnOnly && _snapshot?.PlayNumber == snapshot.PlayNumber
             ? GetCurrentFocusedCardKey()
             : null;
         _snapshot = snapshot;
-        _callingTeam = offenseTeam;
+        _callingTeam = receivingTeam;
         _callingTeamDef = team;
         _teamCondition = condition;
         _lineupPreview = null;
         _statsSummary = statsSummary ?? string.Empty;
-        _showingOffense = true;
+        _showingOffense = false;
         _showingTryChoice = false;
         _showingKickoff = false;
         _showingTryDefense = false;
-        _showingFourthDown = true;
-        _fieldGoalAvailable = fieldGoalAvailable;
+        _showingReturnOnly = true;
+        _returnOnlyKickoff = kickoff;
+        _pinnedKicks = [];
+        _pinnedReturns = [];
 
         UiPanelFade.Hide(_preSnapPanel);
         UiPanelFade.Show(_callerPanel);
         Visible = !_isSuspendedForPause;
         _callerStyle.BorderColor = new Color(team.PrimaryColorHex);
-        _callerHeader.Text = $"{team.Abbreviation} · 4TH DOWN DECISION";
+        _callerHeader.Text = $"{team.Abbreviation} · {(kickoff ? "KICK RETURN" : "PUNT RETURN")}";
         _situationLabel.Text = FormatSituation(snapshot);
-        int timeouts = offenseTeam == TeamSide.Home ? snapshot.Score.HomeTimeouts : snapshot.Score.AwayTimeouts;
-        _timeoutButton.Visible = ExhibitionTimeouts.IsAvailable(snapshot, offenseTeam);
-        _timeoutButton.Text = string.Create(CultureInfo.InvariantCulture, $"Timeout ({timeouts})");
+        _timeoutButton.Visible = false;
         _lastSecondKickButton.Visible = false;
         ApplyCallerInfoStrip();
         ApplyMatchupAndOpponentInfo();
         RebuildTabsAndGrid(preferFocusKey: focusKey);
+    }
+
+    internal static PlayCallerCardItem ReturnCallCard(ReturnVariant variant, bool kickoff)
+    {
+        string unit = kickoff ? "Kick Return" : "Punt Return";
+        (string title, string detail) = variant switch
+        {
+            ReturnVariant.Left => ($"{unit} Left", "Set the wall to the left sideline"),
+            ReturnVariant.Right => ($"{unit} Right", "Set the wall to the right sideline"),
+            ReturnVariant.FairCatch => ("Fair Catch", "Signal for the catch; no return, no hit"),
+            _ => ($"{unit} Middle", "Wedge up the middle of the field")
+        };
+        return new PlayCallerCardItem(
+            Key: "return-" + variant.ToString().ToLowerInvariant(),
+            ActionKind: PlayCardActionKind.ReturnCall,
+            Title: title,
+            FormationLabel: kickoff ? "Kick Return Unit" : "Punt Return Unit",
+            ConceptBadge: "SPECIAL TEAMS",
+            DetailSummary: detail,
+            CoachReason: null,
+            Play: null,
+            Metadata: null,
+            KickKind: kickoff ? KickKind.Kickoff : KickKind.Punt,
+            ReturnCall: variant);
+    }
+
+    /// <summary>
+    /// Situational cards that sit in front of the regular play grid in every category: punt and field goal on
+    /// fourth down, the extra point on a try (any scrimmage play below it goes for two), and the return calls for a
+    /// receiving defense on fourth down. <paramref name="advisedKey"/> names the coach's pick when it is one of them.
+    /// </summary>
+    private List<PlayCallerCardItem> BuildPinnedCards(out string? advisedKey)
+    {
+        advisedKey = null;
+        var pinned = new List<PlayCallerCardItem>();
+        if (_snapshot is null || _callingTeamDef is null)
+        {
+            return pinned;
+        }
+
+        if (_showingOffense && _showingTryChoice)
+        {
+            PlayCallerDecisionAdvice advice = PlayCallerCatalog.RecommendTry(_snapshot, _callingTeamDef);
+            bool patAdvised = advice.RecommendedKey == "try-pat";
+            pinned.Add(new PlayCallerCardItem(
+                Key: "try-pat",
+                ActionKind: PlayCardActionKind.TryOption,
+                Title: "Extra Point (1 PT)",
+                FormationLabel: "PAT Unit · 15-yd Line",
+                ConceptBadge: "SPECIAL TEAMS",
+                DetailSummary: patAdvised ? advice.Detail : "Kick the extra point, or call any play to go for two",
+                CoachReason: advice.CoachReason is { Length: > 0 } reason
+                    ? patAdvised ? reason : "COACH: GO FOR TWO · " + reason
+                    : null,
+                Play: null,
+                Metadata: null,
+                TryOption: TryOption.ExtraPoint));
+            advisedKey = patAdvised ? "try-pat" : null;
+        }
+        else if (_showingOffense && _pinnedKicks.Count > 0)
+        {
+            PlayCallerDecisionAdvice advice = PlayCallerCatalog.RecommendFourthDown(
+                _snapshot, _callingTeamDef, _pinnedKicks.Contains(KickKind.FieldGoal));
+            if (_pinnedKicks.Contains(KickKind.Punt))
+            {
+                bool advised = advice.RecommendedKey == "fourth-punt";
+                pinned.Add(new PlayCallerCardItem(
+                    Key: "fourth-punt",
+                    ActionKind: PlayCardActionKind.SpecialTeamsKick,
+                    Title: "Punt",
+                    FormationLabel: "Punt Unit",
+                    ConceptBadge: "SPECIAL TEAMS",
+                    DetailSummary: advised ? advice.Detail : "Flip the field with the punt team",
+                    CoachReason: advised ? advice.CoachReason : null,
+                    Play: null,
+                    Metadata: null,
+                    KickKind: KickKind.Punt));
+            }
+
+            if (_pinnedKicks.Contains(KickKind.FieldGoal))
+            {
+                bool advised = advice.RecommendedKey == "fourth-field-goal";
+                int fgYards = EstimateFieldGoalYards(_snapshot.DownDistance);
+                pinned.Add(new PlayCallerCardItem(
+                    Key: "fourth-field-goal",
+                    ActionKind: PlayCardActionKind.SpecialTeamsKick,
+                    Title: string.Create(CultureInfo.InvariantCulture, $"Field Goal ({fgYards} yd)"),
+                    FormationLabel: "Place Kick",
+                    ConceptBadge: "SPECIAL TEAMS",
+                    DetailSummary: advised ? advice.Detail : "Kick for three from the current spot",
+                    CoachReason: advised ? advice.CoachReason : null,
+                    Play: null,
+                    Metadata: null,
+                    KickKind: KickKind.FieldGoal));
+            }
+
+            advisedKey = pinned.Any(card => card.Key == advice.RecommendedKey) ? advice.RecommendedKey : null;
+        }
+        else if (!_showingOffense && _pinnedReturns.Count > 0)
+        {
+            pinned.AddRange(_pinnedReturns.Select(static call => ReturnCallCard(call, kickoff: false)));
+        }
+
+        return pinned;
     }
 
     /// <summary>
@@ -1077,7 +1225,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             : snapshot.Possession == TeamSide.Home ? TeamSide.Away : TeamSide.Home;
         _teamCondition = condition;
         _showingTryDefense = false;
-        _showingFourthDown = false;
+        _showingReturnOnly = false;
         UiPanelFade.Hide(_callerPanel);
         SyncMatchupVisibility();
         UiPanelFade.Show(_preSnapPanel);
@@ -1101,9 +1249,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _adjustmentRow.Visible = false;
         _preSnapPanel.AnchorLeft = 1f;
         _preSnapPanel.AnchorRight = 1f;
-        _preSnapPanel.OffsetLeft = -912;
+        _preSnapPanel.OffsetLeft = -16 - PreSnapPanelDesignWidth;
         _preSnapPanel.OffsetRight = -16;
-        _preSnapPanel.OffsetTop = humanOffense ? -124 : -84;
+        _preSnapPanel.OffsetTop = -84;
         if (humanOffense && !snapshot.DownDistance.IsKickoff)
         {
             bool flipped = snapshot.OffenseFlip is { } flip &&
@@ -1134,7 +1282,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             {
                 adjustment += " · Space/A after snap: Give";
             }
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP · {playName}{adjustment} · {controls}";
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP{adjustment}";
+            _preSnapPlayLabel.Text = playName;
+            _preSnapHintLabel.Text = controls;
             IEnumerable<string> quickAudibles = audiblePlayIds ?? [];
             bool audibleLabelAdded = false;
             foreach (string playId in quickAudibles.Take(4))
@@ -1147,20 +1297,22 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
                 if (!audibleLabelAdded)
                 {
-                    // One row label instead of an "Audible:" prefix per button keeps the bar inside its 896-unit
-                    // design width (right of the identity card) with four audibles, flip, timeout and snap.
-                    var audibleLabel = new Label { Text = "AUDIBLE", VerticalAlignment = VerticalAlignment.Center };
-                    UiTheme.Style(audibleLabel, UiTheme.Label, 10, UiTheme.TextMuted);
+                    // One row label instead of an "Audible:" prefix per chip; the chips wrap inside the card.
+                    var audibleLabel = new Label
+                    {
+                        Text = "AUDIBLE",
+                        VerticalAlignment = VerticalAlignment.Center,
+                        CustomMinimumSize = new Vector2(0, 26)
+                    };
+                    UiTheme.Style(audibleLabel, UiTheme.Label, 9, UiTheme.TextMuted);
                     _audibleRow.AddChild(audibleLabel);
                     audibleLabelAdded = true;
                 }
 
                 string captured = playId;
-                Button btn = ExhibitionMenuUi.CreateMenuButton(ShortPlayName(playId));
+                Button btn = PreSnapChip(ShortPlayName(playId));
                 btn.TooltipText = "Audible to " + ShortPlayName(playId);
                 btn.Name = "PreSnapAudible" + playId;
-                btn.CustomMinimumSize = new Vector2(0, 32);
-                btn.AddThemeFontSizeOverride("font_size", 12);
                 btn.Pressed += () =>
                 {
                     if (!_isSuspendedForPause)
@@ -1181,17 +1333,17 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
         else
         {
-            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE READY · ADJUST OR WAIT FOR SNAP · Hold Z / LT: Play Art";
+            _preSnapTitle.Text = $"{callingTeam.Abbreviation} DEFENSE";
+            _preSnapPlayLabel.Text = "Ready · adjust or wait for the snap";
+            _preSnapHintLabel.Text = "Hold Z / LT: Play Art";
 
             if (!snapshot.DownDistance.IsKickoff && !snapshot.DownDistance.IsTryAttempt)
             {
                 if (snapshot.DefensiveStrength is { Eligible: true } strength)
                 {
                     DefensiveStrengthCall next = DefensiveStrengthCue.NextCall(strength);
-                    Button strengthBtn = ExhibitionMenuUi.CreateMenuButton($"Strength: {next}");
+                    Button strengthBtn = PreSnapChip($"Strength: {next}");
                     strengthBtn.Name = "PreSnapStrengthButton";
-                    strengthBtn.CustomMinimumSize = new Vector2(0, 32);
-                    strengthBtn.AddThemeFontSizeOverride("font_size", 12);
                     strengthBtn.Pressed += () =>
                     {
                         if (!_isSuspendedForPause && _snapshot?.DefensiveStrength is { Eligible: true } current)
@@ -1203,10 +1355,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     _preSnapStrengthButton = strengthBtn;
                 }
 
-                Button defenderBtn = ExhibitionMenuUi.CreateMenuButton("Defender: Next");
+                Button defenderBtn = PreSnapChip("Defender: Next");
                 defenderBtn.Name = "PreSnapDefenderButton";
-                defenderBtn.CustomMinimumSize = new Vector2(0, 32);
-                defenderBtn.AddThemeFontSizeOverride("font_size", 12);
                 defenderBtn.Pressed += () =>
                 {
                     if (!_isSuspendedForPause)
@@ -1244,7 +1394,60 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _preSnapPanel.OffsetLeft = _preSnapPanel.OffsetRight - width;
     }
 
-    private const float PreSnapPanelDesignWidth = 896f;
+    private const float PreSnapPanelDesignWidth = 440f;
+
+    /// <summary>A full playbook sheet (tabs, filters, favorites), not a fixed special-teams choice.</summary>
+    private bool ShowingPlaybook => !_showingKickoff && !_showingTryDefense && !_showingReturnOnly;
+
+    /// <summary>Rounded pill button for the pre-snap card: small type, low height, quiet until hovered or focused.</summary>
+    private static Button PreSnapChip(string text, bool primary = false)
+    {
+        Button button = ExhibitionMenuUi.CreateMenuButton(text, primary);
+        button.CustomMinimumSize = new Vector2(0, 26);
+        button.AddThemeFontSizeOverride("font_size", 11);
+        StyleBoxFlat Pill(Color background, Color border, bool drawCenter = true)
+        {
+            var box = new StyleBoxFlat
+            {
+                BgColor = background,
+                DrawCenter = drawCenter,
+                BorderColor = border,
+                CornerRadiusTopLeft = 13,
+                CornerRadiusTopRight = 13,
+                CornerRadiusBottomLeft = 13,
+                CornerRadiusBottomRight = 13,
+                ContentMarginLeft = 11,
+                ContentMarginRight = 11,
+                ContentMarginTop = 3,
+                ContentMarginBottom = 3,
+                AntiAliasing = true
+            };
+            box.SetBorderWidthAll(1);
+            return box;
+        }
+
+        if (primary)
+        {
+            button.AddThemeStyleboxOverride("normal", Pill(UiTheme.Accent, UiTheme.Accent));
+            button.AddThemeStyleboxOverride("hover", Pill(UiTheme.Accent.Lightened(0.12f), UiTheme.Accent.Lightened(0.12f)));
+            button.AddThemeStyleboxOverride("pressed", Pill(UiTheme.Accent.Darkened(0.15f), UiTheme.Accent.Darkened(0.15f)));
+            button.AddThemeStyleboxOverride("disabled", Pill(UiTheme.AccentDeep.Darkened(0.4f), UiTheme.AccentDeep.Darkened(0.4f)));
+        }
+        else
+        {
+            button.AddThemeStyleboxOverride("normal", Pill(new Color(1, 1, 1, 0.06f), UiTheme.Hairline));
+            button.AddThemeStyleboxOverride("hover", Pill(new Color(1, 1, 1, 0.13f), UiTheme.HairlineStrong));
+            button.AddThemeStyleboxOverride("pressed", Pill(new Color(UiTheme.Accent, 0.22f), UiTheme.Accent));
+            button.AddThemeStyleboxOverride("disabled", Pill(new Color(1, 1, 1, 0.025f), new Color(1, 1, 1, 0.06f)));
+            button.AddThemeColorOverride("font_color", UiTheme.TextPrimary);
+            button.AddThemeColorOverride("font_disabled_color", UiTheme.TextMuted);
+        }
+
+        StyleBoxFlat focus = Pill(Colors.Transparent, UiTheme.TextPrimary, drawCenter: false);
+        focus.SetBorderWidthAll(2);
+        button.AddThemeStyleboxOverride("focus", focus);
+        return button;
+    }
     internal float PreSnapPanelWidthForCheck => _preSnapPanel.OffsetRight - _preSnapPanel.OffsetLeft;
     internal float PreSnapContentWidthForCheck => _preSnapPanel.GetCombinedMinimumSize().X;
     internal const float PreSnapPanelDesignWidthForCheck = PreSnapPanelDesignWidth;
@@ -1262,11 +1465,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         {
             foreach (HotRouteState option in hotRouteOptions.Take(4))
             {
-                Button btn = ExhibitionMenuUi.CreateMenuButton(
-                    $"Hot {ReceiverLabel(option.Slot, lineup)} {option.Route}");
+                Button btn = PreSnapChip($"Hot {ReceiverLabel(option.Slot, lineup)} {option.Route}");
                 btn.Name = FormattableString.Invariant($"PreSnapHotRoute{option.Slot}");
-                btn.CustomMinimumSize = new Vector2(0, 30);
-                btn.AddThemeFontSizeOverride("font_size", 11);
                 HotRouteState captured = option;
                 btn.Pressed += () =>
                 {
@@ -1290,10 +1490,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     ProtectionSlide.Right => "Slide R",
                     _ => "Slide C"
                 };
-                Button btn = ExhibitionMenuUi.CreateMenuButton(label);
+                Button btn = PreSnapChip(label);
                 btn.Name = "PreSnapSlide" + slide;
-                btn.CustomMinimumSize = new Vector2(0, 30);
-                btn.AddThemeFontSizeOverride("font_size", 11);
                 ProtectionSlide captured = slide;
                 btn.Pressed += () =>
                 {
@@ -1309,10 +1507,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
         if (motion is not null)
         {
-            Button button = ExhibitionMenuUi.CreateMenuButton($"Motion {ReceiverLabel(motion.Slot, lineup)}");
+            Button button = PreSnapChip($"Motion {ReceiverLabel(motion.Slot, lineup)}");
             button.Name = "PreSnapManualMotion";
-            button.CustomMinimumSize = new Vector2(0, 30);
-            button.AddThemeFontSizeOverride("font_size", 11);
             button.Pressed += () =>
             {
                 if (!_isSuspendedForPause)
@@ -1355,7 +1551,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
 
             const string closed = "Hold Z/LT: Art · F/Y: Adjust";
             const string open = "Arrows/D-pad: Move · Enter/A: Apply · F/Y: Exit";
-            _preSnapTitle.Text = _preSnapTitle.Text.Replace(index >= 0 ? open : closed,
+            _preSnapHintLabel.Text = _preSnapHintLabel.Text.Replace(index >= 0 ? open : closed,
                 index >= 0 ? closed : open, StringComparison.Ordinal);
             return true;
         }
@@ -1399,10 +1595,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         ];
         foreach ((DefenderStepDirection direction, string label) in steps)
         {
-            Button stepBtn = ExhibitionMenuUi.CreateMenuButton(label);
+            Button stepBtn = PreSnapChip(label);
             stepBtn.Name = "PreSnapStep" + direction;
-            stepBtn.CustomMinimumSize = new Vector2(0, 28);
-            stepBtn.AddThemeFontSizeOverride("font_size", 11);
             stepBtn.FocusMode = Control.FocusModeEnum.None;
             DefenderStepDirection captured = direction;
             stepBtn.Pressed += () =>
@@ -1416,10 +1610,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             _repositionButtons.Add(stepBtn);
         }
 
-        Button confirmBtn = ExhibitionMenuUi.CreateMenuButton("Commit", primary: true);
+        Button confirmBtn = PreSnapChip("Commit", primary: true);
         confirmBtn.Name = "PreSnapStepConfirm";
-        confirmBtn.CustomMinimumSize = new Vector2(0, 28);
-        confirmBtn.AddThemeFontSizeOverride("font_size", 11);
         confirmBtn.FocusMode = Control.FocusModeEnum.None;
         confirmBtn.Pressed += () =>
         {
@@ -1616,7 +1808,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         }
 
         // Gamepad LT / RT analog triggers for sub-filter cycling (edge-triggered).
-        if (CallerSheetShown && !_showingTryChoice && !_showingKickoff &&
+        if (CallerSheetShown && ShowingPlaybook &&
             @event is InputEventJoypadMotion motion &&
             motion.Axis is JoyAxis.TriggerLeft or JoyAxis.TriggerRight)
         {
@@ -1672,7 +1864,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             }
         }
 
-        if (CallerSheetShown && !_showingTryChoice && !_showingKickoff)
+        if (CallerSheetShown && ShowingPlaybook)
         {
             bool prevCategory = @event is InputEventKey { PhysicalKeycode: Key.Q } ||
                 @event is InputEventJoypadButton { ButtonIndex: JoyButton.LeftShoulder };
@@ -1767,7 +1959,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         _visibleSubFilterLabels.Clear();
         _emptyStateLabel.Visible = false;
         _gridScroll.Visible = true;
-        bool kickChoice = _showingKickoff || _showingTryDefense;
+        bool kickChoice = _showingKickoff || _showingTryDefense || _showingReturnOnly;
         _inspectorPanel.Visible = !kickChoice;
         _gridScroll.CustomMinimumSize = new Vector2(0, kickChoice ? TallPlayCardHeight : PlayGridMinimumHeight);
 
@@ -1860,129 +2052,28 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             focusTarget = blockBtn;
             UpdateInspector(blockItem);
         }
-        else if (_showingFourthDown)
+        else if (_showingReturnOnly)
         {
             _tabsRow.Visible = false;
             _subFiltersRow.Visible = false;
-            _playGrid.Columns = 3;
-            _hintLabel.Text = "Left / Right or D-Pad: Choose 4th-Down Call   |   Enter / A: Confirm";
-            PlayCallerDecisionAdvice advice = PlayCallerCatalog.RecommendFourthDown(
-                _snapshot!, _callingTeamDef!, _fieldGoalAvailable);
-
-            var puntItem = new PlayCallerCardItem(
-                Key: "fourth-punt",
-                ActionKind: PlayCardActionKind.SpecialTeamsKick,
-                Title: "Punt",
-                FormationLabel: "Punt Unit",
-                ConceptBadge: "SPECIAL TEAMS",
-                DetailSummary: advice.RecommendedKey == "fourth-punt"
-                    ? advice.Detail
-                    : "Flip the field with the punt team",
-                CoachReason: advice.RecommendedKey == "fourth-punt" ? advice.CoachReason : null,
-                Play: null,
-                Metadata: null,
-                KickKind: KickKind.Punt);
-            var goItem = new PlayCallerCardItem(
-                Key: "fourth-go",
-                ActionKind: PlayCardActionKind.GoForIt,
-                Title: "Go For It",
-                FormationLabel: "Scrimmage",
-                ConceptBadge: "OFFENSE",
-                DetailSummary: advice.RecommendedKey == "fourth-go"
-                    ? advice.Detail
-                    : "Call a scrimmage play and try to convert",
-                CoachReason: advice.RecommendedKey == "fourth-go" ? advice.CoachReason : null,
-                Play: null,
-                Metadata: null);
-
-            _currentCards.Add(puntItem);
-            Button puntBtn = CreatePlayCardButton(puntItem, accent, disabled: false, tallCard: true);
-            _playGrid.AddChild(puntBtn);
-            _cardButtonsByKey[puntItem.Key] = puntBtn;
-            focusTarget = puntBtn;
-
-            if (_fieldGoalAvailable)
+            ReturnVariant[] calls = _returnOnlyKickoff
+                ? [ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right]
+                : [ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right, ReturnVariant.FairCatch];
+            _playGrid.Columns = calls.Length;
+            _hintLabel.Text = "←/→ or D-pad Select  ·  Enter/A Call the return";
+            foreach (ReturnVariant call in calls)
             {
-                int fgYards = EstimateFieldGoalYards(_snapshot!.DownDistance);
-                var fgItem = new PlayCallerCardItem(
-                    Key: "fourth-field-goal",
-                    ActionKind: PlayCardActionKind.SpecialTeamsKick,
-                    Title: string.Create(CultureInfo.InvariantCulture, $"Field Goal ({fgYards} yd)"),
-                    FormationLabel: "Place Kick",
-                    ConceptBadge: "SPECIAL TEAMS",
-                    DetailSummary: advice.RecommendedKey == "fourth-field-goal"
-                        ? advice.Detail
-                        : "Kick for three from the current spot",
-                    CoachReason: advice.RecommendedKey == "fourth-field-goal" ? advice.CoachReason : null,
-                    Play: null,
-                    Metadata: null,
-                    KickKind: KickKind.FieldGoal);
-                _currentCards.Add(fgItem);
-                Button fgBtn = CreatePlayCardButton(fgItem, accent, disabled: false, tallCard: true);
-                _playGrid.AddChild(fgBtn);
-                _cardButtonsByKey[fgItem.Key] = fgBtn;
+                PlayCallerCardItem item = ReturnCallCard(call, _returnOnlyKickoff);
+                _currentCards.Add(item);
+                Button button = CreatePlayCardButton(item, accent, disabled: false, tallCard: true);
+                _playGrid.AddChild(button);
+                _cardButtonsByKey[item.Key] = button;
             }
 
-            _currentCards.Add(goItem);
-            Button goBtn = CreatePlayCardButton(goItem, accent, disabled: false, tallCard: true);
-            _playGrid.AddChild(goBtn);
-            _cardButtonsByKey[goItem.Key] = goBtn;
-
-            PlayCallerCardItem focusedCard = _currentCards.Find(card =>
-                string.Equals(card.Key, preferFocusKey, StringComparison.Ordinal)) ??
-                _currentCards.First(card => string.Equals(card.Key, advice.RecommendedKey, StringComparison.Ordinal));
-            focusTarget = _cardButtonsByKey[focusedCard.Key];
-            UpdateInspector(focusedCard);
-        }
-        else if (_showingTryChoice)
-        {
-            _tabsRow.Visible = false;
-            _subFiltersRow.Visible = false;
-            _playGrid.Columns = 2;
-            _hintLabel.Text = "Left / Right or D-Pad: Choose Conversion   |   Enter / A: Confirm";
-            PlayCallerDecisionAdvice advice = PlayCallerCatalog.RecommendTry(_snapshot!, _callingTeamDef!);
-
-            var patItem = new PlayCallerCardItem(
-                Key: "try-pat",
-                ActionKind: PlayCardActionKind.TryOption,
-                Title: "Extra Point (1 PT)",
-                FormationLabel: "PAT Unit · 15-yd Line",
-                ConceptBadge: "SPECIAL TEAMS",
-                DetailSummary: advice.RecommendedKey == "try-pat"
-                    ? advice.Detail
-                    : "Kick 33-yard extra point through the uprights",
-                CoachReason: advice.RecommendedKey == "try-pat" ? advice.CoachReason : null,
-                Play: null,
-                Metadata: null,
-                TryOption: TryOption.ExtraPoint);
-            var twoPtItem = new PlayCallerCardItem(
-                Key: "try-2pt",
-                ActionKind: PlayCardActionKind.TryOption,
-                Title: "2-Point Conversion (2 PTS)",
-                FormationLabel: "Goal Line · 2-yd Line",
-                ConceptBadge: "SCRIMMAGE",
-                DetailSummary: advice.RecommendedKey == "try-2pt"
-                    ? advice.Detail
-                    : "Run or pass play from the 2-yard line for 2 points",
-                CoachReason: advice.RecommendedKey == "try-2pt" ? advice.CoachReason : null,
-                Play: null,
-                Metadata: null,
-                TryOption: TryOption.TwoPoint);
-
-            _currentCards.Add(patItem);
-            _currentCards.Add(twoPtItem);
-
-            Button patBtn = CreatePlayCardButton(patItem, accent, disabled: false, tallCard: true);
-            Button twoPtBtn = CreatePlayCardButton(twoPtItem, accent, disabled: false, tallCard: true);
-            _playGrid.AddChild(patBtn);
-            _playGrid.AddChild(twoPtBtn);
-            _cardButtonsByKey[patItem.Key] = patBtn;
-            _cardButtonsByKey[twoPtItem.Key] = twoPtBtn;
-
-            PlayCallerCardItem advisedCard = _currentCards.First(card =>
-                string.Equals(card.Key, advice.RecommendedKey, StringComparison.Ordinal));
-            focusTarget = _cardButtonsByKey[advisedCard.Key];
-            UpdateInspector(advisedCard);
+            PlayCallerCardItem focused = _currentCards.Find(card =>
+                string.Equals(card.Key, preferFocusKey, StringComparison.Ordinal)) ?? _currentCards[0];
+            focusTarget = _cardButtonsByKey[focused.Key];
+            UpdateInspector(focused);
         }
         else if (_snapshot is not null && _callingTeamDef is not null)
         {
@@ -2074,9 +2165,16 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     _subFiltersRow.Visible = false;
                 }
 
-                IReadOnlyList<PlayCallerCardItem> cards = _catalog.BuildCards(
+                List<PlayCallerCardItem> pinned = BuildPinnedCards(out string? advisedKey);
+                IEnumerable<PlayCallerCardItem> cards = _catalog.BuildCards(
                     _snapshot, _callingTeam, _callingTeamDef, _showingOffense, ActiveCategory, GetCurrentSubFilter(), playbook);
-                foreach (PlayCallerCardItem card in cards)
+                if (pinned.Any(static card => card.ActionKind == PlayCardActionKind.SpecialTeamsKick))
+                {
+                    // The pinned punt / field goal replace the catalog's generic special-teams cards.
+                    cards = cards.Where(static card => card.ActionKind != PlayCardActionKind.SpecialTeamsKick);
+                }
+
+                foreach (PlayCallerCardItem card in pinned.Concat(cards))
                 {
                     _currentCards.Add(card);
                     Button cardBtn = CreatePlayCardButton(card, accent, disabled: false, tallCard: false);
@@ -2105,8 +2203,13 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
                     }
                     else
                     {
-                        focusTarget = _cardButtonsByKey[_currentCards[0].Key];
-                        UpdateInspector(_currentCards[0]);
+                        // The coach's pick if it is a pinned card; otherwise the first regular play, so a pinned
+                        // punt never steals the default focus from the play list.
+                        PlayCallerCardItem first = _currentCards.Find(card =>
+                                string.Equals(card.Key, advisedKey, StringComparison.Ordinal)) ??
+                            _currentCards.Skip(pinned.Count).FirstOrDefault() ?? _currentCards[0];
+                        focusTarget = _cardButtonsByKey[first.Key];
+                        UpdateInspector(first);
                     }
                 }
             }
@@ -2202,7 +2305,7 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
         // Bottom metadata row: Formation + Concept/Shell Badge
         var metaRow = new HBoxContainer
         {
-            Visible = !_showingKickoff && !_showingTryDefense,
+            Visible = !_showingKickoff && !_showingTryDefense && !_showingReturnOnly,
             MouseFilter = Control.MouseFilterEnum.Ignore
         };
         metaRow.AddThemeConstantOverride("separation", 4);
@@ -2315,8 +2418,8 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             case PlayCardActionKind.TryOption when item.TryOption is { } tryOption:
                 TryOptionSelected?.Invoke(tryOption);
                 break;
-            case PlayCardActionKind.GoForIt:
-                GoForItRequested?.Invoke();
+            case PlayCardActionKind.ReturnCall when item.ReturnCall is { } returnCall:
+                ReturnPlaySelected?.Invoke(returnCall);
                 break;
         }
     }
