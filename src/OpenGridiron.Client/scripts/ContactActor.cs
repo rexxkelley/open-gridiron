@@ -1889,15 +1889,18 @@ internal sealed class ContactRig
             return null;
         }
 
+        // In the tree before the borrowed clips attach: the turnover celebration is solved on this skeleton, and a
+        // skeleton outside the tree does not refresh its global bone poses.
+        parent.AddChild(model);
         AttachBorrowedClips(model, player, clips);
         if (RequiredGait.Any(clip => !clips.ContainsKey(clip)))
         {
+            parent.RemoveChild(model);
             model.Free();
             return null;
         }
 
         TintUniform(model, teamColor);
-        parent.AddChild(model);
         return new ContactRig(model, player, clips, "M3", playerId);
     }
 
@@ -2002,14 +2005,38 @@ internal sealed class ContactRig
         Vector3 HandLeftDelta,
         Vector3 HandRightDelta);
 
+    private const float TurnoverSampleRate = 30f;
+
+    /// <summary>The turnover pose at <paramref name="time"/>, linear between the surrounding keys.</summary>
+    private static TurnoverKeyframe SampleTurnover(TurnoverKeyframe[] keys, float time)
+    {
+        int next = Array.FindIndex(keys, key => key.Time >= time);
+        if (next <= 0)
+        {
+            return next == 0 ? keys[0] with { Time = time } : keys[^1] with { Time = time };
+        }
+
+        TurnoverKeyframe a = keys[next - 1];
+        TurnoverKeyframe b = keys[next];
+        float w = (time - a.Time) / (b.Time - a.Time);
+        return new TurnoverKeyframe(time,
+            Mathf.Lerp(a.PelvisDy, b.PelvisDy, w), Mathf.Lerp(a.PelvisPitch, b.PelvisPitch, w),
+            Mathf.Lerp(a.PelvisYaw, b.PelvisYaw, w), Mathf.Lerp(a.ChestPitch, b.ChestPitch, w),
+            Mathf.Lerp(a.ChestYaw, b.ChestYaw, w), Mathf.Lerp(a.HeadPitch, b.HeadPitch, w),
+            Mathf.Lerp(a.HeadYaw, b.HeadYaw, w), a.HandLeftDelta.Lerp(b.HandLeftDelta, w),
+            a.HandRightDelta.Lerp(b.HandRightDelta, w));
+    }
+
     private static Animation? BuildTurnoverAnimation(Node3D model, AnimationPlayer player,
         Dictionary<string, StringName> clips)
     {
         StringName? templateName = clips.TryGetValue(ContactAnimationPlan.CelebrateTeam, out StringName? celebrateTeam)
             ? celebrateTeam
             : clips.GetValueOrDefault("Idle");
+        // A skeleton outside the tree keeps stale global poses; the next rig built in the tree makes the clip instead.
         if (templateName is null || player.GetAnimation(templateName) is not { } template ||
-            model.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>().FirstOrDefault() is not { } skeleton)
+            model.FindChildren("*", "Skeleton3D", owned: false).OfType<Skeleton3D>().FirstOrDefault() is not { } skeleton ||
+            !skeleton.IsInsideTree())
         {
             return null;
         }
@@ -2095,10 +2122,6 @@ internal sealed class ContactRig
         Basis chestRestGlobal = skeleton.GetBoneGlobalRest(chest).Basis;
         Basis neckRestGlobal = neck >= 0 ? skeleton.GetBoneGlobalRest(neck).Basis : Basis.Identity;
         Basis headRestGlobal = skeleton.GetBoneGlobalRest(head).Basis;
-        Basis thighLRestGlobal = skeleton.GetBoneGlobalRest(thighL).Basis;
-        Basis thighRRestGlobal = skeleton.GetBoneGlobalRest(thighR).Basis;
-        Basis upperLRestGlobal = skeleton.GetBoneGlobalRest(upperL).Basis;
-        Basis upperRRestGlobal = skeleton.GetBoneGlobalRest(upperR).Basis;
 
         var leftArm = new TwoBonePose(skeleton, upperL, foreL, handL);
         var rightArm = new TwoBonePose(skeleton, upperR, foreR, handR);
@@ -2140,8 +2163,12 @@ internal sealed class ContactRig
         Vector3 ToSkeletonOffset(Vector3 v) => leftDir * v.X + upDir * v.Y + fwdDir * v.Z;
 
         var previousRotations = new Dictionary<int, Quaternion>();
-        foreach (TurnoverKeyframe key in keyframes)
+        // Bake at 30 Hz: a big arm swing interpolated bone by bone between sparse keys bends the elbow out of its
+        // hinge plane, so every sample is solved.
+        int samples = (int)MathF.Round(keyframes[^1].Time * TurnoverSampleRate);
+        for (int sample = 0; sample <= samples; sample++)
         {
+            TurnoverKeyframe key = SampleTurnover(keyframes, sample / TurnoverSampleRate);
             skeleton.ResetBonePoses();
             skeleton.SetBonePosePosition(pelvis, pelvisRestPos + pelvisParentUp * key.PelvisDy);
             ApplyGlobalDelta(pelvis, pelvisRestGlobal, WorldDelta(key.PelvisPitch, key.PelvisYaw));
@@ -2158,20 +2185,20 @@ internal sealed class ContactRig
 
             ApplyGlobalDelta(head, headRestGlobal, WorldDelta(key.HeadPitch * 0.6f, key.HeadYaw * 0.6f));
 
-            // Bias knees forward and upper arms outward slightly so two-bone IK bends anatomically even near rest.
-            ApplyGlobalDelta(thighL, thighLRestGlobal, WorldDelta(0.28f, -0.06f));
-            ApplyGlobalDelta(thighR, thighRRestGlobal, WorldDelta(0.28f, 0.06f));
-            leftLeg.Solve(skeleton, restFootL, restFootL.Origin, preserveEndOrientation: true);
-            rightLeg.Solve(skeleton, restFootR, restFootR.Origin, preserveEndOrientation: true);
+            // Feet stay planted at their flat rest placement as the hips move; the knees point forward.
+            leftLeg.Solve(skeleton, restFootL with { Origin = skeleton.GetBoneGlobalPose(footL).Origin },
+                restFootL.Origin, preserveEndOrientation: true, fwdDir);
+            rightLeg.Solve(skeleton, restFootR with { Origin = skeleton.GetBoneGlobalPose(footR).Origin },
+                restFootR.Origin, preserveEndOrientation: true, fwdDir);
 
-            ApplyGlobalDelta(upperL, upperLRestGlobal, new Basis(new Quaternion(fwdDir, -0.25f) * new Quaternion(leftDir, 0.25f)));
-            ApplyGlobalDelta(upperR, upperRRestGlobal, new Basis(new Quaternion(fwdDir, 0.25f) * new Quaternion(leftDir, 0.25f)));
             Vector3 shoulderL = skeleton.GetBoneGlobalPose(upperL).Origin;
             Vector3 shoulderR = skeleton.GetBoneGlobalPose(upperR).Origin;
-            leftArm.Solve(skeleton, skeleton.GetBoneGlobalRest(handL), shoulderL + ToSkeletonOffset(key.HandLeftDelta),
-                preserveEndOrientation: false);
-            rightArm.Solve(skeleton, skeleton.GetBoneGlobalRest(handR), shoulderR + ToSkeletonOffset(key.HandRightDelta),
-                preserveEndOrientation: false);
+            // Elbows point out, down and back through the whole swing; keeping the rest arm's bend plane instead flips
+            // the elbow over as the hand sweeps past it.
+            leftArm.Solve(skeleton, skeleton.GetBoneGlobalPose(handL), shoulderL + ToSkeletonOffset(key.HandLeftDelta),
+                preserveEndOrientation: false, ToSkeletonOffset(new Vector3(0.55f, -0.55f, -0.6f)));
+            rightArm.Solve(skeleton, skeleton.GetBoneGlobalPose(handR), shoulderR + ToSkeletonOffset(key.HandRightDelta),
+                preserveEndOrientation: false, ToSkeletonOffset(new Vector3(-0.55f, -0.55f, -0.6f)));
 
             foreach ((int trackIndex, Animation.TrackType type, int boneIndex, bool isRoot) in tracks)
             {

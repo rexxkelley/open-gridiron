@@ -36,6 +36,7 @@ internal static class AfterPlayChecks
         GD.Print(string.Create(CultureInfo.InvariantCulture,
             $"OPENGRIDIRON_AFTER_PLAY_PLANNER_OK max_drop_per_frame={maxPlannerDrop:F3}"));
         CheckTurnoverAndReactions(host);
+        LimbAnatomyChecks.Run(host);
         CheckPositionBodyTypes(host);
         CheckExhibitionHandOff(host);
         CheckExhibitionHandOff(host, snapOnly: true);

@@ -13,6 +13,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --play --practice-check
 & $godot --headless --path src/OpenGridiron.Client -- --exhibition-check
 & $godot --headless --path src/OpenGridiron.Client -- --after-play-check
+& $godot --headless --path src/OpenGridiron.Client -- --limb-check
 & $godot --headless --path src/OpenGridiron.Client -- --presnap-check
 & $godot --headless --path src/OpenGridiron.Client -- --special-teams-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
@@ -870,6 +871,14 @@ award points, set the spot, and choose the next phase.
 The standalone `--after-play-check` runs the same check as the exhibition suite. It samples
 incomplete-pass, tackle, and touchdown motion at 60 Hz and drives a seeded exhibition through a
 scoring catch, a pass that leaves the field in the air, get-ups, huddle handoff, and input skips.
+
+Both also run the limb check, which `--limb-check` runs on its own and reports as
+`OPENGRIDIRON_LIMB_ANATOMY_OK`. It samples every clip on the production rig at 30 Hz, including the
+borrowed locomotion and passing clips and the turnover celebration built at load. No elbow or knee may
+bend backward or leave its hinge plane by more than the M1 locomotion baseline. No elbow may point more
+than 120 degrees from its zero-roll direction, and no knee more than 50 degrees. It also drives the
+two-bone solve with poles along all six axes, including poles that point the joint the wrong way.
+The solve must reach the target, bend in the limb's own hinge plane and keep an animated forearm twist.
 
 ### Between plays: ball relay, early play call and spacing
 

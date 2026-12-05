@@ -16,8 +16,9 @@ import bpy
 from mathutils import Quaternion, Vector
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from action_curves import elbow_plane, sample, smooth_band
-from action_limbs import arm_rotations, hinge_rotations, track_direction
+from action_curves import sample, smooth_band
+from action_limbs import (HIP_ROLL_LIMIT, SHOULDER_ROLL_LIMIT, arm_rotations, hinge_rotations,
+                          neutral_bend, roll_plane, steady_pole, track_direction)
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",
@@ -92,19 +93,15 @@ def leg(rig, side, target, foot_delta, fit, history):
     along = (upper * upper - lower * lower + length * length) / (2 * length)
     forward = (foot_delta @ Vector((0, -1, 0))) if fit else Vector((0, -1, 0))
     forward.z = 0
-    bend = (forward - direction * forward.dot(direction)).normalized()
-    if fit:
-        bend = elbow_plane(direction, forward, history.get("knee"), radians(600 / FPS))
-        history["knee"] = (direction.copy(), bend)
+    # The knee points over the toes, within the hip's rotation range.
+    bend = roll_plane(direction, forward, neutral_bend(rig, names[0], names[1], "Pelvis", direction),
+                      history.get("knee"), radians(600 / FPS), HIP_ROLL_LIMIT)
+    history["knee"] = (direction.copy(), bend)
     knee = hip + direction * along + bend * sqrt(max(0, upper * upper - along * along))
     ankle = hip + direction * length
     upper_rest = shin.bone.head_local - thigh.bone.head_local
     lower_rest = foot.bone.head_local - shin.bone.head_local
-    if fit:
-        thigh_delta, shin_delta = hinge_rotations(upper_rest, lower_rest, knee - hip, ankle - knee, bend, direction)
-    else:
-        thigh_delta = upper_rest.rotation_difference(knee - hip)
-        shin_delta = lower_rest.rotation_difference(ankle - knee)
+    thigh_delta, shin_delta = hinge_rotations(upper_rest, lower_rest, knee - hip, ankle - knee, bend, direction)
     world_rotation(rig, names[0], thigh_delta)
     world_rotation(rig, names[1], shin_delta)
     world_rotation(rig, names[2], foot_delta)
@@ -160,8 +157,13 @@ def arm(rig, side, target, history, elbow_pole, palm):
     else:
         direction.normalize()
     along = (upper_length * upper_length - lower_length * lower_length + length * length) / (2 * length)
-    pole = Vector(elbow_pole) if elbow_pole is not None else pole_for(side, Vector(target), shoulder)
-    bend = elbow_plane(direction, pole, history.get("elbow"), radians(480 / FPS))
+    neutral = neutral_bend(rig, upper.name, fore.name, "Chest", direction)
+    if elbow_pole is not None:
+        pole, turn_rate = Vector(elbow_pole), 480
+    else:
+        # The heuristic pole swings past the arm on reaches overhead; let the elbow follow it promptly.
+        pole, turn_rate = steady_pole(direction, pole_for(side, Vector(target), shoulder), neutral), 960
+    bend = roll_plane(direction, pole, neutral, history.get("elbow"), radians(turn_rate / FPS), SHOULDER_ROLL_LIMIT)
     history["elbow"] = (direction.copy(), bend)
     elbow = shoulder + direction * along + bend * sqrt(max(0, upper_length * upper_length - along * along))
     wrist = shoulder + direction * length
@@ -171,8 +173,8 @@ def arm(rig, side, target, history, elbow_pole, palm):
         upper_delta, fore_delta = arm_rotations(upper_rest, lower_rest, elbow - shoulder, wrist - elbow, bend,
                                                 direction, palm, 1 if side == "L" else -1, history, FPS)
     else:
-        upper_delta = upper_rest.rotation_difference(elbow - shoulder)
-        fore_delta = lower_rest.rotation_difference(wrist - elbow)
+        upper_delta, fore_delta = hinge_rotations(upper_rest, lower_rest, elbow - shoulder, wrist - elbow,
+                                                  bend, direction)
     world_rotation(rig, upper.name, upper_delta)
     world_rotation(rig, fore.name, fore_delta)
     return error
