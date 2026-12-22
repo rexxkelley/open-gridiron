@@ -1583,6 +1583,9 @@ internal static class ContactChecks
             "Pinned client collision table stays in sync.");
     }
 
+    // 46 before the tackling overhaul, then its strikes, holds, paired finishes, misses, escapes and rises.
+    private const int ClipCount = 128;
+
     private static void CheckAnimationPlan()
     {
         Require(ContactAnimationPlan.TackleClip(dive: false) == ContactAnimationPlan.TackleWrap &&
@@ -1593,8 +1596,8 @@ internal static class ContactChecks
             ContactAnimationPlan.ContestClip(SimulationEventKind.Interception) == ContactAnimationPlan.CatchElevated &&
             ContactAnimationPlan.ContestClip(SimulationEventKind.PassDefended) == ContactAnimationPlan.PassBreakup,
             "Contest events select the elevated catch or pass-breakup clip.");
-        Require(ContactAnimationPlan.AllClips.Length == 46 &&
-            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == 46,
+        Require(ContactAnimationPlan.AllClips.Length == ClipCount &&
+            ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == ClipCount,
             "The contact library includes distinct paired tackles, carrier moves, stances and reactions.");
         Require(ContactAnimationPlan.StanceLoops.All(ContactAnimationPlan.AllClips.Contains),
             "Every held stance loop is part of the contact library.");

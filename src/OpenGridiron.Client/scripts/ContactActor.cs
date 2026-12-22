@@ -60,6 +60,8 @@ internal sealed class ContactActor
     private bool _finishingTackle;
     private bool _pairedFinish;
     private bool _physicsTackle;
+    private bool _tackleContact;
+    private float _mass = 98f;
     private Vector3 _impactDirection;
     private float _impactSpeed;
     private float _impactAge = 1f;
@@ -310,6 +312,145 @@ internal sealed class ContactActor
     internal Transform3D ContactVisualTransform => _contactPivot.Transform;
     public bool InPairedFinish => _pairedFinish;
     public bool InPhysicsTackle => _physicsTackle;
+
+    /// <summary>The body belongs to a <see cref="TackleFollowThrough"/>, live or after the down.</summary>
+    public bool InTackle => _physicsTackle || _tackleContact;
+
+    /// <summary>Which arm holds the ball. The simulation has no such fact, so the presentation chooses and keeps it.</summary>
+    public bool BallInLeftArm
+    {
+        get => _rig?.Hands?.LeftTuck ?? _ballInLeftArm;
+        set
+        {
+            _ballInLeftArm = value;
+            if (_rig?.Hands is { } hands)
+            {
+                hands.LeftTuck = value;
+            }
+        }
+    }
+
+    private bool _ballInLeftArm;
+
+    /// <summary>Body mass the presentation tackle weighs momentum with, in kilograms.</summary>
+    public float MassKilograms { get => _mass; set => _mass = Mathf.Clamp(float.IsFinite(value) ? value : 98f, 60f, 180f); }
+
+    /// <summary>Remembers the pose as drawn so a tackle can start from it. On for players near the ball.</summary>
+    public void SetPoseTracking(bool track)
+    {
+        if (_rig?.Ragdoll is { } ragdoll)
+        {
+            ragdoll.Tracking = track && !_capsuleMode;
+        }
+    }
+
+    /// <summary>His own strength, 0..1, when it is known; otherwise his position group stands in for it.</summary>
+    internal float? Strength { get; set; }
+
+    /// <summary>This player as the tackle solver sees him: committed motion, build, and strength.</summary>
+    public TackleAthlete Athlete(PlayerSnapshot pose, float balance)
+    {
+        Vector3 velocity = PracticeField.Point(pose.VelocityMetersPerSecond);
+        (float strength, float skill) = TackleSelection.RoleStrength(_roleLabel);
+        return new TackleAthlete(TackleSelection.Flat(_root.GlobalPosition), TackleSelection.Flat(velocity),
+            TackleSelection.Flat(_root.GlobalBasis.Z).Normalized(), _mass, _height, Strength ?? strength, Mathf.Clamp(balance, 0f, 1f), skill);
+    }
+
+    /// <summary>
+    /// Hands this body to a tackle that is still being played: the clips keep running but are only sampled, and the
+    /// solver's pose is what is drawn. The player is not down, and the committed root still leads.
+    /// </summary>
+    public void BeginTackleContact(bool leftTuck)
+    {
+        _tackleContact = true;
+        _impactAge = 1f;
+        ClearEngagementPose();
+        if (_rig?.Hands is { } hands)
+        {
+            hands.LeftTuck = leftTuck;
+            hands.InPhysicsTackle = true;
+            hands.SetContact(null, ContactGrip.None);
+        }
+
+        _rig?.BeginTackleContact();
+    }
+
+    /// <summary>Leaves a live tackle on his feet: the solved pose rides along and melts into his own animation.</summary>
+    public void EndTackleContact(float fadeSeconds)
+    {
+        if (!_tackleContact || _physicsTackle)
+        {
+            return;
+        }
+
+        _tackleContact = false;
+        _contactPivot.Transform = Transform3D.Identity;
+        _capsule.Transform = Transform3D.Identity;
+        if (_rig?.Hands is { } hands)
+        {
+            hands.InPhysicsTackle = false;
+        }
+
+        _rig?.EndTackleContact(_root, fadeSeconds);
+    }
+
+    /// <summary>Plays the clip a tackle's muscles follow. Falls back when the asset has no such clip.</summary>
+    public void PlayTackleClip(string clip, float seekSeconds, float blendSeconds, float speed, string fallback) =>
+        _rig?.PlayTackleClip(clip, seekSeconds, blendSeconds, speed, fallback);
+
+    public void SetTackleClipSpeed(float speed) => _rig?.SetTackleClipSpeed(speed);
+
+    public bool TackleClipFinished(float marginSeconds) => _rig?.TackleClipFinished(marginSeconds) ?? false;
+
+    /// <summary>Advances the followed clip and returns its time and its pose at the committed root, unmodified.</summary>
+    public float SampleTackleClip(float seconds, Vector3[] landmarks)
+    {
+        float time = _rig?.AdvanceTackleClip(seconds) ?? 0f;
+        CaptureLiveRagdollPose().CopyTo(landmarks);
+        if (_rig?.Ragdoll is not null)
+        {
+            // The pivot carries the drawn body away from the root; the clip is wanted where the root stands.
+            Transform3D home = _root.GlobalTransform * _contactPivot.GlobalTransform.AffineInverse();
+            for (int i = 0; i < landmarks.Length; i++)
+            {
+                landmarks[i] = home * landmarks[i];
+            }
+        }
+
+        return time;
+    }
+
+    /// <summary>
+    /// The pose last drawn and how fast each landmark was moving in it, so contact neither snaps the body to its raw
+    /// clip nor stops a swinging limb. Returns the direction the torso faces.
+    /// </summary>
+    public Vector3 CaptureTackleStart(Vector3[] position, Vector3[] velocity, Vector3 rootVelocity)
+    {
+        if (_rig?.Ragdoll is { } ragdoll && ragdoll.TryDrawnPose(out TackleBodyPose drawn, out TackleBodyPose before,
+                out float seconds) && drawn.IsFinite())
+        {
+            drawn.CopyTo(position);
+            if (seconds > 1e-4f && before.IsFinite())
+            {
+                before.CopyTo(velocity);
+                for (int i = 0; i < position.Length; i++)
+                {
+                    Vector3 limb = (position[i] - velocity[i]) / seconds - rootVelocity;
+                    velocity[i] = rootVelocity + limb.LimitLength(9f);
+                }
+
+                return drawn.TorsoForward;
+            }
+
+            Array.Fill(velocity, rootVelocity);
+            return drawn.TorsoForward;
+        }
+
+        TackleBodyPose live = CaptureLiveRagdollPose();
+        live.CopyTo(position);
+        Array.Fill(velocity, rootVelocity);
+        return live.TorsoForward;
+    }
     public IReadOnlyCollection<string> Clips => _rig?.Clips ?? Array.Empty<string>();
     public IReadOnlyCollection<string> UnboundClips => _rig?.UnboundClips ?? Array.Empty<string>();
     public bool Selected => _selected;
@@ -656,6 +797,8 @@ internal sealed class ContactActor
         _finishingTackle = false;
         _pairedFinish = false;
         _physicsTackle = false;
+        _tackleContact = false;
+        _ballInLeftArm = false;
         _impactAge = 1f;
         ClearEngagementPose();
         _capsuleFall = 0f;
@@ -684,6 +827,14 @@ internal sealed class ContactActor
         bool downed = contact.Status == ContactStatus.Downed;
         bool wrapping = contact.Status == ContactStatus.Wrapping;
         bool wrapped = contact.Status == ContactStatus.Wrapped;
+        if (_tackleContact && !downed)
+        {
+            // A live tackle drives the whole body; the states below would only fight it for the clip player.
+            _wasWrapped = wrapped;
+            UpdateDebugText();
+            return;
+        }
+
         _rig?.SetWrappingSustain(wrapping && !_finishingTackle);
         if (engagement is null && _rig?.ActiveOneShot == ContactAnimationPlan.BlockEngage)
         {
@@ -942,7 +1093,8 @@ internal sealed class ContactActor
             elbowR: p(-0.35f, 1.22f, 0.04f),
             wristL: p(0.24f, 1.15f, 0.22f),
             wristR: p(-0.24f, 1.15f, 0.22f),
-            torsoForward: xform.Basis.Z.Normalized());
+            torsoForward: xform.Basis.Z.Normalized(),
+            spine: p(0f, 1.18f, 0.01f));
     }
 
     public void StartPhysicsTackle(bool defender, bool leftTuck)
@@ -964,9 +1116,9 @@ internal sealed class ContactActor
         _rig?.StartPhysicsTackle();
     }
 
-    public void ApplyPhysicsTacklePose(in TackleBodyPose pose, Vector3 horizontalTravel)
+    public void ApplyPhysicsTacklePose(in TackleBodyPose pose)
     {
-        _contactPivot.Position = _root.Basis.Inverse() * horizontalTravel;
+        _contactPivot.Position = _root.Basis.Inverse() * TackleSelection.Flat(pose.Pelvis - _root.GlobalPosition);
         _contactPivot.Rotation = Vector3.Zero;
         _rig?.ApplyPhysicsTacklePose(pose);
 
@@ -1022,6 +1174,17 @@ internal sealed class ContactActor
 
     public void PlayCarrierMove(ContactActionKind move, float side, Vector3 cutDirection)
     {
+        if (_tackleContact)
+        {
+            // Fighting out of a live wrap: the muscles take up the move, the grip decides how far it gets.
+            if (ContactAnimationPlan.CarrierMoveClip(move, side) is { } struggle)
+            {
+                PlayTackleClip(struggle, 0f, 0.08f, 1f, ContactAnimationPlan.CarryProtect);
+            }
+
+            return;
+        }
+
         if (ContactAnimationPlan.CarrierMoveClip(move, side) is { } clip && _rig?.HasClip(clip) == true)
         {
             _rig.PlayOneShot(clip, blend: 0.045, restart: true, allowEarlyExit: false);
@@ -1074,15 +1237,47 @@ internal sealed class ContactActor
         _rig?.SetState(_downedClip);
     }
 
-    public void PlayBrokenTackle(bool completedPowerMove = false)
+    public void PlayBrokenTackle(bool completedPowerMove = false, string clip = ContactAnimationPlan.BrokenTackle)
     {
         if (completedPowerMove && PlayingClip is ContactAnimationPlan.CarrierStiffArm or ContactAnimationPlan.CarrierTruck)
         {
             return;
         }
 
-        _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
-            ContactAnimationPlan.BrokenTackleBreakSeconds, 0.06f, restart: true);
+        if (clip == ContactAnimationPlan.BrokenTackle || _rig?.HasClip(clip) != true)
+        {
+            _rig?.PlayOneShot(ContactAnimationPlan.BrokenTackle,
+                ContactAnimationPlan.BrokenTackleBreakSeconds, 0.06f, restart: true);
+            return;
+        }
+
+        _rig.PlayOneShot(clip, 0.06f, 0.08f, restart: true, earlyExitSeconds: 0.42f);
+    }
+
+    /// <summary>A tackler left with nothing. A dive starts at its landing when he was already on the turf.</summary>
+    public void PlayMiss(string clip, float seekSeconds = 0f)
+    {
+        if (_rig?.HasClip(clip) != true)
+        {
+            PlayTackle(dive: false, missed: true);
+            return;
+        }
+
+        _rig.SetWrappingSustain(false);
+        _rig.PlayOneShot(clip, seekSeconds, 0.09f, restart: true, allowEarlyExit: clip != ContactAnimationPlan.MissDive,
+            earlyExitSeconds: 0.55f);
+    }
+
+    /// <summary>Knocked off stride; severity 0..1 picks a hitch, a stagger or a hand on the turf.</summary>
+    public void PlayStumble(float severity, bool left)
+    {
+        string clip = severity < 0.4f ? ContactAnimationPlan.StumbleMinor
+            : severity < 0.75f ? ContactAnimationPlan.Stumble : ContactAnimationPlan.StumbleSevere;
+        clip = ContactAnimationPlan.Side(clip, left);
+        bool known = _rig?.HasClip(clip) == true;
+        _rig?.PlayOneShot(known ? clip : ContactAnimationPlan.Stumble,
+            known && clip != ContactAnimationPlan.Stumble ? 0.03f : ContactAnimationPlan.StumbleImpactSeconds, 0.08f,
+            restart: true);
     }
 
     public void PlayTackleRecoil()
@@ -1237,17 +1432,15 @@ internal sealed class ContactActor
         _status == ContactStatus.Downed;
 
     /// <summary>
-    /// Where the body lies relative to the authoritative root (horizontal, world space) and the direction from its
-    /// pelvis toward its head. A presentation tackle can carry a body a little past its committed spot.
+    /// Where the body lies relative to the authoritative root (horizontal, world space) and the direction the player
+    /// will face as he gets up from it. A presentation tackle can carry a body a little past its committed spot.
     /// </summary>
-    public (Vector3 Offset, Vector3 HeadDirection) RestingBody()
+    public (Vector3 Offset, Vector3 Facing) RestingBody()
     {
         if (_physicsTackle && !_capsuleMode && _rig?.Ragdoll is { IsRagdollActive: true } ragdoll)
         {
-            TackleBodyPose pose = ragdoll.CaptureLivePose();
-            Vector3 offset = pose.Pelvis - _root.GlobalPosition;
-            Vector3 head = pose.Head - pose.Pelvis;
-            return (new Vector3(offset.X, 0, offset.Z), new Vector3(head.X, 0, head.Z));
+            TackleBodyPose pose = ragdoll.HeldPose;
+            return (TackleSelection.Flat(pose.Pelvis - _root.GlobalPosition), ContactAnimationPlan.Rise(pose).Facing);
         }
 
         Vector3 pivot = _root.GlobalBasis * _contactPivot.Position;
@@ -1267,10 +1460,14 @@ internal sealed class ContactActor
         }
 
         bool physics = _physicsTackle;
+        string rise = physics && _rig?.Ragdoll is { IsRagdollActive: true } ragdoll
+            ? ContactAnimationPlan.Rise(ragdoll.HeldPose).Clip
+            : ContactAnimationPlan.GetUp;
         _downed = false;
         _finishingTackle = false;
         _pairedFinish = false;
         _physicsTackle = false;
+        _tackleContact = false;
         _status = ContactStatus.Open;
         _balance = 1;
         _downedClip = ContactAnimationPlan.Grounded;
@@ -1291,7 +1488,7 @@ internal sealed class ContactActor
             hands.SetContact(null, ContactGrip.None);
         }
 
-        _rig?.BeginGetUp(physics, playbackScale);
+        _rig?.BeginGetUp(rise, physics, playbackScale);
         UpdateDebugText();
     }
 
@@ -1590,7 +1787,7 @@ internal sealed class ContactActor
         }
 
         // Paired and physics finishes own the pivot; a fall releases the engagement pose.
-        if (!_pairedFinish && !_physicsTackle)
+        if (!_pairedFinish && !InTackle)
         {
             float yawTarget = falling ? 0f : _engageYawTarget;
             float leanTarget = falling ? 0f : _engageLeanTarget;
@@ -1611,7 +1808,7 @@ internal sealed class ContactActor
                 _contactPivot.Transform = impact * engagement;
             }
         }
-        else if (impacting)
+        else if (impacting && !InTackle)
         {
             _contactPivot.Transform = impact;
         }
@@ -1787,7 +1984,7 @@ internal sealed class ContactRig
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
         ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive, ContactAnimationPlan.CarrierSlideDown,
-        .. ContactAnimationPlan.StanceLoops
+        .. ContactAnimationPlan.StanceLoops, .. ContactAnimationPlan.TackleLoops
     ];
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {
@@ -1904,10 +2101,13 @@ internal sealed class ContactRig
         return new ContactRig(model, player, clips, "M3", playerId);
     }
 
+    private static readonly Dictionary<string, StringName> ContactClips = new(StringComparer.Ordinal);
+
     private static bool TryInstantiateContact(out Node3D model, out AnimationPlayer player,
         out Dictionary<string, StringName> clips)
     {
-        clips = new Dictionary<string, StringName>(StringComparer.Ordinal);
+        // Every player shares the scene's animations, so the table of their names is built once for all of them.
+        clips = ContactClips;
         model = null!;
         player = null!;
         if (!_contactSceneLoaded)
@@ -1940,7 +2140,7 @@ internal sealed class ContactRig
             return false;
         }
 
-        foreach (string name in animation.GetAnimationList())
+        foreach (string name in clips.Count == 0 ? animation.GetAnimationList() : [])
         {
             string clip = ShortName(name);
             Animation? animationData = animation.GetAnimation(name);
@@ -2336,6 +2536,7 @@ internal sealed class ContactRig
         BodyPolish?.Reset();
         Ragdoll?.Deactivate();
         _ragdollFade = 0;
+        InTackleContact = false;
         LastStartedClip = null;
         if (_clips.TryGetValue("Idle", out StringName? idle))
         {
@@ -2375,15 +2576,17 @@ internal sealed class ContactRig
     /// Leaves a paired or physics finish into the authored get-up. From a ragdoll the clip starts at its prone push
     /// underneath the held physics pose, which fades out over <see cref="RagdollFadeSeconds"/>.
     /// </summary>
-    public void BeginGetUp(bool fromRagdoll, float playbackScale)
+    public void BeginGetUp(string clip, bool fromRagdoll, float playbackScale)
     {
         _player.CallbackModeProcess = _ordinaryAnimationProcess;
         _wrappingSustain = false;
         _tackleDiveSettleToGrounded = false;
         _stateClip = null;
         _oneShotHoldRemainingSeconds = 0;
-        PlayOneShot(ContactAnimationPlan.GetUp, 0, fromRagdoll ? 0 : 0.2, playbackScale, restart: true,
+        PlayOneShot(HasClip(clip) ? clip : ContactAnimationPlan.GetUp, 0, fromRagdoll ? 0 : 0.2, playbackScale, restart: true,
             allowEarlyExit: false);
+        InTackleContact = false;
+        _ragdollFadeLength = RagdollFadeSeconds;
         _ragdollFade = fromRagdoll && Ragdoll is { IsRagdollActive: true } ? RagdollFadeSeconds : 0;
         if (_ragdollFade <= 0)
         {
@@ -2393,6 +2596,65 @@ internal sealed class ContactRig
 
     public const float RagdollFadeSeconds = 0.35f;
     private float _ragdollFade;
+    private float _ragdollFadeLength = RagdollFadeSeconds;
+
+    /// <summary>A tackle samples the clips and draws its own pose; nothing else may start or advance them.</summary>
+    public bool InTackleContact { get; private set; }
+
+    public void BeginTackleContact()
+    {
+        _ragdollFade = 0;
+        InTackleContact = true;
+        Ragdoll?.RideWith(null);
+        StartPhysicsTackle();
+    }
+
+    public void EndTackleContact(Node3D root, float fadeSeconds)
+    {
+        InTackleContact = false;
+        _player.CallbackModeProcess = _ordinaryAnimationProcess;
+        _player.SpeedScale = 1;
+        _oneShot = null;
+        _playing = null;
+        _ragdollFadeLength = Math.Max(0.02f, fadeSeconds);
+        _ragdollFade = Ragdoll is { IsRagdollActive: true } ? _ragdollFadeLength : 0;
+        Ragdoll?.RideWith(root);
+        if (_ragdollFade <= 0)
+        {
+            Ragdoll?.Deactivate();
+        }
+    }
+
+    public void PlayTackleClip(string clip, float seekSeconds, float blendSeconds, float speed, string fallback)
+    {
+        if (!_clips.TryGetValue(clip, out StringName? animation))
+        {
+            clip = fallback;
+            if (!_clips.TryGetValue(clip, out animation))
+            {
+                return;
+            }
+        }
+
+        _player.Play(animation, blendSeconds * speed);
+        _player.Seek(Mathf.Clamp(seekSeconds, 0, (float)_player.CurrentAnimationLength), update: false);
+        _player.SpeedScale = speed;
+        _playing = clip;
+        _oneShot = null;
+        LastStartedClip = clip;
+    }
+
+    public void SetTackleClipSpeed(float speed) => _player.SpeedScale = speed;
+
+    public bool TackleClipFinished(float marginSeconds) => !_player.IsPlaying() ||
+        _playing is { } clip && !LoopClips.Contains(clip) &&
+        _player.CurrentAnimationPosition >= _player.CurrentAnimationLength - marginSeconds;
+
+    public float AdvanceTackleClip(float seconds)
+    {
+        _player.Advance(seconds);
+        return _player.IsPlaying() ? (float)_player.CurrentAnimationPosition : float.MaxValue;
+    }
 
     public void StartPhysicsTackle()
     {
@@ -2479,11 +2741,11 @@ internal sealed class ContactRig
             }
             else
             {
-                fading.SetBlendWeight(_ragdollFade / RagdollFadeSeconds);
+                fading.SetBlendWeight(Mathf.SmoothStep(0f, 1f, _ragdollFade / _ragdollFadeLength));
             }
         }
 
-        if (_oneShot is null)
+        if (_oneShot is null || InTackleContact)
         {
             return;
         }
@@ -2592,7 +2854,8 @@ internal sealed class ContactRig
             Reset();
         }
 
-        if (Ragdoll is { IsRagdollActive: true })
+        // A fading tackle pose only covers the clip underneath, which already has to run.
+        if (InTackleContact || Ragdoll is { IsRagdollActive: true } && _ragdollFade <= 0)
         {
             return;
         }

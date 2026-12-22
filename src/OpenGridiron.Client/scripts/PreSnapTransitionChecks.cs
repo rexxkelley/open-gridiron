@@ -526,13 +526,13 @@ internal static class PreSnapTransitionChecks
                     // Tackle bodies (on the turf, in a physics tackle, re-rooting through the get-up) belong to the
                     // after-play checks; this measures the upright walk-off, huddle and break.
                     bool tackleBody = actor.OnGround || actor.InPhysicsTackle || downed.Contains(id) ||
-                        actor.LastStartedClip == ContactAnimationPlan.GetUp;
+                        ContactAnimationPlan.IsGetUp(actor.LastStartedClip);
                     if (tackleBody)
                     {
                         downed.Add(id);
                     }
 
-                    if (actor.LastStartedClip != ContactAnimationPlan.GetUp && !actor.OnGround && !actor.InPhysicsTackle)
+                    if (!ContactAnimationPlan.IsGetUp(actor.LastStartedClip) && !actor.OnGround && !actor.InPhysicsTackle)
                     {
                         downed.Remove(id);
                     }

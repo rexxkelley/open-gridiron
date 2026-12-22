@@ -51,6 +51,12 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
     private float _idleBreathBlend;
     private float _polishBlend = 1f;
 
+    // Getting ready to be hit, or to hit: hips down, chest over the knees, hands up in front.
+    private float _braceTarget;
+    private bool _braceHands;
+    private float _brace;
+    private TwoBonePose? _legL, _legR, _armL, _armR;
+
     public static float PhaseOffsetFor(int playerId)
     {
         if (playerId <= 0)
@@ -101,11 +107,31 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
             _phaseOffset = PhaseOffsetFor(playerId),
             _clockSeconds = PhaseOffsetFor(playerId) * 11.3f
         };
+        modifier._legL = Chain("Thigh.L", "Shin.L", "Foot.L");
+        modifier._legR = Chain("Thigh.R", "Shin.R", "Foot.R");
+        modifier._armL = Chain("UpperArm.L", "Forearm.L", "HandSocket.L");
+        modifier._armR = Chain("UpperArm.R", "Forearm.R", "HandSocket.R");
         skeleton.AddChild(modifier);
         // Run before FootPlantModifier and PlayerHands so downstream IK resolves against our polished torso pose.
         skeleton.MoveChild(modifier, 0);
         return modifier;
+
+        TwoBonePose? Chain(string root, string joint, string end) =>
+            (skeleton.FindBone(root), skeleton.FindBone(joint), skeleton.FindBone(end)) is var (a, b, c) &&
+            a >= 0 && b >= 0 && c >= 0 ? new TwoBonePose(skeleton, a, b, c) : null;
     }
+
+    /// <summary>
+    /// Contact is coming. <paramref name="weight"/> rises to 1 as it arrives; a tackler also brings his hands up, while
+    /// a runner's are left to the ball.
+    /// </summary>
+    public void SetBrace(float weight, bool hands)
+    {
+        _braceTarget = float.IsFinite(weight) ? Mathf.Clamp(weight, 0f, 1f) : 0f;
+        _braceHands = hands;
+    }
+
+    internal float Brace => _brace;
 
     public void UpdateMotion(PracticeMotion motion, string? clip)
     {
@@ -140,6 +166,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         _upperBodyYawLimit = 0f;
         _upperBodyForwardPitch = 0f;
         _upperBodyWeight = 0f;
+        _braceTarget = 0f;
     }
 
     public void Reset()
@@ -156,6 +183,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         _headPitch = 0f;
         _idleBreathBlend = 0f;
         _polishBlend = 1f;
+        _brace = 0f;
         _clockSeconds = _phaseOffset * 11.3f;
         ClearFocus();
     }
@@ -176,6 +204,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         float smoothMed = dt > 0f ? 1f - Mathf.Exp(-9f * dt) : 1f;
         float smoothSlow = dt > 0f ? 1f - Mathf.Exp(-6f * dt) : 1f;
         _polishBlend = Mathf.Lerp(_polishBlend, targetPolish, smoothFast);
+        _brace = Mathf.Lerp(_brace, IsLocomotionClip(_clip) ? _braceTarget : 0f, 1f - Mathf.Exp(-16f * dt));
 
         if (_polishBlend < 0.005f && _upperBodyWeight < 0.005f)
         {
@@ -220,6 +249,8 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
                 targetSpinePitch = Mathf.Lerp(targetSpinePitch, _upperBodyForwardPitch, _upperBodyWeight);
             }
         }
+
+        targetSpinePitch += Mathf.DegToRad(_braceHands ? 15f : 9f) * _brace;
 
         // 3. Subtle breathing & athletic weight-shift in idle/stance poses (per-player phase offset).
         bool idleOrStance = _speed < 0.4f && IsIdleOrStanceClip(_clip);
@@ -273,6 +304,11 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         _headYaw = Mathf.Lerp(_headYaw, targetHeadYaw, smoothMed);
         _headPitch = Mathf.Lerp(_headPitch, targetHeadPitch, smoothMed);
 
+        if (_brace > 0.01f)
+        {
+            SinkHips((_braceHands ? 0.12f : 0.07f) * _brace);
+        }
+
         // Apply subtle pelvis micro-settle for breathing/weight-shift.
         if (MathF.Abs(pelvisBob) > 0.0001f)
         {
@@ -287,11 +323,44 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
             ApplyAdditiveSkeletonRotation(_chest, _chestParent, _spinePitch, _spineYaw, _spineRoll);
         }
 
+        if (_brace > 0.01f && _braceHands && _armL is { } armL && _armR is { } armR)
+        {
+            RaiseHand(armL, 1f);
+            RaiseHand(armR, -1f);
+        }
+
         // Apply additive skeleton-space rotation to Head.
         if (MathF.Abs(_headYaw) > 0.0005f || MathF.Abs(_headPitch) > 0.0005f)
         {
             ApplyAdditiveSkeletonRotation(_head, _headParent, _headPitch, _headYaw, 0f);
         }
+    }
+
+    /// <summary>Lowers the pelvis and bends the knees under it, so the feet stay where the stride put them.</summary>
+    private void SinkHips(float meters)
+    {
+        if (_legL is not { } left || _legR is not { } right)
+        {
+            return;
+        }
+
+        Transform3D footL = _skeleton.GetBoneGlobalPose(left.End);
+        Transform3D footR = _skeleton.GetBoneGlobalPose(right.End);
+        Basis parent = _skeleton.GetBoneGlobalPose(_pelvisParent).Basis;
+        _skeleton.SetBonePosePosition(_pelvis, _skeleton.GetBonePosePosition(_pelvis) +
+            parent.Inverse() * new Vector3(0f, -meters, 0f));
+        left.Solve(_skeleton, footL, footL.Origin, preserveEndOrientation: true);
+        right.Solve(_skeleton, footR, footR.Origin, preserveEndOrientation: true);
+    }
+
+    private void RaiseHand(in TwoBonePose arm, float side)
+    {
+        Transform3D hand = _skeleton.GetBoneGlobalPose(arm.End);
+        Transform3D chest = _skeleton.GetBoneGlobalPose(_chest);
+        Basis square = chest.Basis * _skeleton.GetBoneGlobalRest(_chest).Basis.Inverse();
+        Vector3 ready = chest.Origin + square * new Vector3(0.24f * side, 0.10f, 0.40f);
+        arm.Solve(_skeleton, hand, hand.Origin.Lerp(ready, _brace), preserveEndOrientation: false,
+            pole: square * new Vector3(0.55f * side, -0.80f, -0.10f));
     }
 
     private void ApplyAdditiveSkeletonRotation(int bone, int parentBone, float pitchX, float yawY, float rollZ)
@@ -303,20 +372,14 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         _skeleton.SetBonePoseRotation(bone, local);
     }
 
-    private static bool IsSuppressedClip(string? clip) => PassAnimationPlan.IsThrow(clip) || clip is
+    private static bool IsSuppressedClip(string? clip) => PassAnimationPlan.IsThrow(clip) ||
+        ContactAnimationPlan.IsGetUp(clip) || ContactAnimationPlan.IsMiss(clip) || ContactAnimationPlan.IsStumble(clip) ||
+        ContactAnimationPlan.IsEscape(clip) || clip is
         ContactAnimationPlan.FallForward or
         ContactAnimationPlan.Grounded or
-        ContactAnimationPlan.GetUp or
         ContactAnimationPlan.TackleDive or
         ContactAnimationPlan.CatchElevated or
         ContactAnimationPlan.PassBreakup or
-        ContactAnimationPlan.BrokenTackle or
-        ContactAnimationPlan.Stumble or
-        ContactAnimationPlan.CarrierSpinLeft or
-        ContactAnimationPlan.CarrierSpinRight or
-        ContactAnimationPlan.CarrierDive or
-        ContactAnimationPlan.CarrierSlide or
-        ContactAnimationPlan.CarrierSlideDown or
         ContactAnimationPlan.CelebrateScore or
         ContactAnimationPlan.CelebrateTeam or
         ContactAnimationPlan.Dejected or

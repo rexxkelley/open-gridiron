@@ -6,6 +6,10 @@ and replaced with the M3 contact actions.  The saved .blend keeps every
 editable mesh part, the 19-joint PracticeHumanoid rig and the action datablocks.
 The GLB joins the parts into one skinned mesh with the same exporter settings as
 M2 and embeds every action.
+
+While authoring, ``-- --only Clip,Clip --out preview.glb`` bakes just those clips
+into a preview GLB (no .blend is saved, the shipped export is untouched); view it
+with the client's ``--tackle-lab --clips preview.glb``.
 """
 
 from pathlib import Path
@@ -68,7 +72,7 @@ def apply_modifiers(rig):
                 bpy.ops.object.modifier_apply(modifier=modifier.name)
 
 
-def export(rig):
+def export(rig, target=None):
     bpy.ops.object.select_all(action="DESELECT")
     parts = [child for child in rig.children if child.type == "MESH"]
     for part in parts:
@@ -92,7 +96,7 @@ def export(rig):
     rig.select_set(True)
     bpy.context.view_layer.objects.active = rig
     EXPORT.mkdir(parents=True, exist_ok=True)
-    target = EXPORT / "player-contact.glb"
+    target = target or EXPORT / "player-contact.glb"
     bpy.ops.export_scene.gltf(
         filepath=str(target), export_format="GLB", use_selection=True,
         export_yup=True, export_animations=True, export_animation_mode="ACTIONS",
@@ -107,6 +111,13 @@ def main():
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(SOURCE))
     import animation
+
+    options = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    preview = Path(options[options.index("--out") + 1]) if "--out" in options else None
+    if preview:
+        wanted = options[options.index("--only") + 1].split(",")
+        for name in [name for name in animation.CLIPS if name not in wanted]:
+            del animation.CLIPS[name]
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -123,7 +134,17 @@ def main():
     scene["m3_license"] = "CC BY 4.0"
     rig = append_m1()
     boots = boot_vertices(rig)
+    # Every bone solve updates the scene; without the skinned meshes in it the bake takes seconds, not minutes.
+    meshes = [obj for obj in scene.objects if obj.type == "MESH"]
+    for mesh in meshes:
+        mesh.hide_viewport = True
     errors = animation.animate(rig, boots)
+    for mesh in meshes:
+        mesh.hide_viewport = False
+    if preview:
+        apply_modifiers(rig)
+        export(rig, preview)
+        return
 
     for screen in bpy.data.screens:
         for area in screen.areas:

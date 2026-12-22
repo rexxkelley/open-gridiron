@@ -303,13 +303,14 @@ def glb_check(animation):
             assert sampled == {(joint, "rotation") for joint in
                                ("Chest", "Head", "UpperArm.L", "Forearm.L", "UpperArm.R", "Forearm.R")}
         elif name in ("CarrierJukeLeft", "CarrierJukeRight", "CarrierSpinLeft", "CarrierSpinRight",
-                      "CarrierStiffArm", "CarrierTruck"):
+                      "CarrierStiffArm", "CarrierStiffArmRight", "CarrierTruck"):
             # The ball arm stays fixed relative to the chest. Require the moving limbs and body.
-            moving = ["Chest", "Head", "UpperArm.L", "Forearm.L"]
+            free, ball = "RL" if name == "CarrierStiffArmRight" else "LR"
+            moving = ["Chest", "Head", f"UpperArm.{free}", f"Forearm.{free}"]
             moving.extend(f"{joint}.{side}" for joint in ("Thigh", "Shin", "Foot") for side, _ in SIDES)
             assert {(joint, "rotation") for joint in moving} <= sampled, (name, sampled)
             assert ("Pelvis", "translation") in sampled
-            assert not {("UpperArm.R", "rotation"), ("Forearm.R", "rotation")} & sampled
+            assert not {(f"UpperArm.{ball}", "rotation"), (f"Forearm.{ball}", "rotation")} & sampled
         else:
             assert len(sampled) >= 12, (name, sampled)
         print(f"M3_GLB_CLIP {name}: {expected:.3f} s, {len(sampled)} sampled channels, "

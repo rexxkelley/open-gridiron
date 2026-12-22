@@ -124,12 +124,14 @@ internal sealed class PlayView
         var profiles = _visuals.ToDictionary(
             static pair => pair.Key,
             static pair => new ContactPresentationProfile(pair.Value.RoleLabel,
-                pair.Value.Physical.HeightMeters, pair.Value.CollisionRadiusMeters));
+                pair.Value.Physical.HeightMeters, pair.Value.CollisionRadiusMeters, pair.Value.Physical.MassKilograms));
         _world = new ContactView(scene, initial, configuration, _syntheticContact, ContactDebug.Off,
-            Array.Empty<ContactBinding>(), homeUniform, awayUniform, profiles, manageHud: false);
+            Array.Empty<ContactBinding>(), homeUniform, awayUniform, profiles, manageHud: false,
+            tackling: setup.FeelConfig?.Tackling);
         _world.SetPlayAction(options.Offense);
         _world.SelectDriven(_focus);
         _audio = new PlayAudio(scene);
+        _world.TackleImpacted = _audio.OnTackleImpact;
         _routePreview = new PlayRoutePreview(scene);
         _defensePreview = new PlayDefensePreview(scene);
         _protectionPreview = new PlayProtectionPreview(scene);

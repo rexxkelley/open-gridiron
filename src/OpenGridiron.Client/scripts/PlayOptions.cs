@@ -337,7 +337,7 @@ internal static class PlayOptionsParser
     /// Prefer the repository's content directory, then the client project's relative copy and finally the
     /// build-staged res://assets/plays fallback. The documented launch runs with the repository as cwd.
     /// </summary>
-    private static string FindPlaysRoot()
+    internal static string FindPlaysRoot()
     {
         string cwd = Path.Combine(Directory.GetCurrentDirectory(), DefaultPlaysRoot);
         if (Directory.Exists(cwd))

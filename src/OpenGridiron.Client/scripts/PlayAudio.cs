@@ -50,6 +50,9 @@ internal sealed class PlayAudio
         TackleWrap,
         BigHitImpact,
         BrokenTackle,
+        PadCrack,
+        BodyFall,
+        TurfSlide,
         FumblePop,
         HandoffPat,
         RefereeWhistle,
@@ -615,6 +618,34 @@ internal sealed class PlayAudio
         }
     }
 
+    /// <summary>
+    /// The physical layers of a tackle: pads when the bodies meet, then every landing and slide as it happens. They
+    /// play over the committed hit cue and are only presentation, so none of them is keyed to a simulation event.
+    /// </summary>
+    public void OnTackleImpact(TackleImpact impact)
+    {
+        (SoundCue cue, float gain, float pitch) = ResolveTackleLayer(impact.Part, impact.Speed);
+        if (_headless || Settings.Muted || !float.IsFinite(impact.Speed))
+        {
+            return;
+        }
+
+        PlayCue(cue, gain, pitch, cooldownSeconds: 0.045);
+    }
+
+    internal static (SoundCue Cue, float Gain, float Pitch) ResolveTackleLayer(TackleImpactPart part, float speed)
+    {
+        float t = Mathf.Clamp(speed / 7f, 0f, 1f);
+        return part switch
+        {
+            TackleImpactPart.Pads => (SoundCue.PadCrack, Mathf.Lerp(0.26f, 0.80f, t), Mathf.Lerp(0.86f, 1.10f, t)),
+            TackleImpactPart.Hip or TackleImpactPart.Shoulder => (SoundCue.BodyFall, Mathf.Lerp(0.30f, 0.74f, t),
+                Mathf.Lerp(1.08f, 0.86f, t)),
+            TackleImpactPart.Slide => (SoundCue.TurfSlide, Mathf.Lerp(0.14f, 0.42f, t), Mathf.Lerp(0.9f, 1.15f, t)),
+            _ => (SoundCue.TurfFootstep, Mathf.Lerp(0.18f, 0.46f, t), part == TackleImpactPart.Knee ? 0.74f : 0.98f)
+        };
+    }
+
     private void DispatchCommittedCue(
         int matchId,
         long tick,
@@ -993,6 +1024,9 @@ internal sealed class PlayAudio
         SoundCue.TackleWrap => BuildTackleWrap(),
         SoundCue.BigHitImpact => BuildBigHitImpact(),
         SoundCue.BrokenTackle => BuildBrokenTackle(),
+        SoundCue.PadCrack => BuildPadCrack(),
+        SoundCue.BodyFall => BuildBodyFall(),
+        SoundCue.TurfSlide => BuildTurfSlide(),
         SoundCue.FumblePop => BuildFumblePop(),
         SoundCue.HandoffPat => BuildHandoffPat(),
         SoundCue.RefereeWhistle => BuildRefereeWhistle(),
@@ -1240,6 +1274,46 @@ internal sealed class PlayAudio
             lp += (raw - lp) * 0.34f;
             float surge = MathF.Sin(Mathf.Tau * Mathf.Lerp(160f, 320f, progress) * t) * 0.52f;
             return (surge + lp * 0.55f) * env;
+        });
+    }
+
+    private static AudioStreamWav BuildPadCrack()
+    {
+        float lp = 0f;
+        return Synthesize(0.095f, 0xA1Bu, (float t, float dur, ref uint rng) =>
+        {
+            _ = dur;
+            float raw = NextNoise(ref rng);
+            lp += (raw - lp) * 0.52f;
+            float shell = MathF.Sin(Mathf.Tau * Mathf.Lerp(610f, 330f, MathF.Min(1f, t / 0.03f)) * t) * MathF.Exp(-t * 78f) * 0.42f;
+            return shell + (raw - lp) * MathF.Exp(-t * 150f) * 0.50f + lp * MathF.Exp(-t * 58f) * 0.44f;
+        });
+    }
+
+    private static AudioStreamWav BuildBodyFall()
+    {
+        float lp = 0f;
+        return Synthesize(0.21f, 0xA2Cu, (float t, float dur, ref uint rng) =>
+        {
+            _ = dur;
+            float env = MathF.Exp(-t * 21f) * SmoothAttack(t, 0.004f);
+            float raw = NextNoise(ref rng);
+            lp += (raw - lp) * 0.12f;
+            float thud = MathF.Sin(Mathf.Tau * Mathf.Lerp(82f, 40f, MathF.Min(1f, t / 0.08f)) * t) * 0.80f;
+            return thud * env + lp * MathF.Exp(-t * 15f) * 0.60f;
+        });
+    }
+
+    private static AudioStreamWav BuildTurfSlide()
+    {
+        float lp = 0f;
+        float slow = 0f;
+        return Synthesize(0.34f, 0xA3Du, (float t, float dur, ref uint rng) =>
+        {
+            float raw = NextNoise(ref rng);
+            lp += (raw - lp) * 0.42f;
+            slow += (raw - slow) * 0.05f;
+            return (lp - slow) * SmoothAttack(t, 0.03f) * MathF.Pow(MathF.Max(0f, 1f - t / dur), 1.6f) * 0.62f;
         });
     }
 

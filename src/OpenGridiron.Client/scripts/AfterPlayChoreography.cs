@@ -73,6 +73,8 @@ internal sealed class AfterPlayChoreography
     public const float MaxSettleSeconds = 2.9f;
     public const float MaxTouchdownSeconds = 5.5f;
     public const float MaxCoastSeconds = 1.8f;
+    private const float RiseSpacingMeters = 0.75f;
+    private const float MaxRestingOffsetMeters = 4.2f;
     private const float AverageCoastDeceleration = 4.8f;
     private const float MinimumCoastSeconds = 0.45f;
     private const float WalkRampSeconds = 0.55f;
@@ -214,14 +216,36 @@ internal sealed class AfterPlayChoreography
         }
 
         track.BodyAnchored = true;
-        FieldVector clamped = offsetMeters.Length() > 2.5f ? FieldVector.Normalize(offsetMeters) * 2.5f : offsetMeters;
+        // A tackler reaches the carrier from up to an attempt's length away and then rides him down.
+        FieldVector clamped = offsetMeters.Length() > MaxRestingOffsetMeters
+            ? FieldVector.Normalize(offsetMeters) * MaxRestingOffsetMeters : offsetMeters;
         track.Anchor += new FieldPoint(clamped, 0);
+        foreach (Track other in _tracks)
+        {
+            if (other != track && other.BodyAnchored && ElapsedSeconds < other.MoveAt)
+            {
+                track.RiseStep += StepClear(Flat(track.StopPoint), Flat(other.StopPoint));
+            }
+        }
+
         if (headingRadians is { } heading && double.IsFinite(heading))
         {
             track.GroundHeading = FieldCoordinates.NormalizeHeadingRadians(heading);
         }
 
         track.FinalizeWalk();
+    }
+
+    /// <summary>
+    /// The short sidestep that keeps a man from standing up inside another who rose from the same spot; zero when
+    /// they already have room.
+    /// </summary>
+    internal static FieldVector StepClear(FieldVector at, FieldVector other)
+    {
+        FieldVector away = at - other;
+        float distance = away.Length();
+        return distance >= RiseSpacingMeters ? default
+            : (distance > 0.05f ? away / distance : new FieldVector(0, 1)) * (RiseSpacingMeters - distance);
     }
 
     public bool IsGrounded(PlayerId player) =>
@@ -532,7 +556,8 @@ internal sealed class AfterPlayChoreography
             float hash = Hash01(setup.Seed, track.Whistle.PlayerId.Value, 2);
             float stagger = MathF.Min(0.28f, i * 0.10f + 0.06f * hash);
             float minAfterCoast = track.CoastSeconds > 0 ? track.CoastSeconds + 0.20f : 0f;
-            track.GetUpAt = MathF.Max(0.86f + stagger, minAfterCoast);
+            // The physical fall and the roll out of the pile are over by now; nobody starts up in the middle of them.
+            track.GetUpAt = MathF.Max(1.12f + stagger, minAfterCoast);
             maxNonCarrierGetUp = MathF.Max(maxNonCarrierGetUp, track.GetUpAt);
         }
 
@@ -542,7 +567,7 @@ internal sealed class AfterPlayChoreography
             float hash = Hash01(setup.Seed, carrierTrack.Whistle.PlayerId.Value, 2);
             float minAfterCoast = carrierTrack.CoastSeconds > 0 ? carrierTrack.CoastSeconds + 0.25f : 0f;
             float afterTacklers = maxNonCarrierGetUp > 0 ? maxNonCarrierGetUp + 0.10f : 1.18f;
-            carrierTrack.GetUpAt = MathF.Min(1.48f, MathF.Max(1.20f + 0.24f * hash, MathF.Max(minAfterCoast, afterTacklers)));
+            carrierTrack.GetUpAt = MathF.Min(1.48f, MathF.Max(1.32f + 0.16f * hash, MathF.Max(minAfterCoast, afterTacklers)));
         }
     }
 
@@ -866,6 +891,7 @@ internal sealed class AfterPlayChoreography
         public double GroundHeading = whistle.HeadingRadians;
         public float GetUpAt = -1;
         public bool BodyAnchored;
+        public FieldVector RiseStep;
         public float MoveAt;
         public FieldPoint Target;
         public float WalkSpeed = 1.4f;
@@ -880,7 +906,7 @@ internal sealed class AfterPlayChoreography
         private float _cruiseSeconds;
         private double _walkHeading;
 
-        public FieldPoint StopPoint => Anchor + new FieldPoint(V0 * (CoastSeconds * 0.5f), 0);
+        public FieldPoint StopPoint => Anchor + new FieldPoint(V0 * (CoastSeconds * 0.5f) + RiseStep, 0);
 
         private double RestHeading => GetUpAt >= 0 ? GroundHeading : CoastHeading;
 
@@ -934,7 +960,8 @@ internal sealed class AfterPlayChoreography
             }
             else if (GetUpAt >= 0 && t < MoveAt)
             {
-                position = StopPoint;
+                // The sidestep out of a pile belongs to the rise, not to the body on the turf.
+                position = StopPoint - new FieldPoint(RiseStep * (1 - SmoothStep((t - GetUpAt) / GetUpSeconds)), 0);
                 heading = GroundHeading;
             }
             else if (t < CoastSeconds)

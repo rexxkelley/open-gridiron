@@ -9,7 +9,7 @@ namespace OpenGridiron.Client;
 /// Presentation-only clip selection from committed contact facts. Every function reads the snapshot or the
 /// ordered event that already committed; no clip, marker or approach estimate feeds back into the simulation.
 /// </summary>
-internal static class ContactAnimationPlan
+internal static partial class ContactAnimationPlan
 {
     public const string TackleWrap = "TackleWrap";
     public const string TackleDive = "TackleDive";
@@ -81,13 +81,13 @@ internal static class ContactAnimationPlan
 
     public static readonly string[] AllClips =
     [
-        TackleWrap, TackleDive, TackleDrive, TackleMiss, WrapDriveFinish, WrapDrivenDown, WrapDrivenDownRight, Stumble, BrokenTackle,
+        TackleMiss, WrapDriveFinish, WrapDrivenDown, WrapDrivenDownRight, Stumble, BrokenTackle,
         FallForward, Grounded, GetUp, OffensiveLineStance,
         DefensiveLineStance, BlockEngage, BlockDrive, BullRush, BullRushDrive, BlockShed, CatchElevated, PassBreakup,
         CarryProtect, CarrierJukeLeft, CarrierJukeRight, CarrierSpinLeft, CarrierSpinRight, CarrierStiffArm, CarrierTruck,
         CarrierDive, CarrierSlide, CarrierSlideDown, ReceiverStance, BackStance, TightEndStance, LinebackerStance,
         CornerbackStance, SafetyStance, KickerReady, PunterReady, HolderKneel, HolderPlace, SnapperStance, LongSnap,
-        CelebrateScore, CelebrateTeam, Dejected
+        CelebrateScore, CelebrateTeam, Dejected, .. TackleLibrary.Clips
     ];
 
     /// <summary>Held, breathing loops: position stances, special-teams stances and the dejected reaction.</summary>

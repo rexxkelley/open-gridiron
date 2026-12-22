@@ -80,6 +80,12 @@ public sealed partial class MainMenuRouter : Node3D
             return;
         }
 
+        if (args.Contains("--tackle-check", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(RunTackleChecks));
+            return;
+        }
+
         if (args.Contains("--limb-check", StringComparer.Ordinal))
         {
             CallDeferred(nameof(RunLimbChecks));
@@ -113,6 +119,12 @@ public sealed partial class MainMenuRouter : Node3D
         if (args.Contains("--animation-review", StringComparer.Ordinal))
         {
             CallDeferred(nameof(LaunchAnimationReview));
+            return;
+        }
+
+        if (args.Contains("--tackle-lab", StringComparer.Ordinal))
+        {
+            CallDeferred(nameof(LaunchTackleLab));
             return;
         }
 
@@ -329,6 +341,12 @@ public sealed partial class MainMenuRouter : Node3D
     private void LaunchAnimationReview()
     {
         GetTree().Root.AddChild(new AnimationReview { Name = "AnimationReview" });
+        QueueFree();
+    }
+
+    private void LaunchTackleLab()
+    {
+        GetTree().Root.AddChild(new TackleLab { Name = "TackleLab" });
         QueueFree();
     }
 
@@ -970,6 +988,20 @@ public sealed partial class MainMenuRouter : Node3D
         try
         {
             PreSnapTransitionChecks.Run(this);
+            GetTree().Quit(0);
+        }
+        catch (Exception error)
+        {
+            GD.PushError(error.ToString());
+            GetTree().Quit(1);
+        }
+    }
+
+    private void RunTackleChecks()
+    {
+        try
+        {
+            TackleChecks.Run(this);
             GetTree().Quit(0);
         }
         catch (Exception error)

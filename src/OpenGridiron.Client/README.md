@@ -14,6 +14,8 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --exhibition-check
 & $godot --headless --path src/OpenGridiron.Client -- --after-play-check
 & $godot --headless --path src/OpenGridiron.Client -- --limb-check
+& $godot --headless --path src/OpenGridiron.Client -- --tackle-check
+& $godot --path src/OpenGridiron.Client -- --tackle-lab
 & $godot --headless --path src/OpenGridiron.Client -- --presnap-check
 & $godot --headless --path src/OpenGridiron.Client -- --special-teams-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
@@ -121,10 +123,10 @@ possessed ball and blocks otherwise.
 
 ### Contact-aware animation
 
-Clips are selected only after the authority commits the matching fact. A hit on
-`TackleAttempted` starts `TackleWrap` or `TackleDive`; the cosmetic choice uses the committed
-tackler/carrier geometry (a tackler ahead of the carrier reads as a wrap, a side or trailing
-approach reads as a dive) and never feeds back into the simulation. Event clips seek to the
+Clips are selected only after the authority commits the matching fact. Tackles, wraps, breaks and
+falls are one physical interaction that starts on `TackleAttempted`; see
+[M7 tackling](../../docs/milestones/M7-tackling.md) for the techniques, tuning and the
+`--tackle-lab` scene. None of it feeds back into the simulation. Event clips seek to the
 authored contact marker: `TackleWrap` 0.25 s, `TackleDive` 0.483 s, `BlockEngage` 0.25 s,
 `BullRush` 0.317 s, `BlockShed` 0.483 s, `CatchElevated` 0.483 s and `PassBreakup` 0.45 s.
 Sustained engagement clips replay while the engagement holds; their playback slows to 0.92/0.85
@@ -133,10 +135,12 @@ suggested range.
 
 | Committed fact | Clip |
 |---|---|
-| `TackleAttempted` | `TackleWrap` or `TackleDive` |
+| `TackleAttempted` | One of nine strikes chosen from geometry, momentum and build, `TackleWrap` or `TackleDive` when the asset lacks it |
+| `TackleMissed` | One of five misses, `TackleMiss` as the fallback |
 | Carrier balance below 0.5 (no other event clip active) | `Stumble` |
-| `TackleBroken` | `BrokenTackle` |
-| `CarrierDowned` or `ContactStatus.Downed` | `FallForward`, then the `Grounded` loop; `GetUp` on a downed-to-standing transition |
+| `TackleBroken` | An escape matched to the tackle he beat, `BrokenTackle` as the fallback |
+| `CarrierDowned` | The live tackle becomes a paired finish and a physical fall, then the get-up that fits how he lies |
+| `ContactStatus.Downed` without a tackle | `FallForward`, then the `Grounded` loop; `GetUp` on a downed-to-standing transition |
 | Line-battle set, slow movement, no engagement | `OLStance` for blockers, `DLStance` for rushers |
 | `ContactEngaged` | `BlockEngage` for the blocker, `BullRush` for the defender |
 | Sustained engagement | `BlockDrive` for the blocker, `BullRush` for the defender |

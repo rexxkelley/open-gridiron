@@ -65,6 +65,9 @@ public sealed record GameplayFeelConfig
     public float PlayerShoulderPads { get; init; }
     public float PlayerBuildVariety { get; init; } = 1f;
 
+    /// <summary>Feel of tackles, wraps and falls (presentation only).</summary>
+    public TackleTuning Tackling { get; init; } = TackleTuning.Default;
+
     /// <summary>Reads a JSON object with optional overrides. Missing members keep their defaults.</summary>
     public static GameplayFeelConfig Load(string path)
     {
@@ -105,6 +108,8 @@ public sealed record GameplayFeelConfig
         InRange(PlayerBuildVariety, 0, 1, nameof(PlayerBuildVariety));
         InRange(SfxVolume, 0, 1, nameof(SfxVolume));
         InRange(HapticsIntensity, 0, 1, nameof(HapticsIntensity));
+        ArgumentNullException.ThrowIfNull(Tackling);
+        Tackling.Validate();
         return this;
     }
 

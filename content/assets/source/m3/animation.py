@@ -20,61 +20,23 @@ import sys
 import bpy
 from mathutils import Quaternion, Vector
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from action_curves import sample, smooth_band
 from action_limbs import (HIP_ROLL_LIMIT, KNEE_CLEARANCE, KNEE_LOOKAHEAD, SHOULDER_ROLL_LIMIT, arm_rotations,
                           clear_turf, hinge_rotations, neutral_bend, roll_plane, steady_pole, track_direction)
+from poses import ground_pose, mirrored, pose
+import tackles
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",
            "HandSocket.L", "HandSocket.R")
 FPS = 60
 
-DEFAULT_POSE = {
-    "pelvis": (0.012, 0.0, -0.107),
-    "pelvis_pitch": 0.0,
-    "pelvis_bank": 0.0,
-    "pelvis_yaw": 0.0,
-    "chest_pitch": 12.0,
-    "chest_bank": 0.0,
-    "chest_yaw": 0.0,
-    "head_pitch": 0.0,
-    "head_bank": 0.0,
-    "head_yaw": 0.0,
-    "turn": 0.0,
-    "foot_L": (0.195, -0.064, 0.0, 0.0),
-    "foot_R": (-0.195, 0.064, 0.0, 0.0),
-    "foot_yaw": (0.0, 0.0),
-    "hand_L": (0.058, -0.228, 1.232),
-    "hand_R": (-0.058, -0.162, 1.242),
-    "elbows": ((.38, -.12, -.92), (-.38, -.12, -.92)),
-    "palms": ((-.84, -.30, -.45), (.85, -.29, -.43)),
-    "right_tuck": 0.0,
-    # Knees bend toward this armature-space direction, within the hip's
-    # rotation range.  Upright poses bend forward; prone poses point the knees
-    # at the turf the way the pelvis faces, and supine poses lift them.
-    "knee_pole": (0.0, -1.0, 0.0),
-}
-
 # frames = sampled intervals; the action spans frames 1..frames+1.  Phase
 # markers are 1-based frame indices at 60 FPS.  Durations exclude the duplicated
 # end sample and equal frames / FPS.
 CLIPS = {
-    "TackleWrap": {
-        "frames": 48, "loop": False,
-        "phases": {"Engage": 7, "Impact": 16, "Settle": 40},
-        "speed": 1.0, "blend_in": 0.10, "blend_out": 0.20,
-    },
-    "TackleDive": {
-        "frames": 60, "loop": False,
-        "phases": {"Engage": 10, "Impact": 30, "Settle": 54},
-        "speed": 1.0, "blend_in": 0.10, "blend_out": 0.25,
-    },
-    "TackleDrive": {
-        "frames": 48, "loop": False,
-        "phases": {"Engage": 7, "Impact": 16, "Settle": 40},
-        "speed": 1.0, "blend_in": 0.08, "blend_out": 0.15,
-    },
     "TackleMiss": {
         "frames": 34, "loop": False,
         "phases": {"Reach": 11, "Recover": 26},
@@ -225,13 +187,9 @@ CLIPS = {
     "CelebrateScore": {"frames": 138, "loop": False, "phases": {"Leap": 26, "Land": 60, "Flex": 95}},
     "CelebrateTeam": {"frames": 108, "loop": False, "phases": {"Hop": 29, "Pump": 70}},
     "Dejected": {"frames": 180, "loop": True, "phases": {"Set": 1}},
+    # Strikes, paired finishes, misses, escapes and rises live in tackles.py.
+    **tackles.CLIPS,
 }
-
-
-def pose(**overrides):
-    values = dict(DEFAULT_POSE)
-    values.update(overrides)
-    return values
 
 
 def pitch(degrees):
@@ -402,14 +360,15 @@ def apply_pose(rig, boot_vertices, values, bend_history, fit_limbs):
         hand = Vector(values[f"hand_{side}"])
         elbow = Vector(values["elbows"][index])
         palm = Vector(values["palms"][index])
-        tuck = values["right_tuck"] if side == "R" else 0
+        tuck = values["right_tuck" if side == "R" else "left_tuck"]
         if tuck:
+            inward = 1 if side == "R" else -1
             chest = rig.pose.bones["Chest"]
             chest_rotation = chest.matrix.to_quaternion() @ chest.bone.matrix_local.to_quaternion().inverted()
-            shoulder = rig.pose.bones["UpperArm.R"].head
-            hand = hand.lerp(shoulder + chest_rotation @ Vector((.061, -.239, -.238)), tuck)
-            elbow = elbow.lerp(chest_rotation @ Vector((-.32, .29, -.91)), tuck)
-            palm = palm.lerp(chest_rotation @ Vector((.82, -.51, -.16)), tuck)
+            shoulder = rig.pose.bones[f"UpperArm.{side}"].head
+            hand = hand.lerp(shoulder + chest_rotation @ Vector((inward * .061, -.239, -.238)), tuck)
+            elbow = elbow.lerp(chest_rotation @ Vector((inward * -.32, .29, -.91)), tuck)
+            palm = palm.lerp(chest_rotation @ Vector((inward * .82, -.51, -.16)), tuck)
         errors.append(arm(rig, side, floor_clear(hand), bend_history.setdefault(side, {}), elbow, palm, fit_limbs))
     if values["turn"]:
         # Turn the solved pose around the stationary ground root. The whole deform
@@ -445,19 +404,6 @@ def carry_ready():
                 hand_L=(.100, -.260, 1.180), hand_R=(-.160, -.150, 1.110))
 
 
-def ground_pose(breath=0.0):
-    return pose(pelvis=(.004, -.359, -.846 + .006 * breath),
-                pelvis_pitch=78, pelvis_bank=0, pelvis_yaw=2,
-                chest_pitch=86 + 1.6 * breath, chest_bank=1.5, chest_yaw=-3,
-                head_pitch=69, head_bank=12, head_yaw=38 + 3 * breath,
-                foot_L=(.16, .578, .006, 169), foot_R=(-.17, .578, .004, 173),
-                hand_L=(.348, -.991, .212 + .008 * breath),
-                hand_R=(-.298, -.956, .228 + .008 * breath),
-                elbows=((.73, .15, .67), (-.73, .15, .67)),
-                palms=((-.18, -.06, -.98), (.18, -.06, -.98)),
-                knee_pole=(0, -.21, -.98))
-
-
 def ol_pose(sway=0.0):
     # Wide, deep athletic 2-point offensive line stance: hips sunk, flat back, level eyes across LOS, hands loaded.
     return pose(pelvis=(.008 + .010 * sway, .035, -.335 + .008 * sway),
@@ -478,80 +424,6 @@ def dl_pose(sway=0.0):
                 foot_L=(.280, -.260, 0, -4), foot_R=(-.280, .290, 0, 18),
                 hand_L=(.275 + .008 * sway, -.260, .640 + .008 * sway),
                 hand_R=(-.205, -.445, .240))
-
-
-def tackle_wrap():
-    # Explosive low pad-level lunge with tucked elbows wrapping tightly around the waist.
-    return [
-        (0.0, pose(pelvis=(.010, -.015, -.190), pelvis_pitch=8, chest_pitch=24, head_pitch=2,
-                   foot_L=(.230, -.160, 0, -4), foot_R=(-.230, .180, 0, 10),
-                   foot_yaw=(10, -8),
-                   hand_L=(.240, -.360, 1.110), hand_R=(-.240, -.360, 1.110))),
-        (0.125, pose(pelvis=(.010, -.055, -.255), pelvis_pitch=16, chest_pitch=36, head_pitch=3,
-                     foot_L=(.240, -.220, 0, -4), foot_R=(-.235, .240, .030, 18),
-                     foot_yaw=(11, -8), hand_L=(.31, -.56, 1.04), hand_R=(-.31, -.56, 1.04),
-                     elbows=((.58, -.23, -.73), (-.58, -.23, -.73)))),
-        (0.3125, pose(pelvis=(.015, -.085, -.285), pelvis_pitch=20, chest_pitch=42, chest_yaw=6, head_pitch=4,
-                      foot_L=(.240, -.250, 0, 0), foot_R=(-.235, .260, .050, 24),
-                      foot_yaw=(11, -8), hand_L=(.095, -.510, 1.020), hand_R=(-.095, -.510, 1.020),
-                      elbows=((.45, -.26, -.84), (-.45, -.26, -.84)))),
-        (0.60, pose(pelvis=(.028, -.070, -.295), pelvis_pitch=18, chest_pitch=40, chest_yaw=8, head_pitch=4,
-                    foot_L=(.250, -.260, 0, 0), foot_R=(-.240, .220, .040, 18),
-                    foot_yaw=(11, -9), hand_L=(.084, -.50, 1.010), hand_R=(-.084, -.50, 1.010))),
-        (0.8125, pose(pelvis=(.024, -.045, -.245), pelvis_pitch=12, chest_pitch=32, chest_yaw=4, head_pitch=3,
-                      foot_L=(.230, -.190, 0, 0), foot_R=(-.230, .180, 0, 8),
-                      hand_L=(.085, -.410, 1.060), hand_R=(-.085, -.410, 1.060))),
-        (1.0, pose(pelvis=(.016, -.025, -.195), pelvis_pitch=6, chest_pitch=24, head_pitch=2,
-                   foot_L=(.215, -.140, 0, 0), foot_R=(-.215, .140, 0, 4),
-                   hand_L=(.120, -.360, 1.120), hand_R=(-.120, -.360, 1.120))),
-    ]
-
-
-def tackle_dive():
-    return [
-        (0.0, ready()),
-        (0.15, pose(pelvis=(.010, .030, -.240), chest_pitch=20, head_pitch=-4,
-                    foot_L=(.200, -.080, 0, 0), foot_R=(-.200, .080, 0, 0),
-                    foot_yaw=(9, -8), hand_L=(.276, -.217, 1.12), hand_R=(-.275, -.217, 1.12))),
-        (0.27, pose(pelvis=(.005, -.100, -.120), pelvis_pitch=12, chest_pitch=30, head_pitch=-4,
-                    foot_L=(.200, -.050, .100, 10), foot_R=(-.200, .050, .100, 10),
-                    hand_L=(.285, -.535, 1.16), hand_R=(-.285, -.535, 1.16),
-                    elbows=((.65, -.26, -.68), (-.65, -.26, -.68)))),
-        (0.40, pose(pelvis=(.000, -.300, -.300), pelvis_pitch=35, chest_pitch=55, head_pitch=20,
-                    foot_L=(.166, .42, .322, 104), foot_R=(-.167, .50, .274, 113),
-                    hand_L=(.31, -.942, .825), hand_R=(-.31, -.925, .80),
-                    elbows=((.63, -.49, -.53), (-.63, -.49, -.53)),
-                    knee_pole=(0, -.82, -.57))),
-        (0.483, pose(pelvis=(.000, -.320, -.575), pelvis_pitch=65, chest_pitch=80, head_pitch=45,
-                     foot_L=(.156, .422, .145, 133), foot_R=(-.153, .470, .123, 141),
-                     hand_L=(.281, -1.15, .48), hand_R=(-.273, -1.16, .47),
-                     elbows=((.67, -.51, -.38), (-.67, -.51, -.38)),
-                     palms=((-.76, -.04, -.65), (.76, -.04, -.65)),
-                     knee_pole=(0, -.42, -.91))),
-        (0.70, dict(ground_pose(), pelvis=(.004, -.346, -.793), head_yaw=24,
-                    hand_L=(.346, -1.025, .229), hand_R=(-.306, -1.020, .238))),
-        (1.0, ground_pose()),
-    ]
-
-
-def tackle_drive():
-    return [
-        (0, pose(pelvis=(-.030, .010, -.180), chest_pitch=22, chest_yaw=-18,
-                 foot_L=(.220, .070, .03, 4), foot_R=(-.245, .090, 0, 8),
-                 hand_L=(.260, -.200, 1.19), hand_R=(-.245, -.310, 1.12))),
-        (.125, pose(pelvis=(-.040, -.032, -.310), pelvis_pitch=24, chest_pitch=43, chest_yaw=-21,
-                    foot_L=(.230, -.210, .06, -8), foot_R=(-.245, .175, 0, 20),
-                    foot_yaw=(11, -12), hand_L=(.32, -.440, .99), hand_R=(-.305, -.441, 1.03))),
-        (.3125, pose(pelvis=(.043, -.151, -.355), pelvis_pitch=31, chest_pitch=52,
-                     chest_bank=10, chest_yaw=20, head_pitch=12,
-                     foot_L=(.245, -.340, 0, 1), foot_R=(-.225, .205, .025, 29),
-                     foot_yaw=(12, -11), hand_L=(.133, -.659, .962), hand_R=(-.272, -.716, .962),
-                     elbows=((.61, -.31, -.72), (-.46, -.23, -.86)))),
-        (.60, pose(pelvis=(.030, -.103, -.311), pelvis_pitch=24, chest_pitch=43, chest_yaw=10,
-                   foot_L=(.245, -.340, 0, 5), foot_R=(-.220, -.100, .11, 21),
-                   foot_yaw=(12, -8), hand_L=(.093, -.526, 1.03), hand_R=(-.145, -.498, 1.01))),
-        (1, tackle_wrap()[-1][1]),
-    ]
 
 
 def tackle_miss():
@@ -637,22 +509,7 @@ def wrap_driven_down():
 
 
 def wrap_driven_down_right():
-    keys = []
-    for time, left in wrap_driven_down():
-        right = left.copy()
-        for body in ("pelvis", "chest", "head"):
-            for angle in ("bank", "yaw"):
-                key = f"{body}_{angle}"
-                right[key] = -left[key]
-        for key in ("pelvis", "knee_pole"):
-            x, y, z = left[key]
-            right[key] = (-x, y, z)
-        for limb in ("foot", "hand"):
-            for side, opposite in (("L", "R"), ("R", "L")):
-                x, *rest = left[f"{limb}_{opposite}"]
-                right[f"{limb}_{side}"] = (-x, *rest)
-        keys.append((time, right))
-    return keys
+    return mirrored(wrap_driven_down())
 
 
 def stumble():
@@ -1527,9 +1384,6 @@ def dejected():
 
 
 KEYS = {
-    "TackleWrap": tackle_wrap,
-    "TackleDive": tackle_dive,
-    "TackleDrive": tackle_drive,
     "TackleMiss": tackle_miss,
     "WrapDriveFinish": wrap_drive_finish,
     "WrapDrivenDown": wrap_driven_down,
@@ -1573,6 +1427,8 @@ KEYS = {
     "CelebrateScore": celebrate_score,
     "CelebrateTeam": celebrate_team,
     "Dejected": dejected,
+    "CarrierStiffArmRight": lambda: mirrored(carrier_stiff_arm()),
+    **tackles.KEYS,
 }
 
 
@@ -1580,7 +1436,8 @@ def bake_action(rig, boot_vertices, name):
     spec = CLIPS[name]
     frame_count, cyclic = spec["frames"], spec["loop"]
     keys = KEYS[name]()
-    fit_limbs = name.startswith(("Carrier", "Tackle")) or name in ("Grounded", "FallForward", "GetUp")
+    fit_limbs = (name in tackles.CLIPS or name.startswith(("Carrier", "Tackle")) or
+                 name in ("Grounded", "FallForward", "GetUp"))
     action = bpy.data.actions.new(name)
     action.use_fake_user = True
     action.use_cyclic = cyclic
@@ -1623,6 +1480,6 @@ def animate(rig, boot_vertices):
     errors = {}
     for name in CLIPS:
         errors[name] = bake_action(rig, boot_vertices, name)
-    rig.animation_data.action = bpy.data.actions["TackleWrap"]
+    rig.animation_data.action = bpy.data.actions[next(iter(CLIPS))]
     bpy.context.scene.frame_set(1)
     return errors

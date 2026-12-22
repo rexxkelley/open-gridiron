@@ -301,7 +301,8 @@ internal sealed class PassingBallVisual
             bool locomoting = LocomotionPlayback.IsLocomotion(clip) ||
                 clip is "CatchRun" or "CatchHigh" or "CatchLow" or "CatchElevated";
             // Under contact (wrapped, protecting, stumbling) the carrier keeps the tuck and covers the nose.
-            hands.SetBallGrip(clip is ContactAnimationPlan.CarryProtect or ContactAnimationPlan.Stumble ? BallGrip.Cover
+            hands.SetBallGrip(clip is ContactAnimationPlan.CarryProtect or ContactAnimationPlan.Stumble ||
+                hands.Bracing && LocomotionPlayback.IsLocomotion(clip) ? BallGrip.Cover
                 : !locomoting ? BallGrip.AuthoredTuck
                 : hands.Passer && PocketGait(clip) ? BallGrip.Pocket
                 : BallGrip.Carry);

@@ -67,6 +67,8 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     public Skeleton3D Skeleton => _skeleton;
     public bool LeftTuck { get; set; }
     public bool InPhysicsTackle { get; set; }
+    /// <summary>A hit is about to land on this runner: the free hand comes across to the ball.</summary>
+    public bool Bracing { get; set; }
 
     /// <summary>The quarterback carries a possessed ball in the two-hand pocket hold at walking speeds.</summary>
     public bool Passer { get; set; }

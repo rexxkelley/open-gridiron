@@ -172,7 +172,7 @@ internal static class AfterPlayChecks
                 {
                     if (controller.ActivePlayActorsForCheck.TryGetValue(id, out ContactActor? actor) && !actor.OnGround)
                     {
-                        Require(actor.LastStartedClip == ContactAnimationPlan.GetUp || !actor.HasRig,
+                        Require(ContactAnimationPlan.IsGetUp(actor.LastStartedClip) || !actor.HasRig,
                             $"Tackled P{id.Value} must rise through the get-up clip, found {actor.LastStartedClip ?? "none"}.");
                         rose++;
                         tackled.Remove(id);
@@ -193,8 +193,8 @@ internal static class AfterPlayChecks
             foreach ((PlayerId id, ContactActor actor) in current)
             {
                 Vector3 at = actor.Root.GlobalPosition with { Y = 0 };
-                if (!rebuilt && actor.LastStartedClip == ContactAnimationPlan.GetUp &&
-                    clips.GetValueOrDefault(id) != ContactAnimationPlan.GetUp)
+                if (!rebuilt && ContactAnimationPlan.IsGetUp(actor.LastStartedClip) &&
+                    !ContactAnimationPlan.IsGetUp(clips.GetValueOrDefault(id)))
                 {
                     // The get-up re-roots the actor under the body the tackle left on the turf; the body stays put.
                     anchored++;
@@ -1177,7 +1177,7 @@ internal static class AfterPlayChecks
                     Vector3 expected = restingOffsets[id];
                     Require(step.DistanceTo(expected) < 0.05f && actor.ContactVisualTransform == Transform3D.Identity,
                         $"P{id.Value} must rise where his body lies (root step {step}, resting offset {expected}).");
-                    Require(actor.LastStartedClip == ContactAnimationPlan.GetUp || !actor.HasRig,
+                    Require(ContactAnimationPlan.IsGetUp(actor.LastStartedClip) || !actor.HasRig,
                         $"P{id.Value} must play the get-up clip, found {actor.LastStartedClip ?? "none"}.");
                     rose++;
                     lastSpeed[id] = 0;

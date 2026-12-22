@@ -5,12 +5,12 @@ using Godot;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// World-space 17-landmark anatomical snapshot produced by <see cref="TackleFollowThrough"/> for one participant.
+/// World-space 18-landmark anatomical snapshot produced by <see cref="TackleFollowThrough"/> for one participant.
 /// All coordinates are in Godot world space (+Y up, Y=0 turf).
 /// </summary>
 internal readonly struct TackleBodyPose
 {
-    public const int LandmarkCount = 17;
+    public const int LandmarkCount = 18;
 
     public readonly Vector3 Pelvis;
     public readonly Vector3 HipL;
@@ -31,12 +31,15 @@ internal readonly struct TackleBodyPose
     public readonly Vector3 WristR;
     public readonly Vector3 TorsoForward;
 
+    /// <summary>The joint between the pelvis and the rib cage, where the back bends.</summary>
+    public readonly Vector3 Spine;
+
     public TackleBodyPose(
         Vector3 pelvis, Vector3 hipL, Vector3 hipR,
         Vector3 chest, Vector3 shoulderL, Vector3 shoulderR, Vector3 head,
         Vector3 kneeL, Vector3 kneeR, Vector3 ankleL, Vector3 ankleR, Vector3 toeL, Vector3 toeR,
         Vector3 elbowL, Vector3 elbowR, Vector3 wristL, Vector3 wristR,
-        Vector3 torsoForward)
+        Vector3 torsoForward, Vector3? spine = null)
     {
         Pelvis = pelvis;
         HipL = hipL;
@@ -56,13 +59,26 @@ internal readonly struct TackleBodyPose
         WristL = wristL;
         WristR = wristR;
         TorsoForward = torsoForward;
+        Spine = spine ?? pelvis.Lerp(chest, 0.34f);
     }
 
-    public Vector3 PelvisUp => (Chest - Pelvis).Normalized();
+    /// <summary>Landmarks in solver order (see <see cref="TackleFollowThrough"/>).</summary>
+    public static TackleBodyPose From(Vector3[] p, Vector3 torsoForward) => new(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7],
+        p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15], p[16], torsoForward, p[17]);
+
+    public void CopyTo(Vector3[] p)
+    {
+        (p[0], p[1], p[2], p[3], p[4], p[5]) = (Pelvis, HipL, HipR, Chest, ShoulderL, ShoulderR);
+        (p[6], p[7], p[8], p[9], p[10], p[11]) = (Head, KneeL, KneeR, AnkleL, AnkleR, ToeL);
+        (p[12], p[13], p[14], p[15], p[16], p[17]) = (ToeR, ElbowL, ElbowR, WristL, WristR, Spine);
+    }
+
+    public bool IsFinite() => Pelvis.IsFinite() && Chest.IsFinite() && Head.IsFinite() && KneeL.IsFinite() &&
+        KneeR.IsFinite() && AnkleL.IsFinite() && AnkleR.IsFinite() && WristL.IsFinite() && WristR.IsFinite() && Spine.IsFinite();
 }
 
 /// <summary>
-/// Presentation-only <see cref="SkeletonModifier3D"/> that maps a physically simulated 17-landmark articulated
+/// Presentation-only <see cref="SkeletonModifier3D"/> that maps a physically simulated 18-landmark articulated
 /// tackle rig onto the shared PracticeHumanoid <see cref="Skeleton3D"/>. Never writes to authoritative simulation state.
 /// </summary>
 internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
@@ -139,10 +155,31 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
     private Vector3 _footRToeLocal;
     // Head center offset in Head bone rest space.
     private Vector3 _headCenterLocal;
+    private Vector3 _kneeFacingL, _kneeFacingR, _elbowFacingL, _elbowFacingR;
+
+    // No joint turns faster than an athlete can turn it, whatever the solver asks for from one frame to the next.
+    private const float MaximumJointRadiansPerSecond = 20f;
+    private const float HipShare = 0.7f;
+    private const float MaximumHurry = 1.6f;
+    private Quaternion? _turnedHips;
+    private Quaternion _turningHips;
+    private Dictionary<int, Quaternion> _turned = new(16);
+    private Dictionary<int, Quaternion> _turning = new(16);
+    private float _turnStep = float.PositiveInfinity;
 
     private bool _hasPose;
     private TackleBodyPose _pose;
     private float _blendWeight = 1f;
+    private float _jointWeight = 1f;
+    private readonly Vector3[] _clipMarks = new Vector3[TackleBodyPose.LandmarkCount];
+    private readonly Vector3[] _heldMarks = new Vector3[TackleBodyPose.LandmarkCount];
+    private bool _tracking;
+    private TackleBodyPose _drawn;
+    private TackleBodyPose _drawnBefore;
+    private float _drawnSeconds;
+    private int _drawnCount;
+    private Node3D? _ride;
+    private Transform3D _rideInverse;
 
     public Skeleton3D Skeleton => _skeleton;
     public bool IsRagdollActive => Active && _hasPose;
@@ -265,19 +302,28 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         _headRestBasis = headR.Basis.Orthonormalized();
         _headRestFrameInv = MakeFrame((headTip - headR.Origin).Normalized(), shoulderLeft, restForward).Transposed();
 
-        CacheLimbRest(thighLR, shinLR.Origin, restForward, out _thighLRestBasis, out _thighLRestFrameInv);
-        CacheLimbRest(shinLR, footLR.Origin, restForward, out _shinLRestBasis, out _shinLRestFrameInv);
+        // A hinge faces square to its own axis, which on this rig is each bone's local X, not quite the trunk's side.
+        Vector3 kneeL = -thighLR.Basis.Z.Normalized();
+        Vector3 kneeR = -thighRR.Basis.Z.Normalized();
+        Vector3 elbowL = -upperLR.Basis.Z.Normalized();
+        Vector3 elbowR = -upperRR.Basis.Z.Normalized();
+        _kneeFacingL = pelvisR.Basis.Inverse() * kneeL;
+        _kneeFacingR = pelvisR.Basis.Inverse() * kneeR;
+        _elbowFacingL = chestR.Basis.Inverse() * elbowL;
+        _elbowFacingR = chestR.Basis.Inverse() * elbowR;
+        CacheLimbRest(thighLR, shinLR.Origin, kneeL, out _thighLRestBasis, out _thighLRestFrameInv);
+        CacheLimbRest(shinLR, footLR.Origin, kneeL, out _shinLRestBasis, out _shinLRestFrameInv);
         CacheLimbRest(footLR, toeLRest, Vector3.Up, out _footLRestBasis, out _footLRestFrameInv);
 
-        CacheLimbRest(thighRR, shinRR.Origin, restForward, out _thighRRestBasis, out _thighRRestFrameInv);
-        CacheLimbRest(shinRR, footRR.Origin, restForward, out _shinRRestBasis, out _shinRRestFrameInv);
+        CacheLimbRest(thighRR, shinRR.Origin, kneeR, out _thighRRestBasis, out _thighRRestFrameInv);
+        CacheLimbRest(shinRR, footRR.Origin, kneeR, out _shinRRestBasis, out _shinRRestFrameInv);
         CacheLimbRest(footRR, toeRRest, Vector3.Up, out _footRRestBasis, out _footRRestFrameInv);
 
-        CacheLimbRest(upperLR, foreLR.Origin, restForward, out _upperArmLRestBasis, out _upperArmLRestFrameInv);
-        CacheLimbRest(foreLR, handLR.Origin, restForward, out _forearmLRestBasis, out _forearmLRestFrameInv);
+        CacheLimbRest(upperLR, foreLR.Origin, elbowL, out _upperArmLRestBasis, out _upperArmLRestFrameInv);
+        CacheLimbRest(foreLR, handLR.Origin, elbowL, out _forearmLRestBasis, out _forearmLRestFrameInv);
 
-        CacheLimbRest(upperRR, foreRR.Origin, restForward, out _upperArmRRestBasis, out _upperArmRRestFrameInv);
-        CacheLimbRest(foreRR, handRR.Origin, restForward, out _forearmRRestBasis, out _forearmRRestFrameInv);
+        CacheLimbRest(upperRR, foreRR.Origin, elbowR, out _upperArmRRestBasis, out _upperArmRRestFrameInv);
+        CacheLimbRest(foreRR, handRR.Origin, elbowR, out _forearmRRestBasis, out _forearmRRestFrameInv);
 
         _chestRestLocalPos = _skeleton.GetBoneRest(_chest).Origin;
         _headRestLocalPos = _skeleton.GetBoneRest(_head).Origin;
@@ -300,6 +346,9 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         restBasis = boneRest.Basis.Orthonormalized();
         restFrameInv = MakeLimbFrame(primary, refDir).Transposed();
     }
+
+    /// <summary>The body as physics holds it. Outside a skeleton update the bones themselves show the clip underneath.</summary>
+    public TackleBodyPose HeldPose => _pose;
 
     /// <summary>Captures the exact current animated world-space landmarks so ragdoll begins with zero pop.</summary>
     public TackleBodyPose CaptureLivePose()
@@ -328,19 +377,7 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         // Torso forward in world space from shoulder-left cross spine-up.
         Vector3 spineUp = (headG.Origin - chestG.Origin).Normalized();
         Vector3 shoulderLeft = (upperLG.Origin - upperRG.Origin).Normalized();
-        Vector3 torsoFwd = shoulderLeft.Cross(spineUp);
-        if (torsoFwd.LengthSquared() < 0.0001f)
-        {
-            torsoFwd = skelGlobal.Basis.Z.Normalized();
-        }
-        else
-        {
-            torsoFwd = torsoFwd.Normalized();
-            if (torsoFwd.Dot(skelGlobal.Basis.Z) < 0f && spineUp.Y > 0.25f)
-            {
-                torsoFwd = -torsoFwd;
-            }
-        }
+        Vector3 torsoFwd = SafeNorm(shoulderLeft.Cross(spineUp), skelGlobal.Basis.Z.Normalized());
 
         // Chest landmark at neck base (head bone origin) gives the true full spine span from Pelvis -> Neck.
         return new TackleBodyPose(
@@ -361,7 +398,8 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
             elbowR: foreRG.Origin,
             wristL: handLG.Origin,
             wristR: handRG.Origin,
-            torsoForward: torsoFwd);
+            torsoForward: torsoFwd,
+            spine: chestG.Origin);
     }
 
     public void SetRagdollPose(in TackleBodyPose pose, float blendWeight = 1f)
@@ -375,6 +413,41 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         }
     }
 
+    /// <summary>
+    /// Remembers the last two poses as they were really drawn, after every other modifier. A player near the ball is
+    /// tracked so that a tackle starts from what is on screen, with each limb already moving at its own speed.
+    /// </summary>
+    public bool Tracking
+    {
+        get => _tracking;
+        set
+        {
+            if (_tracking != value)
+            {
+                _tracking = value;
+                _drawnCount = 0;
+                Active = value || _hasPose;
+            }
+        }
+    }
+
+    /// <summary>The last drawn pose and, when two are known, the one before it and the seconds between them.</summary>
+    public bool TryDrawnPose(out TackleBodyPose pose, out TackleBodyPose before, out float seconds)
+    {
+        pose = _drawn;
+        before = _drawnBefore;
+        seconds = _drawnCount > 1 ? _drawnSeconds : 0f;
+        return _drawnCount > 0;
+    }
+
+    /// <summary>Carries the held pose along with <paramref name="node"/> while it fades, so a runner who broke free
+    /// does not leave his body behind.</summary>
+    public void RideWith(Node3D? node)
+    {
+        _ride = node;
+        _rideInverse = node?.GlobalTransform.AffineInverse() ?? Transform3D.Identity;
+    }
+
     public void ApplyPoseNow()
     {
         if (!_hasPose || !Active)
@@ -382,6 +455,7 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
             return;
         }
 
+        // A look ahead for whoever reads the bones before the skeleton updates; only a drawn frame counts as a turn.
         ApplyToSkeleton();
     }
 
@@ -394,81 +468,122 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
     public void Deactivate()
     {
         _hasPose = false;
+        _turned.Clear();
+        _turnedHips = null;
         _blendWeight = 0f;
-        Active = false;
+        _ride = null;
+        _drawnCount = 0;
+        Active = _tracking;
     }
 
     public override void _ProcessModificationWithDelta(double delta)
     {
-        if (!_hasPose || !Active || !IsVisibleInTree())
+        if (!Active || !IsVisibleInTree())
         {
             return;
         }
 
-        ApplyToSkeleton();
+        if (_hasPose)
+        {
+            _turnStep = MaximumJointRadiansPerSecond * (float)delta;
+            ApplyToSkeleton();
+            (_turned, _turning) = (_turning, _turned);
+            _turnedHips = _turningHips;
+        }
+
+        if (_tracking && delta > 0)
+        {
+            _drawnBefore = _drawn;
+            _drawn = CaptureLivePose();
+            _drawnSeconds = (float)delta;
+            _drawnCount = Math.Min(2, _drawnCount + 1);
+        }
     }
 
     private void ApplyToSkeleton()
     {
         Transform3D invSkel = _skeleton.GlobalTransform.AffineInverse();
-        Vector3 pelvis = invSkel * _pose.Pelvis;
-        Vector3 hipL = invSkel * _pose.HipL;
-        Vector3 hipR = invSkel * _pose.HipR;
-        Vector3 neck = invSkel * _pose.Chest;
-        Vector3 shoulderL = invSkel * _pose.ShoulderL;
-        Vector3 shoulderR = invSkel * _pose.ShoulderR;
-        Vector3 headCenter = invSkel * _pose.Head;
-        Vector3 kneeL = invSkel * _pose.KneeL;
-        Vector3 kneeR = invSkel * _pose.KneeR;
-        Vector3 ankleL = invSkel * _pose.AnkleL;
-        Vector3 ankleR = invSkel * _pose.AnkleR;
-        Vector3 toeL = invSkel * _pose.ToeL;
-        Vector3 toeR = invSkel * _pose.ToeR;
-        Vector3 elbowL = invSkel * _pose.ElbowL;
-        Vector3 elbowR = invSkel * _pose.ElbowR;
-        Vector3 wristL = invSkel * _pose.WristL;
-        Vector3 wristR = invSkel * _pose.WristR;
-
-        Vector3 chestMid = pelvis.Lerp(neck, 0.34f);
-        Vector3 pelvisUp = SafeNorm(neck - pelvis, Vector3.Up);
-        Vector3 hipLeft = SafeNorm(hipL - hipR, Vector3.Right);
-        Vector3 pelvisFwd = SafeNorm(hipLeft.Cross(pelvisUp), Vector3.Back);
-        if (pelvisFwd.Dot((invSkel.Basis * _pose.TorsoForward).Normalized()) < -0.5f)
+        if (_ride is { } ride && GodotObject.IsInstanceValid(ride))
         {
-            pelvisFwd = -pelvisFwd;
+            invSkel *= ride.GlobalTransform * _rideInverse;
         }
+
+        // Fading out, the body moves in a straight line from where it lay to where the clip has it. Turning each joint
+        // part of the way instead would swing a leg through the ground between two poses that are both above it.
+        TackleBodyPose pose = _pose;
+        _jointWeight = 1f;
+        if (_blendWeight < 0.999f)
+        {
+            CaptureLivePose().CopyTo(_clipMarks);
+            pose.CopyTo(_heldMarks);
+            Transform3D skeleton = _skeleton.GlobalTransform;
+            Transform3D carried = skeleton * invSkel;
+            for (int i = 0; i < _clipMarks.Length; i++)
+            {
+                _clipMarks[i] = _clipMarks[i].Lerp(carried * _heldMarks[i], _blendWeight);
+            }
+
+            pose = TackleBodyPose.From(_clipMarks, pose.TorsoForward);
+            invSkel = skeleton.AffineInverse();
+            _jointWeight = MathF.Min(1f, _blendWeight * 2.5f);
+        }
+
+        Vector3 pelvis = invSkel * pose.Pelvis;
+        Vector3 hipL = invSkel * pose.HipL;
+        Vector3 hipR = invSkel * pose.HipR;
+        Vector3 neck = invSkel * pose.Chest;
+        Vector3 shoulderL = invSkel * pose.ShoulderL;
+        Vector3 shoulderR = invSkel * pose.ShoulderR;
+        Vector3 headCenter = invSkel * pose.Head;
+        Vector3 kneeL = invSkel * pose.KneeL;
+        Vector3 kneeR = invSkel * pose.KneeR;
+        Vector3 ankleL = invSkel * pose.AnkleL;
+        Vector3 ankleR = invSkel * pose.AnkleR;
+        Vector3 toeL = invSkel * pose.ToeL;
+        Vector3 toeR = invSkel * pose.ToeR;
+        Vector3 elbowL = invSkel * pose.ElbowL;
+        Vector3 elbowR = invSkel * pose.ElbowR;
+        Vector3 wristL = invSkel * pose.WristL;
+        Vector3 wristR = invSkel * pose.WristR;
+
+        Vector3 chestMid = invSkel * pose.Spine;
+        Vector3 pelvisUp = SafeNorm(chestMid - pelvis, SafeNorm(neck - pelvis, Vector3.Up));
+        Vector3 hipLeft = SafeNorm(hipL - hipR, Vector3.Right);
+        // Left and up decide forward. The landmarks know their sides, so a body turned right round is never mirrored.
+        Vector3 pelvisFwd = SafeNorm(hipLeft.Cross(pelvisUp), Vector3.Back);
 
         Vector3 shoulderLeft = SafeNorm(shoulderL - shoulderR, hipLeft);
         Vector3 chestUp = SafeNorm(neck - chestMid, pelvisUp);
         Vector3 chestFwd = SafeNorm(shoulderLeft.Cross(chestUp), pelvisFwd);
-        if (chestFwd.Dot(pelvisFwd) < 0f)
-        {
-            chestFwd = -chestFwd;
-        }
 
         // 1. Root stays stationary at origin; Pelvis carries simulated translation + orientation.
         Transform3D rootGlobal = _skeleton.GetBoneGlobalPose(_root);
         Vector3 pelvisLocalPos = rootGlobal.AffineInverse() * pelvis;
-        if (_blendWeight < 0.999f)
-        {
-            pelvisLocalPos = _skeleton.GetBonePosePosition(_pelvis).Lerp(pelvisLocalPos, _blendWeight);
-        }
-
         _skeleton.SetBonePosePosition(_pelvis, pelvisLocalPos);
 
         Basis pelvisGlobal = MakeFrame(pelvisUp, hipLeft, pelvisFwd) * _pelvisRestFrameInv * _pelvisRestBasis;
+        // The hips turn in the world, not against the root: the root may be moved under a body that lies still.
+        Quaternion frame = _skeleton.GlobalBasis.GetRotationQuaternion();
+        Quaternion hips = (frame * pelvisGlobal.GetRotationQuaternion()).Normalized();
+        if (_turnedHips is { } before && before.AngleTo(hips) is var turn && turn > _turnStep * HipShare)
+        {
+            hips = before.Slerp(hips, _turnStep * HipShare / turn).Normalized();
+            pelvisGlobal = new Basis(frame.Inverse() * hips);
+        }
+
+        _turningHips = hips;
         SetGlobalRotation(_pelvis, _root, pelvisGlobal);
 
         // 2. Chest (upper spine & shoulder pads).
         _skeleton.SetBonePosePosition(_chest, _chestRestLocalPos);
         Basis chestGlobal = MakeFrame(chestUp, shoulderLeft, chestFwd) * _chestRestFrameInv * _chestRestBasis;
-        SetGlobalRotation(_chest, _pelvis, chestGlobal);
+        SetGlobalRotation(_chest, _pelvis, chestGlobal, _turnStep);
 
         // 3. Head / Helmet.
         _skeleton.SetBonePosePosition(_head, _headRestLocalPos);
         Vector3 headUp = SafeNorm(headCenter - neck, chestUp);
         Basis headGlobal = MakeFrame(headUp, shoulderLeft, chestFwd) * _headRestFrameInv * _headRestBasis;
-        SetGlobalRotation(_head, _chest, headGlobal);
+        SetGlobalRotation(_head, _chest, headGlobal, _turnStep);
 
         // 4. Legs (twist-free knee-plane alignment).
         ApplyLeg(_thighL, _shinL, _footL, _thighLRestLocalPos, _shinLRestLocalPos, _footLRestLocalPos,
@@ -482,10 +597,10 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
 
         // 5. Arms (twist-free elbow-plane alignment).
         ApplyArm(_upperArmL, _forearmL, _upperArmLRestLocalPos, _forearmLRestLocalPos,
-            shoulderL, elbowL, wristL, chestFwd, shoulderLeft,
+            shoulderL, elbowL, wristL,
             _upperArmLRestBasis, _upperArmLRestFrameInv, _forearmLRestBasis, _forearmLRestFrameInv);
         ApplyArm(_upperArmR, _forearmR, _upperArmRRestLocalPos, _forearmRRestLocalPos,
-            shoulderR, elbowR, wristR, chestFwd, -shoulderLeft,
+            shoulderR, elbowR, wristR,
             _upperArmRRestBasis, _upperArmRRestFrameInv, _forearmRRestBasis, _forearmRRestFrameInv);
         _skeleton.SetBonePoseRotation(_handSocketL, LimitRotation(_handSocketL, _skeleton.GetBonePoseRotation(_handSocketL)));
         _skeleton.SetBonePoseRotation(_handSocketR, LimitRotation(_handSocketR, _skeleton.GetBonePoseRotation(_handSocketR)));
@@ -506,28 +621,22 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         Vector3 shinDir = SafeNorm(ankle - knee, thighDir);
         Vector3 footDir = SafeNorm(toe - ankle, pelvisFwd);
 
-        // Knee bends backward -> knee cap points opposite to shin's bend component from thigh.
+        // The knee cap faces where the hip's swing carries it, and opposite the shin's bend once there is a real bend. A
+        // nearly straight leg says nothing about its own roll, so it must not be allowed to spin the thigh.
         Vector3 shinPerp = shinDir - thighDir * shinDir.Dot(thighDir);
-        Vector3 kneeForward = shinPerp.LengthSquared() > 0.015f
-            ? (-shinPerp).Normalized()
-            : SafeNorm(pelvisFwd - thighDir * pelvisFwd.Dot(thighDir), pelvisFwd);
+        Vector3 kneecap = _skeleton.GetBoneGlobalPose(_pelvis).Basis * (thigh == _thighL ? _kneeFacingL : _kneeFacingR);
+        Vector3 kneeForward = Bend(-shinPerp, Carried(thigh, _pelvis, thighDir, kneecap));
 
-        Basis thighGlobal = MakeLimbFrame(thighDir, kneeForward) * thighRestFrameInv * thighRestBasis;
-        SetGlobalRotation(thigh, _pelvis, thighGlobal);
-
-        Vector3 shinRef = shinPerp.LengthSquared() > 0.015f
-            ? (-shinPerp).Normalized()
-            : kneeForward;
-        Basis shinGlobal = MakeLimbFrame(shinDir, shinRef) * shinRestFrameInv * shinRestBasis;
-        SetGlobalRotation(shin, thigh, shinGlobal);
+        SetLimb(thigh, _pelvis, thighDir, thighRestFrameInv * thighRestBasis, shin, shinDir, shinRestFrameInv * shinRestBasis,
+            kneeForward, kneecap, foot);
 
         Vector3 footUp = SafeNorm(-shinDir, Vector3.Up);
         Basis footGlobal = MakeLimbFrame(footDir, footUp) * footRestFrameInv * footRestBasis;
-        SetGlobalRotation(foot, shin, footGlobal);
+        SetGlobalRotation(foot, shin, footGlobal, _turnStep);
     }
 
     private void ApplyArm(int upper, int forearm, Vector3 upperRestPos, Vector3 forearmRestPos,
-        Vector3 shoulder, Vector3 elbow, Vector3 wrist, Vector3 chestFwd, Vector3 sideOut,
+        Vector3 shoulder, Vector3 elbow, Vector3 wrist,
         Basis upperRestBasis, Basis upperRestFrameInv,
         Basis forearmRestBasis, Basis forearmRestFrameInv)
     {
@@ -538,27 +647,111 @@ internal sealed partial class TackleRagdollModifier : SkeletonModifier3D
         Vector3 foreDir = SafeNorm(wrist - elbow, upperDir);
 
         Vector3 forePerp = foreDir - upperDir * foreDir.Dot(upperDir);
-        Vector3 armRef = forePerp.LengthSquared() > 0.015f
-            ? forePerp.Normalized()
-            : SafeNorm(chestFwd + sideOut * 0.25f, chestFwd);
+        Vector3 bends = _skeleton.GetBoneGlobalPose(_chest).Basis * (upper == _upperArmL ? _elbowFacingL : _elbowFacingR);
+        Vector3 armRef = Bend(forePerp, Carried(upper, _chest, upperDir, bends));
 
-        Basis upperGlobal = MakeLimbFrame(upperDir, armRef) * upperRestFrameInv * upperRestBasis;
-        SetGlobalRotation(upper, _chest, upperGlobal);
-
-        Basis foreGlobal = MakeLimbFrame(foreDir, armRef) * forearmRestFrameInv * forearmRestBasis;
-        SetGlobalRotation(forearm, upper, foreGlobal);
+        SetLimb(upper, _chest, upperDir, upperRestFrameInv * upperRestBasis, forearm, foreDir,
+            forearmRestFrameInv * forearmRestBasis, armRef, bends, forearm == _forearmL ? _handSocketL : _handSocketR);
     }
 
-    private void SetGlobalRotation(int bone, int parentBone, Basis desiredGlobal)
+    /// <summary>
+    /// Sets both bones of a limb inside their joint ranges, turning no faster than a joint can. A limb that would trail
+    /// into the turf that way catches up with the solver as quickly as it takes to stay out of it; only where the range
+    /// itself leaves its end under the ground is it laid out along the turf in front of the joint.
+    /// </summary>
+    private void SetLimb(int upper, int parent, Vector3 upperDirection, Basis upperRest, int lower, Vector3 lowerDirection,
+        Basis lowerRest, Vector3 facing, Vector3 forward, int end)
+    {
+        const int attempts = 6;
+        float hurry = _turnStep * MaximumHurry;
+        float solved = Try(upperDirection, lowerDirection, facing, float.PositiveInfinity);
+        if (solved > -0.05f)
+        {
+            // Where the solver has it is as high as it needs to be; a frame or two late reads better than a jump.
+            float enough = MathF.Min(0.02f, solved - 0.01f);
+            for (int attempt = 0; attempt <= attempts; attempt++)
+            {
+                if (Try(upperDirection, lowerDirection, facing, Mathf.Lerp(_turnStep, hurry, attempt / (float)attempts)) >= enough)
+                {
+                    return;
+                }
+            }
+
+            return;
+        }
+
+        // The joint's own rest direction lies flat when the trunk does; when the trunk sits up, forward does.
+        Vector3 up = (_skeleton.GlobalBasis.Inverse() * Vector3.Up).Normalized();
+        Vector3 rest = (_skeleton.GetBoneGlobalPose(parent).Basis * _skeleton.GetBoneRest(upper).Basis).Y.Normalized();
+        Vector3 flat = rest + forward;
+        flat = SafeNorm(flat - up * flat.Dot(up), forward);
+        for (int attempt = 1; attempt <= attempts; attempt++)
+        {
+            float share = attempt / (float)attempts;
+            Vector3 along = SafeNorm(upperDirection.Lerp(flat, share), flat);
+            if (Try(along, SafeNorm(lowerDirection.Lerp(flat, share), flat),
+                    SafeNorm(facing.Lerp(Carried(upper, parent, along, forward), share), forward), hurry) >= 0.02f)
+            {
+                return;
+            }
+        }
+
+        // Poses the limb and says how high its lower joint and its end are above the turf.
+        float Try(Vector3 along, Vector3 tipward, Vector3 hinge, float reach)
+        {
+            SetGlobalRotation(upper, parent, MakeLimbFrame(along, hinge) * upperRest, reach);
+            // The two bones share the hinge's axis; past a right angle the facing alone would turn the lower one over.
+            Vector3 axis = along.Cross(hinge);
+            SetGlobalRotation(lower, upper, MakeLimbFrame(tipward, SafeNorm(axis.Cross(tipward), hinge)) * lowerRest, reach);
+            Transform3D world = _skeleton.GlobalTransform;
+            return MathF.Min((world * _skeleton.GetBoneGlobalPose(lower).Origin).Y,
+                (world * _skeleton.GetBoneGlobalPose(end).Origin).Y);
+        }
+    }
+
+    /// <summary>Where a limb's hinge faces when the joint only swings it from rest, with no roll of its own.</summary>
+    private Vector3 Carried(int bone, int parent, Vector3 direction, Vector3 forward)
+    {
+        Vector3 rest = (_skeleton.GetBoneGlobalPose(parent).Basis * _skeleton.GetBoneRest(bone).Basis).Y.Normalized();
+        return AnatomicalJointLimits.Carry(rest, direction, forward);
+    }
+
+    /// <summary>
+    /// A hinge's facing: <paramref name="rest"/> while the joint is straight, easing to its measured bend, and never
+    /// flipping for a bend that points the wrong way round.
+    /// </summary>
+    private static Vector3 Bend(Vector3 measured, Vector3 rest)
+    {
+        float sine = measured.Length();
+        if (sine < 1e-4f)
+        {
+            return rest;
+        }
+
+        Vector3 direction = measured / sine;
+        float weight = Mathf.SmoothStep(0.08f, 0.42f, sine) * Mathf.SmoothStep(-0.55f, 0.05f, direction.Dot(rest));
+        return SafeNorm(rest * (1f - weight) + direction * weight, rest);
+    }
+
+    private void SetGlobalRotation(int bone, int parentBone, Basis desiredGlobal, float step = float.PositiveInfinity)
     {
         Basis parentGlobal = _skeleton.GetBoneGlobalPose(parentBone).Basis;
-        Quaternion local = LimitRotation(bone, (parentGlobal.Inverse() * desiredGlobal)
-            .Orthonormalized().GetRotationQuaternion());
-        if (_blendWeight < 0.999f)
+        Quaternion wanted = (parentGlobal.Inverse() * desiredGlobal).Orthonormalized().GetRotationQuaternion();
+        Quaternion local = LimitRotation(bone, wanted);
+        if (parentBone != _root && _turned.TryGetValue(bone, out Quaternion last) && last.AngleTo(local) is var angle &&
+            angle > step)
+        {
+            local = LimitRotation(bone, last.Slerp(local, step / angle).Normalized());
+        }
+
+        _turning[bone] = local;
+        if (_jointWeight < 0.999f)
         {
             Quaternion current = _skeleton.GetBonePoseRotation(bone).Normalized();
-            // Godot Slerp chooses the shortest arc. Clamp the result since that arc can leave the swing cone.
-            local = LimitRotation(bone, current.Slerp(local, _blendWeight).Normalized());
+            // Godot Slerp chooses the shortest arc. Clamp the result since that arc can leave the swing cone, but by
+            // less and less: a clip may sit a man up further than a limp body is allowed to fold.
+            local = current.Slerp(local, _jointWeight).Normalized();
+            local = local.Slerp(LimitRotation(bone, local), _jointWeight).Normalized();
         }
 
         _skeleton.SetBonePoseRotation(bone, local);
@@ -649,6 +842,56 @@ internal static class AnatomicalJointLimits
         new("HandSocket.L", XPos: 70, XNeg: 70, ZPos: 25, ZNeg: 25, Twist: 80),
         new("HandSocket.R", XPos: 70, XNeg: 70, ZPos: 25, ZNeg: 25, Twist: 80)
     ];
+
+    public static readonly JointLimit Chest = Table[0], ThighL = Table[2], ThighR = Table[3], ArmL = Table[8], ArmR = Table[9];
+
+    // Where the two ball joints of each side rest, in the frame of the trunk they hang from (left, up, forward).
+    public static readonly Basis ThighRestL = new(new Vector3(0.9929f, 0.0868f, 0.0808f), new Vector3(0.0809f, -0.9939f, 0.0747f),
+        new Vector3(0.0868f, -0.0676f, -0.9939f));
+    public static readonly Basis ThighRestR = new(new Vector3(0.9929f, -0.0868f, -0.0808f), new Vector3(-0.0809f, -0.9939f, 0.0747f),
+        new Vector3(-0.0868f, -0.0676f, -0.9939f));
+    public static readonly Basis ArmRestL = new(new Vector3(0.8081f, 0.4003f, 0.4320f), new Vector3(0.4320f, -0.9015f, 0.0272f),
+        new Vector3(0.4003f, 0.1646f, -0.9015f));
+    public static readonly Basis ArmRestR = new(new Vector3(0.8081f, -0.4003f, -0.4320f), new Vector3(-0.4320f, -0.9015f, 0.0272f),
+        new Vector3(-0.4003f, 0.1646f, -0.9015f));
+
+    /// <summary>The nearest direction to <paramref name="direction"/> inside a ball joint's swing range.</summary>
+    /// <param name="bone">The bone's rest orientation, turned with its parent.</param>
+    /// <returns>False when the direction was already inside.</returns>
+    public static bool ClampDirection(in JointLimit limit, in Basis bone, Vector3 direction, out Vector3 clamped)
+    {
+        clamped = direction;
+        var local = new Vector3(direction.Dot(bone.X), direction.Dot(bone.Y), direction.Dot(bone.Z));
+        float sine = Mathf.Sqrt(local.X * local.X + local.Z * local.Z);
+        if (sine < 1e-5f)
+        {
+            return false;
+        }
+
+        float angle = Mathf.Atan2(sine, local.Y);
+        float x = local.Z / sine;
+        float z = -local.X / sine;
+        float ratio = SwingRatio(limit, x * angle, z * angle);
+        if (ratio <= 1f)
+        {
+            return false;
+        }
+
+        (float sin, float cos) = Mathf.SinCos(angle / ratio);
+        clamped = bone.Y * cos + (bone.Z * x - bone.X * z) * sin;
+        return true;
+    }
+
+    /// <summary>Turns <paramref name="forward"/> with the shortest swing from <paramref name="rest"/> to a direction.</summary>
+    public static Vector3 Carry(Vector3 rest, Vector3 direction, Vector3 forward)
+    {
+        forward -= rest * forward.Dot(rest);
+        float cosine = rest.Dot(direction);
+        Vector3 axis = rest.Cross(direction);
+        // Rodrigues with the unnormalized axis; past ~175 degrees no joint gets there and the answer is undefined.
+        Vector3 turned = forward * cosine + axis.Cross(forward) + axis * (axis.Dot(forward) / MathF.Max(0.004f, 1f + cosine));
+        return turned.Normalized();
+    }
 
     /// <summary>Turns a hinge's anatomical 0..max flexion into rest-relative X bounds (the rig rests slightly bent).</summary>
     public static JointLimit Resolve(in JointLimit limit, Quaternion restLocal)
