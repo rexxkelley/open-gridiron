@@ -145,6 +145,6 @@
   {"id": "target-sack", "offense": "shotgun-verticals", "defense": "cover3-blitz", "seed": 11, "losXMeters": 0, "attackSign": 1, "notes": "Targeted outcome: sack.", "targetOutcome": "Sack"},
   {"id": "target-safety", "offense": "singleback-play-action", "defense": "cover3-blitz", "seed": 9, "losXMeters": -45, "attackSign": 1, "notes": "Targeted outcome: safety.", "targetOutcome": "Safety"},
   {"id": "target-screen-running-back-completion", "offense": "shotgun-rb-screen", "defense": "cover1-blitz", "seed": 24, "losXMeters": 0, "attackSign": 1, "notes": "Targeted outcome: screen-running-back-completion.", "targetOutcome": "ScreenRunningBackCompletion"},
-  {"id": "target-touchback", "offense": "shotgun-verticals", "defense": "dime-two-man", "seed": 378, "losXMeters": 40, "attackSign": 1, "notes": "Targeted outcome: touchback.", "targetOutcome": "Touchback"},
+  {"id": "target-touchback", "offense": "shotgun-verticals", "defense": "dime-two-man", "seed": 950, "losXMeters": 40, "attackSign": 1, "notes": "Targeted outcome: touchback.", "targetOutcome": "Touchback"},
   {"id": "target-touchdown", "offense": "shotgun-inside-zone", "defense": "dime-quarters", "seed": 2, "losXMeters": 44.8, "attackSign": 1, "notes": "Targeted outcome: touchdown.", "targetOutcome": "Touchdown"}
 ]}

@@ -18,14 +18,18 @@ public sealed class GoldenCorpusTests(ITestOutputHelper output)
         GoldenCorpus corpus = GoldenCorpus.Read(File.ReadAllBytes(corpusPath));
         Assert.Equal(6, corpus.SchemaVersion);
         GoldenCorpus v4 = GoldenCorpus.Read(File.ReadAllBytes(Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v4.json")));
-        Assert.Equal(v4.Cases, corpus.Cases);
+        // GF-26 slowed strong-arm bullets, so the published touchback seed 378 no longer ends in a touchback.
+        // It is the only reseeded case; every other seed stays as published.
+        GoldenCase[] expected = [.. v4.Cases.Select(static entry =>
+            entry.Id == "target-touchback" ? entry with { Seed = 950 } : entry)];
+        Assert.Equal(expected, corpus.Cases);
         GoldenCorpus v5 = GoldenCorpus.Read(File.ReadAllBytes(Path.Combine(GoldenTraceTests.GoldensDirectory, "corpus.v5.json")));
-        Assert.Equal(v5.Cases, corpus.Cases);
+        Assert.Equal(v4.Cases, v5.Cases);
         using JsonDocument v3 = JsonDocument.Parse(File.ReadAllBytes(
             Path.Combine(GoldenTraceTests.GoldensDirectory, "manifest.v3.json")));
         Assert.Equal(v3.RootElement.GetProperty("cases").EnumerateArray().Select(static entry =>
                 (entry.GetProperty("id").GetString()!, entry.GetProperty("seed").GetUInt64())),
-            corpus.Cases.Select(static entry => (entry.Id, entry.Seed)));
+            v4.Cases.Select(static entry => (entry.Id, entry.Seed)));
         string root = Path.Combine(CliTestSupport.RepoRoot(), "content", "base", "plays");
         GoldenPlay[] plays = corpus.Resolve(root);
         var selected = plays.Select(static play => (Play: play, Outcome: GoldenTrace.Inspect(play))).ToArray();

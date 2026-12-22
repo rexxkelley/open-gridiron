@@ -31,6 +31,7 @@ internal static class Quarterback
     private const float DrivenArcBlendStartMeters = 13f;
     private const float DrivenArcBlendEndMeters = 30f;
     private const float ReferenceArmMetersPerSecond = 30f;
+    private const float MaximumBulletMetersPerSecond = 24f;
     private const float SpeedTolerance = 0.002f;
     private const float HitToleranceMeters = 0.35f;
     /// <summary>Matches the M2-02 release/prediction ceiling; keeps the search inside physics validation.</summary>
@@ -448,10 +449,15 @@ internal static class Quarterback
         float budgetScale = Math.Clamp(speedBudget / 30f, 0.55f, 1.15f);
         float bulletTargetSpeed = Math.Clamp(19.5f + horizontalDistance * 0.22f, 19.5f, 26.0f) *
             budgetScale * (1 + 0.08f * preference);
-        float bulletSeconds = Math.Clamp(
-            horizontalDistance / MathF.Max(bulletTargetSpeed, 1f),
-            minimumSeconds,
-            MathF.Max(minimumSeconds, touchSeconds * 0.82f));
+        // Floor the flight time at the catchable bullet speed after arm, preference and touch-ceiling scaling:
+        // a strong arm otherwise fired short bullets near 29 m/s, above the receiver catch envelope, so the
+        // ball passed through the receiver and landed several metres long (GF-26).
+        float bulletSeconds = MathF.Max(
+            Math.Clamp(
+                horizontalDistance / MathF.Max(bulletTargetSpeed, 1f),
+                minimumSeconds,
+                MathF.Max(minimumSeconds, touchSeconds * 0.82f)),
+            horizontalDistance / MaximumBulletMetersPerSecond);
         float lobArc = FlightSecondsForElevation(
             horizontalDistance, verticalDistance, LobLaunchRadians, gravity, arcSeconds * 0.95f);
         float lobDriven = (LobBaseSeconds + LobSecondsPerMeter * horizontalDistance) * armScale;
