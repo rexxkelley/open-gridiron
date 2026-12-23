@@ -189,6 +189,19 @@ public static class DefensiveStrength
     /// </summary>
     internal static PlayDefinition AlignDefense(PlayOptions options, out DefensiveStrengthState state)
     {
+        PlayDefinition aligned = PressCoverage.Align(options, CalledDefense(options, out state));
+
+        // #23: a manual adjustment commits after strength alignment, so the requested play-frame point is exact and
+        // cannot be negated by a mirrored front. It changes alignment only; assignments stay authored.
+        return options.DefenderAlignmentOverride is { } moved
+            ? PreSnapReposition.Apply(options.Offense, aligned, moved,
+                options.LineOfScrimmageXMeters, options.AttackSign, options.BallSpotYMeters)
+            : aligned;
+    }
+
+    /// <summary>The call on its strength, before anybody walks up to press or is moved by hand.</summary>
+    internal static PlayDefinition CalledDefense(PlayOptions options, out DefensiveStrengthState state)
+    {
         state = Resolve(options.Offense, options.Defense, options.DefensiveStrengthCall);
         PlayDefinition aligned;
         if (CoveragePlaybook.Resolve(options.Defense.Id, options.FieldFormat) is { } install)
@@ -215,12 +228,7 @@ public static class DefensiveStrength
             aligned = MirrorDefense(options);
         }
 
-        // #23: a manual adjustment commits after strength alignment, so the requested play-frame point is exact and
-        // cannot be negated by a mirrored front. It changes alignment only; assignments stay authored.
-        return options.DefenderAlignmentOverride is { } reposition
-            ? PreSnapReposition.Apply(options.Offense, aligned, reposition,
-                options.LineOfScrimmageXMeters, options.AttackSign, options.BallSpotYMeters)
-            : aligned;
+        return aligned;
     }
 
     private static StrengthSide ToStrengthSide(OffenseSide side) =>

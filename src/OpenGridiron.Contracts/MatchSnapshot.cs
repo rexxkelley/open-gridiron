@@ -51,7 +51,7 @@ public sealed class MatchSnapshot
         }
 
         contact?.Validate(Players, tick);
-        intelligence?.Validate(Players);
+        intelligence?.Validate(Players, Tick);
     }
 
     public MatchId MatchId { get; }

@@ -60,7 +60,7 @@ public sealed class SkilledMovementTests
 
     private static (int Facing, int Turned, float Depth) Drop(bool skilled)
     {
-        using MatchRunner runner = PlayDrill.Create(Options("singleback-pa-sail", "cover3", 539, skilled));
+        using MatchRunner runner = PlayDrill.Create(Options("singleback-pa-sail", "cover3", 539, skilled) with { Press = new PressLook { Off = true } });
         int facing = 0, turned = 0;
         var pedalled = new HashSet<int>();
         float depth = 0;

@@ -44,6 +44,12 @@ public sealed record RulesetDefinition(
     /// <summary>Yardage enforced from the previous spot for an ineligible receiver downfield foul.</summary>
     public int IneligibleDownfieldPenaltyYards { get; init; } = 5;
 
+    /// <summary>How far beyond the line a defender may keep his hands on a receiver while the quarterback has the ball (NFL 2025 Rule 8 §4: 5 yd). Zero allows it until the pass (NCAA, NFHS).</summary>
+    public float DefensiveContactLimitYards { get; init; } = 5f;
+
+    /// <summary>Yardage for defensive holding on a receiver, from the previous spot and with a first down (NFL: 5; NCAA, NFHS: 10).</summary>
+    public int DefensiveHoldingPenaltyYards { get; init; } = 5;
+
     public void Validate()
     {
         if (SchemaVersion != 1 || !ExhibitionValidation.IsId(Id) || !Enum.IsDefined(FieldFormat) ||
@@ -62,7 +68,8 @@ public sealed record RulesetDefinition(
             FirstHalfOutOfBoundsSeconds < 0 || FirstHalfOutOfBoundsSeconds > 900 ||
             SecondHalfOutOfBoundsSeconds < 0 || SecondHalfOutOfBoundsSeconds > 900 ||
             !(float.IsFinite(IneligibleDownfieldLimitYards) && IneligibleDownfieldLimitYards is >= 0f and <= 10f) ||
-            IneligibleDownfieldPenaltyYards is < 1 or > 15)
+            IneligibleDownfieldPenaltyYards is < 1 or > 15 ||
+            !(DefensiveContactLimitYards is >= 0f and <= 20f) || DefensiveHoldingPenaltyYards is < 1 or > 15)
         {
             throw new ArgumentException("Invalid exhibition ruleset.", nameof(RulesetDefinition));
         }
@@ -76,7 +83,7 @@ public enum PenaltyKind
 {
     None, FalseStart, Offside, DelayOfGame, IllegalFormation, OffensiveHolding, DefensiveHolding,
     DefensivePassInterference, IllegalForwardPass, IntentionalGrounding, KickoffOutOfBounds, KickoffShortOfLandingZone,
-    IneligibleReceiverDownfield
+    IneligibleReceiverDownfield, IllegalContact
 }
 
 public enum PenaltyEnforcementSpot { PreviousSpot, SpotOfFoul, SucceedingSpot, EndOfRun }

@@ -86,6 +86,7 @@ public sealed partial class ExhibitionMatch : IDisposable
     private bool _flipUsedForSelectedPlay;
     private DefenderAlignmentOverride? _defenderReposition;
     private bool _repositionUsedThisSnap;
+    private ulong? _alignmentSeed;
     private DefensiveStrengthCall _strengthCall;
     private DefensiveStrengthState? _defensiveStrength;
     private ProtectionSlide _protectionSlide;
@@ -1255,6 +1256,7 @@ public sealed partial class ExhibitionMatch : IDisposable
             DefenderAlignmentOverride = reposition,
             SkilledMovement = true
         };
+        options = options with { AlignmentSeed = _alignmentSeed ??= options.Seed };
         _runner = PlayDrill.Create(options, new MatchId(checked(++_playIdentity)));
         _defensiveStrength = DefensiveStrength.Resolve(options);
         _playHash = _runner.ComputeStateHash();
@@ -1400,6 +1402,7 @@ public sealed partial class ExhibitionMatch : IDisposable
         _motionUsedThisSnap = false;
         _defenderReposition = null;
         _repositionUsedThisSnap = false;
+        _alignmentSeed = null;
         // A return call is only for a kickoff or punt. A scrimmage snap expires it without touching the play.
         _returnCall = null;
         _gameClock = _gameClock with { Running = !_down.IsTryAttempt && _gameClock.RemainingTicks > 0 };

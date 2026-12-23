@@ -464,7 +464,14 @@ public sealed record IntelligenceSnapshot(
 {
     public IReadOnlyList<PlayerDecisionDiagnostic>? Diagnostics { get; init; }
 
-    internal void Validate(IReadOnlyList<PlayerSnapshot> roster)
+    /// <summary>
+    /// The receivers with a man over them at the line, in the order of the defenders. Null in a play without
+    /// <see cref="PlayOptions.SkilledMovement"/> or without anybody pressed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PressSnapshot>? Press { get; init; }
+
+    internal void Validate(IReadOnlyList<PlayerSnapshot> roster, SimulationTick tick)
     {
         ArgumentNullException.ThrowIfNull(Players);
         int lastPlayer = 0;
@@ -483,6 +490,21 @@ public sealed record IntelligenceSnapshot(
         if (!Enum.IsDefined(BallDecision))
         {
             throw new ArgumentException("The ball decision must be a defined trace.");
+        }
+
+        if (Press is not null)
+        {
+            int lastPress = 0;
+            foreach (PressSnapshot press in Press)
+            {
+                press.Validate(tick);
+                if (press.Defender.Value <= lastPress || !known.Contains(press.Defender) || !known.Contains(press.Receiver))
+                {
+                    throw new ArgumentException("Presses must be sorted by defender and reference the roster.");
+                }
+
+                lastPress = press.Defender.Value;
+            }
         }
 
         if (Diagnostics is not null)
@@ -607,6 +629,22 @@ public sealed record PlayOptions(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SnapKind? Snap { get; init; }
 
+    /// <summary>
+    /// The press coverage a drill asks for. Null, and omitted, leaves it to the defense and the players; it only matters
+    /// with <see cref="SkilledMovement"/>.
+    /// </summary>
+    [JsonPropertyName("press")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PressLook? Press { get; init; }
+
+    /// <summary>
+    /// What decides which corners walk up, when it has to outlast <see cref="Seed"/>: an audible or a defender moved by
+    /// hand rolls the play again, and must not move the others. Null, and omitted, is the play's own seed.
+    /// </summary>
+    [JsonPropertyName("alignmentSeed")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ulong? AlignmentSeed { get; init; }
+
     [JsonIgnore]
     public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1 || BallSpotYMeters != 0 ||
         FieldFormat != ScrimmageFieldFormat.Professional;
@@ -642,6 +680,7 @@ public sealed record PlayOptions(
             throw new ArgumentOutOfRangeException(nameof(Snap));
         }
 
+        Press?.Validate();
         if (ProtectionSlide is not (OpenGridiron.Contracts.ProtectionSlide.None or
             OpenGridiron.Contracts.ProtectionSlide.Left or OpenGridiron.Contracts.ProtectionSlide.Right or
             OpenGridiron.Contracts.ProtectionSlide.Center))

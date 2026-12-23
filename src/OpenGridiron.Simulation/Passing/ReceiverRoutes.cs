@@ -397,6 +397,29 @@ internal static class ReceiverRoutes
     }
 
     /// <summary>
+    /// A receiver knocked off his line does not go back for a point of the stem he is already past: he picks the route
+    /// up from where he is.
+    /// </summary>
+    internal static int SkipPassed(RouteKind route, Vector3 anchor, PlayerSnapshot player, int index, float targetDepthMeters)
+    {
+        Span<Vector2> buffer = stackalloc Vector2[8];
+        ReadOnlySpan<Vector2> points = buffer[..ScaledWaypoints(route, targetDepthMeters, buffer)];
+        float lateral = LateralSign(anchor);
+        while (index < points.Length - 1 && points[index + 1].X > points[index].X)
+        {
+            Vector2 point = WorldPoint(points, index, anchor, lateral);
+            if (player.PositionMeters.X < point.X - 0.15f || MathF.Abs(player.PositionMeters.Y - point.Y) > 2.5f)
+            {
+                break;
+            }
+
+            index++;
+        }
+
+        return index;
+    }
+
+    /// <summary>
     /// Depth-scaled, continuation-aware route projection matching <see cref="PlanForPlay"/> so quarterback
     /// anticipation leads agree with actual receiver motion.
     /// </summary>

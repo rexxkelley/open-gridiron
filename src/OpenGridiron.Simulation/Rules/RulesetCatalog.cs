@@ -15,6 +15,8 @@ public static class RulesetCatalog
     {
         FieldFormat = ScrimmageFieldFormat.College,
         IneligibleDownfieldLimitYards = 3f,
+        DefensiveContactLimitYards = 0f,
+        DefensiveHoldingPenaltyYards = 10,
         IneligibleDownfieldRequiresCrossingLineOfScrimmage = true,
         IneligibleDownfieldAllowsContinuousBlock = false,
         IneligibleDownfieldAllowsStopAfterSeparation = false,
@@ -25,6 +27,8 @@ public static class RulesetCatalog
     {
         FieldFormat = ScrimmageFieldFormat.HighSchool,
         IneligibleDownfieldLimitYards = 2f,
+        DefensiveContactLimitYards = 0f,
+        DefensiveHoldingPenaltyYards = 10,
         IneligibleDownfieldRequiresCrossingLineOfScrimmage = true,
         IneligibleDownfieldAllowsContinuousBlock = false,
         IneligibleDownfieldAllowsStopAfterSeparation = false

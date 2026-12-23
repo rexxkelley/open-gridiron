@@ -109,6 +109,11 @@ public static class PenaltyDetector
                     possessingTeam, tick, seen, flags);
             }
 
+            if (frame.Intelligence?.Press is { } presses && frame.Passing?.Ball.Phase is BallPhase.Possessed or BallPhase.Preparing)
+            {
+                InspectPress(presses, frame, activeRules, down.AttackSign, los, possessingTeam, tick, seen, flags);
+            }
+
             if (frame.Contact is not { Engagements.Count: > 0 } contact)
             {
                 continue;
@@ -137,6 +142,37 @@ public static class PenaltyDetector
         }
 
         return flags.ToImmutable();
+    }
+
+    /// <summary>Hands on a receiver who has beaten them, or still on him past the limit, while the quarterback has the ball.</summary>
+    private static void InspectPress(IReadOnlyList<PressSnapshot> presses, MatchSnapshot frame, RulesetDefinition rules, int attackSign, float los,
+        TeamSide possessingTeam, SimulationTick tick, HashSet<(PenaltyKind Kind, PlayerId Player)> seen, ImmutableArray<PenaltyFlag>.Builder flags)
+    {
+        const int heldTicks = 9;
+        const float toleranceMeters = 0.3f;
+        for (int i = 0; i < presses.Count; i++)
+        {
+            PressSnapshot press = presses[i];
+            if (press.Phase != PressPhase.Fight || Find(frame, press.Receiver) is not { } receiver)
+            {
+                continue;
+            }
+
+            float depth = (receiver.PositionMeters.X - los) * attackSign;
+            float limit = rules.DefensiveContactLimitYards * ScrimmageSpots.Yard;
+            bool held = press.Holding && frame.Tick.Value - press.PhaseStartedTick.Value >= heldTicks;
+            PenaltyKind kind = held ? PenaltyKind.DefensiveHolding : PenaltyKind.IllegalContact;
+            if (!held && (limit <= 0f || depth <= limit + toleranceMeters) ||
+                seen.Contains((PenaltyKind.DefensiveHolding, press.Defender)) || !seen.Add((kind, press.Defender)))
+            {
+                continue;
+            }
+
+            flags.Add(Flag(tick, kind, ScrimmageSpots.Other(possessingTeam), press.Defender,
+                held ? rules.DefensiveHoldingPenaltyYards : 5, los,
+                held ? "Defender held a receiver who had beaten him." : "Defender kept his hands on a receiver beyond the contact limit.",
+                automatic: true));
+        }
     }
 
     private static bool IsRestrainedOutsideFrame(PlayerSnapshot blocker, PlayerSnapshot defender)
