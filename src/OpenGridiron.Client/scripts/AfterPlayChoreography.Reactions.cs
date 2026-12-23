@@ -167,6 +167,10 @@ internal sealed partial class AfterPlayChoreography
         {
             fumbler.Reaction = AfterPlayReaction.None;
             Act(fumbler, "FumbleFrustration", 0.15f);
+            if (!_story.Brief && Mate(fumbler, 6f) is { } friend && Want(friend, 0.4f * TemperOf(friend).Together, 77))
+            {
+                Meet(friend, fumbler, "TeammateEncouragement");
+            }
         }
 
         Track? passer = _setup.Interception ? Man(_story.Passer) : null;
@@ -231,6 +235,11 @@ internal sealed partial class AfterPlayChoreography
             else if (!_story.Dropped && !_story.Uncatchable && Want(receiver, 0.2f + 0.4f * temper.Frustrates, 41))
             {
                 Act(receiver, Pick(receiver, 42, "ReceiverHeadShake", "ReceiverMissedCatch"), 0.12f);
+            }
+
+            if (_story.Dropped && !_story.Brief && Mate(receiver, 8f) is { } friend && Want(friend, 0.25f + 0.45f * TemperOf(friend).Together, 76))
+            {
+                Meet(friend, receiver, "TeammateEncouragement");
             }
         }
 
@@ -446,6 +455,12 @@ internal sealed partial class AfterPlayChoreography
 
     private void Act(Track track, string clip, float after, Track? toward = null, float? heading = null)
     {
+        if (track.Partner is not null)
+        {
+            // He has somebody to see.
+            return;
+        }
+
         float pace = _story.Brief ? 1.25f : 0.94f + 0.14f * Hash01(_setup.Seed, track.Whistle.PlayerId.Value, 64);
         float at = Ready(track) + after + 0.12f * Hash01(_setup.Seed, track.Whistle.PlayerId.Value, 65);
         track.ActClip = Free(track, clip);
@@ -518,7 +533,9 @@ internal sealed partial class AfterPlayChoreography
         float distance = away.Length(), gap = Meetings[family], length = Frames[family] / 60f;
         FieldVector way = distance > 0.05f ? away / distance : new FieldVector(0f, 1f);
         float ready = waits.Acts ? waits.ReactAt + waits.ReactHold : Ready(waits);
-        float moves = goes.CoastSeconds + 0.08f, walk = Track.WalkDuration(MathF.Abs(distance - gap), 3.1f);
+        // A man on the ground has slid from where the whistle caught him: nobody sets out before he has stopped.
+        bool down = waits.GetUpAt >= 0f;
+        float moves = MathF.Max(goes.CoastSeconds + 0.08f, down ? RestSeconds + 0.03f : 0f), walk = Track.WalkDuration(MathF.Abs(distance - gap), 3.1f);
         float at = MathF.Max(moves + walk - 0.1f, ready + 0.05f);
         if (at + length * 0.7f > latest)
         {
@@ -536,6 +553,12 @@ internal sealed partial class AfterPlayChoreography
         }
 
         Pair(goes, waits, family, at, length);
+        if (down)
+        {
+            _meets[waits.Whistle.PlayerId] = (goes, latest);
+            _cues.Add(new AfterPlayCue(RestSeconds, waits.Whistle.PlayerId, AfterPlayCueKind.Rest, AfterPlayReaction.None, 0f));
+        }
+
         return true;
     }
 
@@ -549,6 +572,42 @@ internal sealed partial class AfterPlayChoreography
     }
 
     private float _pairedSeconds;
+    private readonly Dictionary<PlayerId, (Track Goes, float Latest)> _meets = [];
+
+    /// <summary>He came to rest somewhere else than he was hit: his teammate goes there instead, or it comes to nothing if that is too far.</summary>
+    private void MeetWhereHeLies(PlayerId player, Track goes, FieldVector offsetMeters, float latest)
+    {
+        Track waits = _tracks[_index[player]];
+        int at = _cues.FindIndex(cue => cue.Kind == AfterPlayCueKind.Together && cue.Partner == player);
+        if (at < 0 || !float.IsFinite(offsetMeters.LengthSquared()))
+        {
+            return;
+        }
+
+        AfterPlayCue cue = _cues[at];
+        FieldVector body = Flat(waits.StopPoint) + offsetMeters, away = Flat(goes.StopPoint) - body;
+        float distance = away.Length(), gap = Meetings[cue.Clip!];
+        FieldVector way = distance > 0.05f ? away / distance : new FieldVector(0f, 1f);
+        goes.Target = new FieldPoint(body + way * gap, 0f);
+        goes.MoveAt = MathF.Max(goes.MoveAt, ElapsedSeconds);
+        waits.ReactHeading = Math.Atan2(way.Y, way.X);
+        float arrives = goes.MoveAt + Track.WalkDuration(MathF.Abs(distance - gap), goes.WalkSpeed) - 0.1f, begins = MathF.Max(cue.AtSeconds, arrives);
+        goes.FinalizeWalk();
+        waits.FinalizeWalk();
+        if (begins + cue.HoldSeconds * 0.7f > latest)
+        {
+            _cues.RemoveAt(at);
+            goes.PartedAt = waits.PartedAt = 0f;
+            _shown.Remove(goes.Whistle.PlayerId);
+            return;
+        }
+
+        _cues[at] = cue with { AtSeconds = begins };
+        goes.PartedAt = waits.PartedAt = begins + cue.HoldSeconds;
+        waits.MoveAt = MathF.Max(waits.MoveAt, begins + cue.HoldSeconds);
+        _cues.Sort(ByTime);
+        SettledSeconds = MathF.Max(SettledSeconds, MathF.Min(latest, begins + cue.HoldSeconds * 0.7f + 0.1f));
+    }
 
     /// <summary>
     /// Somebody of his own side is near enough to give him a hand. Which way he lies is not known until he has come to rest, so
@@ -574,6 +633,12 @@ internal sealed partial class AfterPlayChoreography
     /// </summary>
     public void ReportRest(PlayerId player, FieldVector offsetMeters, double headingRadians, string posture)
     {
+        if (_meets.Remove(player, out (Track Goes, float Latest) meet))
+        {
+            MeetWhereHeLies(player, meet.Goes, offsetMeters, meet.Latest);
+            return;
+        }
+
         if (_help is not { } help || help.Down.Whistle.PlayerId != player || help.Down.BodyAnchored)
         {
             return;

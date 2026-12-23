@@ -255,6 +255,8 @@ internal sealed partial class ContactView
 
         bool folds = closing > 2.8f && pair.Rush != RushTechnique.Speed || rusher.MassKilograms - back.MassKilograms > 26f;
         bool left = Chance(pair, 8) < 0.5f;
+        // The fake is over: he needs both arms.
+        back.StopLayer(0.06f);
         Duet(back, folds ? Sided("RBBlockAbsorb", left) : "RBBlockStrike", rusher, folds ? Sided("BlitzAbsorbed", left) : "BlitzStruck");
         return true;
     }

@@ -173,7 +173,7 @@ internal sealed partial class AfterPlayChoreography
             {
                 _cues.Add(new AfterPlayCue(track.ReactAt, track.Whistle.PlayerId, AfterPlayCueKind.Act, AfterPlayReaction.None, track.ReactHold)
                 { Clip = act, Pace = track.ActPace });
-                settle = MathF.Max(settle, MathF.Min(track.ReactAt + track.ReactHold * 0.7f, MaxSettleSeconds - 0.1f));
+                settle = MathF.Max(settle, MathF.Min(track.ReactAt + track.ReactHold * 0.75f, (_story.Brief ? MaxSettleSeconds : MaxHelpedSeconds) - 0.1f));
             }
 
             if (track.Reaction != AfterPlayReaction.None)
@@ -195,6 +195,13 @@ internal sealed partial class AfterPlayChoreography
         float playerSettle = MathF.Min(MathF.Max(settle, _pairedSeconds) + 0.1f,
             Outcome == AfterPlayOutcome.Touchdown ? MaxTouchdownSeconds : _pairedSeconds > 0f || settle > MaxSettleSeconds ? MaxHelpedSeconds : MaxSettleSeconds);
         SettledSeconds = MathF.Max(playerSettle, _deadBall?.DurationSeconds ?? 0f);
+        // Nobody starts tidying himself up with the huddle about to form: he would be cut off halfway.
+        foreach (AfterPlayCue late in _cues.Where(cue => cue is { Kind: AfterPlayCueKind.Act, Clip: { } clip } && _tracks[_index[cue.Player]] is { Then: null } track &&
+            track.ActClip != clip && cue.AtSeconds + cue.HoldSeconds * 0.6f > SettledSeconds).ToArray())
+        {
+            _cues.Remove(late);
+            _shown.Remove(late.Player);
+        }
     }
 
     public AfterPlayOutcome Outcome { get; }

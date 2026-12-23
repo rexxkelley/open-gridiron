@@ -15,7 +15,7 @@ internal static class MotionChecks
     private const double Tick = 1.0 / 60;
 
     // Whole plays that between them block, rush, hand off, pitch, fake, throw, catch, contest, pancake and run.
-    private static readonly int[] Seeds = [531, 544, 551, 606, 636, 654];
+    private static readonly int[] Seeds = [531, 467, 447, 151, 556, 636, 654, 551, 606];
 
     private static readonly string[] Families =
     [
@@ -211,7 +211,8 @@ internal static class MotionChecks
                     {
                         ContactActor hands = lab.View.Actors[catches.PlayerId];
                         string body = $"{hands.PlayingClip}+{hands.LayerClip}";
-                        Require(body.Contains("Catch", StringComparison.Ordinal) || body.Contains("BreakupThrough", StringComparison.Ordinal),
+                        Require(body.Contains("Catch", StringComparison.Ordinal) || body.Contains("BreakupThrough", StringComparison.Ordinal) ||
+                            body.Contains("ContestPick", StringComparison.Ordinal),
                             $"P{catches.PlayerId.Value} has his hands on the ball when it is his in play {seed}, not {body}.");
                         caught++;
                     }

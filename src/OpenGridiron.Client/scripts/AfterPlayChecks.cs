@@ -35,6 +35,7 @@ internal static class AfterPlayChecks
             MathF.Max(MathF.Max(pileDrop, turnoverDrop), scoreDrop));
         GD.Print(string.Create(CultureInfo.InvariantCulture,
             $"OPENGRIDIRON_AFTER_PLAY_PLANNER_OK max_drop_per_frame={maxPlannerDrop:F3}"));
+        AfterPlayReactionChecks.Run(host);
         CheckTurnoverAndReactions(host);
         LimbAnatomyChecks.Run(host);
         CheckPositionBodyTypes(host);
@@ -863,14 +864,14 @@ internal static class AfterPlayChecks
     private static void CheckExhibitionHandOff(Node3D host, bool snapOnly = false)
     {
         TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
-        // Seed 131 has a touchdown caught in the end zone and a pass that sails out, both within its first minute or so.
+        // Seed 56 has a touchdown caught in the end zone and a pass that sails out, both within its first minute or so.
         var config = new ExhibitionConfig(
             HomeTeamId: catalog.Teams[1].Id,
             AwayTeamId: catalog.Teams[0].Id,
             HomeControl: ControlMode.Ai,
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
-            Seed: 131,
+            Seed: 56,
             QuarterLengthSeconds: 120,
             OvertimeEnabled: false);
         var controller = new ExhibitionController(config, GameplayFeelConfig.Default);

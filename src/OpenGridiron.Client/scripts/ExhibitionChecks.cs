@@ -231,7 +231,7 @@ internal static class ExhibitionChecks
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
             // This matchup seed produces a paired finish and a live break under Coverage v2.
-            Seed: 81,
+            Seed: 14,
             QuarterLengthSeconds: 120,
             OvertimeEnabled: false);
 

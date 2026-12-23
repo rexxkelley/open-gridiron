@@ -316,6 +316,7 @@ public sealed partial class ExhibitionController : Node3D
     internal IReadOnlyDictionary<PlayerId, ActorRosterIdentity> ActiveRosterIdentitiesForCheck => _activeRosterIdentities;
     internal IReadOnlyList<ExhibitionResultCue> ResultCueHistoryForCheck => _resultCueHistoryForCheck;
     internal AfterPlayChoreography? AfterPlayForCheck => _afterPlay;
+    internal IReadOnlyList<SimulationEvent> PlayFactsForCheck => _playFacts;
     internal MatchSnapshot? AfterPlayPoseForCheck => _afterPlayPose;
     internal Vector3? BallVisualPositionForCheck => _playView?.BallVisualPosition;
     internal bool PlayBallVisibleForCheck => _playView?.BallVisible == true && _playWorldRoot?.Visible == true;
@@ -1151,7 +1152,8 @@ public sealed partial class ExhibitionController : Node3D
                 if (fact.Kind is SimulationEventKind.CarrierDowned or SimulationEventKind.QuarterbackSacked or
                     SimulationEventKind.Touchdown or SimulationEventKind.Safety or SimulationEventKind.Interception or
                     SimulationEventKind.PassDefended or SimulationEventKind.PassReleased or
-                    SimulationEventKind.CatchCompleted or SimulationEventKind.BallRecovered or SimulationEventKind.BallOut)
+                    SimulationEventKind.CatchCompleted or SimulationEventKind.CatchFailed or SimulationEventKind.FumbleForced or
+                    SimulationEventKind.BallRecovered or SimulationEventKind.BallOut)
                 {
                     _playFacts.Add(fact);
                 }
@@ -2488,7 +2490,7 @@ public sealed partial class ExhibitionController : Node3D
             PassDefender: null,
             Interception: false,
             grounded,
-            Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)after.PlayNumber),
+            Seed: unchecked(_config.Seed * 7_368_787UL + (ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)after.PlayNumber),
             OffenseTeam: new TeamId(offenseTeamId));
         _afterPlay = new AfterPlayChoreography(setup);
         _afterPlayFromKick = true;
@@ -2999,10 +3001,11 @@ public sealed partial class ExhibitionController : Node3D
             offenseScored,
             hero,
             whistle.Passing?.Diagnostics.Target,
-            Last(SimulationEventKind.PassDefended),
+            // A defender who had it in his hands and let it go broke it up as well.
+            Last(SimulationEventKind.PassDefended) ?? (Last(SimulationEventKind.CatchFailed) is { } spilled && spilled.Value > offenseSlots ? spilled : null),
             interception,
             grounded,
-            Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)commit.After.PlayNumber),
+            Seed: unchecked(_config.Seed * 7_368_787UL + (ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)commit.After.PlayNumber),
             Previous: _previousPlaySnapshot,
             Story: TellPlay(commit, whistle, outcome, hero, incomplete, yardsGained, (lineToGain - spot.X) * sign));
         _afterPlay = new AfterPlayChoreography(setup);
@@ -3068,8 +3071,13 @@ public sealed partial class ExhibitionController : Node3D
         bool missed = pass is { Reason: CatchReason.OutsideReach or CatchReason.AboveReach or CatchReason.BelowReach or CatchReason.NoOpportunity or
             CatchReason.Underthrown or CatchReason.Overthrown };
         PlayerSnapshot? target = At(pass?.Target);
-        bool nearPick = false;
-        if (incomplete && defended && At(Of(SimulationEventKind.PassDefended)) is { } breaker && target is not null &&
+        PlayerSnapshot? spilled = At(Of(SimulationEventKind.CatchFailed));
+        bool defenderSpilled = spilled is not null && whistle.Players[0].TeamId != spilled.TeamId;
+        // With a man on him it was a contest that nobody won.
+        bool dropped = incomplete && !defended && spilled is not null && !defenderSpilled &&
+            NearestOf(spilled.PositionMeters, id => At(id)!.TeamId != spilled.TeamId) is { } closest && Apart(closest, spilled.PositionMeters) > 0.9f;
+        bool nearPick = incomplete && defenderSpilled;
+        if (!nearPick && incomplete && defended && At(Of(SimulationEventKind.PassDefended)) is { } breaker && target is not null &&
             (_previousPlaySnapshot ?? whistle).Passing?.Ball.PositionMeters is { } ball)
         {
             // It hit him, and nobody else was near it.
@@ -3106,8 +3114,8 @@ public sealed partial class ExhibitionController : Node3D
             Passer = thrown ? Of(SimulationEventKind.PassReleased) : men.FirstOrDefault(static pair => pair.Value.Role == "QB").Key is { Value: > 0 } passer ? passer : null,
             Tackler = whistle.Contact?.Diagnostics?.LastTackler,
             Sacked = sacked,
-            Dropped = incomplete && !defended && !missed && Has(SimulationEventKind.CatchFailed),
-            Uncatchable = incomplete && !defended && missed,
+            Dropped = dropped,
+            Uncatchable = incomplete && !defended && spilled is null && missed,
             NearPick = nearPick,
             Fumbler = Of(SimulationEventKind.FumbleForced),
             Beaten = beaten,

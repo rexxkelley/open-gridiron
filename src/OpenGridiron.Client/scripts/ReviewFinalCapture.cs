@@ -13,7 +13,7 @@ using OpenGridiron.Simulation.Teams;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// Review capture (<c>--review-final-capture &lt;dir&gt; --group &lt;1-9&gt;</c>). Every frame is reached through the
+/// Review capture (<c>--review-final-capture &lt;dir&gt; --group &lt;1-10&gt;</c>). Every frame is reached through the
 /// authority: commands go through <see cref="ExhibitionController.TrySubmitGameCommand"/>, caller cards and the
 /// kick meter are activated through their production handlers, and live kicks run on the controller's own
 /// fixed-tick loop. Nothing here synthesizes a snapshot, so the frames show what a player would see.
@@ -58,6 +58,9 @@ public sealed partial class MainMenuRouter
                     break;
                 case "9":
                     await CaptureKickoffReturn();
+                    break;
+                case "10":
+                    await CaptureReactions();
                     break;
                 default:
                     throw new ArgumentException($"Unknown review group '{group}'.");

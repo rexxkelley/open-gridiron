@@ -73,7 +73,7 @@ internal static partial class ContactAnimationPlan
     }
 
     /// <summary>What they do with the play over (postplay.py).</summary>
-    private static class AfterPlayLibrary
+    internal static class AfterPlayLibrary
     {
         private static readonly string[] Sided =
         [

@@ -197,7 +197,7 @@ public sealed class ExhibitionClockScenarios
     [InlineData(2, PlayOutcomeKind.Interception, 25)]
     [InlineData(2, PlayOutcomeKind.Fumble, 2)]
     [InlineData(4, PlayOutcomeKind.Interception, 25)]
-    [InlineData(4, PlayOutcomeKind.Fumble, 2)]
+    [InlineData(4, PlayOutcomeKind.Fumble, 207)]
     public void LiveBallTurnoverStopsClockUntilNewPossessionSnaps(int quarter, PlayOutcomeKind outcome, int seed)
     {
         bool fumble = outcome == PlayOutcomeKind.Fumble;

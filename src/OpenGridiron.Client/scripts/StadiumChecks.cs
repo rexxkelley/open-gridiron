@@ -383,7 +383,8 @@ internal static class StadiumChecks
 
             Require(bundle.Match.Snapshot.Phase == ExhibitionPhase.Final,
                 "Seeded match in stadium check must finish at Final.");
-            boards.SyncForCheck(1.0 / 60.0);
+            // A score on the last play has the ribbon first; FINAL follows it.
+            boards.SyncForCheck(10.0);
             if (boards.RibbonActiveForCheck)
             {
                 seenRibbons.Add(boards.RibbonMessageForCheck);
