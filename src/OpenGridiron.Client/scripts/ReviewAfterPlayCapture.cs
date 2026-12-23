@@ -88,8 +88,14 @@ public sealed partial class MainMenuRouter
 
                 seen.Add(name);
                 float length = Math.Clamp(cue.HoldSeconds, 0.6f, 1.8f) + 0.3f;
-                shots[free] = new ReactionShot { Name = name, Man = man, Next = now, Step = length / 11f,
-                    Other = cue.Partner is { } partner ? c.ActivePlayActorsForCheck.GetValueOrDefault(partner) : null };
+                shots[free] = new ReactionShot
+                {
+                    Name = name,
+                    Man = man,
+                    Next = now,
+                    Step = length / 11f,
+                    Other = cue.Partner is { } partner ? c.ActivePlayActorsForCheck.GetValueOrDefault(partner) : null
+                };
             }
 
             if (!filming)

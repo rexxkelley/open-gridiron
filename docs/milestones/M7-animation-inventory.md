@@ -1,15 +1,504 @@
 # M7 animation inventory
 
-Every action in `player-contact`: 663 clips. A clip that is still used is either new in one of the two passes below or was there before them.
+Every action in `player-contact`: 1,171 clips. A clip that is still used is either new in one of the three passes below or was there before them.
 
 | Pass | Motions | Clips with mirror images |
 |---|---:|---:|
+| [Coverage, loose balls, back protection and after the whistle](M7-coverage-recovery.md) | 289 new | 508 new |
 | [Ball handling, special teams and two-man plays](M7-ball-handling.md) | 192 new, 6 redrawn | 333 new |
 | [Player motion](M7-player-motion.md) | 116 new | 202 new |
 | Earlier, still used or kept as a fallback | | 128 |
 
 - **±** marks a motion with a mirror image, named with `Left` at the end. Mirrors are not counted as motions. A right-handed or right-footed man uses the base clip, a left-handed or left-footed man the mirror; for other motions the side comes from the situation.
 - **Seen** is what was looked at in Godot. *live*: drawn on a real play or kick in the lab. *game*: seen from the broadcast camera in an exhibition. *pressed*: the move was called for with the player's button. *sheet only*: looked at on the authoring sheet, and wired up, but not seen on a real play. *not seen*: wired up and counted, but not looked at.
+
+## Coverage, loose balls, back protection and after the whistle
+
+All new in this pass and all wired into practice and exhibition. What happens after the whistle is drawn in exhibition only.
+
+- **Marks** are the plant, contact, hand and get-up times the client plans with.
+- **Starts** is how often the clip was started, either side: in 1,274 plays in the lab, many of them picked to bring up
+  loose balls, blocks by backs and presses, or, for the clips after the whistle, in 1,348 plays of exhibition games between
+  computer teams. They show reach and not how common something is.
+- *live* here means that the lab followed the man himself from the snap and he was showing the clip in the picture.
+
+### Corners: before the snap
+
+- **Role:** Defensive backs.
+- **Starts:** The committed press look, leverage and assignment while the ball is not snapped.
+- **Ends:** The snap.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `DBPressStance` | 1.97 s loop | - | Head up, a yard away | 97 | live |
+| `DBPressStanceInside` ± | 2.10 s loop | - | Half a man inside | 96 | live |
+| `DBPressStanceOutside` ± | 1.87 s loop | - | Half a man outside | 212 | live |
+| `DBSoftPressStance` | 2.03 s loop | - | Soft press | 226 | live |
+| `DBCatchStance` | 2.17 s loop | - | Flat-footed, to meet him later | 48 | live |
+| `DBOffManStance` ± | 1.80 s loop | - | Man coverage from depth | 1171 | live |
+| `DBZoneStance` ± | 2.43 s loop | - | Zone, eyes on the quarterback | 2278 | live |
+| `DBPressBailReady` ± | 1.97 s loop | - | Looks like press, weight already going back | 176 | live |
+
+### Receivers: before the snap
+
+- **Role:** Receivers, tight ends split out.
+- **Starts:** Where he is lined up and who is in front of him.
+- **Ends:** The snap.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `WRStanceOutside` ± | 2.07 s loop | - | Split wide | 1149 | live |
+| `WRStanceSlot` ± | 2.23 s loop | - | In the slot | 591 | live |
+| `WRStancePress` ± | 1.83 s loop | - | A man in his face | 1179 | live |
+| `WRStanceReducedSplit` ± | 2.13 s loop | - | Tight to the line | 323 | live |
+| `WRStanceMotion` ± | 1.93 s loop | - | Just set after motion; exhibition only | 155 | live |
+| `WRStanceTwoPoint` ± | 2.33 s loop | - | Backs and tight ends standing up | 707 | live |
+| `WRReleaseReady` ± | 1.50 s loop | - | The cadence has started; exhibition only | 540 | live |
+
+### Corners: mirror and jam
+
+- **Role:** The press defender.
+- **Starts:** `PressSnapshot`: his phase, technique, hand and what he has seen. The Contact mark falls on the committed contact tick.
+- **Ends:** The pair of clips for how it came out, or he turns and runs.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `DBMirrorIdle` | 1.03 s loop | - | Square, waiting | 1166 | live |
+| `DBMirrorRetreat` | 0.67 s loop | - | Giving ground in front of him | 225 | live |
+| `DBMirrorRight` ± | 0.53 s loop | Load 0.05, Lead 0.15, Replace 0.25 | Shuffling with him | 329 | live |
+| `DBMirrorDiagonalRight` ± | 0.53 s loop | Load 0.05, Lead 0.15, Replace 0.25 | Shuffling and giving ground | 272 | live |
+| `DBMirrorRecover` ± | 0.50 s | Catch 0.13, Set 0.33 | Back in front after a step the wrong way | 13 | live |
+| `DBMirrorFalseStep` ± | 0.63 s | Step 0.12, Stuck 0.22, Back 0.42 | Fooled by a committed fake | 48 | live |
+| `DBJamTwoHand` | 0.60 s | Load 0.07, Contact 0.20, Extend 0.32, Off 0.42 | Both hands | 100 | live |
+| `DBJamInsideHand` ± | 0.53 s | Load 0.07, Contact 0.18, Off 0.33 | Inside hand | 60 | live |
+| `DBJamOutsideHand` ± | 0.57 s | Load 0.07, Contact 0.18, Off 0.37 | Outside hand | 88 | live |
+| `DBJamQuickStabRight` ± | 0.33 s | Contact 0.10, Off 0.17 | Quick stab | 112 | live |
+| `DBJamPatient` | 0.73 s | Wait 0.23, Contact 0.40, Off 0.53 | Waits until the receiver has declared | 65 | live |
+| `DBJamRedirectRight` ± | 0.63 s | Contact 0.12, Turn 0.28, Off 0.43 | Hands on, turns him off his line | 13 | live |
+| `DBJamMissRight` ± | 0.80 s | Reach 0.13, Past 0.23, Step 0.38, Run 0.60 | Committed miss | 15 | live |
+| `DBJamOverextend` | 0.73 s | Reach 0.13, Fall 0.25, Catch 0.42 | Committed miss, reaching too far | 3 | live |
+| `DBJamHandReplace` ± | 0.50 s | Lost 0.08, Contact 0.25, Off 0.37 | His hands were knocked off | 10 | live |
+| `DBJamRecover` | 0.47 s | Off 0.08, Set 0.30 | Letting go and getting square | 32 | live |
+
+### Receivers: release
+
+- **Role:** The pressed receiver.
+- **Starts:** `PressSnapshot`: footwork, hands and side.
+- **Ends:** The stem, or the pair of clips for how it came out.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `WRReleaseSpeed` ± | 0.67 s | Punch 0.10, Drive 0.27, Clear 0.47 | Straight off the ball | 111 | live |
+| `WRReleaseInside` ± | 0.70 s | Jab 0.08, Drive 0.22, Clear 0.45 | Jab and inside | 92 | live |
+| `WRReleaseOutside` ± | 0.70 s | Jab 0.08, Drive 0.22, Clear 0.45 | Jab and outside | 34 | live |
+| `WRReleaseFootFire` ± | 0.77 s | Sink 0.07, Chop 0.13, Commit 0.30, Clear 0.53 | Foot fire | 79 | live |
+| `WRReleaseSplit` ± | 0.63 s | Split 0.10, Commit 0.18, Clear 0.42 | Split | 51 | live |
+| `WRReleaseHesitation` ± | 0.77 s | Start 0.08, Hold 0.22, Commit 0.35, Clear 0.57 | Hesitation | 96 | live |
+| `WRReleaseDiamond` ± | 0.87 s | Threaten 0.10, Plant 0.28, Commit 0.38, Clear 0.63 | Diamond | 46 | live |
+| `WRReleaseSwipeRight` ± | 0.63 s | Meet 0.13, Clear 0.23 | Swipes the hand down | 23 | live |
+| `WRReleaseSwimRight` ± | 0.70 s | Slap 0.12, Over 0.23, Clear 0.38 | Arm over | 14 | live |
+| `WRReleaseRipRight` ± | 0.70 s | Dip 0.12, Under 0.22, Clear 0.38 | Arm under | 20 | live |
+| `WRReleasePower` ± | 0.73 s | Brace 0.12, Clear 0.28, Through 0.47 | Through him | 9 | live |
+| `WRReleaseDoubleMove` ± | 0.93 s | One 0.08, Two 0.22, Commit 0.37, Clear 0.63 | Two fakes | 62 | live |
+| `WRReleaseAvoid` ± | 0.60 s | Slip 0.13, Clear 0.33 | The jam missed | 18 | live |
+| `WRReleaseRecover` ± | 0.60 s | Gather 0.13, Go 0.30 | Free, getting his stride | 32 | live |
+| `WRReleaseDisrupted` ± | 0.77 s | Hit 0.07, Stagger 0.22, Gather 0.42 | Hit and turned | 13 | live |
+
+### Press: both men
+
+- **Role:** Corner and receiver, on one clock.
+- **Starts:** The committed contact, hand technique and outcome. Both halves start on the same tick.
+- **Ends:** Coverage and stem.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `PressJamVsSpeedReleaseDefender` ± | 0.80 s | Contact 0.13, Clear 0.40 | Jam on a man running by | 14 | live |
+| `PressJamVsSpeedReleaseReceiver` ± | 0.80 s | Contact 0.13, Clear 0.40 | The receiver's half | 14 | live |
+| `PressJamVsFootFireDefender` ± | 0.80 s | Contact 0.13, Clear 0.40 | Jam on foot fire | 19 | live |
+| `PressJamVsFootFireReceiver` ± | 0.80 s | Contact 0.13, Clear 0.40 | The receiver's half | 19 | live |
+| `PressJamVsSwipeDefender` ± | 0.80 s | Contact 0.13, Clear 0.40 | Jam swiped away | 112 | live |
+| `PressJamVsSwipeReceiver` ± | 0.80 s | Contact 0.13, Clear 0.40 | The receiver's half | 112 | live |
+| `PressJamVsSwimDefender` ± | 0.80 s | Contact 0.13, Clear 0.40 | Jam and arm over | 68 | live |
+| `PressJamVsSwimReceiver` ± | 0.80 s | Contact 0.13, Clear 0.40 | The receiver's half | 68 | live |
+| `PressJamVsRipDefender` ± | 0.80 s | Contact 0.13, Clear 0.40 | Jam and arm under | 74 | live |
+| `PressJamVsRipReceiver` ± | 0.80 s | Contact 0.13, Clear 0.40 | The receiver's half | 74 | live |
+| `PressJamVsPowerReleaseDefender` ± | 0.80 s | Contact 0.13, Clear 0.43 | Pads on pads | 28 | live |
+| `PressJamVsPowerReleaseReceiver` ± | 0.80 s | Contact 0.13, Clear 0.43 | The receiver's half | 28 | live |
+| `PressSuccessfulRedirectDefender` ± | 0.73 s | Contact 0.02, Turn 0.23, Clear 0.40 | Steered off his line | 36 | live |
+| `PressSuccessfulRedirectReceiver` ± | 0.73 s | Contact 0.02, Turn 0.23, Clear 0.40 | The receiver's half | 36 | live |
+| `PressReceiverCleanWinDefender` ± | 0.77 s | Contact 0.02, Clear 0.17 | Receiver gone | 26 | live |
+| `PressReceiverCleanWinReceiver` ± | 0.77 s | Contact 0.02, Clear 0.17 | The receiver's half | 26 | live |
+| `PressDefenderCleanWinDefender` ± | 0.77 s | Contact 0.02, Rock 0.17, Clear 0.40 | Receiver stopped | 11 | live |
+| `PressDefenderCleanWinReceiver` ± | 0.77 s | Contact 0.02, Rock 0.17, Clear 0.40 | The receiver's half | 11 | live |
+| `PressNeutralHandFightDefender` ± | 0.77 s | Contact 0.02, Clear 0.47 | Nobody has it | 89 | live |
+| `PressNeutralHandFightReceiver` ± | 0.77 s | Contact 0.02, Clear 0.47 | The receiver's half | 99 | live |
+| `PressMissedJamDefender` ± | 0.87 s | Contact 0.13, Past 0.27, Clear 0.33 | Nothing there | 22 | live |
+| `PressMissedJamReceiver` ± | 0.87 s | Contact 0.13, Past 0.27, Clear 0.33 | The receiver's half | 22 | live |
+| `PressReceiverDisruptedDefender` ± | 0.77 s | Contact 0.02, Stagger 0.22, Clear 0.40 | Caught in mid-step | 16 | live |
+| `PressReceiverDisruptedReceiver` ± | 0.77 s | Contact 0.02, Stagger 0.22, Clear 0.40 | The receiver's half | 16 | live |
+
+### Receivers: stem
+
+- **Role:** A receiver on a pass route.
+- **Starts:** Committed movement, the route left to run and where his man is.
+- **Ends:** The break.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `WRStemVertical` ± | 0.73 s | Drive 0.13 | Selling the go | 1559 | live |
+| `WRStemInside` ± | 0.57 s | Bend 0.20 | Bending in | 357 | live |
+| `WRStemOutside` ± | 0.57 s | Bend 0.20 | Widening | 140 | live |
+| `WRStemAttackLeverage` ± | 0.67 s | Attack 0.17, Square 0.40 | At the defender's leverage | 1538 | live |
+| `WRStemStackDefender` ± | 0.70 s | Feel 0.17, Over 0.37 | Past him, sliding in front | 552 | live |
+| `WRStemThrottle` ± | 0.67 s | Ease 0.15, Ready 0.40 | Easing before a break | 199 | live |
+| `WRStemLean` ± | 0.63 s | Lean 0.18, Off 0.42 | Leaning on him | 1926 | live |
+| `WRStemShoulderFake` ± | 0.47 s | Sell 0.13, Back 0.28 | Shoulders only | 39 | live |
+| `WRStemHeadFake` ± | 0.43 s | Look 0.13, Back 0.27 | Helmet only | 39 | live |
+| `WRStemReaccelerate` ± | 0.67 s | Drop 0.10, Drive 0.23, Up 0.47 | Going again | 350 | live |
+
+### Receivers: break
+
+- **Role:** A receiver on a pass route.
+- **Starts:** The called route and its double move. The Plant mark falls where he reaches his depth.
+- **Ends:** A run, or the catch.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `WRBreakSpeedOutRight` ± | 0.63 s | Plant 0.15, Exit 0.33, Look 0.47 | Rounded out | 47 | live |
+| `WRBreakSquareInRight` ± | 0.77 s | Sink 0.10, Plant 0.23, Drive 0.37, Exit 0.52 | Dig and in | 254 | live |
+| `WRBreakSquareOutRight` ± | 0.80 s | Sink 0.10, Plant 0.23, Drive 0.37, Look 0.53 | Out | 151 | live |
+| `WRBreakSlantRight` ± | 0.57 s | Plant 0.12, Drive 0.23, Look 0.37 | Slant | 305 | live |
+| `WRBreakPostRight` ± | 0.70 s | Plant 0.15, Drive 0.28, Look 0.47 | Post | 337 | live |
+| `WRBreakCornerRight` ± | 0.77 s | Lie 0.08, Plant 0.20, Drive 0.33, Look 0.53 | Corner | 324 | live |
+| `WRBreakCurl` ± | 0.97 s | Brake 0.12, Plant 0.32, Turn 0.47, Show 0.67 | Curl | 112 | live |
+| `WRBreakComebackRight` ± | 0.93 s | Brake 0.10, Plant 0.30, Turn 0.43, Drive 0.57 | Comeback | 31 | live |
+| `WRBreakStop` ± | 0.73 s | Brake 0.08, Plant 0.20, Show 0.43 | Hitch and stop | 148 | live |
+| `WRBreakDoubleMove` ± | 0.90 s | Sell 0.15, Plant 0.30, Go 0.43, Look 0.70 | The fake of a double move | 10 | live |
+| `WRBreakPivotRight` ± | 0.83 s | Show 0.12, Plant 0.23, Round 0.38, Out 0.57 | Whip | 78 | live |
+
+### Coverage: going back and turning
+
+- **Role:** Defensive backs, linebackers in coverage.
+- **Starts:** Committed movement and the man he covers.
+- **Ends:** Running with him, or a break on the ball.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `DBBackpedalControlled` | 0.67 s loop | - | Pedal, a man near | 207 | live |
+| `DBBackpedalFast` | 0.53 s loop | - | Pedal at speed | 2168 | live |
+| `DBBackpedalRead` | 0.80 s loop | - | Pedal, reading | 453 | live |
+| `DBSoftPedal` | 0.87 s loop | - | Slow pedal | 2806 | live |
+| `DBWeaveRight` ± | 0.63 s loop | - | Going back and across | 2918 | live |
+| `DBWeaveRecover` ± | 0.47 s | Square 0.27 | Square again | 578 | live |
+| `DBPressBailRight` ± | 0.73 s | Push 0.08, Open 0.22, Run 0.43 | Out of a press look | 119 | live |
+| `DBHipOpenRight` ± | 0.57 s | Sink 0.07, Open 0.20, Run 0.37 | Turning the way he was open | 4270 | live |
+| `DBHipFlipRight` ± | 0.63 s | Plant 0.10, Throw 0.22, Through 0.33, Run 0.47 | Turning the other way | 906 | live |
+| `DBCrossoverRunRight` ± | 0.67 s | Cross 0.13, Stride 0.33, Run 0.52 | Legs run, shoulders still to the ball | 143 | live |
+| `DBSpeedTurnRight` ± | 0.77 s | Throw 0.12, Blind 0.27, Find 0.45, Run 0.60 | All the way round after a man behind him | 626 | live |
+| `DBBreakForward` ± | 0.63 s | Plant 0.10, Fire 0.22, Close 0.43 | Up out of the pedal | 4157 | live |
+| `DBBreakInside` ± | 0.67 s | Plant 0.12, Fire 0.23, Close 0.45 | Up and in | 1395 | live |
+| `DBBreakOutside` ± | 0.67 s | Plant 0.12, Fire 0.23, Close 0.45 | Up and out | 1689 | live |
+| `DBBreakDownhill` ± | 0.70 s | Plant 0.08, Fire 0.20, Shoot 0.47 | Through the ball | 1259 | live |
+| `DBRecoverySprint` ± | 0.80 s | Drive 0.12, Look 0.47 | Beaten and chasing | 488 | live |
+| `DBFalseStepRecover` ± | 0.67 s | Stuck 0.08, Swing 0.22, Run 0.43 | Fooled, then running | 725 | live |
+| `DBLostLeverageRecover` ± | 0.70 s | Reach 0.12, Turn 0.27, Run 0.47 | Across his face, then running | 50 | live |
+
+### Coverage: with him and at the ball
+
+- **Role:** Defensive backs, linebackers in coverage.
+- **Starts:** Distance, side and speed next to his man; the ball in the air.
+- **Ends:** The contest at the catch, or the tackle.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `DBTrailInside` ± | 0.73 s loop | - | On his inside hip | 425 | live |
+| `DBTrailOutside` ± | 0.80 s loop | - | On his outside hip | 342 | live |
+| `DBTrailBehind` | 0.67 s loop | - | Behind him | 856 | live |
+| `DBInPhaseRight` ± | 0.77 s loop | - | Hip to hip | 4218 | live |
+| `DBMatchStride` ± | 0.70 s loop | - | Hip to hip at full speed | 4600 | live |
+| `DBRecoverTopPosition` ± | 0.73 s | Burst 0.12, Over 0.43 | Getting over the top | 50 | live |
+| `DBSqueezeBoundary` ± | 0.83 s | Lean 0.20, Hold 0.50 | Pinning him to the sideline | 47 | live |
+| `DBLocateBallRight` ± | 0.77 s | Turn 0.13, Find 0.28, Track 0.50 | Finding the ball | 208 | live |
+| `DBPlayThroughHands` ± | 0.73 s | Read 0.13, Contact 0.30, Off 0.45 | Never saw it, plays the hands | 13 | live |
+
+### Losing the ball
+
+- **Role:** The man who had it.
+- **Starts:** The committed fumble, its reason, who hit him from where and his balance.
+- **Ends:** Going for it, or a fall.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `FumbleHitRelease` ± | 0.77 s | Out 0.02, Empty 0.17, Look 0.33 | Hit from the front or side | 83 | live |
+| `FumbleStripRelease` ± | 0.77 s | Out 0.02, Empty 0.13, Look 0.30 | Stripped from behind | 52 | live |
+| `FumbleReachRecovery` ± | 0.83 s | Out 0.02, Reach 0.27, Down 0.47 | Falling, reaching after it | 51 | live |
+| `FumbleQuarterbackHit` ± | 0.80 s | Out 0.02, Through 0.15, Look 0.33 | Quarterback hit in the pocket | 123 | live |
+| `FumbleExchangeMiss` ± | 0.73 s | Out 0.02, Empty 0.13, Look 0.27 | Bad exchange | 14 | live |
+| `FumbleDrop` | 0.70 s | Out 0.02, Down 0.17 | Nobody near | 7 | live |
+| `FumbleStumbleRelease` ± | 0.90 s | Out 0.02, HandDown 0.30, Gather 0.60 | Stumbling | 40 | live |
+| `FumbleRealization` ± | 0.90 s | Out 0.02, Pat 0.17, Look 0.37 | Only then notices it is gone | 2 | live |
+
+### Going for the ball
+
+- **Role:** Up to two men a side.
+- **Starts:** `RecoverySnapshot`: technique, aim, when he can touch it and what came of it. The Hands mark falls on the committed tick.
+- **Ends:** Up and running, a pile, or on the ground with it.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `RecoverFallForward` | 0.90 s | Sink 0.10, Hands 0.25, Knees 0.22, Tucked 0.45, Settle 0.77 | Falling on it | 28 | live |
+| `RecoverFallRight` ± | 0.90 s | Sink 0.10, Hands 0.25, Tucked 0.45, Settle 0.77 | Falling on it to a side | 29 | live |
+| `RecoverKneel` ± | 0.80 s | Hands 0.18, Tucked 0.35, Settle 0.67 | Down on a knee | 12 | live |
+| `RecoverCollapse` ± | 0.87 s | Buckle 0.10, Hands 0.25, Tucked 0.47, Settle 0.73 | Off balance, folding over it | 2 | live |
+| `RecoverDiveForward` | 0.93 s | Push 0.07, Hands 0.25, Drag 0.40, Tucked 0.57, Settle 0.80 | Dive | 183 | live |
+| `RecoverDiveLateral` ± | 0.93 s | Push 0.07, Hands 0.25, Tucked 0.57, Settle 0.80 | Dive to the side | 12 | live |
+| `RecoverSlide` ± | 0.93 s | Drop 0.10, Hands 0.27, Tucked 0.47, Settle 0.77 | Feet first | 66 | live |
+| `RecoverReach` ± | 0.77 s | Hands 0.18, Drag 0.30, Tucked 0.47, Up 0.63 | Reaching from a crouch | 392 | live |
+| `RecoverScoopRight` ± | 0.87 s | Low 0.12, Hands 0.22, Up 0.42, Tucked 0.58 | One hand, slow | 5 | live |
+| `RecoverScoopTwoHand` | 0.87 s | Low 0.12, Hands 0.22, Up 0.42, Tucked 0.58 | Both hands | 5 | live |
+| `RecoverScoopMoving` ± | 0.87 s | Low 0.12, Hands 0.22, Up 0.42, Tucked 0.58 | On the run | 91 | live |
+| `RecoverScoopBounce` | 0.87 s | Low 0.12, Hands 0.22, Up 0.42, Tucked 0.58 | Off a bounce | 72 | live |
+| `RecoverScoopTurn` ± | 0.87 s | Low 0.12, Hands 0.22, Up 0.42, Tucked 0.58 | Facing the wrong way | 34 | live |
+| `RecoverScoopAccelerate` ± | 0.67 s | Punch 0.12, Drive 0.30 | Up with it, nobody near | 53 | live |
+| `RecoverReachMissRight` ± | 0.73 s | Miss 0.02, Look 0.20, Up 0.57 | Reach that missed | 165 | live |
+| `RecoverDiveMiss` ± | 0.97 s | Miss 0.02, Slap 0.12, Look 0.30, Push 0.57 | Dive that missed | 342 | live |
+| `RecoverScoopMiss` ± | 0.70 s | Miss 0.02, Through 0.13, Look 0.27 | Scoop that missed | 16 | live |
+| `RecoverBobble` ± | 0.83 s | Miss 0.02, Again 0.15, Gone 0.30, Look 0.47 | Through his hands | 17 | live |
+| `RecoverBounceAway` ± | 0.83 s | Miss 0.02, Swat 0.13, Look 0.33 | It hopped away | 29 | live |
+| `RecoverCollisionMiss` ± | 0.93 s | Miss 0.02, Knocked 0.13, Settle 0.43 | Hit as he got there | 49 | live |
+| `RecoverOverrun` ± | 0.73 s | Miss 0.02, Past 0.13, Turn 0.33 | Ran past it | 12 | live |
+| `RecoverSecondAttempt` ± | 0.80 s | Hands 0.18, Drag 0.33, Tucked 0.53 | Goes again | 8 | live |
+
+### On top of the ball
+
+- **Role:** Everybody with a hand on it.
+- **Starts:** The men committed to the contest, their order and the angle between them.
+- **Ends:** Up after the whistle.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `TwoPlayerRecoveryOpposedFirst` ± | 1.00 s | Grip 0.02, Pull 0.33, Turn 0.67 | Two men, from opposite sides | 8 | live |
+| `TwoPlayerRecoveryOpposedSecond` ± | 1.00 s | Grip 0.02, Pull 0.33, Turn 0.67 | The second man | 14 | live |
+| `TwoPlayerRecoverySideFirst` ± | 1.03 s loop | - | Two men, from the side | 4 | live |
+| `TwoPlayerRecoverySideSecond` ± | 1.03 s loop | - | The second man | 11 | live |
+| `TwoPlayerRecoveryReachFirst` ± | 0.97 s loop | - | Two men, from the same side | 85 | live |
+| `TwoPlayerRecoveryReachSecond` ± | 0.97 s loop | - | The second man | 54 | live |
+| `RecoveryDiveContestFirst` ± | 0.67 s | Jolt 0.10, Hold 0.33 | Struck by a man diving in | 47 | live |
+| `RecoveryDiveContestSecond` ± | 0.93 s | Push 0.07, Hands 0.25, Settle 0.60 | Diving in | 445 | live |
+| `RecoverySecureUnderContact` ± | 1.07 s loop | - | Curled round it | 228 | live |
+| `RecoveryThreePlayerPileFirst` ± | 1.17 s loop | - | Bottom of three | 43 | live |
+| `RecoveryThreePlayerPileSecond` ± | 1.17 s loop | - | Second of three | 47 | live |
+| `RecoveryThreePlayerPileThird` ± | 1.17 s loop | - | Top of three | 38 | live |
+| `RecoveryPileArrival` ± | 0.83 s | Slow 0.10, Hands 0.25, Settle 0.57 | Dropping on at a walk | 72 | live |
+| `RecoveryPileSettle` ± | 1.00 s | Ease 0.13, Still 0.50 | It is decided; he lies there | 156 | live |
+| `RecoveryPileSeparation` ± | 1.03 s | Push 0.20, Off 0.47, Knee 0.80 | Getting off | 156 | live |
+
+### Backs: finding him
+
+- **Role:** Back kept in.
+- **Starts:** `BackReadSnapshot`: whom he has seen and since when.
+- **Ends:** The block, the chip or the release.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `RBProtectReady` | 1.40 s loop | - | Set and reading | 863 | live |
+| `RBProtectScanRight` ± | 1.20 s | Look 0.23, Back 0.87 | Looking the other way | 535 | live |
+| `RBProtectStepUp` ± | 0.57 s | Step 0.10, Plant 0.23, Set 0.40 | Up to meet him | 340 | live |
+| `RBProtectShuffleRight` ± | 0.50 s loop | Load 0.05, Lead 0.15, Replace 0.25 | Sliding across | 270 | live |
+| `RBProtectCrossFace` ± | 0.67 s | Turn 0.12, Cross 0.27, Square 0.50 | Across the quarterback | 14 | live |
+| `RBProtectSquareUp` | 0.57 s | See 0.08, Sink 0.20, Set 0.32 | Square, just before | 194 | live |
+| `RBProtectAdjust` ± | 0.50 s | Shift 0.13, Set 0.33 | Somebody else comes | 58 | live |
+| `RBProtectRecover` ± | 0.63 s | Catch 0.15, Set 0.43 | The rusher has gone; feet back under him | 14 | live |
+
+### Backs: the block
+
+- **Role:** Back and rusher.
+- **Starts:** The committed block, its leverage and how it finished. Both halves start together.
+- **Ends:** He holds him, loses him, or goes down.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `RBBlockStrike` | 0.60 s | Contact 0.02, Give 0.15, Set 0.43 | The blow | 53 | live |
+| `BlitzStruck` | 0.60 s | Contact 0.02, Give 0.15, Set 0.43 | The rusher's half | 51 | live |
+| `RBBlockAbsorb` ± | 0.73 s | Contact 0.02, Fold 0.17, Set 0.53 | Taking a bull rush | 261 | live |
+| `BlitzAbsorbed` ± | 0.73 s | Contact 0.02, Fold 0.17, Set 0.53 | The rusher's half | 261 | live |
+| `RBBlockAnchor` | 0.97 s loop | - | Holding | 22 | live |
+| `RBBlockDrive` | 0.80 s loop | - | Winning | 27 | live |
+| `RBBlockLoseGround` | 0.67 s loop | - | Giving ground | 33 | live |
+| `RBBlockRedirectRight` ± | 0.70 s | Contact 0.02, Turn 0.20, By 0.47 | Turning him | 59 | live |
+| `BlitzRedirectedRight` ± | 0.70 s | Contact 0.02, Turn 0.20, By 0.47 | The rusher's half | 59 | live |
+| `RBBlockPushPast` ± | 0.67 s | Contact 0.02, Push 0.18, By 0.37 | Steering him past | 76 | live |
+| `BlitzPushedPast` ± | 0.67 s | Contact 0.02, Push 0.18, By 0.37 | The rusher's half | 76 | live |
+| `RBBlockCollapse` | 1.10 s | Lift 0.13, LoserOff 0.40, Loss 0.43, WinnerOff 0.48, Land 0.67 | Run over | 7 | live |
+| `BlitzRunsOver` | 1.10 s | Lift 0.13, LoserOff 0.40, Loss 0.43, WinnerOff 0.48, Land 0.67 | The rusher's half | 7 | live |
+| `RBBlockMiss` ± | 0.67 s | Swing 0.10, Past 0.23, Look 0.40 | Missed him | 46 | live |
+| `RBBlockRecover` ± | 0.67 s | Catch 0.13, Again 0.40 | Beaten, turning after him | 1 | live |
+
+### Backs: cut and chip
+
+- **Role:** Back and rusher.
+- **Starts:** `BackBlockSnapshot`: style, contact tick and outcome.
+- **Ends:** Up again, or out on a route.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `RBCutBlockFront` | 0.87 s | Sink 0.08, Contact 0.23, Land 0.37, Settle 0.67 | Cut, straight | 25 | live |
+| `RBCutBlockAngleRight` ± | 0.87 s | Sink 0.08, Contact 0.23, Land 0.37, Settle 0.67 | Cut, across | 38 | live |
+| `RBCutBlockMiss` ± | 0.83 s | Miss 0.02, Flat 0.13, Look 0.33, Push 0.57 | Nobody there | 7 | live |
+| `RBCutBlockAvoided` ± | 0.83 s | Miss 0.02, Turn 0.27, Push 0.53 | The rusher got round or over | 18 | live |
+| `RBCutBlockRecover` ± | 0.90 s | Push 0.17, Knee 0.43, Up 0.73 | Getting up | 63 | live |
+| `DefenderCutAvoid` ± | 0.63 s | See 0.05, Contact 0.10, By 0.33 | Rusher steps round | 14 | live |
+| `DefenderCutHurdle` ± | 0.73 s | Plant 0.03, Contact 0.12, Top 0.22, Land 0.40 | Rusher jumps it | 4 | live |
+| `DefenderCutStumble` ± | 0.93 s | Contact 0.02, Trip 0.13, HandDown 0.33, Gather 0.63 | Rusher stumbles | 15 | live |
+| `DefenderCutFall` ± | 0.97 s | Contact 0.02, Over 0.15, Land 0.40, Settle 0.73 | Rusher goes down | 18 | live |
+| `DefenderCutRecover` ± | 0.80 s | Knee 0.23, Up 0.53 | Rusher getting up | 18 | live |
+| `RBChipRight` ± | 0.63 s | Load 0.07, Contact 0.13, Off 0.25, Go 0.40 | Chip in passing | 18 | live |
+| `RBChipShoulder` ± | 0.63 s | Load 0.07, Contact 0.13, Off 0.25, Go 0.40 | Chip at a run | 6 | live |
+| `RBChipHand` ± | 0.57 s | Load 0.05, Contact 0.12, Off 0.20, Go 0.33 | Chip with a hand | 13 | live |
+| `RBChipRedirect` ± | 0.67 s | Load 0.07, Contact 0.13, Off 0.25, Go 0.40 | Chip that turns him | 18 | live |
+| `RBChipMiss` ± | 0.63 s | Swing 0.12, Go 0.37 | Chip that misses | 13 | live |
+| `RBChipReleaseFlat` ± | 0.67 s | Off 0.08, Turn 0.23, Go 0.43 | From the chip to the flat | 4 | live |
+| `RBChipReleaseMiddle` ± | 0.67 s | Off 0.08, Up 0.23, Go 0.43 | From the chip upfield | 23 | live |
+| `RBCheckAndRelease` ± | 0.80 s | Look 0.15, Clear 0.30, Go 0.50 | Nobody came | 428 | live |
+| `RusherChipped` ± | 0.67 s | Contact 0.02, Knocked 0.12, Again 0.43 | The rusher's half | 55 | live |
+
+### Backs: draw
+
+- **Role:** Back on a draw.
+- **Starts:** The called draw, before the exchange. The take itself is `RBTakeDraw`.
+- **Ends:** The exchange.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `RBDrawPassSet` ± | 0.57 s | Step 0.12, Set 0.33 | Shows pass | 12 | live |
+| `RBDrawScan` ± | 1.00 s | Look 0.20, Back 0.73 | Shows a read | 5 | live |
+| `RBDrawDelay` ± | 0.60 s | Shift 0.20, Open 0.47 | Waits | 7 | live |
+| `RBDrawAccelerate` ± | 0.70 s | Read 0.10, Punch 0.23, Drive 0.43 | Goes, with the ball | 8 | live |
+
+### After the whistle: stops and first downs
+
+- **Role:** Runner, defenders.
+- **Starts:** The story of the play. Which man and which clip come from his temperament and a seeded roll.
+- **Ends:** The walk back.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `FirstDownPoint` ± | 1.20 s | Raise 0.27, Point 0.50, Lower 0.83 | First down, a point | 18 | game |
+| `FirstDownArmSweep` ± | 1.33 s | Raise 0.23, Point 0.57, Lower 0.93 | First down, whole arm | 17 | game |
+| `FirstDownBallPoint` ± | 1.23 s | Raise 0.23, Point 0.47, Lower 0.83 | First down, the ball | 32 | game |
+| `FirstDownChestTap` ± | 0.97 s | Tap 0.27, Again 0.45 | First down, chest | 19 | game |
+| `FirstDownNod` | 0.67 s | Nod 0.17, Again 0.37 | First down, a nod | 8 | game |
+| `FirstDownGetUpSignal` ± | 1.60 s | Point 0.57, Rise 1.10, Stand 1.53 | Signals while getting up | 91 | game |
+| `SackChestPound` | 1.40 s | Pound 0.33, Again 0.53, Roar 0.77 | Sack | 24 | game |
+| `SackFlex` | 1.53 s | Set 0.37, Hold 0.57, Drop 1.10 | Sack | 10 | game |
+| `SackPointDown` ± | 1.10 s | Point 0.33, Hold 0.67 | Sack | 10 | game |
+| `SackTeamGesture` ± | 1.23 s | Call 0.30, Pump 0.57, Again 0.77 | Sack, to the others | 46 | game |
+| `SackGetUpCelebrate` ± | 1.73 s | Rise 0.57, Pump 0.97, Stand 1.63 | Sack, on the way up | 27 | game |
+| `TackleForLossReaction` ± | 0.97 s | Fist 0.27, Down 0.50 | Tackle behind the line | 38 | game |
+| `DefensiveStopSignal` | 1.03 s | Out 0.30, Hold 0.57 | Third-down stop | 36 | game |
+| `FourthDownStop` ± | 1.80 s | Point 0.40, Fists 0.87, Roar 1.07 | Fourth-down stop | 12 | game |
+| `DefensiveHype` | 1.53 s | Lift 0.37, Again 0.67, Third 0.97 | To the crowd | 27 | game |
+| `DefensiveHeadNod` ± | 0.77 s | Nod 0.20, Again 0.40 | Small stop | 57 | game |
+
+### After the whistle: a pass that was not caught
+
+- **Role:** Defender, receiver.
+- **Starts:** Who broke it up, dropped it, was beaten or had it in his hands.
+- **Ends:** The walk back.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `PassBreakupIncompleteSignal` | 1.10 s | Cross 0.17, Out 0.30, Again 0.60 | Incomplete | 2 | game |
+| `PassBreakupFingerWag` ± | 1.27 s | Up 0.27, Wag 0.40 | Not here | 3 | game |
+| `PassBreakupChestTap` ± | 0.83 s | Tap 0.23, Again 0.40 | Chest | 1 | sheet only |
+| `PassBreakupPoint` ± | 0.97 s | Point 0.30, Hold 0.53 | Points | 4 | game |
+| `PassBreakupTeammateReaction` ± | 1.00 s | Clap 0.27, Again 0.43, Third 0.60 | A teammate likes it | 9 | game |
+| `PassBreakupRecovery` ± | 0.73 s | Gather 0.23, Stand 0.57 | Getting his balance back | 0 | sheet only |
+| `MissedInterceptionFrustration` | 1.60 s | Look 0.20, Clasp 0.57, Drop 1.10 | Dropped an interception | 63 | game |
+| `CoverageBeatenFrustration` ± | 1.37 s | Look 0.23, Slap 0.63 | Gave up a long one | 20 | game |
+| `ReceiverDropFrustration` | 1.53 s | Look 0.23, Down 0.67, Shake 0.97 | Dropped it | 6 | game |
+| `ReceiverMissedCatch` | 1.10 s | Reach 0.02, Drop 0.40 | Could not reach it | 29 | game |
+| `ReceiverHandsUp` | 1.00 s | Out 0.27, Hold 0.53 | Wanted a flag | 10 | game |
+| `ReceiverHeadShake` | 0.90 s | Shake 0.20 | Shakes his head | 32 | game |
+| `ReceiverLookBack` ± | 0.97 s | Turn 0.27, Hold 0.57 | Looks back at the passer | 8 | game |
+| `ReceiverSelfTap` ± | 0.83 s | Tap 0.25, Again 0.42 | My fault | 4 | game |
+
+### After the whistle: the offense
+
+- **Role:** Quarterback, lineman, runner.
+- **Starts:** A sack, a miss, a loss, a fumble or a turnover.
+- **Ends:** The walk back.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `QBIncompleteReaction` | 0.90 s | Drop 0.23 | Incomplete | 72 | game |
+| `QBMissedThrowReaction` ± | 1.30 s | Show 0.27, Slap 0.73 | Missed him | 27 | game |
+| `QBPressureFrustration` ± | 1.40 s | Hands 0.30, Point 0.73 | Pressured or sacked | 29 | game |
+| `QBCommunicateReceiver` ± | 1.73 s | Point 0.30, Draw 0.73 | Shows the route | 44 | game |
+| `QBEncourageTeammate` ± | 1.07 s | Clap 0.30, Point 0.70 | Claps for him | 9 | game |
+| `LinemanMissedBlock` ± | 1.53 s | Look 0.30, Settle 0.87 | His man got the sack | 52 | game |
+| `RunnerStoppedShort` ± | 1.67 s | Look 0.27, Shake 0.67, Rise 1.20, Stand 1.60 | Short of the sticks | 23 | game |
+| `FumbleFrustration` | 1.63 s | Hands 0.37, Slap 0.87 | Lost the ball | 7 | game |
+| `TurnoverDisappointment` ± | 1.73 s | Hips 0.40, Turn 1.00 | They have the ball | 64 | game |
+
+### After the whistle: two men
+
+- **Role:** Teammates.
+- **Starts:** Somebody down near a teammate, or something to celebrate, and time for it. The one who goes walks to where the other really is; hands are pulled together at the Clasp or Touch mark.
+- **Ends:** The walk back.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `TeammateHelpUpProneHelper` | 1.47 s | Offer 0.27, Contact 0.43, Pull 0.60, Rise 0.97, Release 1.17, Stand 1.40 | Helped up off his front | 57 | game |
+| `TeammateHelpUpProneHelped` | 1.47 s | Offer 0.27, Contact 0.43, Pull 0.60, Rise 0.97, Release 1.17, Stand 1.40 | The other man | 57 | game |
+| `TeammateHelpUpSeatedHelper` | 1.47 s | Offer 0.27, Contact 0.43, Pull 0.60, Rise 0.97, Release 1.17, Stand 1.40 | Helped up from sitting | 53 | game |
+| `TeammateHelpUpSeatedHelped` | 1.47 s | Offer 0.27, Contact 0.43, Pull 0.60, Rise 0.97, Release 1.17, Stand 1.40 | The other man | 53 | game |
+| `TeammateHelpUpKneelingHelper` | 1.40 s | Offer 0.27, Contact 0.43, Pull 0.60, Rise 0.97, Release 1.17, Stand 1.40 | Helped up from a knee | 33 | game |
+| `TeammateHelpUpKneelingHelped` | 1.40 s | Offer 0.27, Contact 0.43, Pull 0.60, Rise 0.97, Release 1.17, Stand 1.40 | The other man | 33 | game |
+| `TeammateHandSlapFirst` | 0.77 s | Contact 0.27 | Hand slap | 10 | game |
+| `TeammateHandSlapSecond` | 0.77 s | Contact 0.27 | The other man | 10 | game |
+| `TeammateLowFiveFirst` | 0.80 s | Contact 0.30 | Low five | 16 | game |
+| `TeammateLowFiveSecond` | 0.80 s | Contact 0.30 | The other man | 16 | game |
+| `TeammateHighFiveFirst` | 0.97 s | Contact 0.37 | High five | 0 | sheet only |
+| `TeammateHighFiveSecond` | 0.97 s | Contact 0.37 | The other man | 0 | sheet only |
+| `TeammateShoulderBumpFirst` ± | 1.00 s | Contact 0.33, Land 0.50 | Shoulder bump | 6 | game |
+| `TeammateShoulderBumpSecond` ± | 1.00 s | Contact 0.33, Land 0.50 | The other man | 6 | game |
+| `TeammateHelmetTapFirst` | 0.93 s | Contact 0.30, Again 0.47 | Helmet tap | 1 | game |
+| `TeammateHelmetTapSecond` | 0.93 s | Contact 0.30, Again 0.47 | The other man | 1 | game |
+| `TeammateBackPatFirst` | 1.00 s | Contact 0.30, Again 0.50 | Pat on the back | 2 | game |
+| `TeammateBackPatSecond` | 1.00 s | Contact 0.30, Again 0.50 | The other man | 2 | game |
+| `TeammateEncouragementFirst` | 1.73 s | Contact 0.33, Release 1.27 | A word after a mistake | 1 | game |
+| `TeammateEncouragementSecond` | 1.73 s | Contact 0.33, Release 1.27 | The other man | 1 | game |
+| `TeammateCelebrateTogetherFirst` | 1.60 s | Contact 0.33, Fists 0.77 | Celebrating together | 45 | game |
+| `TeammateCelebrateTogetherSecond` | 1.60 s | Contact 0.33, Fists 0.77 | The other man | 45 | game |
+
+### After the whistle: getting back
+
+- **Role:** Everybody.
+- **Starts:** How he was left lying, how tired he is, how much time there is.
+- **Ends:** The huddle or the line.
+
+| Clip | Length | Marks, seconds | Used for | Starts | Seen |
+|---|---:|---|---|---:|---|
+| `WalkBackToHuddle` | 1.03 s loop | - | Arms of a walk | 6379 | game |
+| `JogBackToHuddle` | 0.73 s loop | - | Arms of a jog | 85 | game |
+| `WalkToLine` | 0.97 s loop | - | Walking to the ball | 6710 | game |
+| `TurnAndReset` ± | 0.80 s | Turn 0.20, Set 0.57 | Turns round | 493 | game |
+| `HandsOnHips` | 2.50 s loop | - | Tired | 634 | game |
+| `HandsOnKnees` | 2.20 s loop | - | Very tired | 115 | game |
+| `CatchBreath` ± | 2.00 s loop | - | Tired, standing | 67 | game |
+| `AdjustGloves` | 1.60 s | Pull 0.40, Other 0.97 | Gloves | 441 | game |
+| `AdjustShoulderPads` | 1.30 s | Grab 0.30, Hitch 0.53 | Pads | 959 | game |
+| `AdjustHelmet` ± | 1.20 s | Grab 0.30, Set 0.57 | Helmet | 687 | game |
+| `ShakeOutArms` | 1.17 s | Shake 0.20 | Shakes out his arms | 738 | game |
+| `BrushOffJersey` ± | 1.23 s | Brush 0.27, Again 0.53 | Brushes himself off | 68 | game |
+| `LookToSideline` ± | 1.27 s | Look 0.27, Back 0.93 | Looks for the call | 328 | game |
+| `CommunicateAssignment` ± | 1.53 s | Point 0.30, Other 0.77 | Talks it over | 502 | game |
+| `PointToTeammate` ± | 0.87 s | Point 0.27, Nod 0.50 | Points at somebody | 693 | game |
+| `StandFromKneel` ± | 0.97 s | Push 0.23, Rise 0.57, Stand 0.90 | Up from a knee | 4 | sheet only |
+| `RollToKneel` ± | 1.10 s | Roll 0.23, Knee 0.80 | Rolls to a knee | 24 | game |
+| `SlowGetUp` ± | 2.20 s | Push 0.50, Knee 1.10, Rise 1.67, Stand 2.13 | Takes his time | 46 | game |
+| `QuickGetUp` ± | 0.83 s | Push 0.10, Knee 0.33, Rise 0.57, Stand 0.80 | Pops up | 379 | game |
 
 ## Ball handling, special teams and two-man plays
 
@@ -31,7 +520,7 @@ All new in this pass unless a row says otherwise, and all wired into practice an
 | `QBUnderCenter` | 2.20 s loop | - | Waiting under center | 517 | live |
 | `QBSurvey` | 2.50 s | One 0.40, Two 1.20, Deep 1.87 | First look across the defense | 0 | game |
 | `QBCadence` | 1.60 s | One 0.17, Two 0.57, Three 0.97 | Calling the count | 0 | sheet only |
-| `QBPoint` ± | 1.30 s | Out 0.23, Jab 0.63 | Pointing out a defender; a hot route to that side | 0 | sheet only |
+| `QBPoint` ± | 1.30 s | Out 0.23, Jab 0.63 | Pointing out a defender; a hot route to that side | 0 | live |
 | `QBClap` | 0.57 s | Apart 0.13, Clap 0.22 | Clap for the ball | 0 | sheet only |
 | `QBLegLift` | 0.77 s | Up 0.23, Down 0.43 | Foot raised for the snap or motion | 0 | sheet only |
 | `QBAudible` | 2.10 s | Right 0.50, Left 1.27 | The play has been changed | 0 | sheet only |
@@ -616,7 +1105,7 @@ New. Chosen in `CarrierMoveSelection`.
 | `DiveFailed` ± | 0.67 s | Dives while held | 0 / 0 | pressed |
 | `DiveRecovery` ± | 1.30 s | Getting up after a dive | 0 / 0 | pressed |
 
-## Clips from before both passes
+## Clips from before these passes
 
 ### Tackling
 

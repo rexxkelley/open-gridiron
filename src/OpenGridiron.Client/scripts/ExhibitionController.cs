@@ -3068,8 +3068,11 @@ public sealed partial class ExhibitionController : Node3D
         PlayerSnapshot? NearestOf(System.Numerics.Vector3 point, Func<PlayerId, bool> who) => whistle.Players.Where(p => who(p.PlayerId)).MinBy(p => Apart(p, point));
 
         bool defended = Has(SimulationEventKind.PassDefended);
-        bool missed = pass is { Reason: CatchReason.OutsideReach or CatchReason.AboveReach or CatchReason.BelowReach or CatchReason.NoOpportunity or
-            CatchReason.Underthrown or CatchReason.Overthrown };
+        bool missed = pass is
+        {
+            Reason: CatchReason.OutsideReach or CatchReason.AboveReach or CatchReason.BelowReach or CatchReason.NoOpportunity or
+            CatchReason.Underthrown or CatchReason.Overthrown
+        };
         PlayerSnapshot? target = At(pass?.Target);
         PlayerSnapshot? spilled = At(Of(SimulationEventKind.CatchFailed));
         bool defenderSpilled = spilled is not null && whistle.Players[0].TeamId != spilled.TeamId;

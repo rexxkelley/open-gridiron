@@ -1704,6 +1704,13 @@ internal sealed class ContactActor
             return true;
         }
 
+        string bare = clip.EndsWith("Left", StringComparison.Ordinal) ? clip[..^4] : clip;
+        if (_isBallCarrier && rig.HasClip(bare) && rig.HasClip(bare + "Left"))
+        {
+            // The ball may have changed arms since the whistle, as a catch is tucked; he signals with the other one.
+            clip = BallInLeftArm ? bare : bare + "Left";
+        }
+
         LayerMask mask = _isBallCarrier ? LayerMask.Upper.WithoutArm(BallInLeftArm) : LayerMask.Upper;
         bool loops = ContactAnimationPlan.SituationLoops.Contains(clip);
         return PlayLayer(clip, mask, 0f, carried ? 0.35f : 0.2f, 0.28f, pace, end: loops && !carried ? holdSeconds : null, stride: carried);

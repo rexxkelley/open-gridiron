@@ -66,29 +66,87 @@ internal sealed partial class AfterPlayChoreography
     /// <summary>Metres between two men in each of the clips for a pair (postplay.py), and the pair of hands that meet.</summary>
     internal static readonly IReadOnlyDictionary<string, float> Meetings = new Dictionary<string, float>(StringComparer.Ordinal)
     {
-        ["TeammateHandSlap"] = 1.04f, ["TeammateLowFive"] = 1.04f, ["TeammateHighFive"] = 1.00f, ["TeammateShoulderBump"] = 0.86f,
-        ["TeammateHelmetTap"] = 0.74f, ["TeammateBackPat"] = 0.72f, ["TeammateEncouragement"] = 0.76f, ["TeammateCelebrateTogether"] = 0.98f,
-        ["TeammateHelpUpProne"] = 1.25f, ["TeammateHelpUpSeated"] = 1.30f, ["TeammateHelpUpKneeling"] = 1.15f
+        ["TeammateHandSlap"] = 1.04f,
+        ["TeammateLowFive"] = 1.04f,
+        ["TeammateHighFive"] = 1.00f,
+        ["TeammateShoulderBump"] = 0.86f,
+        ["TeammateHelmetTap"] = 0.74f,
+        ["TeammateBackPat"] = 0.72f,
+        ["TeammateEncouragement"] = 0.76f,
+        ["TeammateCelebrateTogether"] = 0.98f,
+        ["TeammateHelpUpProne"] = 1.25f,
+        ["TeammateHelpUpSeated"] = 1.30f,
+        ["TeammateHelpUpKneeling"] = 1.15f
     };
 
     /// <summary>Frames at 60 a second, as authored.</summary>
     internal static readonly IReadOnlyDictionary<string, int> Frames = new Dictionary<string, int>(StringComparer.Ordinal)
     {
-        ["AdjustGloves"] = 96, ["AdjustHelmet"] = 72, ["AdjustShoulderPads"] = 78, ["BrushOffJersey"] = 74, ["CatchBreath"] = 120,
-        ["CommunicateAssignment"] = 92, ["CoverageBeatenFrustration"] = 82, ["DefensiveHeadNod"] = 46, ["DefensiveHype"] = 92,
-        ["DefensiveStopSignal"] = 62, ["FirstDownArmSweep"] = 80, ["FirstDownBallPoint"] = 74, ["FirstDownChestTap"] = 58,
-        ["FirstDownGetUpSignal"] = 96, ["FirstDownNod"] = 40, ["FirstDownPoint"] = 72, ["FourthDownStop"] = 108, ["FumbleFrustration"] = 98,
-        ["HandsOnHips"] = 150, ["HandsOnKnees"] = 132, ["LinemanMissedBlock"] = 92, ["LookToSideline"] = 76,
-        ["MissedInterceptionFrustration"] = 96, ["PassBreakupChestTap"] = 50, ["PassBreakupFingerWag"] = 76, ["PassBreakupIncompleteSignal"] = 66,
-        ["PassBreakupPoint"] = 58, ["PassBreakupRecovery"] = 44, ["PassBreakupTeammateReaction"] = 60, ["PointToTeammate"] = 52,
-        ["QBCommunicateReceiver"] = 104, ["QBEncourageTeammate"] = 64, ["QBIncompleteReaction"] = 54, ["QBMissedThrowReaction"] = 78,
-        ["QBPressureFrustration"] = 84, ["QuickGetUp"] = 50, ["ReceiverDropFrustration"] = 92, ["ReceiverHandsUp"] = 60, ["ReceiverHeadShake"] = 54,
-        ["ReceiverLookBack"] = 58, ["ReceiverMissedCatch"] = 66, ["ReceiverSelfTap"] = 50, ["RunnerStoppedShort"] = 100, ["SackChestPound"] = 84,
-        ["SackFlex"] = 92, ["SackGetUpCelebrate"] = 104, ["SackPointDown"] = 66, ["SackTeamGesture"] = 74, ["ShakeOutArms"] = 70, ["SlowGetUp"] = 132,
-        ["TackleForLossReaction"] = 58, ["TurnAndReset"] = 48, ["TurnoverDisappointment"] = 104, ["RollToKneel"] = 66,
-        ["TeammateBackPat"] = 60, ["TeammateCelebrateTogether"] = 96, ["TeammateEncouragement"] = 104, ["TeammateHandSlap"] = 46,
-        ["TeammateHelmetTap"] = 56, ["TeammateHelpUpKneeling"] = 84, ["TeammateHelpUpProne"] = 88, ["TeammateHelpUpSeated"] = 88,
-        ["TeammateHighFive"] = 58, ["TeammateLowFive"] = 48, ["TeammateShoulderBump"] = 60
+        ["AdjustGloves"] = 96,
+        ["AdjustHelmet"] = 72,
+        ["AdjustShoulderPads"] = 78,
+        ["BrushOffJersey"] = 74,
+        ["CatchBreath"] = 120,
+        ["CommunicateAssignment"] = 92,
+        ["CoverageBeatenFrustration"] = 82,
+        ["DefensiveHeadNod"] = 46,
+        ["DefensiveHype"] = 92,
+        ["DefensiveStopSignal"] = 62,
+        ["FirstDownArmSweep"] = 80,
+        ["FirstDownBallPoint"] = 74,
+        ["FirstDownChestTap"] = 58,
+        ["FirstDownGetUpSignal"] = 96,
+        ["FirstDownNod"] = 40,
+        ["FirstDownPoint"] = 72,
+        ["FourthDownStop"] = 108,
+        ["FumbleFrustration"] = 98,
+        ["HandsOnHips"] = 150,
+        ["HandsOnKnees"] = 132,
+        ["LinemanMissedBlock"] = 92,
+        ["LookToSideline"] = 76,
+        ["MissedInterceptionFrustration"] = 96,
+        ["PassBreakupChestTap"] = 50,
+        ["PassBreakupFingerWag"] = 76,
+        ["PassBreakupIncompleteSignal"] = 66,
+        ["PassBreakupPoint"] = 58,
+        ["PassBreakupRecovery"] = 44,
+        ["PassBreakupTeammateReaction"] = 60,
+        ["PointToTeammate"] = 52,
+        ["QBCommunicateReceiver"] = 104,
+        ["QBEncourageTeammate"] = 64,
+        ["QBIncompleteReaction"] = 54,
+        ["QBMissedThrowReaction"] = 78,
+        ["QBPressureFrustration"] = 84,
+        ["QuickGetUp"] = 50,
+        ["ReceiverDropFrustration"] = 92,
+        ["ReceiverHandsUp"] = 60,
+        ["ReceiverHeadShake"] = 54,
+        ["ReceiverLookBack"] = 58,
+        ["ReceiverMissedCatch"] = 66,
+        ["ReceiverSelfTap"] = 50,
+        ["RunnerStoppedShort"] = 100,
+        ["SackChestPound"] = 84,
+        ["SackFlex"] = 92,
+        ["SackGetUpCelebrate"] = 104,
+        ["SackPointDown"] = 66,
+        ["SackTeamGesture"] = 74,
+        ["ShakeOutArms"] = 70,
+        ["SlowGetUp"] = 132,
+        ["TackleForLossReaction"] = 58,
+        ["TurnAndReset"] = 48,
+        ["TurnoverDisappointment"] = 104,
+        ["RollToKneel"] = 66,
+        ["TeammateBackPat"] = 60,
+        ["TeammateCelebrateTogether"] = 96,
+        ["TeammateEncouragement"] = 104,
+        ["TeammateHandSlap"] = 46,
+        ["TeammateHelmetTap"] = 56,
+        ["TeammateHelpUpKneeling"] = 84,
+        ["TeammateHelpUpProne"] = 88,
+        ["TeammateHelpUpSeated"] = 88,
+        ["TeammateHighFive"] = 58,
+        ["TeammateLowFive"] = 48,
+        ["TeammateShoulderBump"] = 60
     };
 
     // The mirror image does not exist for these: they use both hands alike.
@@ -170,7 +228,7 @@ internal sealed partial class AfterPlayChoreography
         {
             fumbler.Reaction = AfterPlayReaction.None;
             Act(fumbler, "FumbleFrustration", 0.15f);
-            if (!_story.Brief && Mate(fumbler, 6f) is { } friend && Want(friend, 0.4f * TemperOf(friend).Together, 77))
+            if (!_story.Brief && Mate(fumbler, 6f) is { } friend && Want(friend, 0.4f + 0.5f * TemperOf(friend).Together, 77))
             {
                 Meet(friend, fumbler, "TeammateEncouragement");
             }
@@ -240,7 +298,7 @@ internal sealed partial class AfterPlayChoreography
                 Act(receiver, Pick(receiver, 42, "ReceiverHeadShake", "ReceiverMissedCatch"), 0.12f);
             }
 
-            if (_story.Dropped && !_story.Brief && Mate(receiver, 8f) is { } friend && Want(friend, 0.25f + 0.45f * TemperOf(friend).Together, 76))
+            if (_story.Dropped && !_story.Brief && Mate(receiver, 8f) is { } friend && Want(friend, 0.4f + 0.5f * TemperOf(friend).Together, 76))
             {
                 Meet(friend, receiver, "TeammateEncouragement");
             }
@@ -345,7 +403,10 @@ internal sealed partial class AfterPlayChoreography
 
     private void AfterSack(Track passer, Track? sacker, bool matters)
     {
-        if (sacker is not null)
+        // Somebody is there before he has thought of anything to do.
+        bool met = sacker is not null && !_story.Brief && Mate(sacker, 6.5f) is { } first && Want(first, 0.5f * TemperOf(first).Together, 78) &&
+            Meet(first, sacker, Pick(first, 56, "TeammateHelmetTap", "TeammateLowFive", "TeammateHighFive", "TeammateShoulderBump"));
+        if (sacker is not null && !met)
         {
             Temper temper = TemperOf(sacker);
             if (sacker.GetUpAt >= 0f && !_story.Brief && Want(sacker, matters ? 0.75f * temper.Intensity + 0.15f : 0.4f * temper.Intensity, 52))
@@ -357,8 +418,7 @@ internal sealed partial class AfterPlayChoreography
                 Act(sacker, Pick(sacker, 54, "DefensiveHeadNod", "SackPointDown", "SackChestPound", "SackFlex"), 0.1f);
             }
 
-            if (Mate(sacker, 6.5f) is { } friend && Want(friend, matters ? 0.9f : 0.5f * TemperOf(friend).Together, 55) &&
-                (_story.Brief || sacker.Acts || !Meet(friend, sacker, Pick(friend, 56, "TeammateHelmetTap", "TeammateLowFive", "TeammateHighFive", "TeammateShoulderBump"))))
+            if (Mate(sacker, 6.5f) is { } friend && Want(friend, matters ? 0.9f : 0.5f * TemperOf(friend).Together, 55))
             {
                 Act(friend, matters && _story.Down >= 4 ? "DefensiveHype" : "SackTeamGesture", 0.3f, toward: sacker);
             }
@@ -518,7 +578,7 @@ internal sealed partial class AfterPlayChoreography
     private void Greet(Track carrier)
     {
         if (Mate(carrier, 7f) is { } friend && Want(friend, 0.3f + 0.4f * TemperOf(friend).Together, 66) &&
-            Meet(friend, carrier, Pick(friend, 67, "TeammateBackPat", "TeammateHelmetTap", "TeammateHandSlap", "TeammateLowFive", "TeammateShoulderBump")))
+            Meet(friend, carrier, Pick(friend, 67, "TeammateBackPat", "TeammateHelmetTap", "TeammateHandSlap", "TeammateLowFive", "TeammateHighFive", "TeammateShoulderBump")))
         {
             return;
         }

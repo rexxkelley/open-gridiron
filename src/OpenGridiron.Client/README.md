@@ -129,7 +129,8 @@ falls are one physical interaction that starts on `TackleAttempted`; see
 [M7 tackling](../../docs/milestones/M7-tackling.md) for the techniques, tuning and the
 `--tackle-lab` scene. Line play, catches, cuts and ball-carrier moves are chosen as described in
 [M7 player motion](../../docs/milestones/M7-player-motion.md); the quarterback, handoffs, kicks, contested catches and
-lost blocks in [M7 ball handling](../../docs/milestones/M7-ball-handling.md). Every clip and its trigger is in the
+lost blocks in [M7 ball handling](../../docs/milestones/M7-ball-handling.md); press coverage, routes, loose balls, backs in
+protection and what follows the whistle in [M7 coverage and recovery](../../docs/milestones/M7-coverage-recovery.md). Every clip and its trigger is in the
 [animation inventory](../../docs/milestones/M7-animation-inventory.md). None of it feeds back into the
 simulation. The older clip in the last column plays when an asset lacks the newer ones.
 

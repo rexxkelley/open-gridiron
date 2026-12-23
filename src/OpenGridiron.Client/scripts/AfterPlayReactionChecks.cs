@@ -81,9 +81,17 @@ internal static class AfterPlayReactionChecks
         var men = Enumerable.Range(1, 22).ToDictionary(static id => new PlayerId(id), id => new AfterPlayMan(Roles[id - 1], random.NextSingle() * 0.9f, random.Next(), null));
         var story = new AfterPlayStory(random.Next(1, 5), random.NextSingle() * 6f - 1f, random.NextSingle(), brief)
         {
-            Passer = new PlayerId(1), Tackler = tackle ? tackler : null, Sacked = sacked, Dropped = dropped, Uncatchable = wild,
-            NearPick = !dropped && !wild && random.Next(3) == 0, Fumbler = turnover && random.Next(2) == 0 ? new PlayerId(2) : null,
-            Beaten = random.Next(2) == 0 ? new PlayerId(20) : null, MissedBlock = sacked ? new PlayerId(8) : null, BallInLeftArm = random.Next(2) == 0, Men = men
+            Passer = new PlayerId(1),
+            Tackler = tackle ? tackler : null,
+            Sacked = sacked,
+            Dropped = dropped,
+            Uncatchable = wild,
+            NearPick = !dropped && !wild && random.Next(3) == 0,
+            Fumbler = turnover && random.Next(2) == 0 ? new PlayerId(2) : null,
+            Beaten = random.Next(2) == 0 ? new PlayerId(20) : null,
+            MissedBlock = sacked ? new PlayerId(8) : null,
+            BallInLeftArm = random.Next(2) == 0,
+            Men = men
         };
         PlayerId[] grounded = tackle ? [carrier, tackler] : [];
         var setup = new AfterPlaySetup(new MatchSnapshot(new MatchId(9), new SimulationTick(240), players), 11, outcome, players[carrier.Value - 1].PositionMeters, 1,

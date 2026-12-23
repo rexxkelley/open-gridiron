@@ -18,7 +18,7 @@ namespace OpenGridiron.Client;
 internal sealed partial class TackleLab
 {
     private static readonly string[] NotScrimmage = ["kickoff", "punt", "field-goal", "qb-kneel", "qb-spike"];
-    private const double StanceSeconds = 0.6;
+    private double _stanceSeconds = 0.6;
     private static readonly int[] MotionTimes = [-300, -200, -100, 0, 83, 167, 250, 350, 450, 600, 800, 1000];
 
     private async void CaptureMotion(string[] args, string directory)
@@ -30,6 +30,7 @@ internal sealed partial class TackleLab
             ClipTelemetry.Enable();
             _asked = LabSetup.Parse(name => Option(args, name), args.Contains("--lefty", StringComparer.Ordinal));
             _follow = args.Contains("--follow", StringComparer.Ordinal);
+            _stanceSeconds = double.TryParse(Option(args, "--wait"), CultureInfo.InvariantCulture, out double wait) ? wait : _stanceSeconds;
             string wanted = Option(args, "--event") ?? "Snap";
             string? kind = Option(args, "--kind");
             int plays = int.TryParse(Option(args, "--count"), out int n) ? n : 3;
@@ -236,7 +237,7 @@ internal sealed partial class TackleLab
     /// name will do), <c>--snap High|Low|WideLeft|WideRight|Bobble</c>, <c>--lefty</c> for a left-handed quarterback, and
     /// <c>--technique Press|SoftPress|Bail|Catch --leverage Inside|Outside|HeadUp --release FootFire --hands Swim</c> for the line.
     /// <c>--skill 0.9:0.5</c> rates the corners and the receivers against them, 0 to 1.
-    /// <c>--follow</c> keeps the camera on the first man alone.
+    /// <c>--follow</c> keeps the camera on the first man alone, and <c>--wait S</c> holds the snap that long.
     /// </summary>
     internal sealed record LabSetup(string[]? Offense = null, string[]? Defense = null, SnapKind? Snap = null, bool Lefty = false,
         PressLook? Press = null, (float Corner, float Receiver)? Skill = null)

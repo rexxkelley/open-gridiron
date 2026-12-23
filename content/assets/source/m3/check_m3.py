@@ -23,6 +23,15 @@ from player_surface_checks import check_surfaces
 EXPORT = SOURCE.parents[1] / "export" / "m3"
 SIDES = (("L", 1), ("R", -1))
 # Hands over a base that is held, or drawn by something else: a deflection, a signal from a stand, a holder on his knee.
+# After the whistle: over a man who is standing, so nothing below the chest moves.
+GESTURES = {"AdjustGloves", "AdjustHelmet", "BrushOffJersey", "CommunicateAssignment", "DefensiveHeadNod", "FirstDownNod",
+            "PassBreakupChestTap", "PassBreakupFingerWag", "PassBreakupPoint", "PassBreakupTeammateReaction", "PointToTeammate",
+            "QBCommunicateReceiver", "QBEncourageTeammate", "ShakeOutArms", "TeammateBackPatSecond", "TeammateHandSlapFirst",
+            "TeammateHandSlapSecond", "TeammateHelmetTapSecond", "TeammateLowFiveFirst", "TeammateLowFiveSecond"}
+SMALL_GESTURES = {"FirstDownChestTap": ("Chest", "Head", "UpperArm.R", "Forearm.R"), "ReceiverHeadShake": ("Head",),
+                  "ReceiverSelfTap": ("Head", "UpperArm.L", "Forearm.L", "UpperArm.R", "Forearm.R")}
+# The other arm has the ball and stays where it is.
+FREE_ARM = {"FirstDownPoint", "FirstDownArmSweep"}
 HANDS_ONLY = {f"{clip}{side}" for side in ("", "Left") for clip in (
     "BlockDeflect", "QBRollLook", "QBPoint", "QBAudible", "QBProtection", "QBClap", "QBCadence", "KickoffSignal",
     "HolderKneel")}
@@ -334,14 +343,19 @@ def glb_check(animation):
             if count == spec["frames"] + 1:
                 target = channel["target"]
                 sampled.add((document["nodes"][target["node"]]["name"], target["path"]))
-        if name == "CarrierSlideDown" or name in HANDS_ONLY:
+        bare = name.removesuffix("Left")
+        if bare in SMALL_GESTURES:
+            # Standing still, with fewer joints than a whole gesture takes.
+            swap = str.maketrans("LR", "RL") if name != bare else {}
+            assert sampled == {(joint[:-1] + joint[-1].translate(swap), "rotation") for joint in SMALL_GESTURES[bare]}, (name, sampled)
+        elif name == "CarrierSlideDown" or name in HANDS_ONLY or bare in GESTURES:
             # A held slide breathes above the hips while the cleats stay planted, and these are hands over a held base.
             assert sampled == {(joint, "rotation") for joint in
                                ("Chest", "Head", "UpperArm.L", "Forearm.L", "UpperArm.R", "Forearm.R")}, (name, sampled)
         elif name in ("CarrierJukeLeft", "CarrierJukeRight", "CarrierSpinLeft", "CarrierSpinRight",
-                      "CarrierStiffArm", "CarrierStiffArmRight", "CarrierTruck"):
+                      "CarrierStiffArm", "CarrierStiffArmRight", "CarrierTruck") or bare in FREE_ARM:
             # The ball arm stays fixed relative to the chest. Require the moving limbs and body.
-            free, ball = "RL" if name == "CarrierStiffArmRight" else "LR"
+            free, ball = "RL" if name == "CarrierStiffArmRight" or name in FREE_ARM else "LR"
             moving = ["Chest", "Head", f"UpperArm.{free}", f"Forearm.{free}"]
             moving.extend(f"{joint}.{side}" for joint in ("Thigh", "Shin", "Foot") for side, _ in SIDES)
             assert {(joint, "rotation") for joint in moving} <= sampled, (name, sampled)

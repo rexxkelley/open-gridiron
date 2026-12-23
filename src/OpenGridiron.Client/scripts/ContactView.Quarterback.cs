@@ -81,6 +81,7 @@ internal sealed partial class ContactView
     }
 
     private float _waited;
+    private float _atLine;
     private int _signals;
     private string? _signal;
 
@@ -93,6 +94,19 @@ internal sealed partial class ContactView
     /// </summary>
     private void WaitForSnap(float seconds)
     {
+        if (_playMode && _current.Tick.Value == 0 && !_lastPaused && !_counting && (_atLine += seconds) > 2f)
+        {
+            // The count is on: the receivers get their weight over the front foot.
+            _counting = true;
+            foreach (ContactActor other in _actors.Values)
+            {
+                if (other.LineStance?.StartsWith("WRStance", StringComparison.Ordinal) == true)
+                {
+                    ApplyContactState(other.PlayerId, null);
+                }
+            }
+        }
+
         if (!_playMode || _current.Tick.Value != 0 || _offense is null || _lastPaused ||
             _current.Passing?.Ball.Owner is not { } id || ActorFor(id) is not { } actor || QuarterbackStance(actor) is not { } stance ||
             actor.PlayingClip is { } playing && playing != stance)
@@ -101,7 +115,6 @@ internal sealed partial class ContactView
         }
 
         _waited += seconds;
-        _counting = _signals >= 3 && _waited < 1f;
         if (_signal is { } called)
         {
             if (actor.PlayLineAction(called, 0.18f))
@@ -140,7 +153,7 @@ internal sealed partial class ContactView
     private void ResetQuarterback()
     {
         (_qb, _passerGone) = (null, false);
-        (_waited, _signals) = (0f, 0);
+        (_waited, _signals, _atLine, _counting) = (0f, 0, 0f, false);
         ResetExchange();
         (_downfield, _snapSpot) = (0f, Vector3.Zero);
         foreach (PlayerId id in _quarterbacks)

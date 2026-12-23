@@ -273,7 +273,8 @@ internal sealed partial class ContactRuntime
             ball = ball with
             {
                 PositionMeters = (players[SlotOf(first.Player)].PositionMeters + new Vector3((float)SimMath.Cos(first.Bearing),
-                    (float)SimMath.Sin(first.Bearing), 0f) * first.ReachMeters) with { Z = _ball.RadiusMeters },
+                    (float)SimMath.Sin(first.Bearing), 0f) * first.ReachMeters) with
+                { Z = _ball.RadiusMeters },
                 VelocityMetersPerSecond = Vector3.Zero,
                 AngularVelocityRadiansPerSecond = Vector3.Zero
             };

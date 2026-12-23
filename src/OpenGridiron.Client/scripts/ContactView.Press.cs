@@ -102,8 +102,8 @@ internal sealed partial class ContactView
 
             // Inside foot up.
             return Sided(moved ? "WRStanceMotion"
-                : _counting ? "WRReleaseReady"
                 : press is not null && press.Technique != PressTechnique.Catch ? "WRStancePress"
+                : _counting ? "WRReleaseReady"
                 : split < 7f ? "WRStanceReducedSplit"
                 : actor.RoleLabel != "WR" || own is > 0.72f ? "WRStanceTwoPoint"
                 : split < 13f ? "WRStanceSlot" : "WRStanceOutside", !ballLeft);
@@ -131,7 +131,7 @@ internal sealed partial class ContactView
             : null;
     }
 
-    /// <summary>The quarterback is into his count.</summary>
+    /// <summary>They have stood there long enough for the ball to come any moment.</summary>
     private bool _counting;
 
     private PressSnapshot? PressOf(PlayerId player)

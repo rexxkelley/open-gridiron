@@ -137,7 +137,7 @@ internal sealed partial class TackleLab : Node3D
         _previous = _current = tape.Initial;
         _step = 0;
         // A tape that opens before the snap holds the stances long enough to see them.
-        double lead = tape.Initial.Tick.Value == 0 && tape.Scenario is null ? StanceSeconds : 0;
+        double lead = tape.Initial.Tick.Value == 0 && tape.Scenario is null ? _stanceSeconds : 0;
         _pending = -lead * tape.Configuration.TickRateHz;
         _elapsed = -lead;
         _released = false;
@@ -278,6 +278,12 @@ internal sealed partial class TackleLab : Node3D
                     _view.BeginGetUp(id, AfterPlayChoreography.GetUpPlaybackScale);
                 }
             }
+        }
+
+        if (_step == 0 && _pending < 0)
+        {
+            // As a game does while everybody waits for the snap.
+            _view.SettleStances();
         }
 
         // The game's kick view draws each tick as it is, not on the way to it.
