@@ -227,7 +227,8 @@ internal sealed partial class ContactView
 
         TackleFacts facts = TackleFollowThrough.FactsFor(carrier, run, tackler, hit,
             TackleSelection.Seed(_current, tackler.PlayerId, id), TackleOutcome.Missed, BalanceFor(id), BalanceFor(tackler.PlayerId));
-        bool dived = PlanFor(facts).Family is TackleFamily.Dive or TackleFamily.Shoestring;
+        // By the passer he stays up: the simulation has him coming again inside half a second.
+        bool dived = carrier.RoleLabel != "QB" && PlanFor(facts).Family is (TackleFamily.Dive or TackleFamily.Shoestring);
         bool left = TackleSelection.SignedAngle(facts.Tackler.Forward, facts.Carrier.Position - facts.Tackler.Position) > 0f;
         tackler.PlayMiss(ContactAnimationPlan.MissClip(TackleSelection.Miss(facts, dived), left));
     }

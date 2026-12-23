@@ -43,7 +43,7 @@ hands start for it about 0.2 s before it arrives.
 `CatchSelection` picks the clip from the ball's height, side and direction in his own frame, his speed, the sideline and
 the nearest opponent. The ball is eased from its true path into his hands. A hit during the catch interrupts it.
 
-Both men in a contested catch are timed to the ball separately. There are no authored two-man catch clips.
+Two men who arrive together share a clip pair, added later; see [M7 ball handling](M7-ball-handling.md#contested-catches-and-lost-blocks).
 
 ## Running
 
@@ -82,7 +82,7 @@ Two additions apply to every full-field play, whatever the option says:
 ## Clips
 
 `line.py`, `receiving.py`, `movement.py` and `moves.py` in `content/assets/source/m3/` add the library to
-`player-contact`, which now has 330 clips. They are original key poses. No motion capture or outside material was used.
+`player-contact`, which had 330 clips after this pass. They are original key poses. No motion capture or outside material was used.
 
 ```powershell
 blender -b --factory-startup --python-exit-code 1 --python content/assets/source/m3/build_contact.py
@@ -146,15 +146,15 @@ No garbage collection ran in either. Drawing is not included. `--motion-perf` fa
 
 | Asked for | What there is |
 |---|---|
-| Paired pancake and collapse clips | The simulation puts a defender down and the solver draws the fall. A blocker is never put on the ground, so there is no mutual collapse or bull rush that ends with him on his back. |
-| Paired contested-catch clips | Each man is timed to the ball on his own. |
 | Computer hurdles | It hurdles men on the ground, and only rarely one who is stumbling. |
 | Computer dives | At the goal line only. It does not dive for a first down. |
 | Fatigue | It limits speed and moves in the simulation. It does not change how a man looks. |
 | Adjustable ball flight in the lab | Only by choosing a play and seed. |
 
-Not done: carrier moves on live kick returns, which run in a separate simulation, and separate levels of detail for far
-players, which the measured cost did not call for.
+Not done: separate levels of detail for far players, which the measured cost did not call for.
+
+Paired pancakes and collapses, paired contested catches and carrier moves on kick returns were left open here and added by
+[M7 ball handling](M7-ball-handling.md).
 
 ## Known limits
 

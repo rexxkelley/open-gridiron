@@ -19,6 +19,8 @@ internal sealed class ExhibitionHuddleTransition
     public const float MaxLeadSeconds = 1.3f;
     /// <summary>Everyone is in before the huddle breaks together.</summary>
     public const float HuddleBeatSeconds = 0.25f;
+    /// <summary>How long after the break the huddle's spots are clear for a man running through.</summary>
+    private const float BreakClearSeconds = 0.3f;
     private readonly MatchSnapshot _start;
     private readonly MatchSnapshot _end;
     private readonly FieldPoint[] _carry;
@@ -47,6 +49,7 @@ internal sealed class ExhibitionHuddleTransition
         _direct = new bool[count];
         if (via is not null && via.Players.Count == start.Players.Count && via.Players.Count == count)
         {
+            via = NearestSpots(start, via);
             // Who can reach his huddle spot within the hurried lead-in; the rest go straight to the line.
             var leadTarget = new PlayerSnapshot[count];
             var huddle = new PlayerSnapshot[count];
@@ -118,11 +121,73 @@ internal sealed class ExhibitionHuddleTransition
                     _duration = Math.Max(_duration, _lead._travelTimes[i]);
                 }
             }
+
+            for (int i = 0; i < count; i++)
+            {
+                if (_direct[i])
+                {
+                    // He does not run through his team's standing ring: he times it to get there as it breaks.
+                    float reached = _lead.FirstContactWithHuddle(i, _direct);
+                    _lead._travelTimes[i] = Math.Max(_lead._travelTimes[i],
+                        Math.Min(_duration, (_leadSeconds + BreakClearSeconds) / Math.Max(reached, 0.05f)));
+                }
+            }
         }
         else if (direct is not null)
         {
             _duration = Math.Max(_legDuration, longest);
         }
+    }
+
+    /// <summary>The share of his time after which a straight runner meets a man standing in a huddle (large: never).</summary>
+    private float FirstContactWithHuddle(int runner, bool[] direct)
+    {
+        FieldPoint from = _start.Players[runner].PositionMeters;
+        FieldPoint path = _end.Players[runner].PositionMeters - from;
+        for (float t = 0.05f; t <= 1f; t += 0.05f)
+        {
+            FieldPoint at = from + path * HurryEase(t);
+            for (int i = 0; i < direct.Length; i++)
+            {
+                if (!direct[i] && FieldPoint.Distance(at, _end.Players[i].PositionMeters) < 2f * CrowdSpacing.RadiusMeters)
+                {
+                    return t;
+                }
+            }
+        }
+
+        return float.MaxValue;
+    }
+
+    /// <summary>
+    /// A hurried unit fills its ring from where each man is: teammates trade huddle spots (the quarterback keeps his)
+    /// until no trade shortens the run, which also leaves no two of their straight paths crossing.
+    /// </summary>
+    private static MatchSnapshot NearestSpots(MatchSnapshot start, MatchSnapshot via)
+    {
+        PlayerSnapshot[] spots = [.. via.Players];
+        float Run(int player, int spot) =>
+            FieldPoint.Distance(start.Players[player].PositionMeters, spots[spot].PositionMeters);
+        for (bool traded = true; traded;)
+        {
+            traded = false;
+            for (int i = 1; i < spots.Length; i++)
+            {
+                for (int j = i + 1; j < spots.Length; j++)
+                {
+                    if (via.Players[i].TeamId == via.Players[j].TeamId &&
+                        Run(i, j) + Run(j, i) < Run(i, i) + Run(j, j) - 0.01f)
+                    {
+                        (spots[i], spots[j]) = (spots[j], spots[i]);
+                        traded = true;
+                    }
+                }
+            }
+        }
+
+        return new MatchSnapshot(via.MatchId, via.Tick, [.. spots.Select((spot, i) => new PlayerSnapshot(
+            via.Players[i].EntityId, via.Players[i].PlayerId, via.Players[i].TeamId, spot.PositionMeters,
+            spot.VelocityMetersPerSecond, spot.HeadingRadians))]);
     }
 
     /// <summary>A hurried run's preferred time over <paramref name="distance"/> metres (a quick jog).</summary>

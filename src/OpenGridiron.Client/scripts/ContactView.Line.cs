@@ -71,6 +71,7 @@ internal sealed partial class ContactView
     private void ResetLine()
     {
         _floored.Clear();
+        _endings.Clear();
         ResetCatch();
         ResetKick();
         ResetMovement();
@@ -117,6 +118,9 @@ internal sealed partial class ContactView
                 Release(pair);
             }
 
+            // A block that was as good as won when the whistle went: nobody falls any more.
+            _endings.FindAll(static ending => !ending.Over).ForEach(Conclude);
+            _endings.Clear();
             _linePairs.Clear();
             foreach (ContactActor actor in _actors.Values)
             {
@@ -127,8 +131,10 @@ internal sealed partial class ContactView
         }
 
         float dt = LineTick;
+        EndBlockFinishes();
         UpdateFloored();
         FollowPairs(events, dt);
+        BeginBlockFinishes();
         foreach (LinePair pair in _linePairs)
         {
             if (!pair.Escaped)
@@ -321,7 +327,7 @@ internal sealed partial class ContactView
         pair.DefenderRight.OffSeconds -= dt;
         ContactActor? blocker = ActorFor(pair.Blocker);
         ContactActor? defender = ActorFor(pair.Defender);
-        if (blocker is null || defender is null)
+        if (blocker is null || defender is null || EndingOf(blocker) is not null || EndingOf(defender) is not null)
         {
             return;
         }
@@ -535,6 +541,11 @@ internal sealed partial class ContactView
         if (_current.Passing?.Ball.Owner == id || actor.InTackle || actor.OnGround || OperatesKick(actor) || PoseFor(_current, id) is not { } pose)
         {
             Stand(actor, ref man);
+            return;
+        }
+
+        if (PoseEnding(actor, ref man))
+        {
             return;
         }
 
@@ -832,6 +843,11 @@ internal sealed partial class ContactView
     /// <summary>Each frame: bodies squared up an arm's length apart, and each hand where its owner wants it.</summary>
     private bool PresentLineman(ContactActor actor, int index)
     {
+        if (!_repEnded && PresentEnding(actor, index))
+        {
+            return true;
+        }
+
         if (FightOf(actor.PlayerId) is not { } fight || _repEnded)
         {
             return false;

@@ -40,7 +40,7 @@ CARRYING = pose(pelvis=(.0, .000, -.160), pelvis_pitch=6, chest_pitch=16, head_y
                 hand_L=(.060, -.300, 1.110), hand_R=(-.105, -.290, 1.095), elbows=EASY, palms=HOLD,
                 foot_L=(.200, -.070, 0, 0), foot_R=(-.200, .080, 0, 4))
 clip("QBMeshReady", 60, {"Set": 1}, [
-    (at, over(CARRYING, pelvis=(.006 * sin(2 * pi * at / 60), .0, -.160 + .006 * sin(4 * pi * at / 60)),
+    (at, over(CARRYING, pelvis=(.006 * sin(2 * pi * at / 60), .0, -.160 + .006 * sin(4 * pi * at / 60)), chest_pitch=16 + .8 * sin(4 * pi * at / 60), head_yaw=-16 + 2 * sin(2 * pi * at / 60),
               hand_L=(.060, -.300, 1.110 + .008 * sin(4 * pi * at / 60)), hand_R=(-.105, -.290, 1.095 + .008 * sin(4 * pi * at / 60))))
     for at in (0, 8, 15, 23, 30, 38, 45, 53, 60)], loop=True, left=True)
 

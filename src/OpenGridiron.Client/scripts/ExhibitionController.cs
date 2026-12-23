@@ -3753,7 +3753,8 @@ public sealed partial class ExhibitionController : Node3D
         MatchSnapshot previous = _huddlePose!;
         transition.Advance(playback);
         MatchSnapshot current = _crowd.Apply(transition.Sample(), (float)playback, mobility: null,
-            arrival: transition.PlayerProgress);
+            arrival: transition.PlayerProgress,
+            ahead: transition.SampleAt(transition.ElapsedSeconds + CrowdSpacing.LookAheadSeconds));
         _huddlePose = current;
 
         float targetFov = ExhibitionHuddleTransition.BetweenPlayFovDegrees;

@@ -413,7 +413,8 @@ internal sealed partial class ContactView
             return;
         }
 
-        Vector3 from = man.Actor.Root.GlobalPosition;
+        // Committed, not drawn: the same throw has to look the same at any frame rate.
+        Vector3 from = PracticeField.Point(pose.PositionMeters);
         Vector3 downfield = Downfield(pose);
         float window = (release.Value - _current.Tick.Value) / (float)_tickRate;
         Vector3 aim;
@@ -436,7 +437,8 @@ internal sealed partial class ContactView
         var look = new ThrowLook(lane.Length(), passing.Diagnostics.Style, passing.Diagnostics.Target is not null, rush, ahead,
             velocity.Dot(downfield), speed, speed > 0.5f ? TackleSelection.SignedAngle(velocity, lane) : 0f,
             LineAhead(aim, downfield) > 0.5f, man.Settled);
-        float roll = TackleSelection.Roll(TackleSelection.Seed(_current, man.Actor.PlayerId, man.Actor.PlayerId), 61);
+        // A play thrown on its timing is always thrown on the same tick; how far it goes tells two of them apart.
+        float roll = TackleSelection.Roll(TackleSelection.Seed(_current, man.Actor.PlayerId, man.Actor.PlayerId), 61 + (int)(look.Range * 10f));
         bool pulled = _meeting is { Started: true, Fake: false, Over: false };
         man.Throw = Handed(man, pulled && speed < QuarterbackMotion.MovingSpeed ? "QBThrowPull" : QuarterbackMotion.Throw(look, man.Left, roll));
         if (pulled)
@@ -521,7 +523,7 @@ internal sealed partial class ContactView
 
     private void Pump(Passer man, PlayerSnapshot pose)
     {
-        Vector3 from = man.Actor.Root.GlobalPosition;
+        Vector3 from = PracticeField.Point(pose.PositionMeters);
         man.Aim = LookTarget(man) ?? from + Downfield(pose) * 15f;
         bool deep = man.Aim.Value.DistanceTo(from) > 17f;
         man.Throw = Handed(man, deep ? "QBPumpDeep" : "QBPumpShort");
@@ -554,15 +556,16 @@ internal sealed partial class ContactView
     {
         float nearest = float.MaxValue;
         bool ahead = false;
-        TeamId? own = PoseFor(_current, passer.PlayerId)?.TeamId;
+        PlayerSnapshot? self = PoseFor(_current, passer.PlayerId);
+        Vector3 at = self is null ? passer.Root.GlobalPosition : PracticeField.Point(self.PositionMeters);
         for (int i = 0; i < _rosterActors.Length; i++)
         {
-            if (_rosterActors[i] is not { OnGround: false } other || PoseFor(_current, other.PlayerId)?.TeamId == own)
+            if (_rosterActors[i] is not { OnGround: false } other || PoseFor(_current, other.PlayerId) is not { } pose || pose.TeamId == self?.TeamId)
             {
                 continue;
             }
 
-            Vector3 gap = TackleSelection.Flat(other.Root.GlobalPosition - passer.Root.GlobalPosition);
+            Vector3 gap = TackleSelection.Flat(PracticeField.Point(pose.PositionMeters) - at);
             float distance = gap.Length() + (_contacts[i].Status == ContactStatus.Engaged ? 0.7f : 0f);
             if (distance < nearest)
             {
@@ -671,7 +674,7 @@ internal sealed partial class ContactView
         {
             if (rows[i].Kind == AssignmentKind.PassRoute && wanted-- == 0)
             {
-                return ActorFor(rows[i].Player)?.Root.GlobalPosition;
+                return PoseFor(_current, rows[i].Player) is { } read ? PracticeField.Point(read.PositionMeters) : null;
             }
         }
 
@@ -717,7 +720,7 @@ internal sealed partial class ContactView
                 float climb = velocity.Dot(actor.Root.GlobalBasis.Z.Rotated(Vector3.Up, man.Turn));
                 string posture = rush < 2.3f ? "QBPocketAlert" : climb > 0.35f ? "QBPocketClimb" : "QBPocketIdle";
                 actor.SetLinePose(new LinePose(Handed(man, posture), 1f, feet));
-                if (rush < 1.15f && Closing(man) && man.Settled >= 0f && actor.PlayLineAction(Handed(man, "QBBrace"), 0.06f))
+                if (rush < 1.7f && Closing(man) && man.Settled >= 0f && actor.PlayLineAction(Handed(man, "QBBrace"), 0.06f))
                 {
                     man.NextHitch = man.Settled + 1.2f;
                 }

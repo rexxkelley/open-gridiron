@@ -87,7 +87,7 @@ internal static partial class ContactAnimationPlan
         CarryProtect, CarrierJukeLeft, CarrierJukeRight, CarrierSpinLeft, CarrierSpinRight, CarrierStiffArm, CarrierTruck,
         CarrierSlide, CarrierSlideDown, ReceiverStance, BackStance, TightEndStance, LinebackerStance,
         CornerbackStance, SafetyStance, KickerReady, PunterReady, HolderKneel, HolderPlace, SnapperStance, LongSnap,
-        CelebrateScore, CelebrateTeam, Dejected, .. TackleLibrary.Clips, .. MotionLibrary.Clips, .. MoveLibrary.Clips
+        CelebrateScore, CelebrateTeam, Dejected, .. TackleLibrary.Clips, .. MotionLibrary.Clips, .. MoveLibrary.Clips, .. HandlingLibrary.Clips
     ];
 
     /// <summary>Held, breathing loops: position stances, special-teams stances and the dejected reaction.</summary>

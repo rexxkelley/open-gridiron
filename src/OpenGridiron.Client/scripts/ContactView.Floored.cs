@@ -64,9 +64,10 @@ internal sealed partial class ContactView
             TackleSelection.Seed(_current, blocker?.PlayerId ?? actor.PlayerId, actor.PlayerId));
         actor.SetLinePose(null);
         var fall = new TackleFollowThrough(actor, null, facts, null, live: false, PresentTackleImpact, _tackling);
+        fall.Fall = FallOf(actor);
         fall.TakeDown();
         _floored.Add(new FlooredMan(actor, fall));
-        if (blocker is not null && !Acting(blocker))
+        if (blocker is not null && fall.Fall is null && !Acting(blocker))
         {
             blocker.PlayLineAction("BlockFinish", 0.07f, interrupt: true);
         }

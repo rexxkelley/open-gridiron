@@ -195,9 +195,9 @@ public sealed class ExhibitionClockScenarios
 
     [Theory]
     [InlineData(2, PlayOutcomeKind.Interception, 25)]
-    [InlineData(2, PlayOutcomeKind.Fumble, 16)]
+    [InlineData(2, PlayOutcomeKind.Fumble, 2)]
     [InlineData(4, PlayOutcomeKind.Interception, 25)]
-    [InlineData(4, PlayOutcomeKind.Fumble, 16)]
+    [InlineData(4, PlayOutcomeKind.Fumble, 2)]
     public void LiveBallTurnoverStopsClockUntilNewPossessionSnaps(int quarter, PlayOutcomeKind outcome, int seed)
     {
         bool fumble = outcome == PlayOutcomeKind.Fumble;
@@ -432,8 +432,9 @@ public sealed class ExhibitionClockScenarios
                 defense = defense with
                 {
                     Slots = [.. defense.Slots.Select(slot =>
-                        slot with { AlignmentMeters = stripDefense && slot.Slot == 0
-                            ? new Vector2(0.25f, 19) : new Vector2(24, -18 + slot.Slot) })]
+                        slot with { AlignmentMeters = !stripDefense || slot.Slot > 3 ? new Vector2(24, -18 + slot.Slot)
+                            // One man to strip it and three behind him to fall on it.
+                            : slot.Slot == 0 ? new Vector2(0.25f, 19) : new Vector2(5 + slot.Slot, 12 + 2 * slot.Slot) })]
                 };
             }
 

@@ -22,7 +22,10 @@ from player_surface_checks import check_surfaces
 
 EXPORT = SOURCE.parents[1] / "export" / "m3"
 SIDES = (("L", 1), ("R", -1))
-HANDS_ONLY = ("BlockDeflect", "BlockDeflectLeft")
+# Hands over a base that is held, or drawn by something else: a deflection, a signal from a stand, a holder on his knee.
+HANDS_ONLY = {f"{clip}{side}" for side in ("", "Left") for clip in (
+    "BlockDeflect", "QBRollLook", "QBPoint", "QBAudible", "QBProtection", "QBClap", "QBCadence", "KickoffSignal",
+    "HolderKneel")}
 JOINTS = ["Root", "Pelvis", "Chest", "Head", "HelmetSocket"]
 PARENTS = {"Root": None, "Pelvis": "Root", "Chest": "Pelvis", "Head": "Chest",
            "HelmetSocket": "Head"}

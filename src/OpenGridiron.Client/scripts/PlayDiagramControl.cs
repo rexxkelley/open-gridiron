@@ -232,11 +232,12 @@ public sealed record PlayDiagramModel(
         }
 
         int? handoffSlot = PlayDrill.HandoffTarget(play)?.Value - 1;
-        if (handoffSlot is null && play.Kind == PlayKind.Pass &&
-            play.Assignments.Any(static a => a is { Slot: 1, Kind: AssignmentKind.Carry }))
+        if (handoffSlot is null && play.Kind == PlayKind.Pass)
         {
-            handoffSlot = 1;
+            // The man who carries out the fake: a back, or the receiver in motion on a jet.
+            handoffSlot = play.Assignments.FirstOrDefault(static a => a is { Slot: > 0, Kind: AssignmentKind.Carry })?.Slot;
         }
+
         PlayAssignment? activeCarry = play.Assignments.FirstOrDefault(
             a => a.Slot == (handoffSlot ?? 0) && a.Kind == AssignmentKind.Carry);
         float runLeanY = activeCarry is not null && MathF.Abs(activeCarry.ZoneCenter.Y) > 0.2f

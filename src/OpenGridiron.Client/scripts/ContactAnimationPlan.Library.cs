@@ -4,7 +4,8 @@ namespace OpenGridiron.Client;
 
 /// <summary>
 /// The names of the clips for line play, receiving and running (content/assets/source/m3/line.py, receiving.py and
-/// movement.py), so an asset that lost one is noticed when it loads and not in the middle of a play.
+/// movement.py), and for ball handling, kicks and two-man plays (quarterback.py, exchange.py, returning.py, kicking.py and
+/// paired.py), so an asset that lost one is noticed when it loads and not in the middle of a play.
 /// </summary>
 internal static partial class ContactAnimationPlan
 {
@@ -31,6 +32,53 @@ internal static partial class ContactAnimationPlan
             "BlockDrivenBack", "RushClear", "RushPunch", "DLStanceFour",
             "CatchChest", "CatchHighRun", "CatchLowRun", "CatchDropChest", "CatchDropHigh", "CatchDropLow", "CatchBobble",
             "CatchDislodged", "CatchReachMiss", "CatchJump", "CatchDive", "BreakupThrough"
+        ];
+
+        public static readonly string[] Clips = [.. Sided, .. Sided.Select(static clip => clip + "Left"), .. Centred];
+    }
+
+    private static class HandlingLibrary
+    {
+        private static readonly string[] Sided =
+        [
+            "BlockerThrown", "ContestBackDefender", "ContestBeaten", "ContestBrace", "ContestFrontDefender",
+            "ContestFrontReceiver", "ContestHighDefender", "ContestHighReceiver", "ContestLost", "ContestMidairDefender",
+            "ContestMidairReceiver", "ContestOverDefender", "ContestOverReceiver", "ContestPick", "ContestRearDefender",
+            "ContestRearReceiver", "ContestSideDefender", "ContestSideReceiver", "ContestSidelineDefender", "HolderBobble",
+            "HolderReceiveHigh", "HolderReceiveLow", "HolderReceiveTight", "HolderReceiveWide", "HolderRelease",
+            "KickFieldGoalLong", "KickFieldGoalMax", "KickFieldGoalRushed", "KickFieldGoalShort", "KickFieldGoalStandard",
+            "KickerMeasure", "KickoffCornerLeft", "KickoffCornerRight", "KickoffDeep", "KickoffOnside", "KickoffReady",
+            "KickoffSignal", "KickoffSquib", "KickoffStandard", "PancakeBlindLoser", "PancakeBoth", "PancakeBothLoser",
+            "PancakeDouble", "PancakeLift", "PancakeLiftLoser", "PancakeSide", "PancakeSideLoser", "PancakeSlip",
+            "PancakeSlipLoser", "PuntAborted", "PuntCornerLeft", "PuntCornerRight", "PuntPooch", "PuntPressure",
+            "PuntStandard", "PunterReceive", "QBBrace", "QBDropCross", "QBDuck", "QBFakeInside", "QBFakeJet", "QBFakeOutside",
+            "QBFakePistol", "QBFakeShotgun", "QBFakeStretch", "QBGiveCounter", "QBGiveDraw", "QBGiveDropped", "QBGiveInside",
+            "QBGiveJet", "QBGiveOutside", "QBGivePistol", "QBGiveRead", "QBGiveShotgun", "QBGiveStretch", "QBHitch",
+            "QBMeshReady", "QBPitchEmergency", "QBPitchOption", "QBPitchToss", "QBPitchUnder", "QBPocketAlert",
+            "QBPocketClimb", "QBPocketIdle", "QBPoint", "QBProtection", "QBPullRead", "QBPullShotgun", "QBPumpDeep",
+            "QBPumpShort", "QBRollLook", "QBSet", "QBSlip", "QBSnapUnder", "QBSnapWide", "QBThrowAcrossBody", "QBThrowAway",
+            "QBThrowBackFoot", "QBThrowBullet", "QBThrowDeep", "QBThrowFallAway", "QBThrowHitch", "QBThrowIntermediate",
+            "QBThrowLob", "QBThrowLowSlot", "QBThrowOnTheRun", "QBThrowPressure", "QBThrowPull", "QBThrowQuick",
+            "QBThrowRollout", "QBThrowScreen", "QBThrowShort", "QBThrowShovel", "QBThrowSidearm", "QBThrowStepUp",
+            "QBThrowTouch", "QBTuck", "RBFakeInside", "RBFakeJet", "RBFakeOutside", "RBFakeShotgun", "RBPitchBehind",
+            "RBPitchBobble", "RBPitchCatch", "RBPitchDrop", "RBPitchHigh", "RBPitchLow", "RBTakeBobble", "RBTakeCounter",
+            "RBTakeDraw", "RBTakeInside", "RBTakeJet", "RBTakeOutside", "RBTakeShotgun", "ReturnAvoidRollingBall",
+            "ReturnCatchOverShoulder", "ReturnerRetreat", "RushThrow"
+        ];
+
+        private static readonly string[] Centred =
+        [
+            "BullCollapse", "BullCollapseLoser", "CenterSnapGun", "CenterSnapUnder", "CenterStance", "HolderKneelLeft", "HolderReceiveLeft",
+            "KickBlockJump", "KickerReadyLeft", "LongSnapPunt", "PancakeDoubleLoser", "PancakeDrive", "PancakeDriveLoser",
+            "PancakeOpen", "PancakeOpenLoser", "PuntBlockReach", "PunterReceiveBobble", "PunterReceiveHigh",
+            "PunterReceiveLow", "PunterReceiveRight", "QBAudible", "QBCadence", "QBClap", "QBLegLift", "QBShotgun",
+            "QBSnapBobble", "QBSnapGun", "QBSnapHigh", "QBSnapLow", "QBSurvey", "QBUnderCenter", "ReturnCatchBasket",
+            "ReturnCatchBounce", "ReturnCatchChest", "ReturnCatchHigh", "ReturnCatchLateralLeft", "ReturnCatchLateralRight",
+            "ReturnCatchLow", "ReturnCatchMuff", "ReturnCatchRunning", "ReturnFairCatchReceive", "ReturnFairCatchRecovery",
+            "ReturnFairCatchSettle", "ReturnFairCatchSignalLeft", "ReturnFairCatchSignalRight", "ReturnLetBallGo",
+            "ReturnScoopGround", "ReturnSecureBall", "ReturnerAvoidBall", "ReturnerCallOff", "ReturnerReady",
+            "ReturnerSettle", "ReturnerShuffleLeft", "ReturnerShuffleRight", "ReturnerTrackHigh", "ReturnerTrackLeft",
+            "ReturnerTrackRight"
         ];
 
         public static readonly string[] Clips = [.. Sided, .. Sided.Select(static clip => clip + "Left"), .. Centred];

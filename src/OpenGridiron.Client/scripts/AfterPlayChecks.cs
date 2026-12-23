@@ -115,6 +115,8 @@ internal static class AfterPlayChecks
         int anchored = 0;
         Vector3? ball = null;
         bool ballHeld = false;
+        bool appeared = false;
+        int appearedAt = -10;
         int freeBallFrames = 0;
         Vector3? camera = null;
         for (int frame = 0; frame < 12_000; frame++)
@@ -220,11 +222,15 @@ internal static class AfterPlayChecks
             Vector3? drawn = kickBall ? controller.KickPresentationForCheck!.BallWorldForCheck
                 : controller.PlayBallVisibleForCheck ? controller.BallVisualPositionForCheck : null;
             bool heldNow = kickBall ? controller.KickPresentationForCheck!.BallHeldForCheck : controller.PlayBallHeldForCheck;
+            bool appears = controller.BallRelayForCheck is { Appeared: true };
+            appearedAt = appears && !appeared ? frames : appearedAt;
+            appeared = appears;
             if (drawn is { } drawnBall)
             {
                 // A ball in the hands follows the skeleton, which headless runs never update; the free ball (on the
-                // turf, tossed to the spot, set at the line) is drawn from these positions and must never jump.
-                bool measured = !(heldNow && ballHeld);
+                // turf, tossed to the spot, set at the line) is drawn from these positions and must never jump. The one
+                // cut allowed is an umpire who is still on his way appearing at the spot with it, drawn that frame or the next.
+                bool measured = !(heldNow && ballHeld) && frames - appearedAt > 1;
                 freeBallFrames += heldNow ? 0 : 1;
                 float step = measured && ball is { } wasBall ? wasBall.DistanceTo(drawnBall) : 0;
                 if (step > worstBall)
@@ -278,7 +284,8 @@ internal static class AfterPlayChecks
         var previous = new MatchSnapshot(whistle.MatchId, priorTick, players.Players,
             new PassingSnapshot(live, priorTick, default));
         var plan = new AfterPlayChoreography(Setup(whistle, AfterPlayOutcome.Incomplete, grounded: [],
-            carrier: null, receiver: null, defender: null) with { Previous = previous });
+            carrier: null, receiver: null, defender: null) with
+        { Previous = previous });
 
         BallSnapshot impact = plan.SampleAt(0f).Passing!.Ball;
         BallSnapshot rebound = plan.SampleAt(0.2f).Passing!.Ball;
@@ -856,14 +863,14 @@ internal static class AfterPlayChecks
     private static void CheckExhibitionHandOff(Node3D host, bool snapOnly = false)
     {
         TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
-        // Seed 128 has a touchdown caught in the end zone and a pass that sails out, both within its first minute or so.
+        // Seed 131 has a touchdown caught in the end zone and a pass that sails out, both within its first minute or so.
         var config = new ExhibitionConfig(
             HomeTeamId: catalog.Teams[1].Id,
             AwayTeamId: catalog.Teams[0].Id,
             HomeControl: ControlMode.Ai,
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
-            Seed: 128,
+            Seed: 131,
             QuarterLengthSeconds: 120,
             OvertimeEnabled: false);
         var controller = new ExhibitionController(config, GameplayFeelConfig.Default);

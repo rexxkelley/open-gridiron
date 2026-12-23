@@ -276,11 +276,26 @@ internal static class ExhibitionChecks
                     ContactActor brokenRunner = actors[runner];
                     ContactActor beatenTackler = actors[beaten];
                     Require(brokenRunner.Hands is not null && beatenTackler.Hands is not null, MissingRigMessage);
-                    string[] escape = [brokenRunner.PlayingClip ?? "none", brokenRunner.LayerClip ?? "none"];
-                    string[] beatenBy = [beatenTackler.PlayingClip ?? "none", beatenTackler.LayerClip ?? "none"];
-                    Require(escape.Any(static clip => ContactAnimationPlan.IsEscape(clip) || ContactAnimationPlan.IsCarrierMove(clip)) && beatenBy.Any(ContactAnimationPlan.IsBeatenTackler),
-                        $"A live break at tick {commit.After.GameTick.Value} must move both players on the contact tick; " +
-                        $"got P{runner.Value} {string.Join('+', escape)} and P{beaten.Value} {string.Join('+', beatenBy)}.");
+                    // A hit that is broken on the tick it lands is seen landing first; the reactions wait for the bump.
+                    bool landing = aiController.LastStepEventsForCheck.Any(fact =>
+                        fact.Kind == SimulationEventKind.TackleAttempted && fact.PlayerId == beaten);
+                    string[] escape = [], beatenBy = [];
+                    bool moved = false;
+                    for (int frame = 0; frame <= (landing ? 24 : 0) && !moved; frame++)
+                    {
+                        if (frame > 0)
+                        {
+                            aiController.PresentActivePlay(1.0 / 60.0);
+                        }
+
+                        escape = [brokenRunner.PlayingClip ?? "none", brokenRunner.LayerClip ?? "none"];
+                        beatenBy = [beatenTackler.PlayingClip ?? "none", beatenTackler.LayerClip ?? "none"];
+                        moved = escape.Any(static clip => ContactAnimationPlan.IsEscape(clip) || ContactAnimationPlan.IsCarrierMove(clip)) &&
+                            beatenBy.Any(ContactAnimationPlan.IsBeatenTackler);
+                    }
+
+                    Require(moved, $"A live break at tick {commit.After.GameTick.Value} must move both players " +
+                        $"{(landing ? "as soon as the hit has landed" : "on the contact tick")}; got P{runner.Value} {string.Join('+', escape)} and P{beaten.Value} {string.Join('+', beatenBy)}.");
                     sawLiveBreak = true;
                 }
 

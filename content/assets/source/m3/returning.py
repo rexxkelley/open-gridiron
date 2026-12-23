@@ -226,7 +226,7 @@ clip("ReturnFairCatchRecovery", 80, {"Stand": 16, "Show": 34}, [
     (0, pose(chest_pitch=15, right_tuck=1.0, hand_R=(-.170, -.300, 1.120), hand_L=(.070, -.310, 1.110), palms=HOLD)),
     (16, pose(pelvis=(.0, .010, -.090), chest_pitch=6, head_pitch=-4, head_yaw=14, right_tuck=1.0, hand_R=(-.170, -.300, 1.120), hand_L=(.220, -.200, 1.010), elbows=IN, palms=EASY)),
     (36, pose(pelvis=(.010, .010, -.085), chest_pitch=4, chest_yaw=6, head_yaw=30, right_tuck=1.0, hand_R=(-.180, -.290, 1.100), hand_L=(.290, -.060, .900), elbows=WIDE, palms=EASY)),
-    (58, pose(pelvis=(-.010, .010, -.090), chest_pitch=6, chest_yaw=-4, head_yaw=-16, right_tuck=1.0, hand_R=(-.180, -.290, 1.100), hand_L=(.280, -.040, .890), elbows=WIDE, palms=EASY)),
+    (58, pose(pelvis=(-.010, .010, -.090), chest_pitch=6, chest_yaw=-4, head_yaw=-16, right_tuck=.96, hand_R=(-.180, -.290, 1.100), hand_L=(.280, -.040, .890), elbows=WIDE, palms=EASY)),
     (80, pose(chest_pitch=9, right_tuck=1.0, hand_R=(-.170, -.300, 1.120), hand_L=(.250, -.100, .950), elbows=WIDE, palms=EASY))], left=False)
 # Leave it: arms crossing low and out, telling everybody else, while he drifts away from under it.
 clip("ReturnLetBallGo", 66, {"Wave": 10, "Done": 52}, [

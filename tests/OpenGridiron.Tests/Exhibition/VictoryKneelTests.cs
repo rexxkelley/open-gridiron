@@ -429,7 +429,7 @@ public sealed class VictoryKneelTests
                 TimeoutsPerHalf = opponentTimeouts
             };
             var config = new ExhibitionConfig(home.Id, away.Id, ControlMode.Ai, ControlMode.Ai,
-                rules, Seed: 4848, QuarterLengthSeconds: 180, OvertimeEnabled: false)
+                rules, Seed: 4857, QuarterLengthSeconds: 180, OvertimeEnabled: false)
             {
                 AcceleratedClockFloorSeconds = 20
             };

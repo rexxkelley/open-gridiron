@@ -128,7 +128,8 @@ Clips are selected only after the authority commits the matching fact. Tackles, 
 falls are one physical interaction that starts on `TackleAttempted`; see
 [M7 tackling](../../docs/milestones/M7-tackling.md) for the techniques, tuning and the
 `--tackle-lab` scene. Line play, catches, cuts and ball-carrier moves are chosen as described in
-[M7 player motion](../../docs/milestones/M7-player-motion.md), with every clip and its trigger in the
+[M7 player motion](../../docs/milestones/M7-player-motion.md); the quarterback, handoffs, kicks, contested catches and
+lost blocks in [M7 ball handling](../../docs/milestones/M7-ball-handling.md). Every clip and its trigger is in the
 [animation inventory](../../docs/milestones/M7-animation-inventory.md). None of it feeds back into the
 simulation. The older clip in the last column plays when an asset lacks the newer ones.
 
@@ -412,7 +413,7 @@ rotating default.
 | Snap the selected play | Enter | A |
 | Move the quarterback, runner or defender relative to the camera | WASD or arrows | Left stick |
 | Request sprint (burst while rested) | Shift | RT |
-| Protect the ball while running | X or Space | RB |
+| Protect the ball while running; hold under a punt to signal a fair catch | X or Space | RB |
 | Carrier juke left / right (controller moves: runner only) | J / L | Right stick flick left / right |
 | Carrier spin | K | B |
 | Carrier stiff-arm | I | Y |
@@ -422,6 +423,7 @@ rotating default.
 | Quarterback give-up slide | N | Right stick flick down |
 | Strafe or backpedal while holding facing | Ctrl | L3 |
 | Throw on offense or use the contextual defensive action | Space | A |
+| Pump fake while the quarterback can still throw (exhibition) | G | D-pad up |
 | Wrap or play the receiver on live defense | G | LB |
 | Power tackle on live defense | H | RB |
 | Cycle the human throw target | Q / E | D-pad down |

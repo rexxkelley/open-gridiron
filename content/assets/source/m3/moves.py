@@ -40,12 +40,14 @@ def _track(keys, frame):
     return sample([(at, {"v": tuple(map(float, value))}) for at, value in keys], frame, False)["v"]
 
 
-def travel(frames, speed, body, left, right, turn=((0, 0),), air_l=None, air_r=None, lift=.17):
+def travel(frames, speed, body, left, right, turn=((0, 0),), air_l=None, air_r=None, lift=.17, clear=0):
     """Keys for a clip whose body moves ``speed`` metres a second straight ahead while it turns.
 
     ``left`` and ``right`` list each boot's steps as (down, up, across, ahead): it is planted from one frame to the
     other, ``across`` to his left of the line he runs on and ``ahead`` of the hips halfway through.  Between steps it
     swings by itself, ``lift`` high, or through the body-frame points of ``air_*``: {frame: (x, y, lift, pitch)}.
+    ``clear`` is how high it already is a frame after it leaves the turf and still is a frame before it lands, for a
+    swing so slow that it would skim.
     """
     turn = [(at, (value,)) for at, value in turn]
     facing = [_track(turn, f)[0] if len(turn) > 1 else 0.0 for f in range(frames + 1)]
@@ -78,6 +80,9 @@ def travel(frames, speed, body, left, right, turn=((0, 0),), air_l=None, air_r=N
                 world_yaw = faces(f) + relative
                 spots[f] = (x, y, 0.0, angle)
                 yaws[f] = (relative,)
+            for f, angle in ((down - 1, -7), (up + 1, 30)) if clear else ():
+                if outside or 0 <= f <= frames:
+                    spots[f] = (*body_frame(across, -ahead - step * middle, f), clear, angle)
         planted = sorted(spots)
         for before, after in zip(planted, planted[1:]):
             if after - before > 1 and not any(before < f < after for f in (air or {})):

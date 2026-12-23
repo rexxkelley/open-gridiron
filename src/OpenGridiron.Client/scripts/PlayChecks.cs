@@ -65,6 +65,7 @@ internal static class PlayChecks
         CheckView(practice, view);
         CheckShotgunSnapVisual(view, setup);
         CheckQuarterbackMotion();
+        CheckExchangeMotion();
         CheckExchangeClips(view, setup);
         PlayDefenseArtChecks.Run(view, setup);
         return passes;
@@ -817,7 +818,8 @@ internal static class PlayChecks
         (ThrowLook Look, bool Left, float Roll, string Clip)[] cases =
         [
             (clean with { Range = 6f }, false, 0.9f, "QBThrowQuick"),
-            (clean with { Range = 12f }, false, 0.9f, "QBThrowShort"),
+            (clean with { Range = 15f }, false, 0.9f, "QBThrowShort"),
+            (clean with { Range = 15f, Style = PassStyle.Bullet }, false, 0.2f, "QBThrowShort"),
             (clean, false, 0.1f, "QBThrowTouch"),
             (clean with { Range = 28f }, false, 0.5f, "QBThrowIntermediate"),
             (clean with { Range = 45f }, false, 0.5f, "QBThrowDeep"),
@@ -870,6 +872,38 @@ internal static class PlayChecks
         Require(PlayControls.IsLivePumpEvent(new InputEventKey { PhysicalKeycode = Key.G, Pressed = true }) &&
             PlayControls.IsLivePumpEvent(new InputEventJoypadButton { ButtonIndex = JoyButton.DpadUp, Pressed = true }),
             "Pump fake bindings.");
+    }
+
+    /// <summary>Every call with a back in it names two halves of one exchange, and between them the calls use every one there is.</summary>
+    private static void CheckExchangeMotion()
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string path in Directory.GetFiles(PlayOptionsParser.FindPlaysRoot(), "*.offense.json"))
+        {
+            PlayDefinition offense = PlaybookLoader.LoadFile(path);
+            if (ExchangeMotion.For(offense) is not { } clips)
+            {
+                continue;
+            }
+
+            foreach (string clip in (string[])[clips.Give, clips.Take, clips.Pull, clips.Bluff])
+            {
+                string other = clip.EndsWith("Left", StringComparison.Ordinal) ? clip[..^4] : clip + "Left";
+                Require(ContactAnimationPlan.AllClips.Contains(clip) && ContactAnimationPlan.AllClips.Contains(other), $"{offense.Id} names {clip} and its mirror image.");
+                Require(MathF.Abs(ClipMarkers.Seconds(clip, "Exchange") - ClipMarkers.Seconds(clips.Give, "Exchange", -1f)) < 0.001f,
+                    $"{clip} and {clips.Give} meet on the same frame.");
+            }
+
+            // On a run the ball is given; a fake is only drawn when the call can keep it.
+            bool keeps = offense.Kind == PlayKind.Pass || offense.Concept is PlayConcept.RunPassOption or PlayConcept.ReadOption;
+            bool gives = offense.Kind == PlayKind.Run;
+            string[] drawn = [.. gives ? [clips.Give, clips.Take] : Array.Empty<string>(), .. keeps ? [clips.Pull, clips.Bluff] : Array.Empty<string>()];
+            used.UnionWith(drawn.Select(static clip => clip.EndsWith("Left", StringComparison.Ordinal) ? clip[..^4] : clip));
+        }
+
+        string[] idle = [.. ContactAnimationPlan.AllClips.Where(static clip => ClipMarkers.Find(clip, "Exchange") is not null && ClipMarkers.Find(clip, "Pop") is null &&
+            !clip.EndsWith("Left", StringComparison.Ordinal)).Except(used)];
+        Require(idle.Length == 0, $"The playbook has a call for every exchange, but not {string.Join(' ', idle)}.");
     }
 
     private static void CheckShotgunSnapVisual(PlayView view, PlaySetup setup)

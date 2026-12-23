@@ -36,7 +36,7 @@ scrimmage at `x = 0`; the offense attacks `+X` (ADR 019).
 | `shotgun` | yes | boolean |
 | `slots` | yes | 1-11 entries; unique slot indices 0-21; defined `PositionRole`; finite `x` in [-60, 60] and `y` in [-40, 40]; boolean `eligible` |
 | `assignments` | yes | 1-11 entries; exactly one per slot; defined `AssignmentKind` |
-| `concept` | no | defined `PlayConcept`; defaults to `Standard`. `PlayAction`/`Bootleg` require `kind` `Pass`; `RunPassOption` requires `kind` `Run` |
+| `concept` | no | defined `PlayConcept`; defaults to `Standard`. `PlayAction`/`Bootleg` require `kind` `Pass`; `RunPassOption`, `Toss`, `Draw`, `ReadOption` and `SpeedOption` require `kind` `Run` |
 | `readTargetSlot` | no | integer in [-1, 21]; defaults to `-1`. When set it must name a slot in the same document. A `RunPassOption` requires an eligible slot with a `PassRoute` assignment |
 | `motion` | no | zero or one `PlayMotion` entries: `slot` (a defined slot), `alignmentMeters` (the destination, same finite bounds as slot alignments) and optional `timing` (`Shift` default, `AtSnap`). The slot must be an eligible receiver, tight end or back; the move must be 0.5-12 m, must finish on the offense's side of the line and, for `AtSnap`, must not move forward |
 

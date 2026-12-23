@@ -605,7 +605,7 @@ internal sealed class TackleLabTape
         PlayerId? who = null, int? atStep = null, MovePress? press = null, SnapKind? snap = null)
     {
         var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, press is null, null, false, press?.Line ?? -20f, 1, true)
-            { SkilledMovement = true, Snap = snap };
+        { SkilledMovement = true, Snap = snap };
         using MatchRunner runner = PlayDrill.Create(options);
         var pad = new PlayController(runner);
         var snapshots = new List<MatchSnapshot> { runner.Snapshot };
@@ -636,6 +636,19 @@ internal sealed class TackleLabTape
             }
 
             focus = steps[at].Snapshot.Contact!.Players[fallen].Player;
+        }
+        else if (wanted.StartsWith("Finish:", StringComparison.Ordinal))
+        {
+            // Finish:DriveBack, the tick a block is won that way.
+            BlockFinishKind kind = Enum.Parse<BlockFinishKind>(wanted["Finish:".Length..]);
+            at = steps.FindIndex(step => step.Snapshot.Contact!.Engagements.Any(block => block.Finish?.Kind == kind));
+            if (at < 0)
+            {
+                return null;
+            }
+
+            EngagementSnapshot won = steps[at].Snapshot.Contact!.Engagements.First(block => block.Finish?.Kind == kind);
+            focus = won.Finish!.Value.DefenderWins ? won.Blocker : won.Defender;
         }
         else if (wanted.StartsWith("Move:", StringComparison.Ordinal))
         {

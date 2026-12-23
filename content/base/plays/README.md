@@ -37,6 +37,22 @@ read only committed geometry; none reads the defensive playbook or coverage meta
 also discounts long-developing pass concepts (`MaxRouteDepthMeters >= 18`) in the two-minute drill, so adding
 play-action and boot does not displace the sideline-out package.
 
+More fakes: `shotgun-jet-pass` fakes the jet sweep to the receiver in motion, and `shotgun-pa-stretch` fakes the
+outside zone.
+
+## Pitches, draws and options
+
+Four more run concepts extend schema v1. A document that does not use them keeps its digest.
+
+| Call | Concept | What happens |
+| --- | --- | --- |
+| `strong-i-toss-look` | `Toss` | The quarterback turns and pitches to the back on the move. |
+| `shotgun-rb-draw` | `Draw` | He shows pass first, then hands off late. |
+| `shotgun-zone-read` | `ReadOption` | The end is left unblocked. If he chases the back, the quarterback pulls the ball and runs. |
+| `shotgun-speed-option` | `SpeedOption` | Quarterback and back run at the unblocked end. If he takes the quarterback, the ball is pitched. |
+
+See [M7 ball handling](../../../docs/milestones/M7-ball-handling.md) for how the exchange itself works.
+
 ## Pre-snap motion
 
 Schema v1 gained a third optional, additive member in #18: `motion`. One entry moves one eligible receiver,
@@ -72,7 +88,7 @@ At `e4730c9`, the 14 offensive calls were shotgun slants, levels, mesh, vertical
 | Goal line | 22 | QB Sneak |
 | Empty | Five receivers | Choice |
 
-The dive and iso use interior handoff lanes. Power, counter and sweep use different backfield alignments and landmarks with the existing drive, reach and lead blocking decisions. The toss look sends the back toward an outside landmark after a handoff. The sneak uses an under-center quarterback carry with immediate drive blocking. The screen combines a behind-the-line flat with an eligible tight end assigned to run block. Empty Choice gives the quarterback fixed shallow alternatives and a vertical clear-out to read through the existing progression policy.
+The dive and iso use interior handoff lanes. Power, counter and sweep use different backfield alignments and landmarks with the existing drive, reach and lead blocking decisions. The toss look sends the back toward an outside landmark, where he takes a pitch. The sneak uses an under-center quarterback carry with immediate drive blocking. The screen combines a behind-the-line flat with an eligible tight end assigned to run block. Empty Choice gives the quarterback fixed shallow alternatives and a vertical clear-out to read through the existing progression policy.
 
 ### Defense
 
@@ -88,7 +104,7 @@ The dive and iso use interior handoff lanes. Power, counter and sweep use differ
 | Goal Line Bear | 5 DL, 3 LB, 3 DB | Six rushers with eight defenders initially in the box |
 | Cover 4 Prevent | 3 DL, 2 LB, 6 DB | Three rushers and four deep quarters with deeper initial cushions |
 
-Schema v1 has three legacy `shell` values. Split Field, Quarters and Prevent omit `shell` and derive individual deep lanes from their authored zone landmarks. The midpoint between neighboring deep landmarks separates their lanes. Defenders hold depth and match vertical threats within their own lane. Palms Look uses the existing two-high flat and half reads. Full Palms route exchanges, receiver choice-route branches, puller choreography and a pitched toss require additional mechanics. In the current exhibition caller, a missing legacy shell falls back to a Man badge. The data names identify the calls accurately.
+Schema v1 has three legacy `shell` values. Split Field, Quarters and Prevent omit `shell` and derive individual deep lanes from their authored zone landmarks. The midpoint between neighboring deep landmarks separates their lanes. Defenders hold depth and match vertical threats within their own lane. Palms Look uses the existing two-high flat and half reads. Full Palms route exchanges, receiver choice-route branches, and puller choreography require additional mechanics. In the current exhibition caller, a missing legacy shell falls back to a Man badge. The data names identify the calls accurately.
 
 ### Strength alignment
 

@@ -58,7 +58,7 @@ internal sealed partial class ContactRuntime
         long age = tick.Value - engagement.StartedTick.Value;
         if (!scrimmage.HasValue || result.Leverage != EngagementLeverage.BlockerAdvantage ||
             age < FinishFirstLookTicks || (age - FinishFirstLookTicks) % FinishLookTicks != 0 ||
-            ballOwner == defender.Player || !_defenderFlags[defender.Slot])
+            ballOwner == defender.Player || !_defenderFlags[defender.Slot] || !AtArmsLength(blocker, defender))
         {
             return null;
         }
@@ -104,7 +104,7 @@ internal sealed partial class ContactRuntime
         in BlockResult result, SimulationTick tick)
     {
         if (!skilledMovement || !scrimmage.HasValue || tick.Value - engagement.StartedTick.Value < FinishFirstLookTicks ||
-            FinishRoll(blocker.Slot, defender.Slot, tick, 3) >= Blocking.ShedFinishChance(blocker, defender, result.Rush))
+            !AtArmsLength(blocker, defender) || FinishRoll(blocker.Slot, defender.Slot, tick, 3) >= Blocking.ShedFinishChance(blocker, defender, result.Rush))
         {
             return null;
         }
@@ -113,6 +113,10 @@ internal sealed partial class ContactRuntime
         return result.Rush == RushTechnique.Bull ? Finish(BlockFinishKind.BlockerCollapse, 0, tick)
             : Finish(BlockFinishKind.BlockerThrown, result.RushSide, tick);
     }
+
+    /// <summary>Two men wound round each other have no block to win; they have to come apart first.</summary>
+    private static bool AtArmsLength(in ContactBody blocker, in ContactBody defender) =>
+        Planar(defender.PositionMeters - blocker.PositionMeters).Length() is > 0.4f and < 1.3f;
 
     /// <summary>A blow that is already the end of it, most times two men meet that hard.</summary>
     private BlockFinishSnapshot? RunsThrough(in ContactBody blocker, in ContactBody defender, float balance, EngagementLeverage leverage,
@@ -218,8 +222,8 @@ internal sealed partial class ContactRuntime
         (Vector2 wins, Vector2 loses) = finish.Kind switch
         {
             // Out of his way and past him; the man who lunged keeps going.
-            BlockFinishKind.Overextended => (left * (-finish.Side * 2.0f * (1f - 0.6f * along)) - normal * 0.2f,
-                -normal * (0.8f + 1.3f * late) + left * (finish.Side * 0.95f)),
+            BlockFinishKind.Overextended => (left * (-finish.Side * 2.7f * (1f - 0.35f * along)) - normal * 0.1f,
+                -normal * (0.9f + 1.4f * late) + left * (finish.Side * 1.2f)),
             BlockFinishKind.Sideways => (normal * 1.25f + left * (finish.Side * 0.7f * late),
                 normal * (1.35f - 0.4f * late) + left * (finish.Side * 2.1f * late)),
             BlockFinishKind.OpenField => (Planar(a.VelocityMetersPerSecond) * 0.95f,
@@ -236,6 +240,10 @@ internal sealed partial class ContactRuntime
             loses += normal * ((FinishGapMeters - gap) * 6f * (1f - 0.5f * late));
         }
 
+        // Whatever they are doing, one does not go through the other.
+        Vector2 clear = (finish.Kind is BlockFinishKind.Overextended or BlockFinishKind.BlockerThrown ? left * finish.Side : normal) *
+            (MathF.Max(0f, 0.62f - gap) * 7f);
+        (wins, loses) = (wins - clear * 0.5f, loses + clear);
         float take = finish.Kind == BlockFinishKind.OpenField ? 0.5f : 0.2f;
         Vector2 u = Vector2.Lerp(Planar(a.VelocityMetersPerSecond), wins, take), v = Vector2.Lerp(Planar(b.VelocityMetersPerSecond), loses, take);
         float turn = 5f * _dt;

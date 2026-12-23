@@ -14,18 +14,21 @@ internal static class MotionChecks
 {
     private const double Tick = 1.0 / 60;
 
-    // Whole plays that between them block, rush, throw, catch, break up and run.
-    private static readonly int[] Seeds = [502, 512, 514, 515, 522, 523];
+    // Whole plays that between them block, rush, hand off, pitch, fake, throw, catch, contest, pancake and run.
+    private static readonly int[] Seeds = [531, 544, 551, 606, 636, 654];
 
     private static readonly string[] Families =
     [
         "PassSet", "PassProtect", "BlockFit", "BlockFireOut", "BlockPunch", "BlockBeaten", "DoubleTeam", "RushGetOff", "RushFight",
-        "RushRip", "RushSwim", "Shed", "Catch", "Breakup", "RunRelease", "CutPlant", "CutSharp", "StopSink", "HipOpen", "BreakForward"
+        "RushRip", "RushSwim", "Shed", "Catch", "Breakup", "RunRelease", "CutPlant", "CutSharp", "StopSink", "HipOpen", "BreakForward",
+        "CenterSnap", "QBSnap", "QBSet", "QBThrow", "QBPump", "QBTuck", "QBGive", "RBTake", "QBPull", "QBFake", "RBFake", "QBPitch", "RBPitch",
+        "Contest", "Pancake", "BullCollapse", "RushThrow"
     ];
 
     public static void Run(TackleLab lab)
     {
         CheckCatchChoice();
+        CheckContests();
         CheckAccents(lab);
         CheckPlays(lab);
         GD.Print("OPENGRIDIRON_MOTION_OK");
@@ -83,6 +86,48 @@ internal static class MotionChecks
 
         static CatchFacts Ball(float x, float y, float z, Vector3 incoming, float speed) =>
             new(new Vector3(x, y, z), incoming, speed, Sideline: 20f, SidelineLeft: false, Opponent: 5f, Stretch: null, Roll: 0.7f);
+    }
+
+    /// <summary>Two men and one ball: the pair follows where they are to each other, mirrors, and shares its moment.</summary>
+    private static void CheckContests()
+    {
+        CatchPlan chest = Alone("CatchChest"), jump = Alone("CatchJump") with { FullBody = true };
+        (ContestKind Kind, CatchPlan Alone, Vector3 Other, float Turn, float Ball)[] cases =
+        [
+            (ContestKind.Side, chest, new(0.70f, 0f, 0f), 0f, 1.4f),
+            (ContestKind.Over, chest, new(0.10f, 0f, 0.80f), 0f, 1.4f),
+            (ContestKind.Rear, chest, new(0.10f, 0f, -0.66f), 0f, 1.4f),
+            (ContestKind.Front, chest, new(0.26f, 0f, 0.90f), 3f, 1.4f),
+            (ContestKind.BackShoulder, Alone("CatchBackShoulder"), new(0.10f, 0f, 0.85f), 0f, 1.3f),
+            (ContestKind.Sideline, Alone("CatchToeTap") with { FullBody = true }, new(0.72f, 0f, 0f), 0f, 1.3f),
+            (ContestKind.High, jump, new(0.10f, 0f, 0.80f), 0f, 2.4f),
+            (ContestKind.Midair, jump, new(0.70f, 0f, 0.10f), 0f, 2.4f)
+        ];
+        foreach ((ContestKind kind, CatchPlan alone, Vector3 other, float turn, float ball) in cases)
+        {
+            var facts = new CatchFacts(new Vector3(0f, ball, 0.3f), new Vector3(0, 0, -15), 5f, 20f, false, 0.8f, null, 0.7f);
+            ContestPlan plan = Pair(alone, other, turn);
+            bool sided = kind is ContestKind.BackShoulder or ContestKind.Sideline;
+            ContestPlan mirror = Pair(sided ? alone with { Clip = alone.Clip + "Left" } : alone, other * new Vector3(-1, 1, 1), -turn);
+            Require(plan.Kind == kind && !plan.Left && mirror.Kind == kind && mirror.Left, $"A man at {other} makes it {kind}, not {plan.Kind} and {mirror.Kind}.");
+            Require(mirror.Defender.Clip == plan.Defender.Clip + "Left" && mirror.Defender.Left == plan.Defender.Right, $"The {kind} pair mirrors.");
+            foreach (string clip in new[] { plan.Receiver.Clip, plan.Defender.Clip, mirror.Defender.Clip, CatchContest.Lost(plan), CatchContest.Beaten(plan),
+                CatchContest.Pick(plan).Clip, CatchContest.Brace(plan.Left).Clip })
+            {
+                Require(ContactAnimationPlan.AllClips.Contains(clip), $"{clip} is in the library.");
+            }
+
+            Require(sided || kind == ContestKind.Sideline || MathF.Abs(plan.Receiver.Contact - plan.Defender.Contact) < 0.001f, $"Both halves of {kind} reach the ball together.");
+
+            ContestPlan Pair(CatchPlan his, Vector3 where, float way) => CatchContest.Choose(facts, his, where, way, Vector3.Zero)
+                ?? throw new InvalidOperationException($"A man at {where} contests a {his.Clip}.");
+        }
+
+        var open = new CatchFacts(new Vector3(0f, 1.4f, 0.3f), new Vector3(0, 0, -15), 5f, 20f, false, 5f, null, 0.7f);
+        Require(CatchContest.Choose(open, chest, new Vector3(2f, 0f, 0f), 0f, Vector3.Zero) is null &&
+            CatchContest.Choose(open, Alone("CatchDive"), new Vector3(0.7f, 0f, 0f), 0f, Vector3.Zero) is null, "Nobody contests a ball he cannot get to.");
+
+        static CatchPlan Alone(string clip) => new(clip, 20f / 60f, false, true, true, default);
     }
 
     /// <summary>One man alone in a play that stands still, running what he is told to.</summary>

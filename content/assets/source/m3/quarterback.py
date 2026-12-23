@@ -315,7 +315,7 @@ clip("QBDropCross", 44, {"Reach": 1, "Cross": 23}, travel(44, -2.4, [
     (33, over(RETREAT, pelvis=(-.030, -.005, -.175), pelvis_yaw=-5, chest_yaw=18, hand_L=(.010, -.290, 1.315), hand_R=(-.135, -.250, 1.305))),
     (44, over(RETREAT, pelvis=(-.030, -.015, -.225), chest_yaw=24)),
 ], left=[(-22, -4, .075, -.02), (22, 40, .075, -.02), (66, 84, .075, -.02)], right=[(-44, -26, -.075, -.02), (0, 18, -.075, -.02), (44, 62, -.075, -.02)],
-    turn=[(0, -96), (44, -96)], lift=.12), loop=True)
+    turn=[(0, -96), (44, -96)], lift=.12, clear=.012), loop=True)
 
 # Played from the hips up over feet that FootworkModifier is placing.
 # The last step: he sits into the back leg, the ball settles, and he comes back up over the middle ready to go.

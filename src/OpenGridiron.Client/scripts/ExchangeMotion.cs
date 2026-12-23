@@ -26,7 +26,8 @@ internal static class ExchangeMotion
         }
 
         ExchangeMesh mesh = BallExchange.Mesh(offense);
-        float wide = MathF.Abs(offense.Assignments.First(a => a.Slot == back).ZoneCenter.Y);
+        // A boot is sold as the run it comes off, so an off-tackle path is enough for the outside fake.
+        bool wide = MathF.Abs(offense.Assignments.First(a => a.Slot == back).ZoneCenter.Y) > (offense.Kind == PlayKind.Pass ? 3.4f : 5f);
         // Facing the back's path, whether that is the line or the side: does he come from the quarterback's right?
         string side = (mesh.Crosses ? mesh.Side > 0f : mesh.Side < 0f) ? "" : "Left";
         (string give, string take, string pull, string bluff) = offense.Concept switch
@@ -36,9 +37,9 @@ internal static class ExchangeMotion
             PlayConcept.ReadOption => ("QBGiveRead", "RBTakeShotgun", "QBPullRead", "RBFakeShotgun"),
             PlayConcept.RunPassOption => ("QBGiveShotgun", "RBTakeShotgun", "QBPullShotgun", "RBFakeShotgun"),
             _ when mesh.Counter => ("QBGiveCounter", "RBTakeCounter", "QBFakeInside", "RBFakeInside"),
-            _ when mesh.Crosses && wide > 5f => ("QBGiveStretch", "RBTakeOutside", "QBFakeStretch", "RBFakeOutside"),
+            _ when mesh.Crosses && wide => ("QBGiveStretch", "RBTakeOutside", "QBFakeStretch", "RBFakeOutside"),
             _ when mesh.Crosses => ("QBGiveShotgun", "RBTakeShotgun", "QBFakeShotgun", "RBFakeShotgun"),
-            _ when wide > 5f => ("QBGiveOutside", "RBTakeOutside", "QBFakeOutside", "RBFakeOutside"),
+            _ when wide => ("QBGiveOutside", "RBTakeOutside", "QBFakeOutside", "RBFakeOutside"),
             _ when offense.Shotgun => ("QBGivePistol", "RBTakeInside", "QBFakePistol", "RBFakeInside"),
             _ => ("QBGiveInside", "RBTakeInside", "QBFakeInside", "RBFakeInside")
         };

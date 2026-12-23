@@ -73,7 +73,13 @@ internal sealed partial class TackleLab
                 continue;
             }
 
-            string[] parts = [.. new[] { clip, clip.Replace("Tackler", "Carrier", StringComparison.Ordinal),
+            string? other = PairedWith(clip);
+            if (other is null && Array.Exists(clips, first => PairedWith(first) == clip))
+            {
+                continue;
+            }
+
+            string[] parts = other is not null ? [clip, other] : [.. new[] { clip, clip.Replace("Tackler", "Carrier", StringComparison.Ordinal),
                 clip.Replace("Tackler", "Assist", StringComparison.Ordinal) }.Distinct().Where(clips.Contains)];
             bool behind = clip.Contains("RearDrag", StringComparison.Ordinal);
             foreach ((Node3D model, _) in cast)
@@ -108,6 +114,12 @@ internal sealed partial class TackleLab
                         Animation animation = player.GetAnimation(parts[part]);
                         player.Play(parts[part], 0);
                         double at = animation.Length * 0.999 * Mathf.Lerp(part01[0], part01[1], pose / (SheetPoses - 1f));
+                        if (part == 1 && other is not null)
+                        {
+                            (Vector3 place, float turn) = Apart(clip, (float)at);
+                            model.Transform = new Transform3D(new Basis(Vector3.Up, turn), spot + place);
+                        }
+
                         player.Seek(at, update: true);
                         player.Pause();
                         PlaceLabBall(balls[pose * 3 + part], model, parts[part], (float)at);
@@ -131,6 +143,49 @@ internal sealed partial class TackleLab
             GD.Print(string.Create(CultureInfo.InvariantCulture,
                 $"OPENGRIDIRON_TACKLE_CLIP {string.Join('+', parts)} {Actor(0).Player.GetAnimation(clip).Length:F2}s"));
         }
+    }
+
+    /// <summary>The other half of a clip that was written for two men (paired.py), or null.</summary>
+    internal static string? PairedWith(string clip)
+    {
+        bool left = clip.EndsWith("Left", StringComparison.Ordinal);
+        string name = left ? clip[..^4] : clip;
+        string? other = name switch
+        {
+            "PancakeDrive" or "PancakeBoth" or "PancakeLift" or "PancakeSide" or "PancakeSlip" or "PancakeOpen" or "PancakeDouble" or "BullCollapse" => name + "Loser",
+            "RushThrow" => "BlockerThrown",
+            "CatchToeTap" => "ContestSidelineDefender",
+            "CatchBackShoulder" => "ContestBackDefender",
+            _ when name.StartsWith("Contest", StringComparison.Ordinal) && name.EndsWith("Receiver", StringComparison.Ordinal) => name[..^8] + "Defender",
+            _ => null
+        };
+        return other is null || name == "PancakeDouble" ? other : left ? other + "Left" : other;
+    }
+
+    /// <summary>Where the simulation has about got the second man to, seen from the first, who faces +Z.</summary>
+    private static (Vector3 Place, float Turn) Apart(string clip, float seconds)
+    {
+        ContestKind? contest = clip switch
+        {
+            _ when clip.StartsWith("CatchToeTap", StringComparison.Ordinal) => ContestKind.Sideline,
+            _ when clip.StartsWith("CatchBackShoulder", StringComparison.Ordinal) => ContestKind.BackShoulder,
+            _ when clip.StartsWith("Contest", StringComparison.Ordinal) => Enum.Parse<ContestKind>(clip["Contest".Length..clip.IndexOf("Receiver", StringComparison.Ordinal)]),
+            _ => null
+        };
+        if (contest is { } kind)
+        {
+            (Vector3 written, float turn) = CatchContest.Written(kind);
+            return clip.EndsWith("Left", StringComparison.Ordinal) ? (written with { X = -written.X }, -turn) : (written, turn);
+        }
+
+        float side = clip.EndsWith("Left", StringComparison.Ordinal) ? 1f : -1f, by = Mathf.Clamp(seconds / 0.4f, 0f, 1f);
+        return (clip switch
+        {
+            _ when clip.StartsWith("PancakeSlip", StringComparison.Ordinal) => new Vector3(side * 0.42f * by, 0f, Mathf.Lerp(0.90f, 0.40f, by)),
+            _ when clip.StartsWith("RushThrow", StringComparison.Ordinal) => new Vector3(side * 0.55f * by * by, 0f, 0.84f),
+            _ when clip.StartsWith("PancakeDouble", StringComparison.Ordinal) => new Vector3(-side * 0.2f, 0f, 0.95f),
+            _ => new Vector3(0f, 0f, 0.94f)
+        }, Mathf.Pi);
     }
 
     /// <summary>The ball as the game would hold it in this clip: in both hands, in one after they part, gone after the release.</summary>

@@ -169,7 +169,7 @@ internal sealed partial class TackleLab
         foreach (int number in seeds.TakeWhile(_ => Time.GetTicksMsec() - began < CoverageMilliseconds))
         {
             watched++;
-            if (TackleLabTape.Around(offense[number * 5 % offense.Length], defense[number * 7 % defense.Length], (ulong)number, "Snap") is { } whole)
+            if (TackleLabTape.Around(offense[number % offense.Length], defense[number * 7 % defense.Length], (ulong)number, "Snap") is { } whole)
             {
                 Load(whole);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -251,11 +251,11 @@ internal sealed partial class TackleLab
         int watched = 0;
         // Everything to do with a catch comes after the throw; the rest needs the whole play.
         string from = clips.All(static clip => clip.StartsWith("Catch", StringComparison.Ordinal) ||
-            clip.StartsWith("Breakup", StringComparison.Ordinal)) ? "PassReleased" : "Snap";
+            clip.StartsWith("Breakup", StringComparison.Ordinal) || clip.StartsWith("Contest", StringComparison.Ordinal)) ? "PassReleased" : "Snap";
         foreach (int number in seeds.TakeWhile(_ => missing.Count > 0 && Time.GetTicksMsec() - began < budget))
         {
             watched++;
-            PlayDefinition play = offense[number * 5 % offense.Length], call = defense[number * 7 % defense.Length];
+            PlayDefinition play = offense[number % offense.Length], call = defense[number * 7 % defense.Length];
             if (TackleLabTape.Around(play, call, (ulong)number, from) is not { } whole)
             {
                 continue;
@@ -337,7 +337,7 @@ internal sealed partial class TackleLab
         for (int i = 0, made = 0; made < count && i < count * 40; i++)
         {
             int number = seed + i;
-            if (TackleLabTape.Around(offense[number * 5 % offense.Length], defense[number * 7 % defense.Length],
+            if (TackleLabTape.Around(offense[number % offense.Length], defense[number * 7 % defense.Length],
                     (ulong)number, wanted, who, press: press?.Fresh(), snap: _asked.Snap) is { } tape)
             {
                 made++;

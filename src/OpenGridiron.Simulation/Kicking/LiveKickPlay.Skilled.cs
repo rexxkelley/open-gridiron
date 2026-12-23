@@ -72,6 +72,7 @@ public sealed partial class LiveKickPlay
     private Vector3 _fieldingSpot;
     private int _fieldingTick;
     private int _signalTick = -1;
+    private bool _chasing;
     private int _muffer = -1;
     private int _muffTick = -1;
     private bool _touched;
@@ -470,7 +471,7 @@ public sealed partial class LiveKickPlay
         }
 
         var under = new Vector2(
-            Math.Clamp(_fieldingSpot.X + sign * BehindBallMeters, -Goal - 6f, Goal + 6f),
+            Math.Clamp(_fieldingSpot.X + sign * (_chasing ? -BehindBallMeters : BehindBallMeters), -Goal - 6f, Goal + 6f),
             Math.Clamp(_fieldingSpot.Y, -Sideline + 0.6f, Sideline - 0.6f));
         float seconds = TicksToBall * TickSeconds;
         if (_start.Kind == KickKind.Kickoff && _signalTick < 0)

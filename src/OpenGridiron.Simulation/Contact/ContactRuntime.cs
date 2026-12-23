@@ -1520,6 +1520,14 @@ internal sealed partial class ContactRuntime(
         {
             case TackleOutcome.Missed:
                 Add(events, tick, SimulationEventKind.TackleMissed, attemptTackler.Value.Player);
+                if (skilledMovement && carrierSlot == 0)
+                {
+                    // A rusher who misses the passer has thrown himself at him: he is by him, and 0.4 s from another try.
+                    int beaten = attemptTackler.Value.Slot;
+                    statuses[beaten] = ContactStatus.Stumbled;
+                    balances[beaten] = MathF.Min(balances[beaten], StumbleRecoveryBalance - 24 * BalanceRecoveryPerTick);
+                }
+
                 break;
             case TackleOutcome.BrokenByCarrier:
                 Add(events, tick, SimulationEventKind.TackleBroken, carrier.Player);

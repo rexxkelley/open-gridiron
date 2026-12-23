@@ -34,6 +34,9 @@ Depth order is contiguous per primary role. Jersey numbers are unique within a t
 position-appropriate ranges. Every player has a distinct physical, contact, catch, quarterback,
 intelligence and optional kicking attribute payload; the validator rejects exact clones.
 
+`leftHanded` and `leftFooted` are optional and default to `false`. The Sentinels have a left-handed quarterback; the
+Timber and the Zephyrs have a left-footed specialist.
+
 ## Kicking specialists
 
 The contract has no separate kicker or punter position, so the specialists occupy the last receiver and

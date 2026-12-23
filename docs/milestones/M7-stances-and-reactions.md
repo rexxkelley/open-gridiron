@@ -26,6 +26,9 @@ All clips are in place at 60 FPS on the shared 19-joint rig. They are authored i
 
 The holder's pose follows the live field-goal alignment in `LiveKickPlay.PlaceKick`. The holder is 0.70 m to the right of the spot and 0.15 m behind it, and the right-footed kicker comes from the left. A two-bone shoulder and elbow solve aligns the left glove's fingertip to the top of the ball in the kneel and hold. The authored catch takes over as the hands rise for the snap. The ball and the kicker's strike target share the committed horizontal spot.
 
+> The specialists were redrawn in [M7 ball handling](M7-ball-handling.md#returns-kicks-and-punts). `HolderPlace` is now
+> `HolderReceive` and `LongSnap` is `LongSnapFieldGoal`, with new lengths and marks. This page describes the first version.
+
 ## Client wiring
 
 - **Position stances.** `ContactAnimationPlan.PreSnapStance(role)` maps the actor's roster role label to its stance. Lined-up non-linemen use it in place of `PreSnap`. The quarterback and unknown roles keep `PreSnap`. Linemen stay on the line flags (`OLStance`, `DLStance`).

@@ -54,6 +54,39 @@ public sealed class QuarterbackPlayTests
     }
 
     [Fact]
+    public void ARusherWhoMissesThePasserIsByHim()
+    {
+        int seen = 0;
+        // He has his back to the blitz until the fake is over, so somebody gets there about one time in eight.
+        for (ulong seed = 0; seed < 80 && seen < 2; seed++)
+        {
+            using MatchRunner runner = PlayDrill.Create(Options("strong-i-play-action-post", seed) with { Defense = Load("cover1-blitz.defense.json") });
+            PlayerId? missed = null;
+            for (int tick = 0, since = 0; tick < 420; tick++)
+            {
+                StepResult step = runner.AdvanceOneTick();
+                if (missed is { } rusher)
+                {
+                    Assert.DoesNotContain(step.Events, fact => fact.Kind == SimulationEventKind.TackleAttempted && fact.PlayerId == rusher);
+                    if (++since == 20)
+                    {
+                        seen++;
+                        break;
+                    }
+                }
+                else if (step.Snapshot.Passing!.Ball.Owner == PlayDrill.QuarterbackId &&
+                    step.Events.FirstOrDefault(static fact => fact.Kind == SimulationEventKind.TackleMissed) is { } miss)
+                {
+                    missed = miss.PlayerId;
+                    Assert.Equal(ContactStatus.Stumbled, step.Snapshot.Contact!.Players[miss.PlayerId.Value - 1].Status);
+                }
+            }
+        }
+
+        Assert.Equal(2, seen);
+    }
+
+    [Fact]
     public void APumpFakeKeepsTheBallAndCannotBeRepeatedAtOnce()
     {
         PlayOptions options = Options("shotgun-smash", 12) with { ScriptedQuarterback = false };

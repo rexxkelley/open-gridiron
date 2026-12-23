@@ -295,6 +295,9 @@ internal sealed class TackleFollowThrough
         return true;
     }
 
+    /// <summary>The fall he is already in and how far; set before <see cref="TakeDown"/>. Null to pick one for him.</summary>
+    public (string Clip, float At)? Fall { get; set; }
+
     /// <summary>The committed balance of a live wrapped carrier: his posture sags as it drains.</summary>
     public void SetCarrierBalance(float balance) => _carrierBalance = Mathf.Clamp(balance, 0f, 1f);
 
@@ -649,6 +652,15 @@ internal sealed class TackleFollowThrough
         _fallAge = 0f;
         _common = PairVelocity();
         bool left = false;
+        if (Fall is { } fall)
+        {
+            // He is off his base already and moving like it; nothing has to tip him.
+            Finish = TackleFinish.SoloFall;
+            _topple = _common.LengthSquared() > 0.5f ? _common.Normalized() : _facts.Travel;
+            _runner.Actor.PlayTackleClip(fall.Clip, fall.At, 0.04f, 1f, ContactAnimationPlan.FallForward);
+            return;
+        }
+
         if (_primary is null)
         {
             // Sent backward he goes over his heels; otherwise he pitches the way he was running.

@@ -472,7 +472,7 @@ internal sealed partial class TackleLab : Node3D
         for (int i = 0, made = 0; made < count && i < count * 6; i++)
         {
             int number = seed + i;
-            TackleLabTape? tape = TackleLabTape.Play(offense[number * 5 % offense.Length],
+            TackleLabTape? tape = TackleLabTape.Play(offense[number % offense.Length],
                 defense[number * 7 % defense.Length], (ulong)number);
             if (tape is not null)
             {

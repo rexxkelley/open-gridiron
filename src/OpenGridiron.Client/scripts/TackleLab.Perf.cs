@@ -36,7 +36,7 @@ internal sealed partial class TackleLab
             {
                 // The first play only warms the code up.
                 int number = seed + Math.Max(i, 0);
-                TackleLabTape tape = WholePlay(offense[number * 5 % offense.Length], defense[number * 7 % defense.Length], (ulong)number, plain);
+                TackleLabTape tape = WholePlay(offense[number % offense.Length], defense[number * 7 % defense.Length], (ulong)number, plain);
                 this.Load(tape);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -62,7 +62,7 @@ internal sealed partial class TackleLab
             }
 
             // Each modifier by itself, on the poses of one more play.
-            this.Load(WholePlay(offense[seed * 5 % offense.Length], defense[seed * 7 % defense.Length], (ulong)seed, plain));
+            this.Load(WholePlay(offense[seed % offense.Length], defense[seed * 7 % defense.Length], (ulong)seed, plain));
             for (int tick = 0; !Finished; tick++)
             {
                 Advance(1.0 / 60);
@@ -121,7 +121,7 @@ internal sealed partial class TackleLab
     internal static TackleLabTape WholePlayForCheck(int number)
     {
         (PlayDefinition[] offense, PlayDefinition[] defense) = Playbook(null);
-        return WholePlay(offense[number * 5 % offense.Length], defense[number * 7 % defense.Length], (ulong)number, plain: false);
+        return WholePlay(offense[number % offense.Length], defense[number * 7 % defense.Length], (ulong)number, plain: false);
     }
 
     private static TackleLabTape WholePlay(PlayDefinition offense, PlayDefinition defense, ulong seed, bool plain)
@@ -150,6 +150,7 @@ internal sealed partial class TackleLab
             Profiles = visuals.ToDictionary(static p => p.Key, static p => new ContactPresentationProfile(p.Value.RoleLabel,
                 p.Value.Physical.HeightMeters, p.Value.CollisionRadiusMeters, p.Value.Physical.MassKilograms)),
             Physical = visuals.ToDictionary(static p => p.Key, static p => p.Value.Physical),
+            Called = options,
             Carrier = new PlayerId(2),
             Tackler = new PlayerId(12),
             AttemptStep = 0,

@@ -44,6 +44,9 @@ internal readonly record struct FootworkStyle(
     /// <summary>Working for hand position on the balls of the feet.</summary>
     public static readonly FootworkStyle Fight = new(0.44f, 0.18f, 0.10f, 0.18f, 0.075f, 0.12f, 0.10f, 0.20f, 0.02f);
 
+    /// <summary>Going over backward: quick, short steps that never quite get back under him.</summary>
+    public static readonly FootworkStyle Reel = new(0.42f, 0.08f, -0.17f, 0.15f, 0.06f, 0f, 0.13f, 0.20f);
+
     /// <summary>Breaking down in front of a man in space.</summary>
     public static readonly FootworkStyle Mirror = new(0.50f, 0.06f, 0f, 0.16f, 0.050f, 0.10f, 0.12f, 0.16f, 0.04f);
 }

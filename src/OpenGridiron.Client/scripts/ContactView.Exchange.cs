@@ -191,8 +191,10 @@ internal sealed partial class ContactView
 
         meeting.Passer.Layer?.JumpTo(at);
         meeting.Passer.Layer?.SetSpeed(1f);
-        bool crowded = PoseFor(_current, meeting.Back.PlayerId) is { } pose && NearestOpponentMeters(pose) < 1.9f;
-        float roll = TackleSelection.Roll(TackleSelection.Seed(_current, meeting.Passer.PlayerId, meeting.Back.PlayerId), 97);
+        float traffic = PoseFor(_current, meeting.Back.PlayerId) is { } pose ? NearestOpponentMeters(pose) : 9f;
+        bool crowded = traffic < 1.9f;
+        // The same call meets on the same tick every time; how near the defense has come tells two of them apart.
+        float roll = TackleSelection.Roll(TackleSelection.Seed(_current, meeting.Passer.PlayerId, meeting.Back.PlayerId), 97 + (int)(MathF.Min(traffic, 90f) * 20f));
         if (roll < (crowded ? 0.2f : 0.02f))
         {
             meeting.Back.PlayLayer("RBTakeBobble" + (left ? "Left" : ""), LayerMask.Upper, at, 0.05f, 0.2f);

@@ -67,6 +67,7 @@ public sealed partial class LiveKickPlay : IDisposable
 
     /// <summary>Within this distance of the catch point the returner is settling under the ball.</summary>
     private const float ReturnerSettleMeters = 8f;
+    private const float ReturnerChaseMetersPerSecond = 3.2f;
 
     /// <summary>720 degrees per second: a settling returner squares up in about a tenth of a second.</summary>
     private const double ReturnerTurnRadiansPerTick = 4 * Math.PI / TickRateHz;
@@ -1169,6 +1170,14 @@ public sealed partial class LiveKickPlay : IDisposable
     /// </summary>
     private void FaceIncomingKick(double previousHeading)
     {
+        if (Skilled && _carrierIndex >= 0 && _carrierIndex == _returnerIndex && _phase == KickLivePhase.Return && !_move.IsActive)
+        {
+            // Caught with his back to where he is going: he comes round with his first steps.
+            LiveActor runner = _actors[_carrierIndex];
+            runner.Heading = Toward(runner.Heading);
+            return;
+        }
+
         if (_returnerIndex < 0 || _carrierIndex >= 0 || !_ballInFlight || _phase != KickLivePhase.Flight)
         {
             return;
@@ -1182,15 +1191,22 @@ public sealed partial class LiveKickPlay : IDisposable
             // Look at the ball while it is upfield; once it is nearly overhead, face back along its flight.
             Vector2 toBall = XY(_ballPosition) - position;
             Vector2 incoming = toBall.LengthSquared() > 4f ? toBall : -XY(_ballVelocity);
-            if (incoming.LengthSquared() > 0.0001f)
+            // One kicked over his head he goes back for with his back to it, and looks over his shoulder.
+            var facing = new Vector2((float)Math.Cos(previousHeading), (float)Math.Sin(previousHeading));
+            bool turned = Vector2.Dot(facing, incoming) < 0f;
+            // Past a certain point there is no time to turn round again and get behind it.
+            _chasing = Skilled && turned && _chasing && TicksToBall < 45 ||
+                Skilled && Vector2.Dot(XY(returner.Velocity), incoming) < -(turned ? 0.8f : ReturnerChaseMetersPerSecond) * incoming.Length();
+            if (!_chasing && incoming.LengthSquared() > 0.0001f)
             {
                 desired = Math.Atan2(incoming.Y, incoming.X);
             }
         }
 
-        double turn = Math.Clamp(NormalizeHeading(desired - previousHeading),
-            -ReturnerTurnRadiansPerTick, ReturnerTurnRadiansPerTick);
-        returner.Heading = NormalizeHeading(previousHeading + turn);
+        returner.Heading = Toward(desired);
+
+        double Toward(double heading) => NormalizeHeading(previousHeading + Math.Clamp(NormalizeHeading(heading - previousHeading),
+            -ReturnerTurnRadiansPerTick, ReturnerTurnRadiansPerTick));
     }
 
     private Vector2 BlockerTarget(LiveActor actor)

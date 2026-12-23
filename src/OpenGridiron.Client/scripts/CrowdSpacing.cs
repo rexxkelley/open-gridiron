@@ -19,6 +19,8 @@ internal sealed class CrowdSpacing
     /// <summary>Body radius; two players' centres stay at least twice this apart.</summary>
     public const float RadiusMeters = 0.42f;
     private const float HorizonSeconds = 0.9f;
+    /// <summary>How far along a known path the caller samples <c>ahead</c>, so braking and arrivals are foreseen.</summary>
+    public const float LookAheadSeconds = 0.45f;
     private const float AvoidGain = 3.0f;
     private const float RelaxPerSecond = 2.4f;
     private const float MaxOffsetMeters = 1.6f;
@@ -84,8 +86,10 @@ internal sealed class CrowdSpacing
     /// steer around him. Null means everyone may move.</param>
     /// <param name="arrival">A player's progress along his path (1 at his mark); offsets ease out over the last
     /// fifth. Null keeps offsets (an open-ended walk, whose end pose seeds the next transition).</param>
+    /// <param name="ahead">The plan <see cref="LookAheadSeconds"/> from now, when the paths are known. Without it a
+    /// player is assumed to hold his speed, and a runner sees a man braking onto his mark ahead of him too late.</param>
     public MatchSnapshot Apply(MatchSnapshot planned, float seconds, Func<int, float>? mobility = null,
-        Func<int, float>? arrival = null)
+        Func<int, float>? arrival = null, MatchSnapshot? ahead = null)
     {
         int n = planned.Players.Count;
         if (n != _offset.Length)
@@ -112,7 +116,7 @@ internal sealed class CrowdSpacing
             if (arrival is not null)
             {
                 // A player settling onto his mark holds it; whoever is still on the move steps around him.
-                weight[i] *= 1f - SmoothStep(0.85f, 1f, Math.Clamp(arrival(i), 0f, 1f));
+                weight[i] *= 1f - SmoothStep(0.9f, 1f, Math.Clamp(arrival(i), 0f, 1f));
             }
         }
 
@@ -132,7 +136,9 @@ internal sealed class CrowdSpacing
         var before = (FieldVector[])_offset.Clone();
         if (dt > 0f)
         {
-            Steer(plannedAt, velocity, weight, dt);
+            FieldVector[] course = ahead is null ? velocity : [.. ahead.Players.Select((player, i) =>
+                (Flat(player.PositionMeters) - plannedAt[i]) / LookAheadSeconds)];
+            Steer(plannedAt, velocity, course, weight, dt);
         }
 
         var settled = (FieldVector[])_offset.Clone();
@@ -189,7 +195,7 @@ internal sealed class CrowdSpacing
     /// velocities. If that is inside personal space, each veers away from the other in proportion to how soon and
     /// how close the meeting is. A moving player also eases his offset back toward his planned path.
     /// </summary>
-    private void Steer(FieldVector[] plannedAt, FieldVector[] velocity, float[] weight, float dt)
+    private void Steer(FieldVector[] plannedAt, FieldVector[] velocity, FieldVector[] course, float[] weight, float dt)
     {
         int n = _offset.Length;
         var push = new FieldVector[n];
@@ -205,9 +211,9 @@ internal sealed class CrowdSpacing
                     continue;
                 }
 
-                float space = Personal(i, j) * 1.15f;
+                float space = Personal(i, j) * 1.3f;
                 FieldVector r = plannedAt[j] + _offset[j] - plannedAt[i] - _offset[i];
-                FieldVector v = velocity[j] - velocity[i];
+                FieldVector v = course[j] - course[i];
                 float speedSq = v.LengthSquared();
                 if (speedSq < 0.01f || r.LengthSquared() > 64f)
                 {
@@ -225,7 +231,8 @@ internal sealed class CrowdSpacing
                 // Head-on: the lower index keeps to his left of the closing direction, a stable tie break.
                 FieldVector away = miss > 1e-3f ? closest / miss : FieldVector.Normalize(new FieldVector(-v.Y, v.X));
                 float urgency = (1f - tc / HorizonSeconds) * (1f - miss / space);
-                float amount = urgency * MathF.Sqrt(speedSq) * AvoidGain;
+                // At least the sideways speed that clears him by the time they meet.
+                float amount = MathF.Max(urgency * MathF.Sqrt(speedSq) * AvoidGain, (space - miss) / MathF.Max(tc, 0.15f));
                 push[i] -= away * (amount * weight[i] / share);
                 push[j] += away * (amount * weight[j] / share);
             }

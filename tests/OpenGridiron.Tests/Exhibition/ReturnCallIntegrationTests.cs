@@ -245,7 +245,7 @@ public sealed class ReturnCallIntegrationTests(ITestOutputHelper output)
         var path = new Dictionary<ReturnVariant, float>();
         foreach (ReturnVariant call in new[] { ReturnVariant.Middle, ReturnVariant.Left, ReturnVariant.Right })
         {
-            using ExhibitionMatch match = CreateMatch(seed: 3741, fourthDown: true);
+            using ExhibitionMatch match = CreateMatch(seed: 3, fourthDown: true);
             var sequences = new long[2];
             AdvanceToScrimmagePreSnap(match, sequences);
             TeamSide offense = match.Snapshot.Possession;

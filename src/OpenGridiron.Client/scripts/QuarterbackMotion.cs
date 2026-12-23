@@ -25,6 +25,10 @@ internal static class QuarterbackMotion
     /// <summary>Above this he throws off moving legs.</summary>
     public const float MovingSpeed = 1.6f;
 
+    // Set from what the pocket gives him: a throw in eight is made with a man inside the first, one in four inside the second.
+    private const float PressedMeters = 2.9f;
+    private const float CrowdedMeters = 4.2f;
+
     /// <param name="roll">0..1, fixed for this throw.</param>
     public static string Throw(in ThrowLook look, bool leftHanded, float roll)
     {
@@ -40,7 +44,7 @@ internal static class QuarterbackMotion
             return "QBThrowAway";
         }
 
-        if (look.Rush < 1.9f)
+        if (look.Rush < PressedMeters)
         {
             return look.Range < 6f && look.RushAhead && roll < 0.45f ? "QBThrowShovel"
                 : look.Climb < -0.5f ? "QBThrowFallAway"
@@ -68,22 +72,23 @@ internal static class QuarterbackMotion
             return "QBThrowStepUp";
         }
 
-        if (look.Range < 9.5f)
+        if (look.Range < 13f)
         {
             // Bodies in front of him: round them rather than over them.
-            return look.RushAhead && look.Rush < 3.4f && roll < 0.6f ? "QBThrowLowSlot" : "QBThrowQuick";
+            return look.RushAhead && look.Rush < CrowdedMeters && roll < 0.6f ? "QBThrowLowSlot" : "QBThrowQuick";
         }
 
         if (look.Style == PassStyle.Bullet)
         {
-            return look.RushAhead && look.Rush < 3.4f && roll < 0.5f ? "QBThrowSidearm"
+            return look.RushAhead && look.Rush < CrowdedMeters && roll < 0.5f ? "QBThrowSidearm"
                 : look.Range > 27f ? "QBThrowIntermediate"
+                : look.Range < 18f && roll < 0.5f ? "QBThrowShort"
                 : "QBThrowBullet";
         }
 
         return look.Range > 24f ? "QBThrowIntermediate"
             : look.Settled > 0.7f && roll < 0.45f ? "QBThrowHitch"
-            : look.Range > 15f ? roll < 0.6f ? "QBThrowTouch" : "QBThrowIntermediate"
+            : look.Range > 18f ? roll < 0.6f ? "QBThrowTouch" : "QBThrowIntermediate"
             : "QBThrowShort";
     }
 

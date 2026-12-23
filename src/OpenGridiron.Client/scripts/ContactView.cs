@@ -1488,11 +1488,7 @@ internal sealed partial class ContactView
                 continue;
             }
 
-            if (PresentCatch(actor))
-            {
-                hands?.SetContact(null, ContactGrip.None);
-            }
-            else if (!PresentLineman(actor, index))
+            if (!PresentCatch(actor) && !PresentLineman(actor, index))
             {
                 actor.SetVisualYawTarget(0f);
                 hands?.SetContact(null, ContactGrip.None);
