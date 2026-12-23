@@ -12,6 +12,9 @@ namespace OpenGridiron.Client;
 internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw, Pocket, Cover }
 internal enum ContactGrip { None, Block, Wrap, Dive }
 
+/// <summary>Where a lineman's hand is trying to be on the man in front of him.</summary>
+internal enum HandSpot { Chest, Shoulder, Ribs, UpperArm, Forearm }
+
 /// <summary>Cosmetic arm alignment on the shared PracticeHumanoid rig.</summary>
 internal sealed partial class PlayerHands : SkeletonModifier3D
 {
@@ -37,6 +40,18 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private float _contactWeight;
     private bool _contactRequested;
     private bool _fitTacklePose;
+    private BlockHand _blockLeft;
+    private BlockHand _blockRight;
+    private bool _reaching;
+
+    /// <summary>One hand in a block: the spot it wants, how firmly, and where it has got to.</summary>
+    private struct BlockHand
+    {
+        public HandSpot Spot;
+        public float Wanted;
+        public float Weight;
+        public Vector3 Offset;
+    }
     private ContactActor? _handoffPartner;
     private bool _handoffIsGiver;
     private float _handoffTargetWeight;
@@ -66,6 +81,33 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     public Skeleton3D Skeleton => _skeleton;
     public bool LeftTuck { get; set; }
+
+    /// <summary>Seconds the free hand takes to come across to the ball, and the ball to settle in the other arm.</summary>
+    private const float SwitchReachSeconds = 0.17f;
+    internal const float SwitchSettleSeconds = 0.20f;
+    private float? _switch;
+
+    /// <summary>Seconds since the ball changed arms; negative while the other hand is still coming for it.</summary>
+    internal float? Switching => _switch;
+
+    /// <summary>Puts the ball in the other arm: the free hand covers it, takes it, and brings it to its own side.</summary>
+    internal void SwitchArms() => _switch ??= -SwitchReachSeconds;
+
+    private void AdvanceSwitch(float dt)
+    {
+        if (_switch is not { } at)
+        {
+            return;
+        }
+
+        float next = at + dt;
+        if (at < 0f && next >= 0f)
+        {
+            LeftTuck = !LeftTuck;
+        }
+
+        _switch = next < SwitchSettleSeconds ? next : null;
+    }
     public bool InPhysicsTackle { get; set; }
     /// <summary>A hit is about to land on this runner: the free hand comes across to the ball.</summary>
     public bool Bracing { get; set; }
@@ -145,6 +187,59 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         RefreshActive();
     }
 
+    /// <summary>
+    /// Puts each hand on its own spot of the blocked man, or takes it off (weight zero) for the clip to use. The hands
+    /// travel between spots rather than jump, and give up a spot that is out of reach.
+    /// </summary>
+    /// <param name="reaching">He has the whole arm to give it, as a runner does and a blocker does not.</param>
+    public void SetBlockHands(ContactActor? partner, HandSpot left, float leftWeight, HandSpot right, float rightWeight,
+        bool reaching = false)
+    {
+        _reaching = reaching;
+        SetContact(partner, partner is null ? ContactGrip.None : ContactGrip.Block);
+        (_blockLeft.Spot, _blockLeft.Wanted) = (left, partner is null ? 0f : leftWeight);
+        (_blockRight.Spot, _blockRight.Wanted) = (right, partner is null ? 0f : rightWeight);
+    }
+
+    private Vector3? _catchSpot;
+    private Vector3 _catchTravel;
+    private float _catchLeft;
+    private float _catchRight;
+
+    /// <summary>
+    /// Closes each palm on a ball that is about to be at <paramref name="spot"/>, travelling along
+    /// <paramref name="travel"/>; weight zero leaves that arm to the clip.
+    /// </summary>
+    public void SetCatch(Vector3? spot, Vector3 travel, float leftWeight, float rightWeight)
+    {
+        if (spot is null && _catchSpot is null)
+        {
+            return;
+        }
+
+        _catchSpot = leftWeight > 0f || rightWeight > 0f ? spot : null;
+        (_catchTravel, _catchLeft, _catchRight) = (travel, leftWeight, rightWeight);
+        RefreshActive();
+    }
+
+    internal Vector3? CatchSpotForCheck => _catchSpot;
+
+    private void AlignCatch(Vector3 ball)
+    {
+        // Across the shoulders as they are turned now, square to the ball's path: thumbs together on the point.
+        Vector3 across = (_skeleton.GlobalBasis * (_skeleton.GetBoneGlobalPose(_chest).Basis *
+            _skeleton.GetBoneGlobalRest(_chest).Basis.Inverse())).X.Normalized();
+        across -= _catchTravel * across.Dot(_catchTravel);
+        across = across.LengthSquared() > 0.05f ? across.Normalized() : _actor.GlobalBasis.X.Normalized();
+        bool both = _catchLeft > 0f && _catchRight > 0f;
+        float apart = both ? 0.075f : 0.02f;
+        Vector3 behind = _catchTravel * 0.045f;
+        AlignPalm(_right, ball - across * apart + behind, 0.42f, _catchRight, refine: true);
+        AlignPalm(_left, ball + across * apart + behind, 0.42f, _catchLeft, refine: true);
+    }
+
+    internal (float Left, float Right) BlockHandWeights => (_blockLeft.Weight, _blockRight.Weight);
+
     public void SetHandoffGive(ContactActor? partner, float weight)
     {
         float clamped = partner is not null ? Mathf.Clamp(weight, 0f, 1f) : 0f;
@@ -200,12 +295,16 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     {
         LeftTuck = false;
         InPhysicsTackle = false;
+        _catchSpot = null;
         _ballGrip = BallGrip.None;
+        _switch = null;
         _ballTarget = null;
         _partner = null;
         _contactRequested = false;
         _contactGrip = ContactGrip.None;
         _contactWeight = 0;
+        _blockLeft = default;
+        _blockRight = default;
         _handoffPartner = null;
         _handoffIsGiver = false;
         _handoffTargetWeight = 0f;
@@ -222,7 +321,8 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private void RefreshActive()
     {
         bool active = _ballGrip != BallGrip.None || _contactRequested || _contactWeight > 0 ||
-            _handoffTargetWeight > 0 || _handoffWeight > 0 || _handoffTuckOrigin.HasValue || _spotHoldTip.HasValue;
+            _handoffTargetWeight > 0 || _handoffWeight > 0 || _handoffTuckOrigin.HasValue || _spotHoldTip.HasValue ||
+            _catchSpot.HasValue;
         if (_alignmentActive != active)
         {
             _alignmentActive = active;
@@ -335,6 +435,13 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             float twoHand = 1f - Mathf.SmoothStep(0.35f, 0.95f, t);
             Vector3 midpoint = position.Lerp(Palm(right: false), 0.5f);
             position = (position + TuckOffset()).Lerp(midpoint, twoHand);
+            if (_tuckWeight > 0.001f)
+            {
+                // By the time the exchange is over the ball is where a runner carries it, whatever his arms do next.
+                float home = Mathf.SmoothStep(0f, 1f, _tuckWeight) * (1f - twoHand);
+                position = position.Lerp(TuckBall(out Vector3 along), home);
+                axis = axis.Lerp(along, home).Normalized();
+            }
         }
         else if (_ballGrip == BallGrip.TwoHands)
         {
@@ -386,6 +493,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         }
 
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
+        AdvanceSwitch(_player.Active ? dt : 0f);
         float pocketTarget = _ballGrip == BallGrip.Pocket ? 1f : 0f;
         float pocketRate = _ballGrip == BallGrip.Throw ? PocketReleasePerSecond : PocketBlendPerSecond;
         _pocketWeight = !_player.Active ? _pocketWeight
@@ -396,7 +504,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         {
             // The forearm tuck owns the running carry; it eases in from authored tucks, catches and handoffs.
             float tuckTarget = _ballGrip is BallGrip.Carry or BallGrip.Pocket or BallGrip.Cover &&
-                !_handoffTuckOrigin.HasValue ? 1f : 0f;
+                (!_handoffTuckOrigin.HasValue || _handoffTuckElapsed > HandoffTuckDurationSeconds * 0.4f) ? 1f : 0f;
             _tuckWeight = Mathf.MoveToward(_tuckWeight, tuckTarget, TuckBlendPerSecond * dt);
             _coverWeight = Mathf.MoveToward(_coverWeight, _ballGrip == BallGrip.Cover ? 1f : 0f,
                 TuckBlendPerSecond * dt);
@@ -448,12 +556,25 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         if (_ballGrip != BallGrip.None)
         {
             AlignBallHands();
+            if (_contactGrip == ContactGrip.Block && (_contactRequested || _contactWeight > 0.015f) && _partner is { } held)
+            {
+                // The arm without the ball in it is his to use on somebody.
+                _contactWeight = Mathf.Lerp(_contactWeight, _contactRequested ? 1 : 0, _player.Active ? 1 - Mathf.Exp(-24 * dt) : 0);
+                AlignBlockHands(held, dt);
+            }
+
             return;
         }
 
         if (_spotHoldTip is { } tip)
         {
             AlignSpotHold(tip);
+            return;
+        }
+
+        if (_catchSpot is { } ball)
+        {
+            AlignCatch(ball);
             return;
         }
 
@@ -464,6 +585,12 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             _contactWeight = 0;
             _partner = null;
             RefreshActive();
+            return;
+        }
+
+        if (_partner is { } man && _contactGrip == ContactGrip.Block)
+        {
+            AlignBlockHands(man, dt);
             return;
         }
 
@@ -487,6 +614,68 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
                 AlignPalm(_left, targets.Left, 0.42f, contactWeight);
             }
         }
+    }
+
+    private void AlignBlockHands(ContactActor man, float dt)
+    {
+        Vector3 toward = (_actor.GlobalPosition - man.BodyPosition) with { Y = 0f };
+        if (toward.LengthSquared() < 0.01f || !_player.Active)
+        {
+            return;
+        }
+
+        toward = toward.Normalized();
+        Align(ref _blockLeft, _left, 1f);
+        Align(ref _blockRight, _right, -1f);
+
+        void Align(ref BlockHand hand, TwoBonePose arm, float side)
+        {
+            Vector3 middle = man.BodyPosition + Vector3.Up * man.Height * 0.66f;
+            Vector3 spot = man.Hands?.BlockSpot(hand.Spot, side, toward) ??
+                middle + toward * man.CollisionRadius * 0.6f - Vector3.Up.Cross(toward) * (side * 0.12f);
+            Vector3 offset = spot - middle;
+            hand.Offset = hand.Weight < 0.02f ? offset : hand.Offset.Lerp(offset, 1f - Mathf.Exp(-15f * dt));
+            Vector3 goal = middle + hand.Offset;
+            float reach = goal.DistanceTo(_skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(_skeleton.GetBoneParent(arm.Joint)).Origin));
+            float scale = _skeleton.GlobalBasis.Y.Length();
+            float slack = _reaching ? 0.14f : 0f;
+            float wanted = hand.Wanted * _contactWeight * (1f - Mathf.SmoothStep(0.64f + slack, 0.86f + slack, reach / scale));
+            hand.Weight = Mathf.MoveToward(hand.Weight, wanted, (wanted > hand.Weight ? _reaching ? 16f : 8f : 11f) * dt);
+            if (hand.Weight > 0.005f)
+            {
+                AlignPalm(arm, goal, 0.75f, Mathf.SmoothStep(0f, 1f, hand.Weight), refine: true);
+            }
+        }
+    }
+
+    /// <summary>A spot on this body for a man standing toward <paramref name="toward"/>; side is his left (+1) or right hand.</summary>
+    internal Vector3 BlockSpot(HandSpot spot, float side, Vector3 toward)
+    {
+        Transform3D chest = _skeleton.GlobalTransform * _skeleton.GetBoneGlobalPose(_chest);
+        float scale = _skeleton.GlobalBasis.Y.Length();
+        // His left hand is on the right of a man facing him.
+        Vector3 across = -Vector3.Up.Cross(toward) * side;
+        if (spot is HandSpot.UpperArm or HandSpot.Forearm)
+        {
+            Vector3 leftElbow = _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(_left.Joint).Origin);
+            Vector3 rightElbow = _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(_right.Joint).Origin);
+            bool left = (leftElbow - rightElbow).Dot(across) > 0f;
+            TwoBonePose arm = left ? _left : _right;
+            Vector3 elbow = left ? leftElbow : rightElbow;
+            Vector3 end = spot == HandSpot.Forearm
+                ? _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(arm.End).Origin)
+                : _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(_skeleton.GetBoneParent(arm.Joint)).Origin);
+            return elbow.Lerp(end, spot == HandSpot.Forearm ? 0.55f : 0.4f) + toward * 0.05f;
+        }
+
+        Vector3 up = (chest.Basis * _skeleton.GetBoneGlobalRest(_chest).Basis.Inverse()).Y.Normalized();
+        (float width, float height, float depth) = spot switch
+        {
+            HandSpot.Shoulder => (0.235f, 0.33f, 0.115f),
+            HandSpot.Ribs => (0.185f, 0.06f, 0.135f),
+            _ => (0.095f, 0.21f, 0.185f)
+        };
+        return chest.Origin + (up * height + across * width + toward * depth) * scale;
     }
 
     private void AlignHandoffGive(ContactActor receiver, float weight)
@@ -551,13 +740,13 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         AlignPalm(_left, ballGoal + side * spread, 0.44f, leftWeight, refine: true);
     }
 
+    /// <summary>Where a tackler's hands go on <paramref name="partner"/>; a blocker's have spots of their own.</summary>
     public (Vector3 Right, Vector3 Left, float Weight)? ContactTargets(ContactActor partner, ContactGrip grip)
     {
         Vector3 difference = _actor.GlobalPosition - partner.Root.GlobalPosition;
         difference.Y = 0;
         float distance = difference.Length();
-        bool blocking = grip == ContactGrip.Block;
-        float maxDistance = blocking ? 1.65f : 2.05f;
+        const float maxDistance = 2.05f;
         if (distance < 0.12f || distance > maxDistance)
         {
             return null;
@@ -566,26 +755,19 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         Vector3 towardAttacker = difference / distance;
         Vector3 side = Vector3.Up.Cross(towardAttacker);
         Vector3 center = partner.Hands?.ContactCenter(grip) ??
-            partner.Root.GlobalPosition + Vector3.Up * partner.Height * (blocking ? 0.66f : 0.48f);
-        float depth = partner.CollisionRadius * (blocking ? 0.61f : 0.27f);
-        float width = partner.CollisionRadius * (blocking ? 0.48f : 0.76f);
+            partner.Root.GlobalPosition + Vector3.Up * partner.Height * 0.48f;
+        float depth = partner.CollisionRadius * 0.27f;
+        float width = partner.CollisionRadius * 0.76f;
         Vector3 near = center + towardAttacker * depth;
         float facing = _actor.GlobalBasis.Z.Normalized().Dot(-towardAttacker);
-        float fadeStart = blocking ? 1.12f : 1.35f;
-        float weight = (1 - Mathf.SmoothStep(fadeStart, maxDistance, distance)) * Mathf.SmoothStep(-0.15f, 0.65f, facing);
+        float weight = (1 - Mathf.SmoothStep(1.35f, maxDistance, distance)) * Mathf.SmoothStep(-0.15f, 0.65f, facing);
         return (near + side * width, near - side * width, weight);
     }
 
     private Vector3 ContactCenter(ContactGrip grip)
     {
-        int joint = grip == ContactGrip.Block ? _chest : _pelvis;
-        Transform3D body = _skeleton.GetBoneGlobalPose(joint);
-        float height = grip switch
-        {
-            ContactGrip.Block => 0.07f,
-            ContactGrip.Dive => -0.45f,
-            _ => 0.10f
-        };
+        Transform3D body = _skeleton.GetBoneGlobalPose(_pelvis);
+        float height = grip == ContactGrip.Dive ? -0.45f : 0.10f;
         Vector3 center = _skeleton.ToGlobal(body.Origin + Vector3.Up * height);
         center.Y = Mathf.Max(center.Y, _actor.GlobalPosition.Y + 0.16f);
         return center;

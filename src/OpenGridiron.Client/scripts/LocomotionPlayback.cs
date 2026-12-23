@@ -32,6 +32,7 @@ internal sealed class LocomotionPlayback
     private readonly IReadOnlyDictionary<string, StringName> clips;
     private readonly FootPlantModifier? _feet;
     private readonly GaitBlendModifier? _blend;
+    private readonly StrideModifier? _stride;
     private readonly float[] _forwardSpeeds = new float[GaitBlendModifier.ForwardGaits.Length];
     private readonly float[] _forwardStrides = new float[GaitBlendModifier.ForwardGaits.Length];
     private readonly float[] _weights = new float[GaitBlendModifier.ForwardGaits.Length];
@@ -42,9 +43,14 @@ internal sealed class LocomotionPlayback
     private const string BrakeClip = "Brake";
     // Ground the authored plant covers with its feet set: the stopping distance left when it may start.
     private const float PlantReachMeters = 0.45f;
+    // What a skill athlete drives off with, and how much faster than his ground speed he then runs the cycle.
+    private const float FullDrive = 6f;
+    private const float EffortSpeed = 2.4f;
     private double _fadeSeconds = 0.15;
     private float _carving;
     private bool _braking;
+    private float _effort;
+    private StrideStyle _style = StrideStyle.Neutral;
     private Vector2 _targetLean;
     private Vector2 _lean;
     private float _targetVisualYaw;
@@ -58,6 +64,7 @@ internal sealed class LocomotionPlayback
         this.clips = clips;
         _feet = FootPlantModifier.Attach(model, player);
         _blend = GaitBlendModifier.Attach(model, player, clips);
+        _stride = StrideModifier.Attach(model, player);
         _restRotation = model.Rotation;
         _idlePhaseOffset = BodyPolishModifier.PhaseOffsetFor(playerId);
         for (int i = 0; i < GaitBlendModifier.ForwardGaits.Length; i++)
@@ -94,8 +101,7 @@ internal sealed class LocomotionPlayback
         {
             // Coming out of stance or contact into movement. A hand-down stance rises through its get-off
             // instead of popping upright.
-            return from is ContactAnimationPlan.OffensiveLineStance or ContactAnimationPlan.DefensiveLineStance or
-                ContactAnimationPlan.TightEndStance ? 0.3 : 0.18;
+            return ContactAnimationPlan.IsLineStance(from) || from is ContactAnimationPlan.TightEndStance ? 0.3 : 0.18;
         }
 
         if (from == "Idle" || to == "Idle")
@@ -166,6 +172,7 @@ internal sealed class LocomotionPlayback
             double blend = snap ? 0 : CrossfadeSeconds(current, gait);
             _fadeSeconds = Math.Max(blend, 0.05);
             player.Play(animation, blend);
+            ClipTelemetry.Started(gait);
             _feet?.NotifyGaitTransition(snap);
             _feet?.SetGait(gait);
             if (matchPhase || start)
@@ -185,30 +192,68 @@ internal sealed class LocomotionPlayback
         {
             // Blend neighbouring gaits by speed and step at the cadence that makes the blended stride match the
             // ground speed, including walking away from a stop. Only a fast turn needs a minimum cadence.
-            float cadence = Mathf.Clamp(GaitBlendModifier.Blend(rigSpeed, _forwardSpeeds, _forwardStrides, _weights),
+            // Driving off, he runs harder than he is moving yet: quick short steps with the knees and arms of a sprint.
+            float effort = Mathf.Clamp(motion.Drive.Y / FullDrive, 0f, 1f) * (1f - Mathf.SmoothStep(5.5f, 7.5f, rigSpeed));
+            _effort = Mathf.Lerp(_effort, effort, effort > _effort ? 0.35f : 0.08f);
+            float cadence = Mathf.Clamp(
+                GaitBlendModifier.Blend(rigSpeed + EffortSpeed * _effort, _forwardSpeeds, _forwardStrides, _weights) / _style.Stride,
                 MathF.Abs(motion.YawRateRadiansPerSecond) > 2f ? SpinCadence : 0f, MaximumCadence);
-            float stance = 0;
+            // Braking and turning are done in shorter steps, with the outside foot down for the turn.
+            cadence = MathF.Min(MaximumCadence, cadence * (1f + 0.16f * Mathf.Clamp(-motion.Drive.Y / 9f, 0f, 1f)) * Steer(motion, rigSpeed));
+            float stance = 0, stride = 0;
             for (int i = 0; i < _weights.Length; i++)
             {
                 stance += _weights[i] * ForwardStance[i];
+                stride += _weights[i] * _forwardStrides[i];
             }
+
+            _stride?.Set(motion.Drive, cadence > 0.05f && stride > 0f ? rigSpeed / (cadence * stride) : 1f, TravelOffset(motion));
 
             player.SpeedScale = cadence * (float)player.CurrentAnimationLength;
             _blend!.SetBlend(_weights, cadence, forward: true, (float)_fadeSeconds);
-            _blend.SetTravelOffset(TravelOffset(motion));
-            _feet?.SetStanceFraction(stance);
+            _blend.SetTravelOffset(TravelOffset(motion), 1f - _carving);
+            _feet?.SetStanceFraction(stance, Mathf.SmoothStep(5f, 12f, motion.Drive.Length()));
         }
         else
         {
+            // Faster is partly quicker feet and partly longer steps; feet alone would blur.
             float scale = nominalSpeed > 0 ? rigSpeed / nominalSpeed : 1;
-            float maximum = gait is "StrafeLeft" or "StrafeRight" ? 3f : 1.8f;
-            player.SpeedScale = Mathf.Clamp(scale, 0.3f, maximum);
+            bool slide = gait is "StrafeLeft" or "StrafeRight";
+            float quicker = Mathf.Clamp(_stride is null ? scale : MathF.Pow(MathF.Max(scale, 0.01f), 0.6f), 0.3f, _stride is null && slide ? 3f : 1.8f);
+            player.SpeedScale = quicker;
             _blend?.SetBlend(_weights, player.SpeedScale / (float)Math.Max(player.CurrentAnimationLength, 0.01),
                 forward: false, (float)_fadeSeconds);
             _blend?.SetTravelOffset(0);
+            _effort = 0f;
+            if (gait == "Idle")
+            {
+                _stride?.Release();
+            }
+            else
+            {
+                _stride?.Set(motion.Drive, scale / quicker, 0f, slide);
+            }
         }
 
         return gait;
+    }
+
+    /// <summary>
+    /// A hard turn is made off the outside foot, so the cycle hurries until that foot is down and lingers on it.
+    /// </summary>
+    private float Steer(PracticeMotion motion, float rigSpeed)
+    {
+        float turn = motion.Drive.X;
+        if (MathF.Abs(turn) < 8f || rigSpeed < 2f || !player.IsPlaying())
+        {
+            return 1f;
+        }
+
+        // The left foot comes down at the start of the cycle, the right half way through.
+        float phase = (float)(player.CurrentAnimationPosition / Math.Max(player.CurrentAnimationLength, 0.01));
+        float outside = turn > 0f ? (phase + 0.5f) % 1f : phase;
+        float hard = Mathf.SmoothStep(8f, 16f, MathF.Abs(turn));
+        return outside is < 0.30f or > 0.94f ? Mathf.Lerp(1f, 0.78f, hard) : Mathf.Lerp(1f, 1.45f, hard);
     }
 
     /// <summary>
@@ -256,12 +301,14 @@ internal sealed class LocomotionPlayback
         _braking = true;
         _fadeSeconds = 0.12;
         player.Play(animation, 0.12);
+        ClipTelemetry.Started(BrakeClip);
         // Stretch the plant over the time the sim takes to stop at this deceleration.
         player.SpeedScale = Mathf.Clamp(
             (float)player.CurrentAnimationLength * -motion.SpeedChangePerSecond / rigSpeed, 0.7f, 1.4f);
         _feet?.SetGait(BrakeClip);
         _blend?.SetBlend(_weights, 0, forward: false, 0.12f);
         _blend?.SetTravelOffset(0);
+        _stride?.Release();
         return true;
     }
 
@@ -291,9 +338,20 @@ internal sealed class LocomotionPlayback
     public void SetVisualYawTarget(float radians) =>
         _targetVisualYaw = float.IsFinite(radians) ? Mathf.Clamp(radians, -0.65f, 0.65f) : 0f;
 
+    public bool LeftFootBack => _feet?.LeftFootBack == true;
+
+    /// <summary>The way this position carries himself.</summary>
+    public void SetStyle(StrideStyle style)
+    {
+        _style = style;
+        _stride?.SetStyle(style);
+    }
+
     public void ClearMotion()
     {
         _blend?.Release(immediate: false);
+        _stride?.Release();
+        _effort = 0f;
         _targetLean = Vector2.Zero;
         _feet?.Release();
     }
@@ -314,12 +372,18 @@ internal sealed class LocomotionPlayback
         {
             _blend.ContinueFrom(previous._blend);
         }
+
+        if (_stride is not null && previous._stride is not null)
+        {
+            _stride.ContinueFrom(previous._stride);
+        }
     }
 
     public void ResetMotion()
     {
         ClearMotion();
         _blend?.Release(immediate: true);
+        _stride?.Release(immediate: true);
         _carving = 0;
         _braking = false;
         _lean = Vector2.Zero;

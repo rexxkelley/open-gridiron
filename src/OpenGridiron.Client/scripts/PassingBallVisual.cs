@@ -107,6 +107,21 @@ internal sealed class PassingBallVisual
 
     public void ClearSnapFlight() => _snapFlightActive = false;
 
+    /// <summary>The catch being completed, while the ball is still on its way from his hands to his side.</summary>
+    internal BallReception? Reception { get; set; }
+
+    /// <summary>Where that catch is made this frame; it moves with the man.</summary>
+    internal Vector3 CatchPoint { get; set; }
+
+    private const float SeatSeconds = 0.1f;
+    private Vector3 _arrivalOffset;
+    private float _arrivalStart;
+    private Quaternion _arrivalTurn = Quaternion.Identity;
+    private Vector3? _seat;
+    private float _arrival = 1f;
+    private float _flightSeconds;
+    private bool _arriving;
+
     public bool SnapFlightActive => _snapFlightActive;
 
     public void Reset()
@@ -116,6 +131,11 @@ internal sealed class PassingBallVisual
         ClearReleaseHands();
         _displayOwner = null;
         _gatherPoint = null;
+        Reception = null;
+        _arrival = 1f;
+        _flightSeconds = 0f;
+        _seat = Vector3.Zero;
+        _arriving = false;
         _root.Visible = false;
         _groundShadow.Visible = false;
         _landingReticle.Visible = false;
@@ -165,6 +185,11 @@ internal sealed class PassingBallVisual
                     : from + PracticeField.Point(incoming.VelocityMetersPerSecond) * (float)(stepSeconds * 0.5)
                 : null);
             _gatherTick = tick.Value;
+            _arriving = Reception is not null && !snap && ball.Owner.HasValue && prior is { Phase: BallPhase.InFlight };
+            _arrival = _arriving ? 0f : 1f;
+            _flightSeconds = 0f;
+            _seat = _arriving ? null : Vector3.Zero;
+            Reception = _arriving ? Reception : null;
             _displayOwner = ball.Owner;
         }
 
@@ -174,8 +199,9 @@ internal sealed class PassingBallVisual
         {
             ClearReleaseHands();
             float gatherAge = (float)((tick.Value - _gatherTick + alpha) * stepSeconds);
+            _arrival = Reception is null && !_arriving ? 1f : gatherAge;
             ConfigureGrip(hands, clip, ball.Phase, position, ownerHeight, gatherAge);
-            UpdateHeldPose();
+            PoseHeld(armsPosed: false);
         }
         else
         {
@@ -265,7 +291,23 @@ internal sealed class PassingBallVisual
     private void ConfigureGrip(PlayerHands hands, string? clip, BallPhase phase, Vector3 snapshotPoint,
         float height, float gatherAge)
     {
-        if (phase == BallPhase.Preparing && PassAnimationPlan.IsThrow(clip))
+        if (Reception is { } arriving && gatherAge < arriving.FlightSeconds && phase == BallPhase.Possessed)
+        {
+            // Still in the air as drawn: the hands are closing on it by themselves.
+            hands.SetBallGrip(BallGrip.None);
+        }
+        else if (Reception is { } reception && (gatherAge -= reception.FlightSeconds) < reception.SecureSeconds &&
+            phase == BallPhase.Possessed)
+        {
+            // Taken where it came, given with, and brought in to the side it will be carried on.
+            float settle = reception.FullBody ? 0f : Mathf.SmoothStep(0.07f, reception.SecureSeconds, gatherAge);
+            float follow = reception.FullBody ? 1f - Mathf.SmoothStep(0.03f, 0.2f, gatherAge) : 1f;
+            float release = 1f - Mathf.SmoothStep(0.72f, 1f, gatherAge / reception.SecureSeconds);
+            // The far hand joins a one-handed catch once it has stuck.
+            float second = reception is { OneHand: true, LeftHand: false } ? Mathf.SmoothStep(0.05f, 0.2f, gatherAge) * release : release;
+            hands.SetBallGrip(BallGrip.TwoHands, CatchPoint.Lerp(hands.CarryPalm(), settle), follow, second);
+        }
+        else if (phase == BallPhase.Preparing && PassAnimationPlan.IsThrow(clip))
         {
             // The preparation snapshot has the proxy carry point. The release tick supplies its exact origin.
             Vector3 releaseHint = snapshotPoint + Vector3.Up * (0.24f * height);
@@ -291,14 +333,26 @@ internal sealed class PassingBallVisual
             Vector3 tucked = hands.CarryPalm();
             hands.SetBallGrip(BallGrip.TwoHands, arrival.Lerp(tucked, settle), twoHandMix: 1 - settle);
         }
-        else if (ContactAnimationPlan.IsCarrierAction(clip))
+        else if (hands.Switching is { } changing && phase == BallPhase.Possessed)
+        {
+            float across = Mathf.SmoothStep(0f, PlayerHands.SwitchSettleSeconds, changing);
+            if (changing < 0f)
+            {
+                hands.SetBallGrip(BallGrip.Cover);
+            }
+            else
+            {
+                hands.SetBallGrip(BallGrip.TwoHands, hands.CarryPalm(right: hands.LeftTuck).Lerp(hands.CarryPalm(), across), twoHandMix: 1f - across);
+            }
+        }
+        else if (ContactAnimationPlan.IsCarrierAction(clip) || ContactAnimationPlan.IsReachingDive(clip))
         {
             hands.SetBallGrip(BallGrip.CarrierAction);
         }
         else
         {
             // After the two-hand secure, a catch goes straight to the high-and-tight tuck while its legs finish.
-            bool locomoting = LocomotionPlayback.IsLocomotion(clip) ||
+            bool locomoting = LocomotionPlayback.IsLocomotion(clip) || ContactAnimationPlan.IsTuckedMove(clip) ||
                 clip is "CatchRun" or "CatchHigh" or "CatchLow" or "CatchElevated";
             // Under contact (wrapped, protecting, stumbling) the carrier keeps the tuck and covers the nose.
             hands.SetBallGrip(clip is ContactAnimationPlan.CarryProtect or ContactAnimationPlan.Stumble ||
@@ -347,7 +401,10 @@ internal sealed class PassingBallVisual
         _releaseHands = null;
     }
 
-    private void UpdateHeldPose()
+    private void UpdateHeldPose() => PoseHeld(armsPosed: true);
+
+    /// <param name="armsPosed">The skeleton has this frame's arms; before that a palm is only where the clip has it.</param>
+    private void PoseHeld(bool armsPosed)
     {
         if (_snapFlightActive)
         {
@@ -362,8 +419,36 @@ internal sealed class PassingBallVisual
         }
 
         Transform3D grip = hands.HeldBallPose();
-        _root.GlobalPosition = grip.Origin;
-        _root.GlobalBasis = new Basis(grip.Basis.GetRotationQuaternion() * PassingVisualMath.BallCorrection.Inverse());
+        Quaternion held = grip.Basis.GetRotationQuaternion() * PassingVisualMath.BallCorrection.Inverse();
+        if (_arriving && Reception is { } reception)
+        {
+            // It keeps the line it was on, seen from the man it is going to, until it is in his hands.
+            (_arrivalOffset, _arrivalTurn) = (_root.GlobalPosition - CatchPoint, _root.GlobalBasis.GetRotationQuaternion());
+            _arriving = false;
+            _flightSeconds = reception.FlightSeconds;
+            // It was last drawn a frame ago, and has been moving since.
+            _arrivalStart = _arrival - Mathf.Clamp((float)_root.GetProcessDeltaTime(), 0f, 0.034f);
+        }
+
+        if (_arrival < _flightSeconds)
+        {
+            _root.GlobalPosition = CatchPoint + _arrivalOffset * ((_flightSeconds - _arrival) / (_flightSeconds - _arrivalStart));
+            _root.GlobalBasis = new Basis(_arrivalTurn);
+            _seat = null;
+        }
+        else if (_seat is null && !armsPosed)
+        {
+            _root.GlobalPosition = CatchPoint;
+        }
+        else
+        {
+            // The last few centimetres between where it was caught and how it is held.
+            _seat ??= CatchPoint - grip.Origin;
+            float seated = Mathf.SmoothStep(0f, SeatSeconds, _arrival - _flightSeconds);
+            _root.GlobalPosition = grip.Origin + _seat.Value * (1f - seated);
+            _root.GlobalBasis = new Basis(seated >= 1f ? held : _arrivalTurn.Slerp(held, seated));
+        }
+
         UpdateGroundShadow();
     }
 

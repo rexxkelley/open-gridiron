@@ -106,6 +106,13 @@ internal readonly record struct EngagementState(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public long LastManualShedTick { get; init; }
 
+    /// <summary>The latest shed attempt, republished to presentation. Derived from the tick's intents, so unhashed.</summary>
+    [JsonIgnore]
+    public RushTechnique Rush { get; init; }
+
+    [JsonIgnore]
+    public float RushSide { get; init; }
+
     public readonly bool Matches(int blockerSlot, int defenderSlot) =>
         BlockerSlot == blockerSlot && DefenderSlot == defenderSlot;
 }
@@ -137,6 +144,10 @@ internal readonly record struct BlockResult(
     Vector3 BlockerDisplacementMeters,
     Vector3 DefenderDisplacementMeters)
 {
+    public RushTechnique Rush { get; init; }
+
+    public float RushSide { get; init; }
+
     public static BlockResult Neutral(ContactStatus blockerStatus, ContactStatus defenderStatus) => new(
         false, false, EngagementLeverage.Neutral, blockerStatus, defenderStatus, 0, 0, Vector3.Zero, Vector3.Zero);
 }

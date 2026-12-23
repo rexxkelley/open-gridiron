@@ -27,6 +27,10 @@ from action_limbs import (HIP_ROLL_LIMIT, KNEE_CLEARANCE, KNEE_LOOKAHEAD, SHOULD
                           clear_turf, hinge_rotations, neutral_bend, roll_plane, steady_pole, track_direction)
 from poses import ground_pose, mirrored, pose
 import tackles
+import line  # noqa: F401  registers its clips with tackles
+import receiving  # noqa: F401  likewise
+import movement  # noqa: F401  likewise
+import moves  # noqa: F401  likewise
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",
@@ -1428,6 +1432,7 @@ KEYS = {
     "CelebrateTeam": celebrate_team,
     "Dejected": dejected,
     "CarrierStiffArmRight": lambda: mirrored(carrier_stiff_arm()),
+    "CarrierDiveLeft": lambda: mirrored(carrier_dive()),
     **tackles.KEYS,
 }
 

@@ -22,6 +22,7 @@ internal static class TackleChecks
         CheckDirections();
         CheckSelection();
         CheckSides();
+        CheckCarrierMoves();
         CheckAssists();
         CheckRise();
         CheckTuning();
@@ -35,6 +36,7 @@ internal static class TackleChecks
         CheckTimeline(lab);
         CheckReplay(lab);
         CheckOutOfReach(lab);
+        MotionChecks.Run(lab);
         host.RemoveChild(lab);
         lab.Free();
         GD.Print("OPENGRIDIRON_TACKLE_OK");
@@ -149,6 +151,40 @@ internal static class TackleChecks
             Require(free != TackleEscape.StiffArmRight && busy is not (TackleEscape.StiffArmLeft or TackleEscape.StiffArmRight),
                 "Nobody stiff-arms with the hand that has the ball.");
         }
+    }
+
+    /// <summary>Every carrier-move variant answers to some committed situation, on the side it should be on.</summary>
+    private static void CheckCarrierMoves()
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (ContactActionKind kind in new[] { ContactActionKind.Juke, ContactActionKind.Spin, ContactActionKind.StiffArm,
+                     ContactActionKind.Truck, ContactActionKind.Hurdle, ContactActionKind.Dive })
+        {
+            for (int i = 0; i < 40_000; i++)
+            {
+                float U(int salt) => TackleSelection.Roll((ulong)i * 2654435761UL + 17UL, salt);
+                var facts = new MoveFacts(kind, U(1) * 9.5f, U(2) < 0.5f ? -1f : 1f, U(3) < 0.5f, (MoveMan)(int)(U(4) * 3.99f),
+                    (U(5) - 0.5f) * 4f, 0.4f + U(6) * 4f, U(7) * 0.9f, (U(8) - 0.5f) * 0.8f, U(9), U(10) * 12f, U(11) * 40f, U(12) * 40f,
+                    U(13) < 0.1f, U(14) < 0.5f, U(15));
+                string clip = CarrierMoveSelection.Clip(facts)!;
+                seen.Add(clip);
+                Require(CarrierMoveSelection.Clip(facts) == clip, "The same facts must give the same move.");
+                bool left = clip.EndsWith("Left", StringComparison.Ordinal);
+                Require(kind is not (ContactActionKind.Juke or ContactActionKind.Spin) || clip == "JukeHesitation" || left == facts.Side < 0f,
+                    $"{clip} goes the way the simulation sent him.");
+                Require(!clip.StartsWith("StiffArm", StringComparison.Ordinal) || left != facts.BallLeft, "The free arm does the stiff-arming.");
+                Require(kind != ContactActionKind.Dive || left == facts.BallLeft, "The ball stays in the arm it was in.");
+                Require(!(clip.StartsWith("DiveExtended", StringComparison.Ordinal) || clip.StartsWith("DivePylon", StringComparison.Ordinal)) ||
+                    facts.GoalMeters < MathF.Max(facts.Speed, 4.5f) * 0.36f, "He reaches only for a line he is going to cross.");
+            }
+        }
+
+        string[] answers = ["StiffArmFailed", "TruckFailed", "TruckMutual", "StiffArmed", "Trucked", "SpinFailed", "HurdleDivingDefender",
+            "HurdlePartialContact", "HurdleFailed", "DiveRecovery"];
+        string[] unreachable = [.. ContactAnimationPlan.RunnerClips.Where(clip => !seen.Contains(clip) &&
+            !answers.Contains(clip.EndsWith("Left", StringComparison.Ordinal) ? clip[..^4] : clip))];
+        Require(unreachable.Length == 0, $"No situation asks for {string.Join(", ", unreachable)}.");
+        Require(seen.All(ContactAnimationPlan.RunnerClips.Contains), "Every chosen move is in the library list.");
     }
 
     private static void CheckAssists()

@@ -7,9 +7,9 @@ namespace OpenGridiron.Client;
 
 /// <summary>
 /// Buffers ball-carrier move presses and submits them as typed contact intents once the authority publishes the
-/// move as available. Keyboard: J/L juke left/right, K spin, I stiff-arm, U truck, Y dive, N quarterback slide;
+/// move as available. Keyboard: J/L juke left/right, K spin, I stiff-arm, U truck, H hurdle, Y dive, N quarterback slide;
 /// Shift (or LB/RT) is sprint/burst. Gamepad: right stick flick left/right juke, flick up truck, flick down slide,
-/// B spin, Y stiff-arm, X dive. Gamepad moves apply only when the carrier cannot throw a forward pass, so the
+/// B spin, Y stiff-arm, X dive, A hurdle. Gamepad moves apply only when the carrier cannot throw a forward pass, so the
 /// receiver buttons and right-stick pass lead keep priority in the pocket. The authority decides whether any
 /// move happens.
 /// </summary>
@@ -68,6 +68,7 @@ internal sealed class CarrierMoveInput
             ContactActionKind.Truck => ContactIntent.Truck(),
             ContactActionKind.Dive => ContactIntent.Dive(),
             ContactActionKind.Slide => ContactIntent.Slide(),
+            ContactActionKind.Hurdle => ContactIntent.Hurdle(),
             _ => null
         };
     }
@@ -87,6 +88,7 @@ internal sealed class CarrierMoveInput
         ContactActionKind.Truck => CarrierMoveAvailability.Truck,
         ContactActionKind.Dive => CarrierMoveAvailability.Dive,
         ContactActionKind.Slide => CarrierMoveAvailability.Slide,
+        ContactActionKind.Hurdle => CarrierMoveAvailability.Hurdle,
         _ => CarrierMoveAvailability.None
     };
 
@@ -133,11 +135,13 @@ internal sealed class CarrierMoveInput
             InputEventKey { PhysicalKeycode: Key.K } => (ContactActionKind.Spin, 0),
             InputEventKey { PhysicalKeycode: Key.I } => (ContactActionKind.StiffArm, 0),
             InputEventKey { PhysicalKeycode: Key.U } => (ContactActionKind.Truck, 0),
+            InputEventKey { PhysicalKeycode: Key.H } => (ContactActionKind.Hurdle, 0),
             InputEventKey { PhysicalKeycode: Key.Y } => (ContactActionKind.Dive, 0),
             InputEventKey { PhysicalKeycode: Key.N } => (ContactActionKind.Slide, 0),
             InputEventJoypadButton { ButtonIndex: JoyButton.B } when !passEligible => (ContactActionKind.Spin, 0),
             InputEventJoypadButton { ButtonIndex: JoyButton.Y } when !passEligible => (ContactActionKind.StiffArm, 0),
             InputEventJoypadButton { ButtonIndex: JoyButton.X } when !passEligible => (ContactActionKind.Dive, 0),
+            InputEventJoypadButton { ButtonIndex: JoyButton.A } when !passEligible => (ContactActionKind.Hurdle, 0),
             _ => null
         };
     }

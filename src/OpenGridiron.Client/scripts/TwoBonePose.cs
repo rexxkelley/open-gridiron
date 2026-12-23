@@ -15,6 +15,7 @@ namespace OpenGridiron.Client;
 internal readonly struct TwoBonePose
 {
     private readonly int _root;
+    private readonly int _parent;
     private readonly int _joint;
     private readonly float _upperLength;
     private readonly float _lowerLength;
@@ -23,6 +24,7 @@ internal readonly struct TwoBonePose
     public TwoBonePose(Skeleton3D skeleton, int root, int joint, int end)
     {
         _root = root;
+        _parent = skeleton.GetBoneParent(root);
         _joint = joint;
         End = end;
         _upperLength = skeleton.GetBoneRest(joint).Origin.Length();
@@ -61,7 +63,7 @@ internal readonly struct TwoBonePose
             _upperLength + lowerLength - 0.001f);
         Vector3 direction = reach.Normalized();
         Vector3 upperVector = lower.Origin - upper.Origin;
-        Vector3 hingeAxis = Hinge(skeleton);
+        Vector3 hingeAxis = _hingeInRoot == Vector3.Zero ? Vector3.Zero : (upper.Basis * _hingeInRoot).Normalized();
         Vector3 bend = upperVector - direction * upperVector.Dot(direction);
         if (pole is { } hint && (hint - direction * hint.Dot(direction)) is var poleBend &&
             poleBend.LengthSquared() > 0.000001f)
@@ -90,7 +92,7 @@ internal readonly struct TwoBonePose
         Basis lowerBasis = Turn(lowerVector, end - hinge, hingeAxis, solvedHinge) * lower.Basis;
         // Each child's local rotation comes from the parent rotation just set, not a re-read global pose, so the solve
         // also holds where the skeleton has not refreshed its global poses yet.
-        SetLocalRotation(skeleton, _root, skeleton.GetBoneGlobalPose(skeleton.GetBoneParent(_root)).Basis, upperBasis);
+        SetLocalRotation(skeleton, _root, skeleton.GetBoneGlobalPose(_parent).Basis, upperBasis);
         SetLocalRotation(skeleton, _joint, upperBasis, lowerBasis);
         if (preserveEndOrientation)
         {

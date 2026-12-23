@@ -47,6 +47,18 @@ internal sealed partial class ContactView
             return;
         }
 
+        if (runner.LaidOut)
+        {
+            // He only has to be touched.
+            bool leftHand = (defender.Root.GlobalBasis.Orthonormalized().Inverse() * (runner.Root.GlobalPosition - defender.Root.GlobalPosition)).X > 0f;
+            if (defender.LayerClip?.StartsWith("BreakupLow", StringComparison.Ordinal) != true)
+            {
+                defender.PlayLayer(leftHand ? "BreakupLowLeft" : "BreakupLow", LayerMask.Upper, 0.08f, 0.1f, 0.25f);
+            }
+
+            return;
+        }
+
         bool holds = ContactStatusFor(carrier) == ContactStatus.Wrapped && ContactStatusFor(tackler) == ContactStatus.Wrapping;
         TackleFacts facts = TackleFollowThrough.FactsFor(runner, run, defender, hit,
             TackleSelection.Seed(_current, tackler, carrier), outcome, BalanceFor(carrier), BalanceFor(tackler),
@@ -335,6 +347,21 @@ internal sealed partial class ContactView
     /// <summary>A committed down: the live interaction becomes the takedown, or a new one begins on the hit itself.</summary>
     private void StartTackleDown(PlayerId carrierId, MatchSnapshot snapshot)
     {
+        if (ActorFor(carrierId) is { LaidOut: true } diver)
+        {
+            // He is going down by himself, whoever has hold of him; being let go of does not interrupt it.
+            string dive = diver.PlayingClip!;
+            float at = diver.ClipSeconds;
+            if (_tackleFinish is { Live: true })
+            {
+                ReleaseTackle();
+                diver.PlayBodyClip(dive, at, 0.1f, 1f);
+            }
+
+            diver.PlayCarrierGiveUp(ContactActionKind.Dive);
+            return;
+        }
+
         if (TackleHolds(carrierId) && _tackleFinish is { Live: true } live)
         {
             JoinNearby(live, carrierId);

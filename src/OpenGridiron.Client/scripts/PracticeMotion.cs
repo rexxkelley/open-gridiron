@@ -10,7 +10,9 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
     float LateralShare, float SprintThreshold, Vector2 Lean, float YawRateRadiansPerSecond = 0f,
     float AlignmentRateRadiansPerSecond = 0f,
     // Synthetic motion falls back to the planted-cut budget of a typical skill athlete.
-    float PlantLimitMetersPerSecondSquared = 24f)
+    float PlantLimitMetersPerSecondSquared = 24f,
+    // Change of velocity in his own frame: x to his left, y ahead. Zero for a spike no athlete could make.
+    Vector2 Drive = default)
 {
 
     /// <summary>Whether the athlete is turning through a cut rather than holding a facing while shuffling.</summary>
@@ -49,6 +51,7 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
         float brake = MathF.Max(0.1f, physical.BrakingMetersPerSecondSquared * physical.GroundTraction);
         // Ignore abrupt velocity spikes from boundaries and collisions; they have their own presentation.
         Vector2 lean = Vector2.Zero;
+        Vector2 drive = Vector2.Zero;
         float accelerationLimit = plantLimit + 0.05f;
         if (acceleration.LengthSquared() <= accelerationLimit * accelerationLimit)
         {
@@ -64,10 +67,11 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
             float pitch = Mathf.Clamp(brakePitch + accelPitch + sprintPitch, -6.0f, 10.5f);
             float roll = -11.0f * Mathf.Clamp(acceleration.Dot(left) / thrust, -1, 1);
             lean = new Vector2(Mathf.DegToRad(pitch), Mathf.DegToRad(roll)) * weight;
+            drive = new Vector2(acceleration.Dot(left), acceleration.Dot(facing));
         }
 
         return new(speed, speedChange, forwardShare, lateralShare, sprintThreshold, lean, yawRate,
-            AlignmentRate(previous, current, stepSeconds), plantLimit);
+            AlignmentRate(previous, current, stepSeconds), plantLimit, drive);
     }
 
     /// <summary>
@@ -118,8 +122,8 @@ internal readonly record struct PracticeMotion(float Speed, float SpeedChangePer
             // While the heading is still swinging through a turn at speed, travel briefly leads the facing.
             // A runner carves through that with the hips (GaitBlendModifier) rather than breaking into a shuffle;
             // a deliberate shuffle holds its facing and still selects the strafe.
-            // The sim caps a facing-held shuffle near 63% of top speed; faster sideways travel is always a turn.
-            float implausibleShuffle = Mathf.SmoothStep(5.0f, 5.6f, Speed);
+            // Past a jog nobody shuffles: he crosses over and runs, hips the way he is going and shoulders still square.
+            float implausibleShuffle = Mathf.SmoothStep(2.4f, 3.1f, Speed);
             strafeMargin += 0.9f * MathF.Max(carving ?? Carving, implausibleShuffle);
         }
 

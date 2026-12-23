@@ -589,6 +589,15 @@ public sealed record PlayOptions(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ScrimmageFieldFormat FieldFormat { get; init; }
 
+    /// <summary>
+    /// Fuller footwork for a played game: coverage defenders backpedal before they turn and run, computer ball carriers
+    /// use their moves, a carrier may hurdle, and one move can follow another. Additive: omitted when off, so reference
+    /// plays, their digests and their pinned hashes are unchanged.
+    /// </summary>
+    [JsonPropertyName("skilledMovement")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SkilledMovement { get; init; }
+
     [JsonIgnore]
     public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1 || BallSpotYMeters != 0 ||
         FieldFormat != ScrimmageFieldFormat.Professional;

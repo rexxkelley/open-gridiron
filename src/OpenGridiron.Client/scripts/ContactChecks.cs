@@ -159,21 +159,46 @@ internal static class ContactChecks
                 Require(!marker.Visible && !verdict.Visible, "The matchup marker disappears on the committed shed.");
                 if (allowRig)
                 {
-                    Require(ol.LastStartedClip == ContactAnimationPlan.Stumble &&
-                        dl.LastStartedClip == ContactAnimationPlan.BlockShed,
-                        "A committed shed animates the victorious defender and the beaten blocker.");
+                    Require(dl.LastStartedClip is { } won && (won.StartsWith("Shed", StringComparison.Ordinal) ||
+                        won.StartsWith("Rush", StringComparison.Ordinal) && won != "RushPunch"),
+                        $"A committed shed animates the victorious defender, not {dl.LastStartedClip}.");
                 }
 
                 Advance(ol, dl, 6);
-                Require(ol.ContactVisualTransform.Origin.Length() > 0.05f &&
-                    (allowRig || dl.ContactVisualTransform.Origin.Length() > 0.05f),
-                    "The body reacts to the shed, including the plain-capsule rusher.");
-                Advance(ol, dl, 60);
+                Require(allowRig ? dl.LastStartedClip == dl.PlayingClip || dl.LastStartedClip == dl.LayerClip
+                    : ol.ContactVisualTransform.Origin.Length() > 0.05f && dl.ContactVisualTransform.Origin.Length() > 0.05f,
+                    $"The body reacts to the shed, including the plain-capsule rusher ({dl.PlayingClip}+{dl.LayerClip} {ol.ContactVisualTransform.Origin} {dl.ContactVisualTransform.Origin}).");
+                MatchSnapshot apart = shed;
+                for (int tick = 5; tick < 80; tick++)
+                {
+                    // Two men this close keep their hands up until the play moves on; it does, tick by tick.
+                    MatchSnapshot next = new(initial.MatchId, new SimulationTick(tick), players);
+                    view.Commit(new StepResult(next, [], []), apart, motions, null);
+                    Present(apart, next, defender);
+                    Advance(ol, dl, 1);
+                    apart = next;
+                }
+
                 Require(ol.ContactVisualTransform.IsEqualApprox(Transform3D.Identity) &&
                     dl.ContactVisualTransform.IsEqualApprox(Transform3D.Identity),
-                    "Both visuals release the engagement pose after the shed.");
+                    $"Both visuals release the engagement pose after the shed ({ol.ContactVisualTransform}, {dl.ContactVisualTransform}).");
                 Require(ol.Root.Transform == olRoot && dl.Root.Transform == dlRoot,
                     "Leverage changes and block sheds leave committed player position and heading intact.");
+                if (allowRig)
+                {
+                    // A blocker shows he is beaten when the man he had is by him.
+                    view.Commit(new StepResult(rush, [], []), shed, motions, null);
+                    view.Commit(new StepResult(shed, [new SimulationEvent(shed.Tick, 0, SimulationEventKind.BlockShed, defender)], []),
+                        rush, motions, null);
+                    var past = new MatchSnapshot(initial.MatchId, new SimulationTick(90), [.. players.Select(player => player.PlayerId == defender
+                        ? new PlayerSnapshot(player.EntityId, player.PlayerId, player.TeamId, player.PositionMeters - new NumVector3(1.6f, 0.4f, 0),
+                            player.VelocityMetersPerSecond, player.HeadingRadians) : player)]);
+                    view.Commit(new StepResult(past, [], []), shed, motions, null);
+                    Present(shed, past, defender);
+                    Require(ol.LastStartedClip?.StartsWith("Block", StringComparison.Ordinal) == true ||
+                        ol.LastStartedClip?.StartsWith("OpenFieldMiss", StringComparison.Ordinal) == true,
+                        $"The beaten blocker reacts once his man is past him, not with {ol.LastStartedClip}.");
+                }
 
                 void Present(MatchSnapshot previous, MatchSnapshot current, PlayerId controlled, bool showMatchup = true) =>
                     view.Present(previous, current, 1f, motions, false, controlled, null, null,
@@ -573,19 +598,23 @@ internal static class ContactChecks
 
         foreach (int fps in new[] { 30, 60, 120 })
         {
-            CheckTurn(fps, direction: 1, "StrafeLeft");
-            CheckTurn(fps, direction: -1, "StrafeRight");
+            // Up to a shuffle he keeps his shoulders where they were; faster than that his feet cross over and he runs.
+            CheckTurn(fps, direction: 1, "StrafeLeft", speed: 2f);
+            CheckTurn(fps, direction: -1, "StrafeRight", speed: 2f);
+            CheckTurn(fps, direction: 1, strafe: null, speed: 5f);
+            CheckTurn(fps, direction: -1, strafe: null, speed: 5f);
         }
 
         actor.Reset();
         GD.Print("OPENGRIDIRON_CONTINUOUS_LOCOMOTION_OK fps=30,60,120");
 
-        void CheckTurn(int fps, int direction, string strafe)
+        void CheckTurn(int fps, int direction, string? strafe, float speed)
         {
             actor.Reset();
-            PlayerSnapshot previous = PoseAt(0, direction);
+            PlayerSnapshot previous = PoseAt(0, direction, speed);
             actor.UpdateMotion(PracticeMotion.From(previous, previous, stepSeconds, LocomotionProfiles.WideReceiver),
                 snap: true);
+            string? running = actor.PlayingClip;
             bool sawStrafe = false;
             bool banked = false;
 
@@ -593,12 +622,13 @@ internal static class ContactChecks
             {
                 if (sample % 2 == 0)
                 {
-                    PlayerSnapshot current = PoseAt(sample, direction);
+                    PlayerSnapshot current = PoseAt(sample, direction, speed);
                     PracticeMotion motion = PracticeMotion.From(previous, current, stepSeconds, LocomotionProfiles.WideReceiver);
                     string? before = actor.PlayingClip;
                     double phase = player.CurrentAnimationPosition / player.CurrentAnimationLength;
                     actor.UpdateMotion(motion, snap: false);
-                    Require(actor.PlayingClip == "Run" || actor.PlayingClip == strafe, "A moving turn should keep a moving gait.");
+                    Require(actor.PlayingClip == running || actor.PlayingClip == strafe,
+                        $"A moving turn should keep a moving gait, not {actor.PlayingClip}.");
                     if (actor.PlayingClip != before)
                     {
                         double nextPhase = player.CurrentAnimationPosition / player.CurrentAnimationLength;
@@ -618,7 +648,8 @@ internal static class ContactChecks
                 }
             }
 
-            Require(sawStrafe && banked, $"The turn should bank into {strafe} at {fps} FPS.");
+            Require(sawStrafe == strafe is not null, $"A turn at {speed} m/s should {(strafe is null ? "stay a run" : "become " + strafe)} at {fps} FPS.");
+            Require(banked || speed < 3f, $"The turn should bank at {fps} FPS.");
             Require(model.Rotation.DistanceTo(restRotation) < 0.002f, "Lean should settle once the turn ends.");
 
             PlayerSnapshot stopped = new(previous.EntityId, previous.PlayerId, previous.TeamId,
@@ -632,11 +663,11 @@ internal static class ContactChecks
             Require(actor.PlayingClip == ContactAnimationPlan.TackleWrap, "Contact events still take precedence.");
         }
 
-        PlayerSnapshot PoseAt(int sample, int direction)
+        PlayerSnapshot PoseAt(int sample, int direction, float speed)
         {
             float angle = Mathf.Clamp((sample - 20) / (float)sampleRate * 1.35f, 0, 1.4f);
             float heading = Math.Min(angle * 0.5f, 0.4f);
-            var velocity = new NumVector3(5 * Mathf.Cos(angle), direction * 5 * Mathf.Sin(angle), 0);
+            var velocity = new NumVector3(speed * Mathf.Cos(angle), direction * speed * Mathf.Sin(angle), 0);
             return new PlayerSnapshot(new EntityId(actor.PlayerId.Value), actor.PlayerId, new TeamId(1),
                 NumVector3.Zero, velocity, direction * heading);
         }
@@ -783,6 +814,7 @@ internal static class ContactChecks
         var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
         var plant = skeleton.GetNode<FootPlantModifier>("FootPlant");
         int foot = skeleton.FindBone("Foot.L");
+        Basis restFoot = skeleton.GetBoneGlobalRest(foot).Basis.Inverse();
         Vector3 start = actor.Root.Position;
         Basis facing = actor.Root.Basis;
         actor.UpdateMotion(new PracticeMotion(5, 0, 1, 0, 8, Vector2.Zero), snap: true);
@@ -798,10 +830,11 @@ internal static class ContactChecks
             double phase = 0.06 + sample * phaseStep;
             player.Seek(phase * player.CurrentAnimationLength, update: true);
             actor.Root.Position = start + facing * new Vector3(sample * 0.009f, 0, sample * stepDistance);
-            Vector3 raw = skeleton.ToGlobal(skeleton.GetBoneGlobalPose(foot).Origin);
+            Vector3 raw = Cleat();
             plant._ProcessModificationWithDelta(1.0 / 60);
-            Vector3 stabilized = skeleton.ToGlobal(skeleton.GetBoneGlobalPose(foot).Origin);
-            if (sample == 0)
+            Vector3 stabilized = Cleat();
+            // The sole comes down on the fourth; from there the forefoot stud is what may not travel. The ankle rolls over it.
+            if (sample <= 3)
             {
                 baseline = raw;
                 planted = stabilized;
@@ -819,6 +852,12 @@ internal static class ContactChecks
         actor.Root.Position = start;
         actor.Reset();
         GD.Print(FormattableString.Invariant($"OPENGRIDIRON_FOOT_PLANT_OK raw_m={rawTravel:F3} planted_m={plantedTravel:F3}"));
+
+        Vector3 Cleat()
+        {
+            Transform3D pose = skeleton.GlobalTransform * skeleton.GetBoneGlobalPose(foot);
+            return pose.Origin + pose.Basis * restFoot * FootPlantModifier.ToeStud;
+        }
     }
 
     private static void CheckBallGrip(PassingBallVisual football, ContactActor actor)
@@ -1449,10 +1488,28 @@ internal static class ContactChecks
                     : ContactAnimationPlan.TackleSeekSeconds(grip == ContactGrip.Dive);
                 player.Seek(marker, update: true);
                 Transform3D rootBefore = attacker.Root.Transform;
-                var goals = hands.ContactTargets(target, grip)!.Value;
+                bool blocking = grip == ContactGrip.Block;
+                Vector3 toward = (attacker.Root.Position - target.Root.Position).Normalized();
+                (Vector3 Right, Vector3 Left) goals = blocking
+                    ? (target.Hands!.BlockSpot(HandSpot.Chest, -1f, toward), target.Hands.BlockSpot(HandSpot.Chest, 1f, toward))
+                    : hands.ContactTargets(target, grip) is { } wrap ? (wrap.Right, wrap.Left) : throw new InvalidOperationException("The pair is in reach.");
                 float raw = Gap();
-                hands.SetContact(target, grip, fitTacklePose: grip != ContactGrip.Block);
-                hands._ProcessModificationWithDelta(0.1);
+                if (blocking)
+                {
+                    hands.SetBlockHands(target, HandSpot.Chest, 1f, HandSpot.Chest, 1f);
+                }
+                else
+                {
+                    hands.SetContact(target, grip, fitTacklePose: true);
+                }
+
+                // Blocking hands travel to their spots; each frame starts from the clip again.
+                for (int frame = 0; frame < (blocking ? 20 : 1); frame++)
+                {
+                    player.Seek(marker, update: true);
+                    hands._ProcessModificationWithDelta(blocking ? 1.0 / 60 : 0.1);
+                }
+
                 float aligned = Gap();
                 Require(attacker.Root.Transform == rootBefore, "Pair fitting affects the rig pose only.");
                 Require(aligned < raw && aligned < 0.10f, $"Pair alignment should bring the hands closer for {grip} at {angle}. Raw={raw}, aligned={aligned}.");
@@ -1583,8 +1640,9 @@ internal static class ContactChecks
             "Pinned client collision table stays in sync.");
     }
 
-    // 46 before the tackling overhaul, then its strikes, holds, paired finishes, misses, escapes and rises.
-    private const int ClipCount = 128;
+    // 46 before the tackling overhaul, then its strikes, holds, paired finishes, misses, escapes and rises (128),
+    // then line play, receiving, running and the carrier moves. Every one is in the asset (check_m3.py) and has a way to be reached.
+    private const int ClipCount = 330;
 
     private static void CheckAnimationPlan()
     {
@@ -1598,7 +1656,7 @@ internal static class ContactChecks
             "Contest events select the elevated catch or pass-breakup clip.");
         Require(ContactAnimationPlan.AllClips.Length == ClipCount &&
             ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count() == ClipCount,
-            "The contact library includes distinct paired tackles, carrier moves, stances and reactions.");
+            $"The contact library includes distinct paired tackles, carrier moves, stances and reactions ({ContactAnimationPlan.AllClips.Length}, {ContactAnimationPlan.AllClips.Distinct(StringComparer.Ordinal).Count()} distinct).");
         Require(ContactAnimationPlan.StanceLoops.All(ContactAnimationPlan.AllClips.Contains),
             "Every held stance loop is part of the contact library.");
         Require(ContactAnimationPlan.PreSnapStance("QB") is null &&

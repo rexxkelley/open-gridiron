@@ -10,6 +10,7 @@ internal static class PlayerLocomotion
     // Versioned Simulation tuning. Ratios describe the player at full input.
     private const float SideSpeedRatio = 0.63f;
     private const float ReverseSpeedRatio = 0.48f;
+    private const float BackpedalAlignment = -0.55f;
     private const float SprintForwardAlignment = 0.8f;
     // Carving authority falls with speed: heading rate and lateral grip at full sprint, relative to rest.
     private const float HeadingSteeringAtFullSpeed = 0.5f;
@@ -163,6 +164,37 @@ internal static class PlayerLocomotion
 
         return new PlayerSnapshot(previous.EntityId, previous.PlayerId, previous.TeamId,
             new Vector3(position, 0), new Vector3(velocity, 0), heading);
+    }
+
+    /// <summary>
+    /// A retreat facing the play. From a stand a man giving ground can pedal as fast as he could have run for the first
+    /// strides, so he keeps his eyes on the play until the order outruns his feet; then it comes back untouched and he
+    /// opens his hips and goes. A man already turned to run is left alone.
+    /// </summary>
+    internal static MoveIntent Backpedal(MoveIntent intent, PlayerSnapshot player, PlayerPhysicalProperties physical,
+        float stepSeconds)
+    {
+        var input = new Vector2(intent.Longitudinal, intent.Lateral);
+        float throttle = MathF.Min(1f, input.Length());
+        if (intent.KeepFacing || throttle <= SpeedEpsilon)
+        {
+            return intent;
+        }
+
+        Vector2 direction = input / input.Length();
+        var facing = new Vector2((float)SimMath.Cos(player.HeadingRadians), (float)SimMath.Sin(player.HeadingRadians));
+        float alignment = Math.Clamp(Vector2.Dot(facing, direction), -1, 1);
+        float pedal = physical.MaxSpeedMetersPerSecond * (SideSpeedRatio + (SideSpeedRatio - ReverseSpeedRatio) * alignment);
+        float wanted = throttle * (intent.Sprint ? physical.MaxSprintSpeedMetersPerSecond : physical.MaxSpeedMetersPerSecond);
+        float next = Vector2.Dot(new Vector2(player.VelocityMetersPerSecond.X, player.VelocityMetersPerSecond.Y), direction) +
+            physical.AccelerationMetersPerSecondSquared * physical.GroundTraction * stepSeconds;
+        if (alignment > BackpedalAlignment || MathF.Min(wanted, next) > pedal)
+        {
+            return intent;
+        }
+
+        direction *= MathF.Min(1f, wanted / pedal);
+        return new MoveIntent(direction.X, direction.Y, Sprint: false, KeepFacing: true);
     }
 
     private static Vector2 VelocityChange(Vector2 velocity, float speed, Vector2 target,

@@ -22,6 +22,7 @@ from player_surface_checks import check_surfaces
 
 EXPORT = SOURCE.parents[1] / "export" / "m3"
 SIDES = (("L", 1), ("R", -1))
+HANDS_ONLY = ("BlockDeflect", "BlockDeflectLeft")
 JOINTS = ["Root", "Pelvis", "Chest", "Head", "HelmetSocket"]
 PARENTS = {"Root": None, "Pelvis": "Root", "Chest": "Pelvis", "Head": "Chest",
            "HelmetSocket": "Head"}
@@ -217,6 +218,37 @@ def source_check(animation):
                 assert (pivot.tail - pivot_start).length < .065, (clip, frame)
         assert abs(total - sign * 2 * pi) < .01, (clip, total)
 
+    # A spin comes all the way round, the way it is named, and a boot that is down stays down while he runs over it: it
+    # may pivot, but one end of it holds the turf.
+    import moves
+    pelvis = rig.pose.bones["Pelvis"]
+    rest_inverse = pelvis.bone.matrix_local.to_quaternion().inverted()
+    for clip, speed in moves.SPEEDS.items():
+        action = bpy.data.actions[clip]
+        rig.animation_data.action = action
+        rig.animation_data.action_slot = action.slots[0]
+        previous, total, before, worst = None, 0.0, {}, 0.0
+        for frame in range(1, animation.CLIPS[clip]["frames"] + 2):
+            scene.frame_set(frame)
+            forward = (pelvis.matrix.to_quaternion() @ rest_inverse) @ Vector((0, -1, 0))
+            if previous is not None:
+                total += atan2(previous.cross(forward).z, previous.dot(forward))
+            previous = forward
+            for side, _ in SIDES:
+                foot = rig.pose.bones[f"Foot.{side}"]
+                transform = foot.matrix @ foot.bone.matrix_local.inverted()
+                sole = [transform @ vertex for vertex in boots[side]]
+                gone = Vector((0, speed * (frame - 1) / animation.FPS))
+                ends = [point.xy - gone for point in (foot.head, foot.tail)]
+                down = min(point.z for point in sole) < .004
+                if down and before.get(side) is not None:
+                    worst = max(worst, min((now - then).length for now, then in zip(ends, before[side])) * animation.FPS)
+                before[side] = ends if down else None
+        assert worst < .9, (clip, worst)
+        if clip.startswith("Spin"):
+            assert abs(total - (2 * pi if clip.endswith("Left") else -2 * pi)) < .1, (clip, total)
+        print(f"M3_PLANTED {clip}: worst boot speed on the turf {worst:.2f} m/s at {speed:.1f} m/s")
+
     for clip, phase, minimum_reach in (("CarrierDive", "Reach", .18), ("TackleDive", "Impact", .05)):
         action = bpy.data.actions[clip]
         rig.animation_data.action = action
@@ -245,7 +277,8 @@ def source_check(animation):
         assert low > -.01, (clip, marker, low)
         print(f"M3_MESH_FLOOR {clip} {marker}: lowest evaluated vertex {low:.4f} m")
 
-    for clip in ("CarrierDive", "CarrierSlide", "TackleDive", "FallForward", "GetUp"):
+    for clip in ("CarrierDive", "CarrierSlide", "TackleDive", "FallForward", "GetUp", "DiveExtended", "DivePylon", "DiveLow",
+                 "DiveThroughContact", "DiveFailed", "DiveRecovery", "HurdlePartialContact", "HurdleFailed"):
         action = bpy.data.actions[clip]
         rig.animation_data.action = action
         rig.animation_data.action_slot = action.slots[0]
@@ -298,10 +331,10 @@ def glb_check(animation):
             if count == spec["frames"] + 1:
                 target = channel["target"]
                 sampled.add((document["nodes"][target["node"]]["name"], target["path"]))
-        if name == "CarrierSlideDown":
-            # A held slide breathes above the hips while the cleats stay planted.
+        if name == "CarrierSlideDown" or name in HANDS_ONLY:
+            # A held slide breathes above the hips while the cleats stay planted, and these are hands over a held base.
             assert sampled == {(joint, "rotation") for joint in
-                               ("Chest", "Head", "UpperArm.L", "Forearm.L", "UpperArm.R", "Forearm.R")}
+                               ("Chest", "Head", "UpperArm.L", "Forearm.L", "UpperArm.R", "Forearm.R")}, (name, sampled)
         elif name in ("CarrierJukeLeft", "CarrierJukeRight", "CarrierSpinLeft", "CarrierSpinRight",
                       "CarrierStiffArm", "CarrierStiffArmRight", "CarrierTruck"):
             # The ball arm stays fixed relative to the chest. Require the moving limbs and body.

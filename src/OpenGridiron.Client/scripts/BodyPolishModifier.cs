@@ -227,7 +227,7 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         float targetSpineRoll = Mathf.Clamp(-_yawRate * 0.030f, -0.10f, 0.10f) * locomotionGate;
 
         // 1b. Trench push-pull organic struggle during sustained blocking engagements.
-        if (_clip is ContactAnimationPlan.BlockDrive or ContactAnimationPlan.BullRushDrive)
+        if (_clip is ContactAnimationPlan.BlockDrive or ContactAnimationPlan.BullRushDrive or ContactAnimationPlan.BlockFit)
         {
             float surgeA = Mathf.Sin(_clockSeconds * 6.8f + _phaseOffset * Mathf.Tau);
             float surgeB = Mathf.Cos(_clockSeconds * 4.3f + _phaseOffset * Mathf.Tau * 1.9f);
@@ -392,7 +392,5 @@ internal sealed partial class BodyPolishModifier : SkeletonModifier3D
         clip is null || LocomotionPlayback.IsGait(clip) || clip == ContactAnimationPlan.CarryProtect;
 
     private static bool IsIdleOrStanceClip(string? clip) => clip is
-        null or "Idle" or "PreSnap" or
-        ContactAnimationPlan.OffensiveLineStance or
-        ContactAnimationPlan.DefensiveLineStance;
+        null or "Idle" or "PreSnap" || ContactAnimationPlan.IsLineStance(clip);
 }

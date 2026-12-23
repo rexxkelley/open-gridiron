@@ -3381,7 +3381,8 @@ public sealed partial class ExhibitionController : Node3D
         {
             ProtectionSlide = snap.ProtectionSlide,
             BallSpotYMeters = snap.BallSpotYMeters,
-            FieldFormat = _config.Ruleset.FieldFormat
+            FieldFormat = _config.Ruleset.FieldFormat,
+            SkilledMovement = true
         };
 
         _activePlayOptions = options;

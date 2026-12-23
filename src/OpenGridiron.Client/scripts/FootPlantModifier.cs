@@ -12,7 +12,7 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
     // them, which sweeps a foot further than a stride's correction; the next step releases it.
     private const float PlantCorrectionMeters = 0.45f;
     private static readonly Vector3 HeelStud = new(0, -0.110f, -0.012f);
-    private static readonly Vector3 ToeStud = new(0, -0.110f, 0.180f);
+    internal static readonly Vector3 ToeStud = new(0, -0.110f, 0.180f);
     // A sole within a centimetre of the turf takes weight and stays planted until it lifts four.
     private const float ContactHeightMeters = 0.01f;
     private const float ReleaseHeightMeters = 0.04f;
@@ -21,6 +21,9 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
     // Share of a stride either side of the authored stance in which a touching sole may still plant.
     private const float ContactSlackPhase = 0.12f;
     private const float ReleaseRatePerSecond = 24f;
+    private const float StepRatePerSecond = 15f;
+    private const float StepLiftMeters = 0.055f;
+    private const float StepDoneMeters = 0.06f;
     private AnimationPlayer _player = null!;
     private Node3D _playerRoot = null!;
     private Leg _left;
@@ -35,6 +38,8 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
         public Vector3? Anchor;
         public Vector3 Offset;
         public bool HeelDown;
+        /// <summary>Left too far behind to hold, it has come up and is being put down again where he needs it.</summary>
+        public bool Stepping;
     }
 
     public static FootPlantModifier? Attach(Node3D model, AnimationPlayer player)
@@ -91,6 +96,10 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
     /// <summary>The left cleat is held further from where the pose draws it than the right.</summary>
     public bool LeftFootDisplaced => _left.Offset.LengthSquared() > _right.Offset.LengthSquared();
 
+    /// <summary>The pose stands the left foot behind the right one.</summary>
+    public bool LeftFootBack => GetSkeleton() is { } skeleton &&
+        skeleton.GetBoneGlobalPose(_left.Chain.End).Origin.Z < skeleton.GetBoneGlobalPose(_right.Chain.End).Origin.Z;
+
     /// <summary>The left cleat is pinned to the turf.</summary>
     public bool LeftFootPlanted => _left.Anchor.HasValue;
 
@@ -103,10 +112,12 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
     }
 
     /// <summary>Stance share of the phase-locked forward gait blend.</summary>
-    public void SetStanceFraction(float stanceFraction)
+    /// <param name="load">How hard he is changing direction, 0..1: a foot he is pushing off holds further from its stride.</param>
+    public void SetStanceFraction(float stanceFraction, float load = 0f)
     {
         if (float.IsFinite(stanceFraction) && stanceFraction > 0)
         {
+            _reach = Mathf.Lerp(MaximumCorrectionMeters, PlantCorrectionMeters, load);
             _stanceFraction = Mathf.Clamp(stanceFraction, 0.1f, 0.7f);
             Active = true;
         }
@@ -130,6 +141,7 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
         _right.Anchor = null;
         _left.Offset = Vector3.Zero;
         _right.Offset = Vector3.Zero;
+        _left.Stepping = _right.Stepping = false;
     }
 
     public override void _ProcessModificationWithDelta(double delta)
@@ -174,7 +186,22 @@ internal sealed partial class FootPlantModifier : SkeletonModifier3D
             (phase < _stanceFraction + ContactSlackPhase || phase > 1f - ContactSlackPhase);
         bool contact = mayBear && height <= (leg.Anchor.HasValue ? ReleaseHeightMeters : ContactHeightMeters);
         Vector3 offset;
-        if (contact)
+        if (contact && !leg.Stepping && leg.Anchor is { } held)
+        {
+            // Past the leg's reach a cleat is picked up and set down again, not dragged over the turf.
+            float strain = new Vector2(held.X - stud.X, held.Z - stud.Z).Length();
+            leg.Stepping = strain > MathF.Max(_reach, MathF.Min(leg.Offset.Length(), PlantCorrectionMeters)) + 0.004f;
+        }
+
+        if (leg.Stepping)
+        {
+            leg.Anchor = null;
+            offset = (leg.Offset with { Y = 0f }) * Mathf.Exp(-StepRatePerSecond * dt);
+            float left = offset.Length();
+            leg.Stepping = contact && left > StepDoneMeters;
+            offset.Y = MathF.Max(0f, floor - stud.Y) + StepLiftMeters * Mathf.SmoothStep(0f, 0.16f, left);
+        }
+        else if (contact)
         {
             Vector3 drawn = stud + leg.Offset;
             if (leg.Anchor is not { } anchor || leg.HeelDown != heelDown)

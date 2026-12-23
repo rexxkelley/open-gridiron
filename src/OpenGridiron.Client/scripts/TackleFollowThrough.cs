@@ -618,8 +618,11 @@ internal sealed class TackleFollowThrough
         if (body == _primary && Stage == TackleStage.Approach)
         {
             Stage = TackleStage.Engaged;
-            _runner.Actor.PlayTackleClip(ContactAnimationPlan.LegDrive, 0f, 0.12f,
-                Mathf.Clamp(_common.Length() / 2.4f, 0.75f, 1.5f), ContactAnimationPlan.CarryProtect);
+            if (!ContactAnimationPlan.IsDive(_runner.Actor.PlayingClip))
+            {
+                _runner.Actor.PlayTackleClip(ContactAnimationPlan.LegDrive, 0f, 0.12f,
+                    Mathf.Clamp(_common.Length() / 2.4f, 0.75f, 1.5f), ContactAnimationPlan.CarryProtect);
+            }
         }
     }
 
@@ -648,7 +651,8 @@ internal sealed class TackleFollowThrough
         bool left = false;
         if (_primary is null)
         {
-            Finish = TackleFinish.SoloFall;
+            // Sent backward he goes over his heels; otherwise he pitches the way he was running.
+            Finish = _common.Dot(_facts.Carrier.Forward) < -0.6f ? TackleFinish.DriveBack : TackleFinish.SoloFall;
         }
         else
         {

@@ -199,7 +199,7 @@ internal sealed class PlaySession
 
         return new PlayOptions(offense, defense, defense.Shell ?? PlayOptionsParser.ShellFor(defenseId), CurrentSeed,
             _scriptedQuarterback)
-        { BallSpotYMeters = _ballSpotY, FieldFormat = _fieldFormat };
+        { BallSpotYMeters = _ballSpotY, FieldFormat = _fieldFormat, SkilledMovement = true };
     }
 
     private static int Wrap(int value, int count) => ((value % count) + count) % count;

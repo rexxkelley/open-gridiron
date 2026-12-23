@@ -53,6 +53,11 @@ internal static class CarrierMoves
     internal const float DiveSpeedBonus = 1.2f;
     internal const float DiveDecelerationPerSecond = 4f;
 
+    /// <summary>A hurdle needs a run at it, and loses a little speed to the air.</summary>
+    internal const float HurdleMinimumSpeed = 4f;
+    internal const float HurdleDecelerationPerSecond = 0.8f;
+    private const float HurdleLowBalance = 0.45f;
+
     /// <summary>Fall-forward lean window applied to forward speed at a tackle down, and its distance cap.</summary>
     internal const float FallForwardSeconds = 0.08f;
     internal const float MaximumFallForwardMeters = 0.3f;
@@ -65,6 +70,7 @@ internal static class CarrierMoves
         ContactActionKind.Truck => new(0.45f, 0.85f, 0.12f, 0.90f, 0f, 0.35f, 1.05f),
         ContactActionKind.Dive => new(0.35f, 0.35f, 0f, 1f, 0f, 0f, 0f),
         ContactActionKind.Slide => new(0f, 0f, 0f, 1f, 0f, 0f, 0f),
+        ContactActionKind.Hurdle => new(0.50f, 1.10f, 0.14f, 0.97f, 0f, 0.50f, 1.05f),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a carrier move.")
     };
 
@@ -76,17 +82,20 @@ internal static class CarrierMoves
         ContactActionKind.Truck => CarrierMoveAvailability.Truck,
         ContactActionKind.Dive => CarrierMoveAvailability.Dive,
         ContactActionKind.Slide => CarrierMoveAvailability.Slide,
+        ContactActionKind.Hurdle => CarrierMoveAvailability.Hurdle,
         _ => CarrierMoveAvailability.None
     };
 
     internal static int Ticks(float seconds, int rate) => (int)MathF.Round(seconds * rate);
 
     /// <summary>Moves the carrier in <paramref name="slot"/> may start at <paramref name="tick"/>.</summary>
+    /// <param name="skilled">Hurdles exist, and a move that did not fail may run into a different one.</param>
     internal static CarrierMoveAvailability Available(
         int slot, bool slideEligible, ContactStatus status, float balance, float stamina, in CarrierMoveState move,
-        long tick)
+        long tick, bool skilled = false, float speed = 0f)
     {
-        if (status == ContactStatus.Downed || (move.Slot == slot && move.Kind == ContactActionKind.Dive && move.IsActive))
+        if (status == ContactStatus.Downed ||
+            (move.Slot == slot && move.Kind is ContactActionKind.Dive or ContactActionKind.Hurdle && move.IsActive))
         {
             return CarrierMoveAvailability.None;
         }
@@ -102,9 +111,10 @@ internal static class CarrierMoves
             available |= CarrierMoveAvailability.Slide;
         }
 
-        bool ready = status == ContactStatus.Open && balance >= MinimumMoveBalance &&
-            (move.Slot != slot || (!move.IsActive && tick >= move.CooldownUntilTick));
-        if (!ready)
+        bool steady = status == ContactStatus.Open && balance >= MinimumMoveBalance && (move.Slot != slot || !move.IsActive);
+        bool rested = move.Slot != slot || tick >= move.CooldownUntilTick;
+        bool chains = skilled && move.Outcome != CarrierMoveOutcome.Failed && tick >= move.EndTick;
+        if (!steady || (!rested && !chains))
         {
             return available;
         }
@@ -112,10 +122,16 @@ internal static class CarrierMoves
         foreach (ContactActionKind kind in (ReadOnlySpan<ContactActionKind>)
                  [ContactActionKind.Juke, ContactActionKind.Spin, ContactActionKind.StiffArm, ContactActionKind.Truck])
         {
-            if (stamina >= Tuning(kind).StaminaCost)
+            if (stamina >= Tuning(kind).StaminaCost && (rested || kind != move.Kind))
             {
                 available |= Flag(kind);
             }
+        }
+
+        if (skilled && speed >= HurdleMinimumSpeed && stamina >= Tuning(ContactActionKind.Hurdle).StaminaCost &&
+            (rested || move.Kind != ContactActionKind.Hurdle))
+        {
+            available |= CarrierMoveAvailability.Hurdle;
         }
 
         return available;
@@ -200,11 +216,12 @@ internal static class CarrierMoves
         return Pose(previous, next, heading, stepSeconds);
     }
 
-    /// <summary>Continues an airborne dive: input is ignored and the lunge decelerates along its committed line.</summary>
-    internal static PlayerSnapshot Glide(in PlayerSnapshot previous, Vector2 direction, float stepSeconds)
+    /// <summary>Continues a man in the air: input is ignored and he slows along the line he left the ground on.</summary>
+    internal static PlayerSnapshot Glide(in PlayerSnapshot previous, Vector2 direction, float stepSeconds,
+        float decelerationPerSecond = DiveDecelerationPerSecond)
     {
         var velocity = new Vector2(previous.VelocityMetersPerSecond.X, previous.VelocityMetersPerSecond.Y);
-        float speed = MathF.Max(0, Vector2.Dot(velocity, direction) - DiveDecelerationPerSecond * stepSeconds);
+        float speed = MathF.Max(0, Vector2.Dot(velocity, direction) - decelerationPerSecond * stepSeconds);
         return Pose(previous, direction * speed, SimMath.Atan2((double)direction.Y, direction.X), stepSeconds);
     }
 
@@ -224,8 +241,9 @@ internal static class CarrierMoves
     /// Probability that a move inside its window defeats one tackle attempt. Zero outside the move's approach gate:
     /// a juke into a tackler behind or a truck into a side hit still fails and is punished.
     /// </summary>
+    /// <param name="diving">The tackler has left his feet for the carrier's legs.</param>
     internal static float CounterChance(ContactActionKind kind, in ContactBody carrier, in ContactBody tackler,
-        float approachAngleRadians, int ticksSinceStart, int windowTicks)
+        float approachAngleRadians, int ticksSinceStart, int windowTicks, bool diving = false)
     {
         CarrierMoveTuning tuning = Tuning(kind);
         if (approachAngleRadians > tuning.MaximumApproachAngleRadians)
@@ -247,6 +265,10 @@ internal static class CarrierMoves
                 0.20f * (massRatio - 1),
             ContactActionKind.Truck => 0.10f + 0.40f * c.Strength + 0.35f * (massRatio - 1) +
                 0.03f * carrierSpeed - 0.25f * (t.TackleTechnique - 0.5f),
+            // Over a man at his knees, or into the chest of one who is standing.
+            ContactActionKind.Hurdle => diving || tackler.Balance < HurdleLowBalance
+                ? 0.35f + 0.45f * c.Balance - 0.20f * (t.Anticipation - 0.5f)
+                : 0.02f + 0.08f * c.Balance,
             _ => 0
         };
 

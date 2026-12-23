@@ -574,7 +574,7 @@ internal sealed partial class AnimationReview : Node3D
                 advantage > 0 ? 0.13f : advantage < 0 ? 0.025f : 0.075f);
             bool blocking = self.PlayingClip is ContactAnimationPlan.BlockEngage or ContactAnimationPlan.BlockDrive or
                 ContactAnimationPlan.BullRush or ContactAnimationPlan.BullRushDrive;
-            self.Hands?.SetContact(blocking ? other : null, blocking ? ContactGrip.Block : ContactGrip.None);
+            self.Hands?.SetBlockHands(blocking ? other : null, HandSpot.Chest, 1f, HandSpot.Chest, 1f);
         }
     }
 

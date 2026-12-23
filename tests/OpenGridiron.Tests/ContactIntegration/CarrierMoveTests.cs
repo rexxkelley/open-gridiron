@@ -101,6 +101,122 @@ public sealed class CarrierMoveTests
     }
 
     [Fact]
+    public void HurdleNeedsTheOptionAndARunAndCannotBeSteered()
+    {
+        var plain = new Rig(Situation.Midfield, defenders: []);
+        plain.Players[0] = plain.Pose(0, new Vector3(-5, 0, 0), new Vector3(7, 0, 0));
+        plain.Run(new MoveIntent(1, 0, true));
+        Assert.False(plain.Allows(ContactIntent.Hurdle()), "Reference plays have no hurdle.");
+
+        var standing = new Rig(Situation.Midfield, defenders: [], skilled: true);
+        standing.Run(default);
+        Assert.False(standing.Allows(ContactIntent.Hurdle()), "Not from a stand.");
+
+        var rig = new Rig(Situation.Midfield, defenders: [], skilled: true);
+        rig.Players[0] = rig.Pose(0, new Vector3(-5, 0, 0), new Vector3(7, 0, 0));
+        rig.Run(new MoveIntent(1, 0, true));
+        Assert.True(rig.Allows(ContactIntent.Hurdle()));
+        rig.Run(new MoveIntent(1, 0, true), ContactIntent.Hurdle());
+        int air = CarrierMoves.Ticks(CarrierMoves.Tuning(ContactActionKind.Hurdle).WindowSeconds, Rate);
+        for (int tick = 1; tick < air; tick++)
+        {
+            Assert.Equal(CarrierMoveOutcome.Active, rig.Projection.Outcome);
+            Assert.False(rig.Allows(ContactIntent.Juke(1)), "Nothing starts in the air.");
+            rig.Run(new MoveIntent(0, 1, true));
+            Assert.Equal(0f, rig.Players[0].VelocityMetersPerSecond.Y, 3);
+            Assert.True(rig.Players[0].VelocityMetersPerSecond.X > 6f);
+        }
+
+        rig.Run(new MoveIntent(0, 1, true));
+        rig.Run(new MoveIntent(0, 1, true));
+        Assert.Equal(CarrierMoveOutcome.Expired, rig.Projection.Outcome);
+        Assert.True(rig.Players[0].VelocityMetersPerSecond.Y > 0f, "On his feet he steers again.");
+    }
+
+    [Fact]
+    public void HurdleBeatsAManAtTheKneesAndNotOneStanding()
+    {
+        ContactBody carrier = Body(1, 1, new Vector2(7, 0), balance: 1f);
+        ContactBody standing = Body(2, 2, new Vector2(-3, 0), balance: 1f);
+        ContactBody falling = Body(2, 2, new Vector2(-3, 0), balance: 0.3f);
+
+        float upright = CarrierMoves.CounterChance(ContactActionKind.Hurdle, carrier, standing, 0.1f, 10, 30);
+        float dived = CarrierMoves.CounterChance(ContactActionKind.Hurdle, carrier, standing, 0.1f, 10, 30, diving: true);
+        float low = CarrierMoves.CounterChance(ContactActionKind.Hurdle, carrier, falling, 0.1f, 10, 30);
+
+        Assert.True(upright <= 0.1f, $"upright {upright}");
+        Assert.True(dived > 0.5f && low > 0.5f, $"dived {dived}, low {low}");
+        Assert.Equal(0f, CarrierMoves.CounterChance(ContactActionKind.Hurdle, carrier, falling, 1.4f, 10, 30, diving: true));
+
+        static ContactBody Body(int id, int team, Vector2 velocity, float balance) => ContactBody.Create(id - 1,
+            new PlayerSnapshot(new EntityId(id), new PlayerId(id), new TeamId(team), Vector3.Zero, new Vector3(velocity, 0), 0),
+            LocomotionProfiles.Linebacker, ContactProfiles.Linebacker, ContactStatus.Open, balance);
+    }
+
+    [Fact]
+    public void AWonTruckCarriesTheTacklerBackAndCanPutHimDown()
+    {
+        (int won, int floored) = Trucks(skilled: true);
+        Assert.True(won > 10, $"Only {won} trucks won.");
+        Assert.InRange(floored, 1, won - 1);
+        (int before, int none) = Trucks(skilled: false);
+        Assert.True(before > 10);
+        Assert.Equal(0, none);
+
+        static (int Won, int Floored) Trucks(bool skilled)
+        {
+            int won = 0, floored = 0;
+            for (ulong seed = 1; seed <= 120; seed++)
+            {
+                // From easily shrugged off to run over: the meeting is at five to eight metres a second.
+                var rig = new Rig(Situation.Midfield, [new Vector3(0, 0, 0)], seed, skilled: skilled);
+                rig.Players[0] = rig.Pose(0, new Vector3(-2.2f, 0, 0), new Vector3(5f + seed % 4, 0, 0));
+                rig.Run(new MoveIntent(1, 0, true), ContactIntent.Truck());
+                for (int tick = 0; tick < 24 && rig.State.Projection.CarrierMove?.Outcome == CarrierMoveOutcome.Active; tick++)
+                {
+                    rig.Run(new MoveIntent(1, 0, true));
+                }
+
+                if (rig.State.Projection.CarrierMove?.Outcome != CarrierMoveOutcome.Broke)
+                {
+                    continue;
+                }
+
+                won++;
+                ContactStatus tackler = rig.State.Projection.Players[1].Status;
+                Assert.True(tackler is ContactStatus.Stumbled or ContactStatus.Floored, $"{tackler}");
+                floored += tackler == ContactStatus.Floored ? 1 : 0;
+                if (skilled)
+                {
+                    Assert.True(rig.Players[1].VelocityMetersPerSecond.X > 1f, "He goes the way he was hit.");
+                }
+            }
+
+            return (won, floored);
+        }
+    }
+
+    [Fact]
+    public void AMoveThatDidNotFailRunsIntoADifferentOne()
+    {
+        int window = CarrierMoves.Ticks(CarrierMoves.Tuning(ContactActionKind.Juke).WindowSeconds, Rate);
+        foreach (bool skilled in new[] { false, true })
+        {
+            var rig = new Rig(Situation.Midfield, defenders: [], skilled: skilled);
+            rig.Players[0] = rig.Pose(0, new Vector3(-5, 0, 0), new Vector3(7, 0, 0));
+            rig.Run(new MoveIntent(1, 0, true), ContactIntent.Juke(-1));
+            for (int tick = 0; tick <= window; tick++)
+            {
+                rig.Run(new MoveIntent(1, 0, true));
+            }
+
+            Assert.Equal(CarrierMoveOutcome.Expired, rig.Projection.Outcome);
+            Assert.Equal(skilled, rig.Allows(ContactIntent.Spin(1)));
+            Assert.False(rig.Allows(ContactIntent.Juke(1)), "The same move still has to wait.");
+        }
+    }
+
+    [Fact]
     public void QuarterbackSlideIsDownAtTheSpotWhereItBeginsWithoutFumbleOrLaterHit()
     {
         var rig = new Rig(Situation.Midfield, defenders: [new Vector3(9, 0.4f, 0)]);
@@ -367,7 +483,7 @@ public sealed class CarrierMoveTests
         private long _tick;
 
         public Rig(Situation situation, Vector3[] defenders, ulong seed = 42, bool playOffense = true,
-            ContactAttributes? defender = null)
+            ContactAttributes? defender = null, bool skilled = false)
         {
             float los = situation == Situation.GoalLine ? Goal - 8 * 0.9144f : 0;
             _roster = new PlayerInitialization[1 + defenders.Length];
@@ -388,7 +504,7 @@ public sealed class CarrierMoveTests
             _runtime = new ContactRuntime(ContactDrill.Resolve(new ContactOptions(ContactDrillKind.CarrierContact,
                     Seed: seed)), _roster, Field + Vector2.One, Rate, attributes,
                 playOffense: playOffense ? RulesFixture.Offense : null, fieldBounds: Field,
-                scrimmage: new ScrimmageFrame(los, 1));
+                scrimmage: new ScrimmageFrame(los, 1), skilledMovement: skilled);
             State = _runtime.Initialize();
             Players = Array.ConvertAll(_roster, player => player.Pose);
             History = [Frame()];

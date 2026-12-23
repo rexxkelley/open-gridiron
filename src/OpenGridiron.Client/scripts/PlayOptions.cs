@@ -152,7 +152,8 @@ internal static class PlayOptionsParser
             {
                 BallSpotYMeters = FieldLayout.ForScrimmage(format).HashSpotYMeters(
                     values.TryGetValue("--hash", out string? hashText) ? hashText : "middle"),
-                FieldFormat = format
+                FieldFormat = format,
+                SkilledMovement = true
             };
             options.Validate();
         }

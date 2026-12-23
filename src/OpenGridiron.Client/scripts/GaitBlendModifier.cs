@@ -20,6 +20,8 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     private const float MaximumWarpRadians = 1.2f;
     private const float ChestKeepsFacing = 0.62f;
     private const float MaximumChestTwistRadians = 0.46f;
+    // Crossing over he keeps looking at the play; through a turn the shoulders come round with the hips.
+    private const float CrossoverChestTwistRadians = 0.80f;
     private static readonly ConditionalWeakTable<Animation, Cycle> Cycles = new();
 
     private AnimationPlayer _player = null!;
@@ -33,8 +35,11 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     private float _cadence;
     private bool _phaseFromPlayer;
     private float _targetInfluence;
+    private float _weight;
     private float _fadeSeconds = 0.15f;
     private float _targetWarp;
+    private float _targetTwist = MaximumChestTwistRadians;
+    private float _twist = MaximumChestTwistRadians;
     private float _warp;
     private Basis _legLean = Basis.Identity;
 
@@ -67,7 +72,6 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
         {
             Name = "GaitBlend",
             Active = true,
-            Influence = 0f,
             _player = player,
             _model = model,
             _pelvis = pelvis,
@@ -142,8 +146,12 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     }
 
     /// <summary>Angle from facing to travel, positive toward model-left; the legs follow it within limits.</summary>
-    public void SetTravelOffset(float radians) =>
+    /// <param name="holdsFacing">0..1: he means to keep facing where he does while he runs across.</param>
+    public void SetTravelOffset(float radians, float holdsFacing = 0f)
+    {
         _targetWarp = float.IsFinite(radians) ? Mathf.Clamp(radians, -MaximumWarpRadians, MaximumWarpRadians) : 0;
+        _targetTwist = Mathf.Lerp(MaximumChestTwistRadians, CrossoverChestTwistRadians, Mathf.Clamp(holdsFacing, 0f, 1f));
+    }
 
     /// <summary>
     /// Model-space rotation that undoes the cosmetic body lean (applied to the whole model about its ground origin).
@@ -163,7 +171,7 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
         _targetWarp = previous._targetWarp;
         _warp = previous._warp;
         _legLean = previous._legLean;
-        Influence = previous.Influence;
+        _weight = previous._weight;
     }
 
     public void Release(bool immediate)
@@ -173,7 +181,7 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
         _phaseFromPlayer = false;
         if (immediate)
         {
-            Influence = 0;
+            _weight = 0;
             _warp = 0;
         }
     }
@@ -182,11 +190,12 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
     {
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
         float step = dt / _fadeSeconds;
-        Influence = _targetInfluence > Influence
-            ? MathF.Min(_targetInfluence, Influence + step)
-            : MathF.Max(_targetInfluence, Influence - step);
+        // The fade is applied here: a skeleton does not see an influence that changes while its modifier runs, and drew
+        // the whole gait on the first frame out of a stance.
+        _weight = Mathf.MoveToward(_weight, _targetInfluence, step);
         _warp = Mathf.Lerp(_warp, _targetWarp, 1 - Mathf.Exp(-9f * dt));
-        if (Influence <= 0.0001f || !_player.Active || GetSkeleton() is not { } skeleton)
+        _twist = Mathf.Lerp(_twist, _targetTwist, 1 - Mathf.Exp(-7f * dt));
+        if (_weight <= 0.0001f || !_player.Active || GetSkeleton() is not { } skeleton)
         {
             return;
         }
@@ -205,6 +214,7 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
         int index = (int)sample % SamplesPerCycle;
         int next = (index + 1) % SamplesPerCycle;
         float fraction = sample - MathF.Floor(sample);
+        float shown = Mathf.SmoothStep(0f, 1f, _weight);
         for (int track = 0; track < _bones.Length; track++)
         {
             int bone = _bones[track];
@@ -243,22 +253,23 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
 
             if (rotation is { } blended && blended.LengthSquared() > 0.000001f)
             {
-                skeleton.SetBonePoseRotation(bone, blended.Normalized());
+                skeleton.SetBonePoseRotation(bone, shown >= 1f ? blended.Normalized()
+                    : skeleton.GetBonePoseRotation(bone).Slerp(blended.Normalized(), shown));
             }
 
             if (position is { } offset)
             {
-                skeleton.SetBonePosePosition(bone, offset);
+                skeleton.SetBonePosePosition(bone, shown >= 1f ? offset : skeleton.GetBonePosePosition(bone).Lerp(offset, shown));
             }
         }
 
-        ApplyWarp(skeleton);
-        UnleanLegs(skeleton);
+        ApplyWarp(skeleton, _warp * shown);
+        UnleanLegs(skeleton, shown >= 1f ? _legLean : Basis.Identity.Slerp(_legLean, shown));
     }
 
-    private void UnleanLegs(Skeleton3D skeleton)
+    private void UnleanLegs(Skeleton3D skeleton, Basis legLean)
     {
-        if (_legLean.IsEqualApprox(Basis.Identity))
+        if (legLean.IsEqualApprox(Basis.Identity))
         {
             return;
         }
@@ -266,7 +277,7 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
         // Model space to skeleton space; the lean pivots about the model origin on the ground.
         Transform3D toSkeleton = (_model.GlobalTransform.AffineInverse() * skeleton.GlobalTransform).AffineInverse();
         Basis axes = toSkeleton.Basis.Orthonormalized();
-        Basis unlean = axes * _legLean * axes.Inverse();
+        Basis unlean = axes * legLean * axes.Inverse();
         Vector3 ground = toSkeleton.Origin;
         Transform3D chest = skeleton.GetBoneGlobalPose(_chest);
         Transform3D pelvis = skeleton.GetBoneGlobalPose(_pelvis);
@@ -281,20 +292,20 @@ internal sealed partial class GaitBlendModifier : SkeletonModifier3D
         skeleton.SetBonePoseRotation(_chest, (waist.Inverse() * chest.Basis).GetRotationQuaternion());
     }
 
-    private void ApplyWarp(Skeleton3D skeleton)
+    private void ApplyWarp(Skeleton3D skeleton, float warp)
     {
-        if (MathF.Abs(_warp) < 0.001f)
+        if (MathF.Abs(warp) < 0.001f)
         {
             return;
         }
 
-        Basis turn = new(Vector3.Up, _warp);
+        Basis turn = new(Vector3.Up, warp);
         Basis chestBefore = skeleton.GetBoneGlobalPose(_chest).Basis;
         Rotate(skeleton, _pelvis, turn);
         // Counter-turn the chest so the shoulders stay close to the authoritative facing, up to a natural
         // hip-to-shoulder twist; past that the whole body turns toward the travel.
-        float twist = MathF.Sign(_warp) * MathF.Min(MathF.Abs(_warp) * ChestKeepsFacing, MaximumChestTwistRadians);
-        Basis chestTarget = new Basis(Vector3.Up, _warp - twist) * chestBefore;
+        float twist = MathF.Sign(warp) * MathF.Min(MathF.Abs(warp) * ChestKeepsFacing, _twist);
+        Basis chestTarget = new Basis(Vector3.Up, warp - twist) * chestBefore;
         Basis chestParent = skeleton.GetBoneGlobalPose(skeleton.GetBoneParent(_chest)).Basis;
         skeleton.SetBonePoseRotation(_chest, (chestParent.Inverse() * chestTarget).GetRotationQuaternion());
     }

@@ -276,11 +276,11 @@ internal static class ExhibitionChecks
                     ContactActor brokenRunner = actors[runner];
                     ContactActor beatenTackler = actors[beaten];
                     Require(brokenRunner.Hands is not null && beatenTackler.Hands is not null, MissingRigMessage);
-                    Require(brokenRunner.PlayingClip == ContactAnimationPlan.BrokenTackle &&
-                        beatenTackler.PlayingClip == ContactAnimationPlan.Stumble,
-                        $"A live break at tick {commit.After.GameTick.Value} must move both players on the contact tick " +
-                        $"(P{runner.Value} {ContactAnimationPlan.BrokenTackle}, P{beaten.Value} {ContactAnimationPlan.Stumble}); " +
-                        $"got {brokenRunner.PlayingClip ?? "none"} and {beatenTackler.PlayingClip ?? "none"}.");
+                    string[] escape = [brokenRunner.PlayingClip ?? "none", brokenRunner.LayerClip ?? "none"];
+                    string[] beatenBy = [beatenTackler.PlayingClip ?? "none", beatenTackler.LayerClip ?? "none"];
+                    Require(escape.Any(static clip => ContactAnimationPlan.IsEscape(clip) || ContactAnimationPlan.IsCarrierMove(clip)) && beatenBy.Any(ContactAnimationPlan.IsBeatenTackler),
+                        $"A live break at tick {commit.After.GameTick.Value} must move both players on the contact tick; " +
+                        $"got P{runner.Value} {string.Join('+', escape)} and P{beaten.Value} {string.Join('+', beatenBy)}.");
                     sawLiveBreak = true;
                 }
 
@@ -309,7 +309,8 @@ internal static class ExhibitionChecks
                     Vector3 carrierRoot = carrier.Root.Position;
                     float initialDefenderHips = HipHeight(defender);
                     float initialCarrierHips = HipHeight(carrier);
-                    for (int frame = 0; frame < 60; frame++)
+                    // A man twisted down takes longer over it than one who is driven back.
+                    for (int frame = 0; frame < 90; frame++)
                     {
                         aiController.PresentActivePlay(1.0 / 60.0);
                     }
@@ -320,7 +321,8 @@ internal static class ExhibitionChecks
                         "The physics-driven tackle keeps both authoritative roots stationary while carrying momentum.");
                     Require(HipHeight(defender) < initialDefenderHips - 0.30f &&
                         HipHeight(carrier) < initialCarrierHips - 0.30f,
-                        "Both articulated rigs drop cleanly from contact onto the turf.");
+                        $"Both articulated rigs drop cleanly from contact onto the turf (P{tackler.Value} {initialDefenderHips:F2}>{HipHeight(defender):F2} " +
+                        $"{defender.PlayingClip}, P{downed.Player.Value} {initialCarrierHips:F2}>{HipHeight(carrier):F2} {carrier.PlayingClip}, tick {ticks}).");
                     sawTackleFinish = true;
                 }
 

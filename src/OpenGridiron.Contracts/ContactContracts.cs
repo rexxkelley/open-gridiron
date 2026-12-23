@@ -24,16 +24,25 @@ public enum ContactActionKind
     Dive,
 
     /// <summary>Quarterback feet-first slide: the carrier gives himself up at the spot where the slide begins.</summary>
-    Slide
+    Slide,
+
+    /// <summary>Ball-carrier leap over a low tackler. He cannot steer in the air, and an upright man catches him there.</summary>
+    Hurdle
 }
 
 /// <summary>Tackle commitment. Wrap is conservative, Aggressive trades balance for closing force.</summary>
 public enum TackleStyle { Standard, Wrap, Aggressive }
 
-/// <summary>Authoritative per-player contact status. Downed is a rep-terminal fact.</summary>
-public enum ContactStatus { Open, Engaged, Wrapping, Wrapped, Stumbled, Downed }
+/// <summary>
+/// Authoritative per-player contact status. Downed is a rep-terminal fact. Floored is a defender a block has put on
+/// his back: he is out of the play until his balance returns and he is up again.
+/// </summary>
+public enum ContactStatus { Open, Engaged, Wrapping, Wrapped, Stumbled, Downed, Floored }
 
 public enum EngagementLeverage { Neutral, BlockerAdvantage, DefenderAdvantage }
+
+/// <summary>How a blocked defender is working to beat his blocker this tick.</summary>
+public enum RushTechnique { None, Bull, Speed, Rip }
 
 public enum TackleOutcome
 {
@@ -75,11 +84,12 @@ public readonly record struct ContactIntent(
     public static ContactIntent Truck() => new(ContactActionKind.Truck);
     public static ContactIntent Dive() => new(ContactActionKind.Dive);
     public static ContactIntent Slide() => new(ContactActionKind.Slide);
+    public static ContactIntent Hurdle() => new(ContactActionKind.Hurdle);
 
-    /// <summary>True for the ball-carrier move actions (juke through slide).</summary>
+    /// <summary>True for the ball-carrier move actions (juke through hurdle).</summary>
     public static bool IsCarrierMove(ContactActionKind kind) =>
         kind is ContactActionKind.Juke or ContactActionKind.Spin or ContactActionKind.StiffArm or
-            ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide;
+            ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide or ContactActionKind.Hurdle;
 
     internal bool IsCanonical() => Kind switch
     {
@@ -90,7 +100,8 @@ public readonly record struct ContactIntent(
         ContactActionKind.ProtectBall => Target is null && Aggressiveness == 0,
         ContactActionKind.Recover => Target is null && Aggressiveness == 0,
         ContactActionKind.Juke or ContactActionKind.Spin => Target is null && Aggressiveness is -1 or 0 or 1,
-        ContactActionKind.StiffArm or ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide =>
+        ContactActionKind.StiffArm or ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide or
+            ContactActionKind.Hurdle =>
             Target is null && Aggressiveness == 0,
         _ => false
     };
@@ -152,10 +163,21 @@ public readonly record struct EngagementSnapshot(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Restrained { get; init; }
 
+    /// <summary>
+    /// What the defender's shed attempt used, for presentation. It describes the resolved tick and decides nothing, so
+    /// it is not serialized and never enters a state hash.
+    /// </summary>
+    [JsonIgnore]
+    public RushTechnique Rush { get; init; }
+
+    /// <summary>The side the defender is working toward: -1 his left, +1 his right, 0 when not rushing.</summary>
+    [JsonIgnore]
+    public float RushSide { get; init; }
+
     internal void Validate()
     {
         if (Blocker.Value <= 0 || Defender.Value <= 0 || Blocker == Defender || !Enum.IsDefined(Leverage) ||
-            StartedTick.Value < 0)
+            StartedTick.Value < 0 || !Enum.IsDefined(Rush) || RushSide is not (-1 or 0 or 1))
         {
             throw new ArgumentException("An engagement needs two distinct players and a defined leverage state.");
         }

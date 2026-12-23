@@ -39,6 +39,7 @@ internal static class Blocking
     private const float LeverageReleaseThreshold = 0.04f;
     private const float LeverageDirectSwitchThreshold = 0.12f;
     private const float ShedThreshold = 0.06f;
+    private const float FlooredBalance = 0.2f;
 
     private const float MaximumDriveSpeedMetersPerSecond = 1.25f;
     private const float ImpactSpeedPerApproachMetersPerSecond = 0.06f;
@@ -142,6 +143,36 @@ internal static class Blocking
     }
 
     /// <summary>
+    /// Whether a block puts the defender on the ground: a heavier man arriving fast on one who is not squared up to
+    /// him, or two blockers driving a man whose balance has run out. Deterministic and rare by construction.
+    /// </summary>
+    internal static bool Floors(in ContactBody blocker, in ContactBody defender, float approachMetersPerSecond,
+        float defenderBalance, EngagementLeverage leverage, bool doubleTeamed = false)
+    {
+        if (doubleTeamed && leverage == EngagementLeverage.BlockerAdvantage && defenderBalance < FlooredBalance)
+        {
+            return true;
+        }
+
+        Vector2 offset = Planar(blocker.PositionMeters) - Planar(defender.PositionMeters);
+        float square = offset.LengthSquared() > 0.0001f
+            ? Vector2.Dot(Forward(defender.HeadingRadians), Vector2.Normalize(offset))
+            : 1;
+        if (square < -0.35f)
+        {
+            // From behind it is a push in the back, not a pancake.
+            return false;
+        }
+
+        square = MathF.Max(0, square);
+        float blow = approachMetersPerSecond *
+            Math.Clamp(blocker.MassKilograms / defender.MassKilograms, 0.8f, 1.3f) *
+            (0.85f + 0.15f * blocker.Attributes.Strength);
+        float stand = 3.4f + 1.9f * square + 1.1f * defender.Attributes.ContactStability * defenderBalance;
+        return blow > stand;
+    }
+
+    /// <summary>
     /// Advances an established engagement. Positive blocker aggressiveness drives the pair forward,
     /// negative aggressiveness anchors against displacement and neutral aggressiveness maintains. A
     /// defender's <see cref="ContactActionKind.Shed"/> intent selects bull, speed or rip/swim pressure from
@@ -223,6 +254,8 @@ internal static class Blocking
             defenderBalanceDelta -= 0.0004f * lateralSpeed;
         }
 
+        RushTechnique rush = RushTechnique.None;
+        float rushSide = 0;
         float leverageScore = SustainLeverageScore(
             blocker, defender, normal, blockerIntent.Aggressiveness);
         if (defenderIntent.Kind == ContactActionKind.Shed)
@@ -245,6 +278,8 @@ internal static class Blocking
                     side, engagementSeconds);
             }
 
+            // The tangent is the blocker's left, which is the right hand of the man facing him.
+            (rush, rushSide) = (technique, side);
             PredicateMargins.Observe(MarginSite.ShedRushMargin, defender.Player.Value, margin, ShedThreshold);
             bool shed = margin > ShedThreshold;
             float rushScale = MaximumRushSpeedMetersPerSecond * dt;
@@ -257,7 +292,8 @@ internal static class Blocking
                 defenderBalanceDelta -= 0.004f;
                 return Disengaged(
                     true, blockerBalanceDelta, defenderBalanceDelta, blockerDisplacement,
-                    defenderDisplacement, dt);
+                    defenderDisplacement, dt) with
+                { Rush = rush, RushSide = rushSide };
             }
 
             float pressureScale = rushScale * Math.Clamp(MathF.Abs(margin) * 2, 0.15f, 0.6f);
@@ -304,7 +340,8 @@ internal static class Blocking
             BoundBalanceDelta(blockerBalanceDelta),
             BoundBalanceDelta(defenderBalanceDelta),
             blockerDisplacement,
-            defenderDisplacement);
+            defenderDisplacement)
+        { Rush = rush, RushSide = rushSide };
     }
 
     private static BlockResult Disengaged(
@@ -865,11 +902,4 @@ internal static class Blocking
         MathF.Abs(value.X) <= maximumMagnitude &&
         MathF.Abs(value.Y) <= maximumMagnitude &&
         MathF.Abs(value.Z) <= maximumMagnitude;
-
-    private enum RushTechnique
-    {
-        Bull,
-        Speed,
-        Rip
-    }
 }

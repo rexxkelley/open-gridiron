@@ -132,12 +132,13 @@ public static class PlayDrill
             ? string.Create(CultureInfo.InvariantCulture,
                 $"|defender-align-v1|{alignment.PlayerId}|{alignment.AlignmentMeters.X:R}|{alignment.AlignmentMeters.Y:R}")
             : string.Empty;
+        string skilled = options.SkilledMovement ? "|skilled-movement-v1" : string.Empty;
         string coverage = CoveragePlaybook.Resolve(options.Defense.Id) is { } install
             ? "|coverage-v2-live-1|" + install.Digest
             : string.Empty;
         byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Concat(offense, defense, effectiveShell.ToString(), overrides, field, ballSpot, fieldFormat,
-                strength, slide, reposition, coverage)));
+                strength, slide, reposition, skilled, coverage)));
         return Convert.ToHexStringLower(bytes);
     }
 

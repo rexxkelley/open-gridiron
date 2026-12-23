@@ -51,6 +51,7 @@ internal sealed partial class PlayRuntime
     private readonly CoverageShell _effectiveShell;
     private readonly (float MinY, float MaxY)?[]? _deepZoneLanes;
     private readonly ContactRuntime _contact;
+    private readonly ContactAttributes[] _carrierContacts;
     private readonly float _dt;
     private readonly PlayerId? _handoffTarget;
     private readonly PlayerAssignmentSnapshot[] _assignmentRows;
@@ -102,7 +103,9 @@ internal sealed partial class PlayRuntime
             fieldBounds: fieldBounds,
             catchSkills: resolved.Catches,
             quarterbackAttributes: resolved.Quarterback,
-            scrimmage: _frame);
+            scrimmage: _frame,
+            skilledMovement: _options.SkilledMovement);
+        _carrierContacts = resolved.Contacts;
         _coverage = InitializeCoverage();
     }
 
@@ -477,6 +480,18 @@ internal sealed partial class PlayRuntime
             contact = contact with { RouteCursors = routes.ToImmutable() };
         }
 
+        if (_options.SkilledMovement && ball is { Phase: BallPhase.Possessed, Owner: { } runner } && !commanded[runner.Value - 1] &&
+            contacts[runner.Value - 1].Kind is ContactActionKind.None or ContactActionKind.ProtectBall &&
+            (runner.Value - 1 != QuarterbackSlot || state.QuarterbackCrossedLineOfScrimmage))
+        {
+            int slot = runner.Value - 1;
+            int attacking = slot < OffenseCount ? _options.AttackSign : -_options.AttackSign;
+            float toGoal = (float)FieldDimensions.Reference.GoalLineXMeters -
+                worldSnapshot.Players[slot].PositionMeters.X * attacking;
+            contacts[slot] = CarrierMovePolicy.Decide(worldSnapshot, slot, _frame.HasValue ? toGoal : -1f, _physicals[slot],
+                _carrierContacts[slot], _intelligence[slot], _options.Seed) ?? contacts[slot];
+        }
+
         if (ball.Owner is { Value: > 0 and <= OffenseCount } carrier &&
             contacts[carrier.Value - 1].Kind == ContactActionKind.ProtectBall)
         {
@@ -493,6 +508,11 @@ internal sealed partial class PlayRuntime
                 if (!commanded[slot])
                 {
                     moves[slot] = frame.ToWorld(moves[slot]);
+                    if (_options.SkilledMovement && slot >= OffenseCount && _rosterAssignments[slot].Kind is AssignmentKind.ManCover or AssignmentKind.ZoneCover &&
+                        ball.Phase is BallPhase.Possessed or BallPhase.Preparing or BallPhase.Snapping && ball.Owner is null or { Value: 1 })
+                    {
+                        moves[slot] = PlayerLocomotion.Backpedal(moves[slot], previous.Players[slot], _physicals[slot], _dt);
+                    }
                 }
 
                 if (captureDiagnostics && _diagnosticsScratch[slot].Reason != DecisionReason.None)

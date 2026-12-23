@@ -15,7 +15,8 @@ public enum CarrierMoveAvailability
     StiffArm = 8,
     Truck = 16,
     Dive = 32,
-    Slide = 64
+    Slide = 64,
+    Hurdle = 128
 }
 
 /// <summary>Authoritative lifecycle of the carrier's latest move.</summary>
@@ -63,7 +64,7 @@ public readonly record struct CarrierMoveSnapshot(
             (Move != ContactActionKind.None && !ContactIntent.IsCarrierMove(Move)) ||
             StartedTick.Value < 0 || StartedTick.Value > tick.Value ||
             !(Stamina is >= 0 and <= 1) || Side is not (-1 or 0 or 1) ||
-            ((int)Available & ~127) != 0)
+            ((int)Available & ~255) != 0)
         {
             throw new ArgumentException("A carrier move projection needs a carrier, a defined move and bounded stamina.");
         }

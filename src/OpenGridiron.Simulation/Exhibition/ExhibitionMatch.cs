@@ -1252,7 +1252,8 @@ public sealed partial class ExhibitionMatch : IDisposable
             FieldFormat = _config.Ruleset.FieldFormat,
             DefensiveStrengthCall = _strengthCall,
             ProtectionSlide = _protectionSlide,
-            DefenderAlignmentOverride = reposition
+            DefenderAlignmentOverride = reposition,
+            SkilledMovement = true
         };
         _runner = PlayDrill.Create(options, new MatchId(checked(++_playIdentity)));
         _defensiveStrength = DefensiveStrength.Resolve(options);

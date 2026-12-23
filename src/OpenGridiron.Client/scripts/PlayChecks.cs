@@ -309,6 +309,12 @@ internal static class PlayChecks
             false, ref armed) is null && armed, "Centering the stick re-arms flicks.");
         Require(CarrierMoveInput.MoveFor(new InputEventJoypadMotion { Axis = JoyAxis.RightY, AxisValue = -0.9f },
             false, ref armed) == (ContactActionKind.Truck, 0f), "Right-stick flick up trucks.");
+        Require(CarrierMoveInput.MoveFor(new InputEventKey { PhysicalKeycode = Key.H, Pressed = true }, false, ref armed) ==
+            (ContactActionKind.Hurdle, 0f), "Keyboard H hurdles.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadButton { ButtonIndex = JoyButton.A, Pressed = true },
+            false, ref armed) == (ContactActionKind.Hurdle, 0f), "Gamepad A hurdles for a runner.");
+        Require(CarrierMoveInput.MoveFor(new InputEventJoypadButton { ButtonIndex = JoyButton.A, Pressed = true },
+            true, ref armed) is null, "Gamepad A stays a receiver button while a forward pass is possible.");
     }
 
     private static void CheckControls()

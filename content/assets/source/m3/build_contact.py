@@ -10,7 +10,15 @@ M2 and embeds every action.
 While authoring, ``-- --only Clip,Clip --out preview.glb`` bakes just those clips
 into a preview GLB (no .blend is saved, the shipped export is untouched); view it
 with the client's ``--tackle-lab --clips preview.glb``.
+
+A full build bakes the clips in several Blender processes at once (``--workers N``, one bakes here) and collects their
+actions; a clip depends on nothing but the rig, so the result is the same as baking them in a row.
 """
+
+import json
+import os
+import subprocess
+import tempfile
 
 from pathlib import Path
 import sys
@@ -107,6 +115,32 @@ def export(rig, target=None):
           f"{len(mesh.data.vertices)} vertices, {target.stat().st_size} bytes")
 
 
+def bake_in_parallel(names, workers):
+    """Bake shards of the clip list in child processes, then collect the actions in library order."""
+    with tempfile.TemporaryDirectory() as directory:
+        jobs = []
+        for index in range(workers):
+            target = Path(directory) / f"shard{index}.blend"
+            log = open(target.with_suffix(".log"), "w", encoding="utf-8")
+            jobs.append((target, log, subprocess.Popen(
+                [bpy.app.binary_path, "--background", "--python-exit-code", "1", "--python", __file__, "--",
+                 "--only", ",".join(names[index::workers]), "--actions", str(target)],
+                stdout=log, stderr=subprocess.STDOUT)))
+        errors = {}
+        for target, log, process in jobs:
+            code = process.wait()
+            log.close()
+            if code:
+                raise RuntimeError(target.with_suffix(".log").read_text(encoding="utf-8")[-3000:])
+        for target, _, _ in jobs:
+            with bpy.data.libraries.load(str(target), link=False) as (available, loaded):
+                loaded.actions = list(available.actions)
+            errors.update(json.loads(target.with_suffix(".json").read_text(encoding="utf-8")))
+        for name in names:
+            bpy.data.actions[name].use_fake_user = True
+        return errors
+
+
 def main():
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(SOURCE))
@@ -114,7 +148,9 @@ def main():
 
     options = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     preview = Path(options[options.index("--out") + 1]) if "--out" in options else None
-    if preview:
+    shard = Path(options[options.index("--actions") + 1]) if "--actions" in options else None
+    workers = int(options[options.index("--workers") + 1]) if "--workers" in options else min(6, max(1, os.cpu_count() // 2))
+    if preview or shard:
         wanted = options[options.index("--only") + 1].split(",")
         for name in [name for name in animation.CLIPS if name not in wanted]:
             del animation.CLIPS[name]
@@ -138,7 +174,18 @@ def main():
     meshes = [obj for obj in scene.objects if obj.type == "MESH"]
     for mesh in meshes:
         mesh.hide_viewport = True
-    errors = animation.animate(rig, boots)
+    if preview or shard or workers < 2:
+        errors = animation.animate(rig, boots)
+    else:
+        errors = bake_in_parallel(list(animation.CLIPS), workers)
+        rig.animation_data_create()
+        rig.animation_data.action = bpy.data.actions[next(iter(animation.CLIPS))]
+        scene.frame_set(1)
+    if shard:
+        bpy.data.libraries.write(str(shard), set(bpy.data.actions), fake_user=True)
+        shard.with_suffix(".json").write_text(json.dumps(errors), encoding="utf-8")
+        return
+
     for mesh in meshes:
         mesh.hide_viewport = False
     if preview:

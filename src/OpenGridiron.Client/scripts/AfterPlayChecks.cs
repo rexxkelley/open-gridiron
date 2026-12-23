@@ -856,13 +856,14 @@ internal static class AfterPlayChecks
     private static void CheckExhibitionHandOff(Node3D host, bool snapOnly = false)
     {
         TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        // Seed 128 has a touchdown caught in the end zone and a pass that sails out, both within its first minute or so.
         var config = new ExhibitionConfig(
             HomeTeamId: catalog.Teams[1].Id,
             AwayTeamId: catalog.Teams[0].Id,
             HomeControl: ControlMode.Ai,
             AwayControl: ControlMode.Ai,
             Ruleset: RulesetCatalog.Pro2025,
-            Seed: 71,
+            Seed: 128,
             QuarterLengthSeconds: 120,
             OvertimeEnabled: false);
         var controller = new ExhibitionController(config, GameplayFeelConfig.Default);

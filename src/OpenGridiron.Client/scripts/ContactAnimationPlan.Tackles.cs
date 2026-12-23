@@ -120,8 +120,11 @@ internal static partial class ContactAnimationPlan
     };
 
     /// <summary>A carrier shaking off contact, by any of the authored ways.</summary>
-    public static bool IsEscape(string? clip) => clip == BrokenTackle ||
-        clip?.StartsWith("Break", StringComparison.Ordinal) == true || IsCarrierAction(clip) || clip == "CarrierStiffArmRight";
+    public static bool IsEscape(string? clip) => clip == BrokenTackle || Named(clip, "BreakPower") || Named(clip, "BreakShrug") ||
+        Named(clip, "BreakHigh") || Named(clip, "BreakArm") || IsCarrierAction(clip) || clip == "CarrierStiffArmRight";
+
+    /// <summary>What it does to a tackler to be beaten: he misses, staggers, is held off or is run over.</summary>
+    public static bool IsBeatenTackler(string? clip) => IsMiss(clip) || IsStumble(clip) || Named(clip, "StiffArmed") || Named(clip, "Trucked");
 
     public static bool IsStumble(string? clip) => clip == Stumble ||
         clip?.StartsWith(Stumble, StringComparison.Ordinal) == true;

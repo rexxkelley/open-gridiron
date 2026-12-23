@@ -70,6 +70,12 @@ internal sealed class ContactActor
     private float _engageYawTarget;
     private float _engageLeanTarget;
     private bool _engagePosed;
+    private Vector3 _engageOffset;
+    private Vector3 _engageOffsetTarget;
+    private float _spinRemaining;
+    private float _spinSeconds;
+    private float _spinSide;
+    private LinePose? _linePose;
     private float _capsuleFall;
     private bool _stumbleLatch;
     private bool _wasWrapped;
@@ -125,6 +131,7 @@ internal sealed class ContactActor
         });
         AttachCapsuleJerseyNumbers(collisionRadius);
         _rig = allowRig ? ContactRig.Attach(_contactPivot, uniform, initial.PlayerId.Value) : null;
+        _rig?.SetStride(_roleLabel);
         ApplyVisualDimensions();
         AttachRigJerseyNumbers();
         if (_rig is not null)
@@ -294,6 +301,9 @@ internal sealed class ContactActor
     }
 
     public Node3D Root => _root;
+
+    /// <summary>Where the body is drawn standing: the committed spot plus any offset a block or tackle gives it.</summary>
+    internal Vector3 BodyPosition => _contactPivot.GlobalPosition;
     public PlayerId PlayerId { get; }
     public float CollisionRadius { get; }
     public float Height => _height;
@@ -304,8 +314,20 @@ internal sealed class ContactActor
     public bool ShowingRig => _rig?.Visible == true;
     public PlayerHands? Hands => _capsuleMode ? null : _rig?.Hands;
     public BodyPolishModifier? BodyPolish => _capsuleMode ? null : _rig?.BodyPolish;
+    internal FootworkModifier? Footwork => _capsuleMode ? null : _rig?.Footwork;
+    internal ActionLayerModifier? Layer => _capsuleMode ? null : _rig?.Layer;
+
+    /// <summary>Plays the upper half of a clip over whatever his legs are doing.</summary>
+    internal bool PlayLayer(string clip, LayerMask mask, float seekSeconds = 0f, float blendIn = 0.1f, float blendOut = 0.16f,
+        float speed = 1f, float? end = null) =>
+        !OnGround && !InTackle && _rig?.PlayLayer(clip, mask, seekSeconds, blendIn, blendOut, speed, end) == true;
     public string RigSource => _rig?.Source ?? "capsule";
     public string? PlayingClip => _rig?.Playing;
+    internal string? LayerClip => _rig?.Layer?.Playing;
+    internal void StopLayer(float seconds) => _rig?.Layer?.Stop(seconds);
+
+    /// <summary>He stands with his left foot behind the right.</summary>
+    internal bool LeftFootBack => _rig?.LeftFootBack == true;
     public string? LastStartedClip => _rig?.LastStartedClip;
     internal string? StateClip => _rig?.StateClip;
     internal Color UniformColorForCheck => _uniform;
@@ -474,6 +496,7 @@ internal sealed class ContactActor
         _rosterIdentity = identity;
         _jerseyNumber = identity.RosterPlayer.JerseyNumber;
         _roleLabel = identity.RoleLabel;
+        _rig?.SetStride(_roleLabel);
         _stamina = Math.Clamp(identity.Stamina, 0f, 1f);
         _controlledStamina.SetStamina(_stamina);
         _identity = identity.FormatOverheadText(isControlled: false, isBallCarrier: false);
@@ -794,6 +817,7 @@ internal sealed class ContactActor
         _handoffDuration = HandoffSeconds;
         _handoffStart = Vector3.Zero;
         _downed = false;
+        _laidOutAtWhistle = false;
         _finishingTackle = false;
         _pairedFinish = false;
         _physicsTackle = false;
@@ -810,6 +834,7 @@ internal sealed class ContactActor
         _status = ContactStatus.Open;
         _balance = 1;
         _specialStance = null;
+        _linePose = null;
         _pendingReaction = null;
         ClearCapsuleReaction();
         _lastDebugStatus = (ContactStatus)(-1);
@@ -831,6 +856,19 @@ internal sealed class ContactActor
         {
             // A live tackle drives the whole body; the states below would only fight it for the clip player.
             _wasWrapped = wrapped;
+            UpdateDebugText();
+            return;
+        }
+
+        if (_laidOutAtWhistle)
+        {
+            return;
+        }
+
+        if (contact.Status == ContactStatus.Floored)
+        {
+            // The fall and the rise each run their course; no state may be laid over them.
+            _wasWrapped = false;
             UpdateDebugText();
             return;
         }
@@ -865,9 +903,16 @@ internal sealed class ContactActor
 
             string? state = null;
             float stateSpeed = 1;
+            FootworkStyle? feet = null;
             if (isCarrier && (protect || wrapped || wrapping))
             {
                 state = ContactAnimationPlan.CarryProtect;
+            }
+            else if (_linePose is { } line && _rig?.HasClip(line.Clip) == true)
+            {
+                state = line.Clip;
+                stateSpeed = line.Speed;
+                feet = line.Feet;
             }
             else if (engagement is { } active)
             {
@@ -900,11 +945,11 @@ internal sealed class ContactActor
             }
             else if (lineBattleBlocker && speed < 1.2f)
             {
-                state = ContactAnimationPlan.OffensiveLineStance;
+                state = LineStance ?? ContactAnimationPlan.OffensiveLineStance;
             }
             else if (lineBattleRusher && speed < 1.2f)
             {
-                state = ContactAnimationPlan.DefensiveLineStance;
+                state = LineStance ?? ContactAnimationPlan.DefensiveLineStance;
             }
             else if (preSnapReady && speed < 0.35f && _rig is { } rig)
             {
@@ -916,6 +961,16 @@ internal sealed class ContactActor
             }
 
             _rig?.SetState(state, stateSpeed);
+            _rig?.Footwork?.Set(feet);
+        }
+        else
+        {
+            _rig?.Footwork?.Set(null);
+        }
+
+        if (downed)
+        {
+            _rig?.Footwork?.Clear();
         }
 
         // Trigger an immediate visible wrap-contact reaction when the carrier is first wrapped.
@@ -970,6 +1025,8 @@ internal sealed class ContactActor
         _label.Position = _label.Position.Lerp(target, 0.2f);
     }
 
+    private const float RiseHomeSeconds = 1.1f;
+    private float _riseSeconds;
     private const float GroundedNameTagHeight = 1.05f;
 
     public void SetVisualYawTarget(float radians) => _rig?.SetVisualYawTarget(radians);
@@ -978,15 +1035,127 @@ internal sealed class ContactActor
     /// Squares the whole body (rig or capsule) toward a committed engagement opponent and leans it from the feet.
     /// Presentation only: the authoritative root, position and heading are untouched. Zero releases the pose.
     /// </summary>
-    public void SetEngagementPose(float yawRadians, float leanRadians)
+    /// <param name="apart">World offset that keeps two drawn bodies an arm's length apart where the committed spots
+    /// are closer than two torsos can stand.</param>
+    /// <param name="apartSpeed">How fast he is moved there, metres a second; a hand in the chest does it quicker than a block.</param>
+    public void SetEngagementPose(float yawRadians, float leanRadians, Vector3 apart = default, float apartSpeed = 1.6f)
     {
+        _engageOffsetSpeed = apartSpeed;
         _engageYawTarget = float.IsFinite(yawRadians) ? yawRadians : 0f;
         _engageLeanTarget = float.IsFinite(leanRadians) ? leanRadians : 0f;
+        _engageOffsetTarget = apart.IsFinite() ? (apart with { Y = 0f }).LimitLength(0.45f) : Vector3.Zero;
+    }
+
+    /// <summary>What this player is doing on the line of scrimmage, or null when nothing there concerns him.</summary>
+    internal void SetLinePose(LinePose? pose) => _linePose = pose;
+
+    internal LinePose? LinePoseForCheck => _linePose;
+
+    /// <summary>The stance this lineman takes before the snap; null is the three-point stance of his side of the ball.</summary>
+    internal string? LineStance { get; set; }
+
+    /// <summary>
+    /// Plays an upper-body action over whatever his feet are doing in the block. Returns false when the library lacks
+    /// it or another action still has to finish.
+    /// </summary>
+    internal bool PlayLineAction(string clip, float blendSeconds = 0.07f, float speed = 1f, bool interrupt = false,
+        float seekSeconds = 0f)
+    {
+        if (_rig is not { } rig || !rig.HasClip(clip) || OnGround || InTackle || !interrupt && rig.HasActiveOneShot)
+        {
+            return false;
+        }
+
+        rig.PlayOneShot(clip, seekSeconds, blendSeconds, speed, restart: true, allowEarlyExit: false);
+        return true;
+    }
+
+    internal bool HasReceivingClips => _rig is { Layer: not null } rig && rig.HasClip("CatchOverShoulder");
+
+    /// <summary>A catch, a spin or a leap: an action that takes his legs as well.</summary>
+    internal void PlayBodyClip(string clip, float seekSeconds, float blendSeconds, float speed = 1f)
+    {
+        if (_rig is { } rig && rig.HasClip(clip) && !OnGround && !InTackle)
+        {
+            rig.Layer?.Stop(0.08f);
+            rig.PlayOneShot(clip, MathF.Max(0f, seekSeconds), blendSeconds, speed, restart: true, allowEarlyExit: false);
+        }
+    }
+
+    internal bool HasClip(string clip) => _rig?.HasClip(clip) == true;
+
+    /// <summary>Moves his clips on by hand when nothing is being drawn to do it.</summary>
+    internal void AdvanceClipsUndrawn(double seconds) => _rig?.AdvanceClipsUndrawn(seconds);
+
+    internal float ClipSeconds => (float)(_rig?.ClipPosition ?? 0);
+
+    // How fast a body takes up a change of speed the simulation makes in one tick.
+    private const float InertiaRate = 11f;
+    private Vector3 _inertia;
+    private Vector3 _inertiaVelocity;
+    private float _engageOffsetSpeed = 1.6f;
+
+    /// <summary>
+    /// The committed root changed speed at once; the drawn body carries on along its old line and is brought round over a
+    /// step. It never strays more than a hand's breadth or two, and always ends up back on the root.
+    /// </summary>
+    internal void AbsorbImpulse(Vector3 change)
+    {
+        if (change.IsFinite() && !InTackle && !OnGround)
+        {
+            _inertiaVelocity = (_inertiaVelocity - (change with { Y = 0f })).LimitLength(5f);
+            _engagePosed = true;
+        }
+    }
+
+    /// <summary>Off his feet by his own choice, diving for the ball or the line: there is nothing left to tackle.</summary>
+    internal bool LaidOut => _rig is { } rig && ContactAnimationPlan.EndsOnTheGround(PlayingClip) &&
+        rig.ClipPosition > (ContactAnimationPlan.IsDive(PlayingClip) ? 0.07 : 0.2);
+
+    /// <summary>The play died while he was laid out for the ball: he is down like anybody else, and the after-play gets him up.</summary>
+    internal void StayDownFromDive()
+    {
+        if (!_downed && !OnGround && ContactAnimationPlan.EndsOnTheGround(PlayingClip) && _rig is { ClipPosition: > 0.25 } rig)
+        {
+            _downed = true;
+            _laidOutAtWhistle = true;
+            _downedClip = ContactAnimationPlan.Grounded;
+            rig.SetState(_downedClip);
+        }
+    }
+
+    // The play ended with him in the air or on the turf of his own accord; no tackle ever marked him down.
+    private bool _laidOutAtWhistle;
+
+    /// <summary>Turns the drawn body once around while his feet step under it; +1 turns to his left.</summary>
+    internal void PlaySpin(float side, float seconds)
+    {
+        _spinSide = MathF.Sign(side);
+        _spinSeconds = _spinRemaining = MathF.Max(0.2f, seconds);
+    }
+
+    private float SpinYaw() => _spinRemaining <= 0f ? 0f
+        : _spinSide * Mathf.Tau * Mathf.SmoothStep(0f, 1f, 1f - _spinRemaining / _spinSeconds);
+
+    /// <summary>
+    /// Getting up in the middle of a play, his root stays where the simulation has it: the body starts the rise where
+    /// it lay and is back on the root by the time he is on his feet.
+    /// </summary>
+    internal void RiseFrom(Vector3 offset, Vector3 facing)
+    {
+        _engageOffset = offset;
+        _engageYaw = facing.LengthSquared() > 0.01f ? TackleSelection.SignedAngle(_root.GlobalBasis.Z, facing) : 0f;
+        _engagePosed = true;
+        _riseSeconds = RiseHomeSeconds;
     }
 
     private void ClearEngagementPose()
     {
+        _riseSeconds = 0f;
         _engageYaw = _engageLean = _engageYawTarget = _engageLeanTarget = 0f;
+        _engageOffset = _engageOffsetTarget = Vector3.Zero;
+        _inertia = _inertiaVelocity = Vector3.Zero;
+        _spinRemaining = 0f;
         _engagePosed = false;
     }
 
@@ -1305,7 +1474,7 @@ internal sealed class ContactActor
         _rig?.PlayOneShot(ContactAnimationPlan.BlockShed, ContactAnimationPlan.BlockShedShedSeconds, 0.08f);
         if (!ShowingRig)
         {
-            ApplyContactImpulse(escapeDirection, 2.4f);
+            ApplyContactImpulse(escapeDirection, 3f);
         }
     }
 
@@ -1460,8 +1629,11 @@ internal sealed class ContactActor
         }
 
         bool physics = _physicsTackle;
+        _laidOutAtWhistle = false;
         string rise = physics && _rig?.Ragdoll is { IsRagdollActive: true } ragdoll
             ? ContactAnimationPlan.Rise(ragdoll.HeldPose).Clip
+            : _rig is { } lying && ContactAnimationPlan.IsDive(lying.LastStartedClip) && lying.HasClip("DiveRecovery")
+                ? BallInLeftArm ? "DiveRecoveryLeft" : "DiveRecovery"
             : ContactAnimationPlan.GetUp;
         _downed = false;
         _finishingTackle = false;
@@ -1513,8 +1685,11 @@ internal sealed class ContactActor
 
         _wasWrapped = false;
         _stumbleLatch = false;
+        _linePose = null;
         _rig?.SetWrappingSustain(false);
         _rig?.SetState(null);
+        _rig?.Footwork?.Set(null);
+        _rig?.Layer?.Stop();
         if (_rig?.ActiveOneShot is { } clip &&
             (cancelReaction || clip is ContactAnimationPlan.BlockEngage or ContactAnimationPlan.CarryProtect))
         {
@@ -1791,19 +1966,33 @@ internal sealed class ContactActor
         {
             float yawTarget = falling ? 0f : _engageYawTarget;
             float leanTarget = falling ? 0f : _engageLeanTarget;
+            Vector3 offsetTarget = falling ? Vector3.Zero : _engageOffsetTarget;
             bool wasPosed = _engagePosed;
-            if (wasPosed || yawTarget != 0f || leanTarget != 0f)
+            if (wasPosed || yawTarget != 0f || leanTarget != 0f || offsetTarget != Vector3.Zero || _spinRemaining > 0f)
             {
-                float follow = 1f - Mathf.Exp(-12f * dt);
-                _engageYaw = Mathf.Lerp(_engageYaw, yawTarget, follow);
+                _riseSeconds = MathF.Max(0f, _riseSeconds - dt);
+                float follow = 1f - Mathf.Exp(-(_riseSeconds > 0f ? 3.2f : 12f) * dt);
+                _engageYaw = Mathf.LerpAngle(_engageYaw, yawTarget, follow);
                 _engageLean = Mathf.Lerp(_engageLean, leanTarget, follow);
-                _engagePosed = MathF.Abs(_engageYaw) > 0.002f || MathF.Abs(_engageLean) > 0.002f;
+                // Never faster than a man can be moved, so a new opponent does not yank him sideways.
+                _engageOffset = _engageOffset.MoveToward(_engageOffset.Lerp(offsetTarget, _engageOffsetSpeed > 1.6f ? 0.5f : follow), _engageOffsetSpeed * dt);
+                _spinRemaining = MathF.Max(0f, _spinRemaining - dt);
+                _inertiaVelocity += (-2f * InertiaRate * _inertiaVelocity - InertiaRate * InertiaRate * _inertia) * dt;
+                _inertia += _inertiaVelocity * dt;
+                if (_inertia.LengthSquared() + _inertiaVelocity.LengthSquared() < 1e-5f)
+                {
+                    _inertia = _inertiaVelocity = Vector3.Zero;
+                }
+
+                _engagePosed = _inertia != Vector3.Zero || _inertiaVelocity != Vector3.Zero || MathF.Abs(_engageYaw) > 0.002f || MathF.Abs(_engageLean) > 0.002f ||
+                    _engageOffset.LengthSquared() > 1e-6f || _spinRemaining > 0f;
             }
 
             if (_engagePosed || wasPosed || impacting)
             {
                 Transform3D engagement = _engagePosed
-                    ? new Transform3D(new Basis(Vector3.Up, _engageYaw) * new Basis(Vector3.Right, _engageLean), Vector3.Zero)
+                    ? new Transform3D(new Basis(Vector3.Up, _engageYaw + SpinYaw()) * new Basis(Vector3.Right, _engageLean),
+                        _root.Basis.Inverse() * (_engageOffset + _inertia))
                     : Transform3D.Identity;
                 _contactPivot.Transform = impact * engagement;
             }
@@ -1984,7 +2173,7 @@ internal sealed class ContactRig
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
         ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive, ContactAnimationPlan.CarrierSlideDown,
-        .. ContactAnimationPlan.StanceLoops, .. ContactAnimationPlan.TackleLoops
+        .. ContactAnimationPlan.StanceLoops, .. ContactAnimationPlan.TackleLoops, .. ContactAnimationPlan.LineLoops
     ];
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {
@@ -2036,11 +2225,15 @@ internal sealed class ContactRig
         _stancePhaseOffset = BodyPolishModifier.PhaseOffsetFor(playerId);
         BodyPolish = BodyPolishModifier.Attach(model, player, playerId);
         _locomotion = new LocomotionPlayback(model, player, clips, playerId);
+        Footwork = FootworkModifier.Attach(model, player);
+        Layer = ActionLayerModifier.Attach(model, player);
         Hands = PlayerHands.Attach(model, player);
         Ragdoll = TackleRagdollModifier.Attach(model);
         Source = source;
     }
 
+    public FootworkModifier? Footwork { get; }
+    public ActionLayerModifier? Layer { get; }
     public PlayerHands? Hands { get; }
     public Vector3? HoldTip { get; set; }
     public BodyPolishModifier? BodyPolish { get; }
@@ -2053,6 +2246,19 @@ internal sealed class ContactRig
     public bool HasActiveOneShot => _oneShot is not null;
     public bool HasClip(string clip) => _clips.ContainsKey(clip);
     public IReadOnlyCollection<string> Clips => _clips.Keys;
+
+    /// <summary>Plays the upper half of a clip over the running legs. False when the library has no such clip.</summary>
+    public bool PlayLayer(string clip, LayerMask mask, float seekSeconds = 0f, float blendIn = 0.1f, float blendOut = 0.16f,
+        float speed = 1f, float? end = null)
+    {
+        if (Layer is not { } layer || !_clips.TryGetValue(clip, out StringName? name) || _player.GetAnimation(name) is not { } animation)
+        {
+            return false;
+        }
+
+        layer.Play(clip, animation, mask, seekSeconds, blendIn, blendOut, speed, end);
+        return true;
+    }
 
     public bool TryGetChestAttachmentData(
         out Skeleton3D skeleton,
@@ -2532,6 +2738,8 @@ internal sealed class ContactRig
         _oneShotHoldRemainingSeconds = 0;
         _playing = null;
         _locomotion.ResetMotion();
+        Footwork?.Clear();
+        Layer?.Clear();
         Hands?.ResetAlignment();
         BodyPolish?.Reset();
         Ragdoll?.Deactivate();
@@ -2553,6 +2761,10 @@ internal sealed class ContactRig
     }
 
     public void SetVisualYawTarget(float radians) => _locomotion.SetVisualYawTarget(radians);
+
+    public bool LeftFootBack => _locomotion.LeftFootBack;
+
+    public void SetStride(string? role) => _locomotion.SetStyle(StrideStyle.For(role));
 
     /// <summary>Continues another rig's locomotion loop at its playback position (see ContactActor).</summary>
     public void ContinueFrom(ContactRig previous)
@@ -2625,6 +2837,16 @@ internal sealed class ContactRig
         }
     }
 
+    public void AdvanceClipsUndrawn(double seconds)
+    {
+        if (!InTackleContact)
+        {
+            _player.Advance(seconds);
+        }
+
+        Layer?._ProcessModificationWithDelta(seconds);
+    }
+
     public void PlayTackleClip(string clip, float seekSeconds, float blendSeconds, float speed, string fallback)
     {
         if (!_clips.TryGetValue(clip, out StringName? animation))
@@ -2642,6 +2864,7 @@ internal sealed class ContactRig
         _playing = clip;
         _oneShot = null;
         LastStartedClip = clip;
+        ClipTelemetry.Started(clip);
     }
 
     public void SetTackleClipSpeed(float speed) => _player.SpeedScale = speed;
@@ -2660,6 +2883,8 @@ internal sealed class ContactRig
     {
         _player.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
         _locomotion.ClearMotion();
+        Footwork?.Clear();
+        Layer?.Clear();
         BodyPolish?.ClearFocus();
         _oneShot = null;
         _oneShotExitSeconds = null;
@@ -2807,9 +3032,16 @@ internal sealed class ContactRig
     /// </summary>
     private bool ChainAfter(string finished)
     {
-        if (finished != ContactAnimationPlan.TackleDive)
+        if (finished != ContactAnimationPlan.TackleDive && !ContactAnimationPlan.EndsOnTheGround(finished))
         {
             return false;
+        }
+
+        if (_stateClip == ContactAnimationPlan.Grounded)
+        {
+            // Down where he landed, by the simulation's word or the whistle's.
+            PlayLoop(ContactAnimationPlan.Grounded, 0.14, playbackScale: 1f);
+            return true;
         }
 
         if (_tackleDiveSettleToGrounded)
@@ -2902,8 +3134,7 @@ internal sealed class ContactRig
 
         if (_stateClip is { } state)
         {
-            double stateBlend = state is ContactAnimationPlan.OffensiveLineStance or
-                ContactAnimationPlan.DefensiveLineStance or ContactAnimationPlan.CarryProtect
+            double stateBlend = ContactAnimationPlan.IsLineStance(state) || state is ContactAnimationPlan.CarryProtect
                 ? 0.18
                 : 0.15;
             PlayLoop(state, stateBlend, playbackScale: _stateSpeed);
@@ -2925,14 +3156,16 @@ internal sealed class ContactRig
         if (_playing != clip || !_player.IsPlaying())
         {
             _player.Play(animation, blend);
-            if (_stancePhaseOffset > 0f && clip is "Idle" or "PreSnap" or
+            if (_stancePhaseOffset > 0f && (clip is "Idle" or "PreSnap" or
                 ContactAnimationPlan.OffensiveLineStance or ContactAnimationPlan.DefensiveLineStance or
-                ContactAnimationPlan.BlockDrive or ContactAnimationPlan.BullRushDrive)
+                ContactAnimationPlan.BlockDrive or ContactAnimationPlan.BullRushDrive ||
+                ContactAnimationPlan.LineLoops.Contains(clip)))
             {
                 _player.Seek(_stancePhaseOffset * _player.CurrentAnimationLength, update: false);
             }
 
             _playing = clip;
+            ClipTelemetry.Started(clip);
         }
 
         _locomotion.ClearMotion();
@@ -2969,6 +3202,7 @@ internal sealed class ContactRig
         _player.SpeedScale = scale;
         _playing = clip;
         LastStartedClip = clip;
+        ClipTelemetry.Started(clip);
         BodyPolish?.SetClip(PolishClipName);
         if (isLoop)
         {

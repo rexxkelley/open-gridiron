@@ -73,6 +73,20 @@ internal sealed partial class TackleLab : Node3D
 
         string[] args = OS.GetCmdlineUserArgs();
         _overlay = ParseOverlay(Option(args, "--overlay"));
+        if (args.Contains("--motion-perf", StringComparer.Ordinal))
+        {
+            SetProcess(false);
+            _ = Perf(args);
+            return;
+        }
+
+        if (Option(args, "--motion-capture") is { } motionDirectory)
+        {
+            SetProcess(false);
+            CaptureMotion(args, motionDirectory);
+            return;
+        }
+
         if (Option(args, "--tackle-capture") is { } directory)
         {
             SetProcess(false);
@@ -122,8 +136,10 @@ internal sealed partial class TackleLab : Node3D
         AddChild(_stage);
         _previous = _current = tape.Initial;
         _step = 0;
-        _pending = 0;
-        _elapsed = 0;
+        // A tape that opens before the snap holds the stances long enough to see them.
+        double lead = tape.Initial.Tick.Value == 0 && tape.Scenario is null ? StanceSeconds : 0;
+        _pending = -lead * tape.Configuration.TickRateHz;
+        _elapsed = -lead;
         _released = false;
         _risen.Clear();
         _anchors.Clear();
@@ -150,6 +166,11 @@ internal sealed partial class TackleLab : Node3D
         }
 
         _view.UpdateMotion(Motions(tape.Initial, tape.Initial), paused: false, snap: true);
+        if (lead > 0)
+        {
+            _view.SettleStances();
+        }
+
         _focus = FocusPoint();
         if (_camera is not null)
         {
@@ -173,6 +194,17 @@ internal sealed partial class TackleLab : Node3D
     internal double RelativeSeconds => _elapsed - (_tape.AttemptStep + 1) * _tape.Configuration.StepSeconds;
 
     private bool Finished => _step >= _tape.Steps.Count;
+    internal int StepsPlayed => _step;
+
+    /// <summary>One frame for a run that only wants to know what is played, without waiting for the engine to draw it.</summary>
+    internal void AdvanceUndrawn()
+    {
+        Advance(1.0 / 60);
+        foreach (ContactActor actor in _view.Actors.Values)
+        {
+            actor.AdvanceClipsUndrawn(1.0 / 60);
+        }
+    }
 
     internal void Advance(double seconds)
     {
@@ -292,6 +324,8 @@ internal sealed partial class TackleLab : Node3D
             "side" => new Vector3(0.3f, 0.95f, 5.4f),
             "front" => new Vector3(5.2f, 1.2f, 1.1f),
             "rear" => new Vector3(-5.2f, 1.3f, -1.2f),
+            "pocket" => new Vector3(-8.6f, 3.6f, 0f),
+            "high" => new Vector3(-0.6f, 7.4f, 5.6f),
             _ => new Vector3(Mathf.Cos(_orbit) * 5.2f, 1.9f, Mathf.Sin(_orbit) * 5.2f)
         };
         camera.Fov = 34;

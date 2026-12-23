@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Globalization;
 using System.Numerics;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Contact;
@@ -110,6 +111,8 @@ internal sealed class TackleLabTape
 
     public required string Name { get; init; }
     public required MatchSnapshot Initial { get; init; }
+    /// <summary>How many ticks of the play were cut off before it.</summary>
+    public int FirstStep { get; init; }
     public required IReadOnlyList<StepResult> Steps { get; init; }
     public required SimulationConfiguration Configuration { get; init; }
     public required IReadOnlyDictionary<PlayerId, ContactPresentationProfile> Profiles { get; init; }
@@ -124,6 +127,21 @@ internal sealed class TackleLabTape
     public required int DownStep { get; init; }
     /// <summary>What a scripted tackle asked for; null for a real play, which leaves everything to the game.</summary>
     public TackleScenario? Scenario { get; init; }
+
+    /// <summary>The same men with something else to do.</summary>
+    public TackleLabTape With(IReadOnlyList<StepResult> steps) => new()
+    {
+        Name = Name,
+        Initial = Initial,
+        Steps = steps,
+        Configuration = Configuration,
+        Profiles = Profiles,
+        Physical = Physical,
+        Carrier = Carrier,
+        Tackler = Tackler,
+        AttemptStep = AttemptStep,
+        DownStep = DownStep
+    };
 
     public static TackleLabTape Script(TackleScenario scenario)
     {
@@ -415,7 +433,7 @@ internal sealed class TackleLabTape
     /// <summary>A real 11v11 rep, trimmed to begin a second before its last tackle attempt.</summary>
     public static TackleLabTape? Play(PlayDefinition offense, PlayDefinition defense, ulong seed)
     {
-        var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, true, null, false, -20f, 1, true);
+        var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, true, null, false, -20f, 1, true) { SkilledMovement = true };
         using MatchRunner runner = PlayDrill.Create(options);
         var snapshots = new List<MatchSnapshot> { runner.Snapshot };
         var steps = new List<StepResult>();
@@ -461,6 +479,7 @@ internal sealed class TackleLabTape
         {
             Name = FormattableString.Invariant($"play-{offense.Id}-{seed}"),
             Initial = snapshots[start],
+            FirstStep = start,
             Steps = trimmed,
             Configuration = runner.Configuration,
             Profiles = visuals.ToDictionary(static p => p.Key, static p => new ContactPresentationProfile(p.Value.RoleLabel,
@@ -473,9 +492,411 @@ internal sealed class TackleLabTape
         };
     }
 
+    /// <summary>
+    /// A real 11v11 rep around its first <paramref name="wanted"/> event (or the snap), told from the player the event
+    /// names and the man he is dealing with. Null when the rep has no such event.
+    /// </summary>
+    /// <summary>Changes of direction in degrees, a stop, or a held curve, looked for in the committed motion.</summary>
+    private static (float From, float To)? Movement(string wanted) => wanted switch
+    {
+        "Cut20" => (15f, 35f),
+        "Cut45" => (35f, 60f),
+        "Cut80" => (60f, 100f),
+        "Cut130" => (100f, 200f),
+        "Stop" => (-1f, -1f),
+        "Curve" => (-2f, -2f),
+        "Across" => (-3f, -3f),
+        "Back" => (-4f, -4f),
+        "HipTurn" => (-5f, -5f),
+        _ => null
+    };
+
+    private static (int Step, PlayerId Player)? Moment(List<MatchSnapshot> snapshots, (float From, float To) wanted, PlayerId? who)
+    {
+        (int Step, PlayerId Player, float Speed)? best = null;
+        for (int p = 0; p < snapshots[0].Players.Count; p++)
+        {
+            PlayerId id = snapshots[0].Players[p].PlayerId;
+            if (who is { } only && only != id)
+            {
+                continue;
+            }
+
+            int start = -1, quiet = 0;
+            float turned = 0f, entry = 0f, held = 0f;
+            for (int i = 1; i < snapshots.Count; i++)
+            {
+                Vector3 before = snapshots[i - 1].Players[p].VelocityMetersPerSecond, after = snapshots[i].Players[p].VelocityMetersPerSecond;
+                float speed = after.Length();
+                bool open = snapshots[i].Contact?.Players[p].Status == ContactStatus.Open;
+                float rate = speed > 1f && before.Length() > 1f && open ? (float)FieldCoordinates.NormalizeHeadingRadians(
+                    Math.Atan2(after.Y, after.X) - Math.Atan2(before.Y, before.X)) * 60f : 0f;
+                if (wanted.From == -1f)
+                {
+                    if (open && i > 40 && speed < 1.5f && snapshots[i - 40].Players[p].VelocityMetersPerSecond.Length() is var was and > 5f)
+                    {
+                        Keep(i - 30, was);
+                        break;
+                    }
+                }
+                else if (wanted.From == -2f)
+                {
+                    held = speed > 5f && MathF.Abs(rate) is > 0.5f and < 2.2f ? held + 1f : 0f;
+                    if (held > 36f)
+                    {
+                        Keep(i - 36, speed);
+                        break;
+                    }
+                }
+                else if (wanted.From <= -3f)
+                {
+                    double off = Math.Abs(FieldCoordinates.NormalizeHeadingRadians(
+                        Math.Atan2(after.Y, after.X) - snapshots[i].Players[p].HeadingRadians)) * 57.3;
+                    bool there = open && (wanted.From == -3f ? speed > 2.5f && off is > 55 and < 120 : speed > 1.6f && off > 130);
+                    if (wanted.From == -5f && !there && held > 8f && open && speed > 1.5f && off < 90)
+                    {
+                        Keep(i, 4f + speed);
+                        break;
+                    }
+
+                    // A change of facing passes through every angle; a turn is still a turn a moment later.
+                    held = there ? held + 1f : wanted.From == -5f && off > 60 ? held : 0f;
+                    if (wanted.From != -5f && held > 14f)
+                    {
+                        Keep(i - 8, 4f + speed);
+                        break;
+                    }
+                }
+                else if (MathF.Abs(rate) > 2.2f)
+                {
+                    (start, turned, entry) = start < 0 ? (i, 0f, before.Length()) : (start, turned, entry);
+                    turned += rate / 60f;
+                    quiet = 0;
+                }
+                else if (start >= 0 && ++quiet > 4)
+                {
+                    if (MathF.Abs(turned) * 57.3f >= wanted.From && MathF.Abs(turned) * 57.3f < wanted.To)
+                    {
+                        Keep(start, entry);
+                    }
+
+                    start = -1;
+                }
+
+                void Keep(int step, float at)
+                {
+                    if (at > (best?.Speed ?? 3f))
+                    {
+                        best = (Math.Min(step, snapshots.Count - 2), id, at);
+                    }
+                }
+            }
+        }
+
+        return best is { } found ? (found.Step, found.Player) : null;
+    }
+
+    public static TackleLabTape? Around(PlayDefinition offense, PlayDefinition defense, ulong seed, string wanted,
+        PlayerId? who = null, int? atStep = null, MovePress? press = null)
+    {
+        var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, press is null, null, false, press?.Line ?? -20f, 1, true) { SkilledMovement = true };
+        using MatchRunner runner = PlayDrill.Create(options);
+        var pad = new PlayController(runner);
+        var snapshots = new List<MatchSnapshot> { runner.Snapshot };
+        var steps = new List<StepResult>();
+        while (steps.Count < 900)
+        {
+            press?.Play(pad, runner.Snapshot, steps.Count, offense);
+            StepResult step = runner.AdvanceOneTick();
+            steps.Add(step);
+            snapshots.Add(step.Snapshot);
+            if (step.Snapshot.Contact?.Diagnostics?.RepState == ContactRepState.Ended)
+            {
+                break;
+            }
+        }
+
+        int at = 0;
+        PlayerId focus = who ?? new PlayerId(3);
+        if (wanted == nameof(ContactStatus.Floored))
+        {
+            // A status rather than an event: the block that puts a defender on his back.
+            int fallen = -1;
+            at = steps.FindIndex(step => (fallen = step.Snapshot.Contact!.Players.ToList()
+                .FindIndex(static player => player.Status == ContactStatus.Floored)) >= 0);
+            if (at < 0)
+            {
+                return null;
+            }
+
+            focus = steps[at].Snapshot.Contact!.Players[fallen].Player;
+        }
+        else if (wanted.StartsWith("Move:", StringComparison.Ordinal))
+        {
+            // Move:Juke, or Move:Truck:Broke for one that ended that way.
+            string[] parts = wanted.Split(':');
+            ContactActionKind move = Enum.Parse<ContactActionKind>(parts[1]);
+            CarrierMoveOutcome? ended = parts.Length > 2 ? Enum.Parse<CarrierMoveOutcome>(parts[2]) : null;
+            if (press is { PressedStep: < 0 })
+            {
+                return null;
+            }
+
+            at = steps.FindIndex(press?.PressedStep ?? 0, step => step.Snapshot.Contact?.CarrierMove is { } made && made.Move == move &&
+                made.StartedTick == step.Snapshot.Tick && (ended is null || steps.Any(later =>
+                    later.Snapshot.Contact?.CarrierMove is { } then && then.StartedTick == made.StartedTick && then.Outcome == ended)));
+            if (at < 0)
+            {
+                return null;
+            }
+
+            focus = steps[at].Snapshot.Contact!.CarrierMove!.Value.Carrier;
+        }
+        else if (Movement(wanted) is { } moves)
+        {
+            // Something he does with his feet rather than an event.
+            if (Moment(snapshots, moves, who) is not { } sighted)
+            {
+                return null;
+            }
+
+            (at, focus) = sighted;
+        }
+        else if (atStep is { } chosen)
+        {
+            at = Math.Min(chosen, steps.Count - 1);
+        }
+        else if (wanted != "Snap")
+        {
+            SimulationEventKind kind = Enum.Parse<SimulationEventKind>(wanted, ignoreCase: true);
+            at = steps.FindIndex(step => step.Events.Any(e => e.Kind == kind && (who is null || e.PlayerId == who)));
+            if (at < 0)
+            {
+                return null;
+            }
+
+            focus = steps[at].Events.First(e => e.Kind == kind && (who is null || e.PlayerId == who)).PlayerId;
+        }
+
+        MatchSnapshot moment = steps[at].Snapshot;
+        PlayerSnapshot self = moment.Players.First(p => p.PlayerId == focus);
+        // The man a carrier move turned out to be for.
+        PlayerId? met = wanted.StartsWith("Move:", StringComparison.Ordinal)
+            ? steps.Skip(at).Take(50).SelectMany(static step => step.Events)
+                .Where(static e => e.Kind == SimulationEventKind.TackleAttempted).Select(static e => (PlayerId?)e.PlayerId).FirstOrDefault()
+            : null;
+        PlayerId partner = met ?? Pairs(moment).Concat(Pairs(snapshots[at]))
+            .Where(pair => pair.Blocker == focus || pair.Defender == focus)
+            .Select(pair => pair.Blocker == focus ? pair.Defender : pair.Blocker)
+            .Concat(moment.Players.Where(p => p.TeamId != self.TeamId)
+                .OrderBy(p => Vector3.DistanceSquared(p.PositionMeters, self.PositionMeters)).Select(p => p.PlayerId))
+            .First();
+        int start = Math.Max(0, at - 45);
+        MatchSnapshot last = steps[^1].Snapshot;
+        List<StepResult> trimmed = steps.GetRange(start, steps.Count - start);
+        for (int i = 1; i <= HoldTicks; i++)
+        {
+            trimmed.Add(new StepResult(new MatchSnapshot(last.MatchId, new SimulationTick(last.Tick.Value + i), last.Players,
+                last.Passing, last.Contact, last.Intelligence), [], []));
+        }
+
+        IReadOnlyDictionary<PlayerId, PlayVisual> visuals = PlayVisuals.Build(options);
+        int down = steps.FindIndex(step => step.Events.Any(e =>
+            e.Kind is SimulationEventKind.CarrierDowned or SimulationEventKind.QuarterbackSacked));
+        return new TackleLabTape
+        {
+            Name = FormattableString.Invariant($"{wanted.Replace(':', '-')}-{offense.Id}-{seed}"),
+            Initial = snapshots[start],
+            FirstStep = start,
+            Steps = trimmed,
+            Configuration = runner.Configuration,
+            Profiles = visuals.ToDictionary(static p => p.Key, static p => new ContactPresentationProfile(p.Value.RoleLabel,
+                p.Value.Physical.HeightMeters, p.Value.CollisionRadiusMeters, p.Value.Physical.MassKilograms)),
+            Physical = visuals.ToDictionary(static p => p.Key, static p => p.Value.Physical),
+            Carrier = focus,
+            Tackler = partner,
+            AttemptStep = at - start,
+            DownStep = down < 0 ? -1 : down - start
+        };
+
+        static IReadOnlyList<EngagementSnapshot> Pairs(MatchSnapshot snapshot) => snapshot.Contact?.Engagements ?? [];
+    }
+
+    public TackleLabTape Named(string name) => new()
+    {
+        Name = name,
+        Initial = Initial,
+        Steps = Steps,
+        Configuration = Configuration,
+        Profiles = Profiles,
+        Physical = Physical,
+        Carrier = Carrier,
+        Tackler = Tackler,
+        AttemptStep = AttemptStep,
+        DownStep = DownStep
+    };
+
     private static double TurnToward(double from, double to, double limit)
     {
         double delta = FieldCoordinates.NormalizeHeadingRadians(to - from);
         return from + Math.Clamp(delta, -limit, limit);
+    }
+}
+
+/// <summary>
+/// A player pressing a move: on a real play the computer runs until the ball carrier is in the situation asked for, then
+/// the same typed commands a pad sends take over. <see cref="Moves"/> are pressed in turn, each as soon as it is offered.
+/// </summary>
+internal sealed class MovePress(IReadOnlyList<(ContactActionKind Kind, float Side)> moves)
+{
+    private const int HeldTicks = 45;
+    private int _next;
+    private PlayerId _carrier;
+    private MoveIntent _run;
+
+    public IReadOnlyList<(ContactActionKind Kind, float Side)> Moves => moves;
+    /// <summary>Line of scrimmage along the field; the goal line is at 45.7.</summary>
+    public float Line { get; init; } = -20f;
+    public (float From, float To) Seconds { get; init; } = (0.15f, 0.40f);
+    public (float From, float To) Speed { get; init; } = (0f, 12f);
+    /// <summary>Degrees from the way he runs to the man coming, on either side.</summary>
+    public (float From, float To) Bearing { get; init; } = (0f, 180f);
+    /// <summary>Metres still to go to the goal line.</summary>
+    public (float From, float To) Goal { get; init; } = (-1f, 200f);
+    /// <summary>Runs for the near front pylon instead of where the computer would take him.</summary>
+    public bool Corner { get; init; }
+    /// <summary>Metres to the nearer sideline.</summary>
+    public (float From, float To) Sideline { get; init; } = (-1f, 99f);
+    /// <summary>Waits until somebody has hold of him.</summary>
+    public bool Held { get; init; }
+    public int PressedStep { get; private set; } = -1;
+
+    public static MovePress? Parse(Func<string, string?> option)
+    {
+        if (option("--press") is not { } list)
+        {
+            return null;
+        }
+
+        (float, float) Range(string name, (float, float) otherwise) => option(name)?.Split('~') is [var a, var b]
+            ? (float.Parse(a, CultureInfo.InvariantCulture), float.Parse(b, CultureInfo.InvariantCulture)) : otherwise;
+        return new MovePress([.. list.Split(',').Select(static move => move.Split(':')).Select(static part =>
+            (Enum.Parse<ContactActionKind>(part[0]), part.Length > 1 ? float.Parse(part[1], CultureInfo.InvariantCulture) : 0f))])
+        {
+            Line = option("--line") is { } line ? float.Parse(line, CultureInfo.InvariantCulture) : -20f,
+            Seconds = Range("--within", (0.15f, 0.40f)),
+            Speed = Range("--speed", (0f, 12f)),
+            Bearing = Range("--bearing", (0f, 180f)),
+            Goal = Range("--goal", (-1f, 200f)),
+            Sideline = Range("--sideline", (-1f, 99f)),
+            Corner = option("--to") == "corner",
+            Held = option("--status") == "held"
+        };
+    }
+
+    /// <summary>The same situation, from the start, for the next play.</summary>
+    public MovePress Fresh() => new(moves) { Line = Line, Seconds = Seconds, Speed = Speed, Bearing = Bearing, Goal = Goal, Sideline = Sideline, Corner = Corner, Held = Held };
+
+    public void Play(PlayController pad, MatchSnapshot now, int step, PlayDefinition offense)
+    {
+        if (now.Passing?.Ball.Owner == PlayDrill.QuarterbackId && step < PlayDrill.ExchangeEndTick(offense) &&
+            PlayDrill.HandoffTarget(offense) is { } back)
+        {
+            // Nobody is throwing here: he gives it to the back as practice does for a player who touches nothing.
+            pad.Submit(PlayDrill.Controller, PlayDrill.QuarterbackId, default, BallIntent.Handoff(back));
+            return;
+        }
+
+        if (now.Contact?.CarrierMove is not { } state || now.Passing?.Ball is not { Phase: BallPhase.Possessed, Owner: { } owner })
+        {
+            return;
+        }
+
+        PlayerSnapshot self = now.Players[owner.Value - 1];
+        var velocity = new Vector2(self.VelocityMetersPerSecond.X, self.VelocityMetersPerSecond.Y);
+        if (PressedStep < 0)
+        {
+            if (!Offered(state.Available, moves[0].Kind) || state.Outcome == CarrierMoveOutcome.Active || !Suits(now, self, velocity))
+            {
+                if (Corner)
+                {
+                    FieldDimensions field = FieldDimensions.Reference;
+                    Vector2 way = Vector2.Normalize(new Vector2((float)field.GoalLineXMeters + 1f - self.PositionMeters.X,
+                        (self.PositionMeters.Y < 0f ? -1f : 1f) * ((float)field.SidelineYMeters - 1.2f) - self.PositionMeters.Y));
+                    pad.Submit(PlayDrill.Controller, owner, new MoveIntent(way.X, way.Y, true));
+                }
+
+                return;
+            }
+
+            (PressedStep, _carrier) = (step, owner);
+            Vector2 on = Vector2.Normalize(velocity);
+            _run = new MoveIntent(on.X, on.Y, true);
+        }
+
+        if (owner != _carrier || step - PressedStep > HeldTicks)
+        {
+            return;
+        }
+
+        ContactIntent action = default;
+        if (_next < moves.Count && Offered(state.Available, moves[_next].Kind))
+        {
+            action = Intent(moves[_next++]);
+        }
+
+        pad.Submit(PlayDrill.Controller, owner, _run, default, action);
+    }
+
+    private static bool Offered(CarrierMoveAvailability available, ContactActionKind kind) =>
+        (available & CarrierMoveInput.Flag(kind)) != 0;
+
+    private static ContactIntent Intent((ContactActionKind Kind, float Side) move) => move.Kind switch
+    {
+        ContactActionKind.Juke => ContactIntent.Juke(move.Side),
+        ContactActionKind.Spin => ContactIntent.Spin(move.Side),
+        ContactActionKind.StiffArm => ContactIntent.StiffArm(),
+        ContactActionKind.Truck => ContactIntent.Truck(),
+        ContactActionKind.Hurdle => ContactIntent.Hurdle(),
+        ContactActionKind.Slide => ContactIntent.Slide(),
+        _ => ContactIntent.Dive()
+    };
+
+    private bool Suits(MatchSnapshot now, PlayerSnapshot self, Vector2 velocity)
+    {
+        float speed = velocity.Length();
+        float toGo = (float)FieldDimensions.Reference.GoalLineXMeters - self.PositionMeters.X;
+        float wide = (float)FieldDimensions.Reference.SidelineYMeters - MathF.Abs(self.PositionMeters.Y);
+        if (wide < Sideline.From || wide > Sideline.To || speed < MathF.Max(1f, Speed.From) || speed > Speed.To || toGo < Goal.From || toGo > Goal.To)
+        {
+            return false;
+        }
+
+        if (Held || Seconds.To >= 9f)
+        {
+            return !Held || now.Contact!.Players[(int)self.PlayerId.Value - 1].Status == ContactStatus.Wrapped;
+        }
+
+        for (int i = 0; i < now.Players.Count; i++)
+        {
+            PlayerSnapshot other = now.Players[i];
+            if (other.TeamId == self.TeamId || now.Contact!.Players[i].Status is not (ContactStatus.Open or ContactStatus.Stumbled))
+            {
+                continue;
+            }
+
+            var gap = new Vector2(other.PositionMeters.X - self.PositionMeters.X, other.PositionMeters.Y - self.PositionMeters.Y);
+            float distance = gap.Length();
+            float closing = Vector2.Dot(velocity - new Vector2(other.VelocityMetersPerSecond.X, other.VelocityMetersPerSecond.Y), gap / distance);
+            float seconds = closing > 0.5f ? (distance - 0.85f) / closing : 9f;
+            double off = Math.Abs(FieldCoordinates.NormalizeHeadingRadians(
+                Math.Atan2(gap.Y, gap.X) - Math.Atan2(velocity.Y, velocity.X))) * 57.3;
+            if (seconds >= Seconds.From && seconds <= Seconds.To && off >= Bearing.From && off <= Bearing.To)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

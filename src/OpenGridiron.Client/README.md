@@ -16,6 +16,7 @@ $godot = 'C:/Program Files/Godot 4/Godot_v4.7.2-stable_mono_win64_console.exe'
 & $godot --headless --path src/OpenGridiron.Client -- --limb-check
 & $godot --headless --path src/OpenGridiron.Client -- --tackle-check
 & $godot --path src/OpenGridiron.Client -- --tackle-lab
+& $godot --headless --path src/OpenGridiron.Client --fixed-fps 60 --disable-vsync -- --tackle-lab --motion-perf
 & $godot --headless --path src/OpenGridiron.Client -- --presnap-check
 & $godot --headless --path src/OpenGridiron.Client -- --special-teams-check
 & $godot --headless --path src/OpenGridiron.Client -- --smoke-exit
@@ -71,7 +72,7 @@ and the ordered `SimulationEvent` stream. The client submits typed `MoveIntent`,
 
 The build stages `content/assets/export/m3/player-contact.glb` to
 `res://assets/m3/player-contact.glb`, like the M1 and M2 copies. Run Godot's import step after
-building so the contact rig and its sixteen clips register.
+building so the contact rig and its clips register.
 
 ```powershell
 dotnet build OpenGridiron.sln -c Debug
@@ -126,12 +127,10 @@ possessed ball and blocks otherwise.
 Clips are selected only after the authority commits the matching fact. Tackles, wraps, breaks and
 falls are one physical interaction that starts on `TackleAttempted`; see
 [M7 tackling](../../docs/milestones/M7-tackling.md) for the techniques, tuning and the
-`--tackle-lab` scene. None of it feeds back into the simulation. Event clips seek to the
-authored contact marker: `TackleWrap` 0.25 s, `TackleDive` 0.483 s, `BlockEngage` 0.25 s,
-`BullRush` 0.317 s, `BlockShed` 0.483 s, `CatchElevated` 0.483 s and `PassBreakup` 0.45 s.
-Sustained engagement clips replay while the engagement holds; their playback slows to 0.92/0.85
-when the committed leverage is neutral or against the player, within the asset package's
-suggested range.
+`--tackle-lab` scene. Line play, catches, cuts and ball-carrier moves are chosen as described in
+[M7 player motion](../../docs/milestones/M7-player-motion.md), with every clip and its trigger in the
+[animation inventory](../../docs/milestones/M7-animation-inventory.md). None of it feeds back into the
+simulation. The older clip in the last column plays when an asset lacks the newer ones.
 
 | Committed fact | Clip |
 |---|---|
@@ -141,15 +140,15 @@ suggested range.
 | `TackleBroken` | An escape matched to the tackle he beat, `BrokenTackle` as the fallback |
 | `CarrierDowned` | The live tackle becomes a paired finish and a physical fall, then the get-up that fits how he lies |
 | `ContactStatus.Downed` without a tackle | `FallForward`, then the `Grounded` loop; `GetUp` on a downed-to-standing transition |
-| Line-battle set, slow movement, no engagement | `OLStance` for blockers, `DLStance` for rushers |
-| `ContactEngaged` | `BlockEngage` for the blocker, `BullRush` for the defender |
-| Sustained engagement | `BlockDrive` for the blocker, `BullRush` for the defender |
-| `BlockShed` | `BlockShed` |
-| `CatchCompleted` or `Interception` | `CatchElevated` at the catch marker |
-| `PassDefended` | `PassBreakup` at the swat marker |
+| Line-battle set, slow movement, no engagement | A stance for the position and alignment, `OLStance` or `DLStance` as the fallback |
+| `ContactEngaged` | A punch for each man; `BlockEngage` and `BullRush` as the fallback |
+| Sustained engagement | A posture from assignment, technique, leverage and number of blockers, with hand fighting over it; `BlockDrive` and `BullRushDrive` as the fallback |
+| `BlockShed` | One of seven rush moves, and the blocker's reaction; `BlockShed` as the fallback |
+| `CatchCompleted` or `Interception` | A catch chosen from where the ball meets him, started before it arrives; `CatchElevated` as the fallback |
+| `PassDefended` | One of six breakups, `PassBreakup` as the fallback |
 | The client's own `ProtectBall` intent is active on the carrier | `CarryProtect` loop |
 
-The M3 GLB carries the sixteen priority clips but no locomotion; the client copies the staged
+The M3 GLB carries the contact and movement clips but no gaits; the client copies the staged
 M1 `Idle`, `Walk`, `Jog`, `Run`, `Sprint`, `StrafeLeft`, `StrafeRight`, `Backpedal`, `Brake`
 and cut clips onto the shared `PracticeHumanoid` skeleton. If the M3 or M1 rig is absent or
 invalid, the actor falls back to its capsule and `B` still switches every actor.
@@ -172,7 +171,7 @@ ordered events; it never recomputes an outcome.
 the bound carrier through movement and `ProtectBall`, verifies a terminal
 `PracticeRepEnded` or the bounded tick count, checks controller bindings and malformed contact
 command rejection, compares two identical transcripts tick by tick, and presents the selected
-drill's transcript through the production view. It verifies the sixteen clips, event-to-clip
+drill's transcript through the production view. It verifies the clip library, event-to-clip
 selection, collision-radius table, capsule toggle, cameras and debug pages. It prints
 `OPENGRIDIRON_CONTACT_CHECK_OK contact_rigs=<n> drills=4 asset=True` on success and exits
 nonzero on failure. The M3 GLB must be imported first; `<n>` is the number of M3 rigs in the
@@ -180,8 +179,8 @@ selected drill.
 
 ### Contact caveats
 
-- No foot IK. Crossfades can slide feet, especially between one-shot contact clips and
-  locomotion; the capsule remains the gameplay fallback.
+- Planted feet are held to the turf, but a foot can still slide in the hardest turns and under a
+  man who is being held. The capsule remains the gameplay fallback.
 - Paired contact is cosmetic. The clips contain no opponent and no root motion; the partner is
   placed by the committed snapshot and the event clip starts at its authored contact marker.
 - `TackleDive` returns to locomotion after its settle; it does not force a grounded tackler
@@ -418,6 +417,7 @@ rotating default.
 | Carrier spin | K | B |
 | Carrier stiff-arm | I | Y |
 | Carrier truck | U | Right stick flick up |
+| Carrier hurdle (needs a run at it) | H | A |
 | Carrier dive or reach | Y | X |
 | Quarterback give-up slide | N | Right stick flick down |
 | Strafe or backpedal while holding facing | Ctrl | L3 |
@@ -460,9 +460,10 @@ dive lunges about two meters and the carrier is down where he lands, unless the 
 first. The quarterback slide gives the quarterback up at once: he is down at the spot where the slide
 begins and the whistle stops further contact. Controller moves (B/X/Y and right-stick flicks) apply only when the
 carrier cannot throw a forward pass; in the pocket they stay receiver buttons and the pass-lead stick.
-Keyboard J/K/L/I share keys with the pass-lead nudge, which is read only at a throw release. Move cues reuse
-the existing contact clips (no move-specific animation is authored yet); the capsule fallback shows the
-lean and the authoritative path.
+Keyboard J/K/L/I share keys with the pass-lead nudge, which is read only at a throw release. Each
+move has several variants, picked from speed, distance and angle; the capsule fallback shows the lean and
+the authoritative path. A hurdle needs a run of 4 m/s and can clear a low or fallen tackler; an upright one
+usually catches the carrier in the air.
 Tab or D-pad up selects a defender before the snap and during live defense in practice or exhibition.
 The switch favors the runner's path or the projected catch point. A defender who gains possession
 takes control for the return. In practice, press O to change sides. Use `--auto-qb` for film mode.

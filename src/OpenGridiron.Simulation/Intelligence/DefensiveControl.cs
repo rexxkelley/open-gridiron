@@ -75,6 +75,7 @@ public static class DefensiveControl
             {
                 ContactStatus.Engaged => 2.5f,
                 ContactStatus.Stumbled => 3.0f,
+                ContactStatus.Floored => 12.0f,
                 _ => 0f
             };
             if (score < bestScore || (score == bestScore && player.PlayerId.Value < best?.Value))

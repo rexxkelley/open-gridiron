@@ -116,6 +116,7 @@ internal sealed partial class ContactView
 
         _contacts = new PlayerContactSnapshot[rosterSize];
         _engagements = new EngagementSnapshot?[rosterSize];
+        _lineMen = new LineMan[rosterSize];
         _rosterActors = new ContactActor?[rosterSize];
         _debugPositions = new Vector3[rosterSize];
         _formationSubjects = new Vector3[Math.Max(1, rosterSize)];
@@ -334,6 +335,7 @@ internal sealed partial class ContactView
         HideMatchupMarker();
         _ball.Reset();
         _turfSpray.Reset();
+        ResetLine();
         foreach (ContactActor actor in _actors.Values)
         {
             if (keepStandingAnimation && !actor.OnGround && !actor.InTackle)
@@ -426,7 +428,9 @@ internal sealed partial class ContactView
 
         _repEnded = _current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         SyncLiveTackle(_current.Passing?.Ball.Owner);
+        UpdateLine(result.Events);
         AnticipateCatch();
+        UpdateCatch(result.Events);
         ApplyContactStates(motions);
         foreach ((PlayerId id, PracticeMotion motion) in motions)
         {
@@ -435,6 +439,9 @@ internal sealed partial class ContactView
                 actor.UpdateMotion(motion, snap: false);
             }
         }
+
+        UpdateMove();
+        UpdateMovement(motions);
     }
 
     public void Present(MatchSnapshot previous, MatchSnapshot current, float alpha,
@@ -463,6 +470,7 @@ internal sealed partial class ContactView
         }
 
         _repEnded = current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
+        _presentAlpha = alpha;
         ApplyPoses(previous, current, alpha);
         SetPaused(paused);
 
@@ -471,6 +479,7 @@ internal sealed partial class ContactView
             _ball.SetSnap();
         }
 
+        PlaceCatchPoint();
         (PlayerId Giver, PlayerId Receiver, float Intensity)? activeHandoff = PresentHandoffHands();
         ContactActor? owner = current.Passing?.Ball.Owner is { } ownerId ? ActorFor(ownerId) : null;
         _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, 1.0 / _tickRate,
@@ -632,6 +641,7 @@ internal sealed partial class ContactView
         _repEnded = current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         IndexContactStates();
         SyncLiveTackle(carrier);
+        UpdateLine([]);
         ApplyContactStates(motions, carrier);
         if (carrier is { } runner && current.Contact?.Diagnostics is { LastTackler: { } tackler } contact)
         {
@@ -679,6 +689,7 @@ internal sealed partial class ContactView
         if (!paused)
         {
             AdvanceTackle(elapsed);
+            AdvanceFloored(elapsed);
             TrackPosesNearCarrier();
             _turfSpray.Advance(elapsed);
             if (_handoffFollowThrough is { } follow)
@@ -928,7 +939,8 @@ internal sealed partial class ContactView
 
                 break;
             case SimulationEventKind.TackleAttempted:
-                if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? tackler))
+                if (!MoveAnswers(simulationEvent.PlayerId, snapshot) &&
+                    _actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? tackler))
                 {
                     PlayerId? tackleCarrier = snapshot.Passing?.Ball.Owner ?? _lastReleasedOwner;
                     bool dive = ContactAnimationPlan.UseDiveTackle(snapshot, simulationEvent.PlayerId,
@@ -960,6 +972,12 @@ internal sealed partial class ContactView
 
                 break;
             case SimulationEventKind.TackleBroken:
+                if (_act is { Outcome: CarrierMoveOutcome.Broke } won && won.ResolvedTick == simulationEvent.Tick.Value &&
+                    won.Actor.PlayerId == simulationEvent.PlayerId)
+                {
+                    break;
+                }
+
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? carrier))
                 {
                     bool completedPowerMove = snapshot.Contact?.CarrierMove is
@@ -985,12 +1003,16 @@ internal sealed partial class ContactView
                     snapshot.Contact?.CarrierMove is { } started && started.Carrier == simulationEvent.PlayerId &&
                     started.StartedTick == simulationEvent.Tick)
                 {
-                    mover.PlayCarrierMove(started.Move, started.Side, CutDirection(simulationEvent.PlayerId, started.Side));
+                    StartMove(mover, started);
                 }
 
                 break;
             case SimulationEventKind.CarrierMoveFailed:
-                ActorFor(simulationEvent.PlayerId)?.PlayTackleRecoil();
+                if (_act?.Actor.PlayerId != simulationEvent.PlayerId && ActorFor(simulationEvent.PlayerId) is { InTackle: false } beaten)
+                {
+                    beaten.PlayTackleRecoil();
+                }
+
                 break;
             case SimulationEventKind.CarrierGaveUp:
                 // A dive or slide has no tackler. Let the authored landing finish at the committed spot.
@@ -1031,25 +1053,17 @@ internal sealed partial class ContactView
                     _handoffCompletedThisRep = true;
                     break;
                 }
-            case SimulationEventKind.ContactEngaged:
-                ActorFor(simulationEvent.PlayerId)?.PlayBlockEngage();
-                int blocker = RosterIndex(simulationEvent.PlayerId);
-                if (blocker >= 0 && _engagements[blocker] is { } pair && pair.Blocker == simulationEvent.PlayerId)
-                {
-                    ActorFor(pair.Defender)?.PlayBullRush();
-                }
-
-                break;
-            case SimulationEventKind.BlockShed:
-                PresentBlockShed(simulationEvent.PlayerId);
-                break;
             case SimulationEventKind.CatchCompleted:
             case SimulationEventKind.Interception:
             case SimulationEventKind.PassDefended:
                 if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? contestActor) &&
                     ContactAnimationPlan.ContestClip(simulationEvent.Kind) is { } contestClip)
                 {
-                    if (contestClip == ContactAnimationPlan.CatchElevated)
+                    if (_playMode && contestActor.HasReceivingClips)
+                    {
+                        // UpdateCatch reads the same events once the whole tick is known.
+                    }
+                    else if (contestClip == ContactAnimationPlan.CatchElevated)
                     {
                         if (_playMode && _previous.Passing is { } pass)
                         {
@@ -1079,7 +1093,8 @@ internal sealed partial class ContactView
     /// </summary>
     private void AnticipateCatch()
     {
-        if (_current.Passing is not { Ball.Phase: BallPhase.InFlight, Diagnostics.Target: { } target } passing ||
+        if (_playMode && _rosterActors.Any(static actor => actor?.HasReceivingClips == true) ||
+            _current.Passing is not { Ball.Phase: BallPhase.InFlight, Diagnostics.Target: { } target } passing ||
             _anticipatedCatch == (passing.PhaseStartedTick.Value, target) ||
             ActorFor(target) is not { } receiver || PoseFor(_current, target) is not { } pose)
         {
@@ -1362,52 +1377,6 @@ internal sealed partial class ContactView
         return nearest;
     }
 
-    private void PresentBlockShed(PlayerId defender)
-    {
-        if (ActorFor(defender) is not { } shedder)
-        {
-            return;
-        }
-
-        // The event names the shedder. Recover the released blocker from the prior commit only
-        // when exactly one of the shedder's previous matchups ended.
-        PlayerId? released = null;
-        IReadOnlyList<EngagementSnapshot> active = _current.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>();
-        foreach (EngagementSnapshot pair in _previous.Contact?.Engagements ?? Array.Empty<EngagementSnapshot>())
-        {
-            if (pair.Defender != defender ||
-                active.Any(retained => retained.Blocker == pair.Blocker && retained.Defender == defender))
-            {
-                continue;
-            }
-
-            if (released is not null)
-            {
-                released = null;
-                break;
-            }
-
-            released = pair.Blocker;
-        }
-
-        if (released is { } blocker && PoseFor(_previous, blocker) is { } priorBlocker &&
-            PoseFor(_previous, defender) is { } priorDefender)
-        {
-            Vector3 towardDefender = PracticeField.Point(priorDefender.PositionMeters - priorBlocker.PositionMeters);
-            shedder.PlayBlockShed(towardDefender);
-            int blockerIndex = RosterIndex(blocker);
-            if (blockerIndex >= 0 && _engagements[blockerIndex] is null &&
-                ContactStatusFor(blocker) is ContactStatus.Open or ContactStatus.Stumbled)
-            {
-                ActorFor(blocker)?.PlayBeatenBlock(towardDefender);
-            }
-        }
-        else
-        {
-            shedder.PlayBlockShed();
-        }
-    }
-
     private void PresentMatchupMarker(PlayerId? drivenPlayer)
     {
         int index = drivenPlayer is { } id ? RosterIndex(id) : -1;
@@ -1466,7 +1435,8 @@ internal sealed partial class ContactView
                 continue;
             }
 
-            actor.SetEngagementPose(0f, 0f);
+            Vector3 heldOff = HeldOff(actor);
+            actor.SetEngagementPose(0f, 0f, heldOff, heldOff == Vector3.Zero ? 1.6f : 4.5f);
             PlayerHands? hands = actor.Hands;
             if (actor.InTackle)
             {
@@ -1515,25 +1485,20 @@ internal sealed partial class ContactView
                 continue;
             }
 
-            actor.SetVisualYawTarget(0f);
-            if (_repEnded || status != ContactStatus.Engaged || _engagements[index] is not { } pair ||
-                ActorFor(pair.Blocker == actor.PlayerId ? pair.Defender : pair.Blocker) is not { } opponent)
+            if (PresentMove(actor))
             {
-                hands?.SetContact(null, ContactGrip.None);
                 continue;
             }
 
-            float lean = MatchupAdvantage(pair, actor.PlayerId) switch
+            if (PresentCatch(actor))
             {
-                > 0 => 0.13f,
-                < 0 => 0.025f,
-                _ => 0.075f
-            };
-            float yaw = VisualYawOffsetToward(actor, opponent.Root.GlobalPosition, 0.80f);
-            actor.SetEngagementPose(yaw, lean);
-            bool blocking = actor.PlayingClip is ContactAnimationPlan.BlockEngage or ContactAnimationPlan.BlockDrive or
-                ContactAnimationPlan.BullRush or ContactAnimationPlan.BullRushDrive;
-            hands?.SetContact(blocking ? opponent : null, blocking ? ContactGrip.Block : ContactGrip.None);
+                hands?.SetContact(null, ContactGrip.None);
+            }
+            else if (!PresentLineman(actor, index))
+            {
+                actor.SetVisualYawTarget(0f);
+                hands?.SetContact(null, ContactGrip.None);
+            }
         }
     }
 
@@ -1549,7 +1514,8 @@ internal sealed partial class ContactView
                 continue;
             }
 
-            float brace = _brace[index];
+            // A man in the middle of a move is using the arm he would brace with.
+            float brace = Acting(actor) ? 0f : _brace[index];
             bool runs = ballOwner == actor.PlayerId;
             polish.SetBrace(brace, hands: !runs);
             if (actor.Hands is { } hands)
@@ -1608,7 +1574,16 @@ internal sealed partial class ContactView
 
             polish.SetUpperBodyFocus(null, 0f, 0f, 0f);
 
-            // 5. General athletic awareness: ball carrier scans movement lane; others track the football.
+            // 5. A man in a block watches the man, not the ball.
+            if (FightOf(actor.PlayerId) is { } fight &&
+                ActorFor(fight.Blocker == actor.PlayerId ? fight.Defender : fight.Blocker) is { } foe)
+            {
+                polish.SetHeadLookTarget(foe.BodyPosition + Vector3.Up * (foe.Height * 0.72f),
+                    fight.Blocker == actor.PlayerId ? 0.8f : 0.45f);
+                continue;
+            }
+
+            // 6. General athletic awareness: ball carrier scans movement lane; others track the football.
             if (ballOwner == actor.PlayerId)
             {
                 PlayerSnapshot? pose = PoseFor(_current, actor.PlayerId);
@@ -1672,6 +1647,11 @@ internal sealed partial class ContactView
         bool linedUp = _playMode && (_current.Tick.Value == 0 || _setOnMarks?.Contains(id) == true);
         bool isOl = (linedUp && _offensiveLine.Contains(id)) || ContactRoles.IsLineBattleBlocker(_options, id);
         bool isDl = (linedUp && _defensiveLine.Contains(id)) || ContactRoles.IsLineBattleRusher(_options, id);
+        if (linedUp && (isOl || isDl))
+        {
+            actor.LineStance = StanceFor(actor);
+        }
+
         actor.ApplyState(contact, protect, isCarrier, engagement, isOl, isDl, speed,
             preSnapReady: linedUp && !isOl && !isDl);
     }

@@ -13,7 +13,8 @@ public enum PassStyle { Touch, Bullet, Lob }
 public enum RouteKind { Slant, Streak, Curl, Out, Dig, Post, Corner, Flat, Drag }
 public enum PassOutcome { None, Caught, Dropped, Incomplete, OutOfBounds, MissedSnap }
 public enum CatchReason { None, OutsideReach, BelowReach, AboveReach, TooFast, PoorAlignment, SkillError, NoOpportunity, Underthrown, Overthrown }
-public enum CatchKind { None, Standing, Running, OverShoulder, High, Low }
+/// <remarks>Diving is a lay-out for a ball past the receiver's running reach; he is on the ground with it.</remarks>
+public enum CatchKind { None, Standing, Running, OverShoulder, High, Low, Diving }
 
 /// <summary>One ball action accompanies the player's optional movement for this tick.</summary>
 public readonly record struct BallIntent(
