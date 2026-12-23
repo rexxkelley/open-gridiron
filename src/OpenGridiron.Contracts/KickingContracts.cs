@@ -44,6 +44,43 @@ public sealed record KickOutcomeSnapshot(
     float HangTimeSeconds, Vector3 LandingSpotMeters, float? GoalpostCrossingYMeters, float? GoalpostCrossingZMeters,
     KickResultKind ResultKind, float ReturnYards, float FinalSpotXMeters);
 
+/// <summary>What the man under a kick means to do about it.</summary>
+public enum KickFieldingPlan
+{
+    /// <summary>Get under it and take it.</summary>
+    Field,
+
+    /// <summary>He has signaled: he takes it where he stands.</summary>
+    FairCatch,
+
+    /// <summary>He wants nothing to do with it, and gets out of its way.</summary>
+    LetGo,
+
+    /// <summary>It is on the ground and he is going to get it.</summary>
+    PickUp
+}
+
+/// <summary>
+/// The returner and a kick nobody has yet. <see cref="SpotMeters"/> and <see cref="TicksToBall"/> say where and when the
+/// ball will be at hand height for him; once it is on the ground they are where it is now.
+/// </summary>
+/// <param name="SignalTick">When he put his hand up for a fair catch.</param>
+/// <param name="MuffedBy">Who last had it in his hands and lost it.</param>
+/// <param name="MuffedTick">When he did.</param>
+public sealed record KickFieldingSnapshot(PlayerId Returner, KickFieldingPlan Plan, Vector3 SpotMeters, int TicksToBall,
+    SimulationTick? SignalTick = null, PlayerId? MuffedBy = null, SimulationTick? MuffedTick = null);
+
+/// <summary>The kicking team's own business, decided before anybody moves. Ticks count from live setup.</summary>
+/// <param name="StrikeTick">When the foot meets the ball.</param>
+/// <param name="SnapTicks">When the long snap is in the hands it is for; 0 off a tee.</param>
+/// <param name="DropTick">When a punter lets go of the ball; 0 for any other kick.</param>
+/// <param name="BlockedBy">Who got a hand on it.</param>
+public sealed record KickOperationSnapshot(KickIntent Intent, PlayerId Kicker, int StrikeTick, int SnapTicks = 0,
+    int DropTick = 0, PlayerId? Snapper = null, PlayerId? Holder = null, SnapKind Snap = SnapKind.Clean,
+    bool LeftFooted = false, PlayerId? BlockedBy = null);
+
+public readonly record struct KickJumpSnapshot(PlayerId Player, SimulationTick LeftGround);
+
 /// <summary>Live phase of a kick. Pre-snap alignment stays in the normal presentation phase.</summary>
 public enum KickLivePhase
 {
@@ -89,6 +126,21 @@ public sealed record KickLiveSnapshot(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReturnVariant? ReturnCall { get; init; }
 
+    /// <summary>The returner's plan while the ball is his to field. Null on a kick without one.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public KickFieldingSnapshot? Fielding { get; init; }
+
+    /// <summary>Who snaps, holds and kicks, and when. Null from producers without a real operation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public KickOperationSnapshot? Operation { get; init; }
+
+    /// <summary>The rushers in the air for a block, with the tick each left his feet. Null when nobody is.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<KickJumpSnapshot>? Jumps { get; init; }
+
     public void Validate()
     {
         ArgumentNullException.ThrowIfNull(Players);
@@ -105,6 +157,19 @@ public sealed record KickLiveSnapshot(
         if (Ball.Carrier is { } carrier && !Players.Players.Any(player => player.EntityId == carrier))
         {
             throw new ArgumentException("The ball carrier must belong to the committed roster.", nameof(Ball));
+        }
+
+        if (Fielding is { } fielding && (!Enum.IsDefined(fielding.Plan) || !float.IsFinite(fielding.SpotMeters.LengthSquared()) ||
+            fielding.TicksToBall < 0 || !Players.Players.Any(player => player.PlayerId == fielding.Returner)))
+        {
+            throw new ArgumentException("The fielding plan must name a committed player and a finite spot.", nameof(Fielding));
+        }
+
+        if (Operation is { } operation && (!operation.Intent.IsValid() || !Enum.IsDefined(operation.Snap) ||
+            operation.SnapTicks < 0 || operation.DropTick < 0 || operation.StrikeTick < Math.Max(operation.SnapTicks, operation.DropTick) ||
+            !Players.Players.Any(player => player.PlayerId == operation.Kicker)))
+        {
+            throw new ArgumentException("The kicking operation must name a committed kicker and keep its order.", nameof(Operation));
         }
 
         if (ControlledPlayer is { } controlled && !Players.Players.Any(player => player.EntityId == controlled))

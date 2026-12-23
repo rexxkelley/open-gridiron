@@ -704,10 +704,22 @@ internal static class OffenseCoordination
     }
 
     internal static bool IsExchangeOpen(PlayDefinition offense, long tick) =>
-        tick >= (offense.Shotgun ? 12 : 23) && tick <= ExchangeEnd(offense);
+        tick >= offense.Concept switch
+        {
+            PlayConcept.Toss => 21,
+            PlayConcept.Draw => BallExchange.DrawSellTicks,
+            PlayConcept.SpeedOption => 20,
+            _ => offense.Shotgun ? 12 : 23
+        } && tick <= ExchangeEnd(offense);
 
-    internal static int ExchangeEnd(PlayDefinition offense) =>
-        offense.Shotgun ? 48 : HandoffSlot(offense) > 1 ? 78 : 58;
+    internal static int ExchangeEnd(PlayDefinition offense) => offense.Concept switch
+    {
+        PlayConcept.Toss => 60,
+        PlayConcept.Draw => 78,
+        PlayConcept.SpeedOption => 130,
+        PlayConcept.ReadOption => 56,
+        _ => offense.Shotgun ? HandoffSlot(offense) > 1 ? 60 : 48 : HandoffSlot(offense) > 1 ? 78 : 58
+    };
 
     internal const float HandoffReachMeters = 1.45f;
 

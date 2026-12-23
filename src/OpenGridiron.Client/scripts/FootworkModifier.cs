@@ -17,10 +17,21 @@ namespace OpenGridiron.Client;
 /// <param name="Slack">How far a planted foot may be out of place before it steps.</param>
 /// <param name="ToeOut">Turn-out of each foot, radians.</param>
 /// <param name="HipDrop">Extra sink of the hips.</param>
+/// <param name="Yaw">The way the base is turned from the way the skeleton faces, radians to his left: a passer stands side on.</param>
 internal readonly record struct FootworkStyle(
     float Width, float Stagger, float Behind, float StepSeconds, float Lift, float ChopSeconds, float Slack,
-    float ToeOut = 0.18f, float HipDrop = 0f)
+    float ToeOut = 0.18f, float HipDrop = 0f, float Yaw = 0f)
 {
+    /// <summary>Side on to the line with the weight on the balls of the feet, never quite still.</summary>
+    public static FootworkStyle Passer(bool left) =>
+        new(0.47f, left ? -0.058f : 0.058f, 0f, 0.17f, 0.045f, 0.30f, 0.11f, 0.10f, 0f, left ? 1.117f : -1.117f);
+
+    /// <summary>Under a kick: a wide, easy base, small quick corrections, never quite still.</summary>
+    public static readonly FootworkStyle Fielder = new(0.46f, 0.08f, 0f, 0.17f, 0.05f, 0.34f, 0.10f, 0.16f, 0.02f);
+
+    /// <summary>Square to the snap, going back with it.</summary>
+    public static readonly FootworkStyle Gather = new(0.42f, -0.12f, 0f, 0.18f, 0.045f, 0f, 0.12f, 0.12f);
+
     /// <summary>Short, powerful steps under a man moving another man.</summary>
     public static readonly FootworkStyle Drive = new(0.40f, 0.10f, 0.20f, 0.17f, 0.085f, 0.05f, 0.09f, 0.22f, 0.02f);
 
@@ -174,7 +185,7 @@ internal sealed partial class FootworkModifier : SkeletonModifier3D
         Transform3D local = world.AffineInverse();
         float scale = world.Basis.Y.Length();
         float floor = _actor.GlobalPosition.Y;
-        Vector3 ahead = Level(world.Basis.Z);
+        Vector3 ahead = Level(world.Basis.Z).Rotated(Vector3.Up, _style.Yaw);
         var side = new Vector3(ahead.Z, 0f, -ahead.X);
         float yaw = Mathf.Atan2(ahead.X, ahead.Z);
         Vector3 root = Level2(world.Origin, floor);
@@ -321,7 +332,7 @@ internal sealed partial class FootworkModifier : SkeletonModifier3D
         Quaternion pose = animated.Basis.GetRotationQuaternion().Slerp(drawn.Basis.GetRotationQuaternion(), _weight);
         // Knees go over the toes and a little outside them.
         Vector3 toe = (new Basis(pose) * foot.Rest.Inverse()).Z;
-        Vector3 pole = (toe with { Y = 0f }).Normalized() + Vector3.Right * (foot.Sign * 0.16f);
+        Vector3 pole = (toe with { Y = 0f }).Normalized() + Vector3.Right.Rotated(Vector3.Up, _style.Yaw) * (foot.Sign * 0.16f);
         foot.Chain.Solve(_skeleton, new Transform3D(new Basis(pose), _skeleton.GetBoneGlobalPose(foot.Chain.End).Origin),
             target, preserveEndOrientation: true, pole: pole);
     }

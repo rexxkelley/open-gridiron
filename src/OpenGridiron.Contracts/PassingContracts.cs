@@ -7,8 +7,11 @@ namespace OpenGridiron.Contracts;
 public readonly record struct FootballId(int Value);
 
 public enum BallPhase { Dead, Ready, Snapping, Possessed, Preparing, InFlight, Loose, Grounded }
-public enum BallActionKind { None, Snap, Pass, Catch, Handoff }
+/// <remarks>PumpFake shows a throw and keeps the ball; only a play with <see cref="PlayOptions.SkilledMovement"/> has it.</remarks>
+public enum BallActionKind { None, Snap, Pass, Catch, Handoff, PumpFake }
 public enum SnapStyle { Shotgun, UnderCenter }
+/// <summary>Where a snap comes back to the quarterback, left and right as he sees it.</summary>
+public enum SnapKind { Clean, High, Low, WideLeft, WideRight, Bobble }
 public enum PassStyle { Touch, Bullet, Lob }
 public enum RouteKind { Slant, Streak, Curl, Out, Dig, Post, Corner, Flat, Drag }
 public enum PassOutcome { None, Caught, Dropped, Incomplete, OutOfBounds, MissedSnap }
@@ -24,12 +27,14 @@ public readonly record struct BallIntent(
     public static BallIntent Snap => new(BallActionKind.Snap);
     public static BallIntent Catch => new(BallActionKind.Catch);
     public static BallIntent Handoff(PlayerId receiver) => new(BallActionKind.Handoff, receiver);
+    public static BallIntent PumpFake => new(BallActionKind.PumpFake);
 
     internal bool IsCanonical() => Kind switch
     {
         BallActionKind.None => this == default,
         BallActionKind.Snap => this == Snap,
         BallActionKind.Catch => this == Catch,
+        BallActionKind.PumpFake => this == PumpFake,
         BallActionKind.Handoff => Receiver is { Value: > 0 } && Style == PassStyle.Touch &&
             PlacementMeters == default && !TargetMeters.HasValue && VelocityPreference == 0,
         BallActionKind.Pass => Enum.IsDefined(Style) &&

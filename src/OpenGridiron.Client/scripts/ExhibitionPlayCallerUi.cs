@@ -5,6 +5,7 @@ using System.Globalization;
 using Godot;
 using OpenGridiron.Contracts;
 using OpenGridiron.Simulation.Exhibition;
+using OpenGridiron.Simulation.Intelligence;
 using OpenGridiron.Simulation.Stats;
 using OpenGridiron.Simulation.Strategy;
 using OpenGridiron.Simulation.Teams;
@@ -1302,9 +1303,9 @@ public sealed partial class ExhibitionPlayCallerUi : CanvasLayer
             string controls = keepAdjustmentFocus
                 ? "Arrows/D-pad: Move · Enter/A: Apply · F/Y: Exit"
                 : "Hold Z/LT: Art · F/Y: Adjust";
-            if (play?.Concept == PlayConcept.RunPassOption)
+            if (play is not null && BallExchange.IsOption(play))
             {
-                adjustment += " · Space/A after snap: Give";
+                adjustment += play.Concept == PlayConcept.SpeedOption ? " · Space/A after snap: Pitch" : " · Space/A after snap: Give";
             }
             _preSnapTitle.Text = $"{callingTeam.Abbreviation} PRE-SNAP{adjustment}";
             _preSnapPlayLabel.Text = playName;

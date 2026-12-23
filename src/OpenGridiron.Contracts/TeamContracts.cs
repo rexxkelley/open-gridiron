@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace OpenGridiron.Contracts;
 
@@ -25,6 +26,14 @@ public sealed record RosterPlayerDefinition(
     QuarterbackAttributes Quarterback, PlayerIntelligenceProfile Intelligence, int DepthOrder,
     KickerAttributes? Kicker = null)
 {
+    /// <summary>He throws with his left. Optional in team documents and left out of them when false; it changes how he is drawn, not how well he throws.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LeftHanded { get; init; }
+
+    /// <summary>He kicks with his left. Optional, like <see cref="LeftHanded"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LeftFooted { get; init; }
+
     public void Validate()
     {
         if (PlayerId.Value <= 0 || !ExhibitionValidation.IsLabel(Name) || JerseyNumber is < 0 or > 99 ||

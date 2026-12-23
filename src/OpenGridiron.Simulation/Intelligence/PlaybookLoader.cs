@@ -242,7 +242,7 @@ public static class PlaybookLoader
 
         if (concept == PlayConcept.PlayAction && kind != PlayKind.Pass ||
             concept == PlayConcept.Bootleg && kind != PlayKind.Pass ||
-            concept == PlayConcept.RunPassOption && kind != PlayKind.Run)
+            PlayConceptKind(concept) == PlayKind.Run && kind != PlayKind.Run)
         {
             throw Error(
                 $"Playbook: concept '{concept}' requires the {PlayConceptKind(concept)} play kind.");
@@ -322,7 +322,8 @@ public static class PlaybookLoader
     }
 
     private static PlayKind PlayConceptKind(PlayConcept concept) =>
-        concept == PlayConcept.RunPassOption ? PlayKind.Run : PlayKind.Pass;
+        concept is PlayConcept.RunPassOption or PlayConcept.Toss or PlayConcept.Draw or PlayConcept.ReadOption or
+            PlayConcept.SpeedOption ? PlayKind.Run : PlayKind.Pass;
 
     private static List<PlaySlot> ParseSlots(JsonElement element, out HashSet<int> slotIndices)
     {

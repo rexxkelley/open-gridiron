@@ -109,9 +109,11 @@ public sealed partial class LiveKickPlay
         kickingUsed[kicker] = true;
         // The right-footed kicker starts back and to the left of the spot and plants on its left. Lateral is
         // measured toward the kicker's left, so it mirrors with the kicking direction.
-        _placeKickerStart = new Vector2(hold - sign * 2.6f, 1.75f);
-        _placeKickerPlant = new Vector2(hold - sign * 0.45f, sign * 0.40f);
-        AddActor(actors, kicking, kickingTeam: true, LiveRole.PlaceKicker, kicker, _placeKickerStart, 1.75f);
+        // A left-footed one does all of it from the other side.
+        float left = Skilled ? FromLeft(kicking.Roster[kicker]) : 1f;
+        _placeKickerStart = new Vector2(hold - sign * 2.6f, 1.75f * left);
+        _placeKickerPlant = new Vector2(hold - sign * 0.45f, sign * 0.40f * left);
+        AddActor(actors, kicking, kickingTeam: true, LiveRole.PlaceKicker, kicker, _placeKickerStart, 1.75f * left);
 
         int holder = RosterIndex(kicking, DepthChartResolver.SelectPunterPlayer(kicking).PlayerId.Value);
         if (kickingUsed[holder])
@@ -121,7 +123,7 @@ public sealed partial class LiveKickPlay
 
         kickingUsed[holder] = true;
         AddActor(actors, kicking, kickingTeam: true, LiveRole.PlaceHolder, holder,
-            new Vector2(hold - sign * 0.15f, -0.70f), -0.70f);
+            new Vector2(hold - sign * 0.15f, -0.70f * left), -0.70f * left);
 
         int snapper = Best(kicking, kickingUsed, ProtectionScore);
         AddActor(actors, kicking, kickingTeam: true, LiveRole.PlaceSnapper, snapper,
@@ -265,7 +267,7 @@ public sealed partial class LiveKickPlay
     {
         RosterPlayerDefinition kicker = _start.KickingTeamDefinition.Roster[
             FindRosterPlayer(_start.KickingTeamDefinition, _actors[_placeKickerIndex].OriginalPlayerId)];
-        KickerAttributes attributes = kicker.Kicker ?? KickerAttributes.Reference;
+        KickerAttributes attributes = Hurried(kicker.Kicker ?? KickerAttributes.Reference);
         _placeBall = KickingPhysics.LaunchPlaceKick(_start.Intent, _start.KickingAttackSign,
             _start.LineOfScrimmageX, attributes, _random.Next(DrawSite.LivePlaceKick, -1), out _launchSpeed, out _launchAngle);
         _placeHoldX = _placeBall.PositionMeters.X;
@@ -295,22 +297,31 @@ public sealed partial class LiveKickPlay
         }
         else if (_phase == KickLivePhase.Return)
         {
-            MoveActorsInReturn();
-            UpdateEngagements();
-            ResolveReturn();
+            AdvanceReturn();
         }
     }
 
     private void UpdatePlaceSetupBall()
     {
-        var snap = new Vector3(_start.LineOfScrimmageX, 0, 0.20f);
-        var hands = new Vector3(_placeHoldX, 0, PlaceHolderHandsHeight);
+        var snap = new Vector3(_start.LineOfScrimmageX, 0, Skilled ? SpottedBallMeters : 0.20f);
+        (float height, float left) = SnapSpot(PlaceHolderHandsHeight);
+        var hands = new Vector3(_placeHoldX, _start.KickingAttackSign * left, height);
         var spot = new Vector3(_placeHoldX, 0, _placeBallHeight);
-        Vector3 next = _elapsedTicks <= PlaceSnapTicks
-            ? Vector3.Lerp(snap, hands, _elapsedTicks / (float)PlaceSnapTicks)
-            : _elapsedTicks < PlaceSetTicks
-                ? Vector3.Lerp(hands, spot, (_elapsedTicks - PlaceSnapTicks) / (float)(PlaceSetTicks - PlaceSnapTicks))
+        // Off a bad snap the ball is late getting down; the kick waits for it.
+        int arrival = Skilled ? PlaceSkilledSnapTicks : PlaceSnapTicks, down = PlaceSetTicks + (Skilled ? 9 + (_launchTick - PlaceLaunchTick) : 0);
+        int held = _snap == SnapKind.Bobble ? arrival + BobbleTicks : arrival;
+        Vector3 next = _elapsedTicks <= arrival
+            ? Vector3.Lerp(snap, hands, Skilled ? SnapFraction(_elapsedTicks, arrival) : _elapsedTicks / (float)arrival)
+            : _elapsedTicks < down
+                ? Vector3.Lerp(hands, spot, Math.Max(0, _elapsedTicks - held) / (float)(down - held))
                 : spot;
+        if (_snap == SnapKind.Bobble && _elapsedTicks > arrival && _elapsedTicks < arrival + BobbleTicks)
+        {
+            // Off his fingers, and he has to get hold of it again.
+            float loose = (_elapsedTicks - arrival) / (float)BobbleTicks;
+            next = hands + new Vector3(_start.KickingAttackSign * 0.10f * MathF.Sin(MathF.PI * loose), 0, 0.13f * MathF.Sin(MathF.Tau * loose));
+        }
+
         _ballVelocity = (next - _ballPosition) / TickSeconds;
         _ballPosition = next;
     }
@@ -402,21 +413,32 @@ public sealed partial class LiveKickPlay
             return;
         }
 
-        if (_elapsedTicks < PlaceApproachStartTick)
+        int start = Skilled ? _launchTick - 38 : PlaceApproachStartTick;
+        if (_elapsedTicks < start)
         {
             Steer(actor, actor.Anchor, actor.MaxSpeed, braking: true);
             return;
         }
 
         // The approach is part of the kick operation: two steps from the stance to the plant foot.
-        float fraction = Math.Clamp((_elapsedTicks - PlaceApproachStartTick) /
-            (float)(_launchTick - PlaceApproachStartTick), 0, 1);
+        float fraction = Math.Clamp((_elapsedTicks - start) / (float)(_launchTick - start), 0, 1);
+        if (Skilled)
+        {
+            // From a standstill; quickest onto the plant.
+            fraction = fraction * (0.55f + 0.45f * fraction);
+        }
+
         Vector2 from = Ground(actor);
         Vector2 next = Vector2.Lerp(new Vector2(actor.Anchor.X, actor.Anchor.Y), _placeKickerPlant, fraction);
         Vector2 velocity = (next - from) / TickSeconds;
         actor.Velocity = new Vector3(velocity, 0);
         actor.Position = new Vector3(next, 0);
-        if (velocity.LengthSquared() > 0.01f)
+        if (Skilled)
+        {
+            // Hips and shoulders are on where it is going, whatever line he comes up to it on.
+            actor.Heading = HeadingForDirection(_start.KickingAttackSign);
+        }
+        else if (velocity.LengthSquared() > 0.01f)
         {
             actor.Heading = NormalizeHeading(Math.Atan2(velocity.Y, velocity.X));
         }
@@ -648,6 +670,7 @@ public sealed partial class LiveKickPlay
             {
                 bestFraction = fraction;
                 impact = at;
+                _blockerIndex = Array.IndexOf(_actors, actor);
             }
         }
 

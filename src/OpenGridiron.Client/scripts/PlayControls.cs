@@ -150,6 +150,11 @@ internal static class PlayControls
         @event.IsPressed() && !@event.IsEcho() &&
         @event is InputEventKey { PhysicalKeycode: Key.T } or InputEventJoypadButton { ButtonIndex: JoyButton.RightStick };
 
+    /// <summary>Recognizes a live pump fake (keyboard G or gamepad D-pad up) while the quarterback can still throw.</summary>
+    public static bool IsLivePumpEvent(InputEvent @event) =>
+        @event.IsPressed() && !@event.IsEcho() &&
+        @event is InputEventKey { PhysicalKeycode: Key.G } or InputEventJoypadButton { ButtonIndex: JoyButton.DpadUp };
+
     /// <summary>Recognizes a throw release and returns its zero-based receiver icon index, when present.</summary>
     public static bool IsThrowReleaseEvent(InputEvent @event, out int? iconIndex)
     {

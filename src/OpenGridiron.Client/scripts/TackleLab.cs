@@ -147,6 +147,14 @@ internal sealed partial class TackleLab : Node3D
         _view = new ContactView(_stage, tape.Initial, tape.Configuration,
             new ContactOptions(ContactDrillKind.CarrierContact), ContactDebug.Off, [], new Color("#1f5f8b"),
             new Color("#b23a2a"), tape.Profiles, manageHud: false);
+        if (tape.Called is { } play)
+        {
+            _view.SetPlay(play);
+            _view.Actors[PlayDrill.QuarterbackId].LeftHanded = _asked.Lefty;
+            _view.Reset(tape.Initial, new ContactOptions(ContactDrillKind.CarrierContact), []);
+        }
+
+        _view.Kick = tape.Kicks?[0];
         _view.SelectDriven(null);
         if (tape.Scenario is { } scenario)
         {
@@ -216,6 +224,7 @@ internal sealed partial class TackleLab : Node3D
             StepResult step = _tape.Steps[_step++];
             _previous = _current;
             _current = Anchored(step.Snapshot);
+            _view.Kick = _tape.Kicks?[_step];
             Dictionary<PlayerId, PracticeMotion> motions = Motions(_previous, _current);
             if (!_released)
             {
@@ -271,7 +280,8 @@ internal sealed partial class TackleLab : Node3D
             }
         }
 
-        float alpha = Finished ? 1f : (float)Math.Clamp(_pending, 0, 1);
+        // The game's kick view draws each tick as it is, not on the way to it.
+        float alpha = Finished || _tape.Kicks is not null ? 1f : (float)Math.Clamp(_pending, 0, 1);
         _view.Present(_previous, _current, alpha, _motions, paused: false, null, null, null, CommandRejection.None,
             string.Empty, default, showMatchup: false);
         _view.TrackCamera(seconds, 11.5f, 39f, paused: false);
@@ -306,7 +316,7 @@ internal sealed partial class TackleLab : Node3D
         ContactActor tackler = _view.Actors[_tape.Tackler];
         Vector3 a = carrier.Root.GlobalPosition + carrier.RestingBody().Offset;
         Vector3 b = tackler.Root.GlobalPosition + tackler.RestingBody().Offset;
-        return a.Lerp(b, a.DistanceTo(b) < 4f ? 0.45f : 0f) with { Y = 0 };
+        return a.Lerp(b, !_follow && a.DistanceTo(b) < 4f ? 0.45f : 0f) with { Y = 0 };
     }
 
     private void Aim(Camera3D camera, string name)
@@ -340,7 +350,7 @@ internal sealed partial class TackleLab : Node3D
             AddField();
             if (Option(args, "--clips") is { } library)
             {
-                await CaptureClips(library, directory, Option(args, "--names"));
+                await CaptureClips(library, directory, Option(args, "--names"), Option(args, "--span"));
                 GetTree().Quit(0);
                 return;
             }

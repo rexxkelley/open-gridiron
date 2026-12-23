@@ -31,6 +31,10 @@ import line  # noqa: F401  registers its clips with tackles
 import receiving  # noqa: F401  likewise
 import movement  # noqa: F401  likewise
 import moves  # noqa: F401  likewise
+import quarterback  # noqa: F401  likewise
+import exchange  # noqa: F401  likewise
+import returning  # noqa: F401  likewise
+import kicking  # noqa: F401  likewise
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",
@@ -179,14 +183,6 @@ CLIPS = {
     "LBStance": {"frames": 108, "loop": True, "phases": {"Set": 1}},
     "DBStance": {"frames": 96, "loop": True, "phases": {"Set": 1}},
     "SafetyStance": {"frames": 180, "loop": True, "phases": {"Set": 1}},
-    # Special teams.  HolderPlace and LongSnap run on the live place-kick clock: snap in the holder's
-    # hands at 20 ticks and the ball down at 30 ticks (60 Hz), so a frame here is a simulation tick.
-    "KickerReady": {"frames": 150, "loop": True, "phases": {"Set": 1}},
-    "PunterReady": {"frames": 120, "loop": True, "phases": {"Set": 1}},
-    "HolderKneel": {"frames": 120, "loop": True, "phases": {"Set": 1}},
-    "HolderPlace": {"frames": 84, "loop": False, "phases": {"Catch": 21, "Down": 31, "Strike": 79}},
-    "SnapperStance": {"frames": 120, "loop": True, "phases": {"Set": 1}},
-    "LongSnap": {"frames": 42, "loop": False, "phases": {"Release": 11, "Up": 31}},
     # Dead-ball reactions after a score.
     "CelebrateScore": {"frames": 138, "loop": False, "phases": {"Leap": 26, "Land": 60, "Flex": 95}},
     "CelebrateTeam": {"frames": 108, "loop": False, "phases": {"Hop": 29, "Pump": 70}},
@@ -1177,127 +1173,6 @@ def safety_stance():
     return cycle(safety_pose, keys=16)
 
 
-def kicker_pose(breath, shift, sweep):
-    # Kicker at the mark: tall and loose, plant foot forward, eyes down on the spot, arms hanging.
-    return pose(pelvis=(.004 + .008 * shift, .010, -.065 + .005 * breath),
-                pelvis_pitch=6, pelvis_yaw=4,
-                chest_pitch=15 + 1.4 * breath, chest_yaw=3 + 1.2 * shift, chest_bank=.8 * shift,
-                head_pitch=16 - breath, head_yaw=-4 + 2 * sweep,
-                foot_L=(.105, -.150, 0, 0), foot_R=(-.130, .170, 0, 10),
-                foot_yaw=(-4, 9),
-                hand_L=(.300, -.085, .945 + .010 * breath),
-                hand_R=(-.285, .015, .965 + .010 * breath))
-
-
-def kicker_ready():
-    return cycle(kicker_pose)
-
-
-def punter_pose(breath, shift, sweep):
-    # Punter waiting on the snap: square to the snapper, knees soft, both hands out as a target.
-    return pose(pelvis=(.006 * shift, .010, -.120 + .005 * breath),
-                pelvis_pitch=10,
-                chest_pitch=22 + 1.4 * breath, chest_bank=.8 * shift,
-                head_pitch=8 - breath, head_yaw=2 * sweep,
-                foot_L=(.150, -.100, 0, 0), foot_R=(-.170, .140, 0, 6),
-                foot_yaw=(3, -4),
-                hand_L=(.150, -.415, 1.035 + .010 * breath),
-                hand_R=(-.150, -.415, 1.035 + .010 * breath))
-
-
-def punter_ready():
-    return cycle(punter_pose)
-
-
-# The live field goal unit puts the holder 0.70 m to the right of the spot and 0.15 m behind it
-# (LiveKickPlay.PlaceKick), so in rig space the spot is at x +0.70, y -0.15: to the holder's left.
-HOLD_SPOT = (.700, -.150)
-
-
-def holder_pose(breath=0.0, reach=0.0, hold=0.0):
-    # Down on the right knee, left foot planted toward the line, body leaning over the spot.
-    # reach: left hand on the spot and right hand up as the snapper's target (0) -> both hands at the
-    # catch point (1).  hold: ball down, left fingertip on the point of the ball, right hand clear.
-    spot_x, spot_y = HOLD_SPOT
-    target = (.330 - .02 * reach, -.470 + .06 * reach, .705 + .010 * breath)
-    catch = (.500, -.300, .610)
-    lefts = ((spot_x - .155, spot_y - .020, .370), catch, (spot_x - .150, spot_y + .010, .405))
-    rights = (target, (.380, -.330, .620), (.240, -.330, .600))
-    weight = (1 - hold) * (1 - reach), reach * (1 - hold), hold
-    hand_L = tuple(sum(w * hand[axis] for w, hand in zip(weight, lefts)) for axis in range(3))
-    hand_R = tuple(sum(w * hand[axis] for w, hand in zip(weight, rights)) for axis in range(3))
-    return pose(pelvis=(.165 + .030 * hold, -.050, -.480 + .006 * breath),
-                pelvis_pitch=6, pelvis_bank=8 + 4 * hold, pelvis_yaw=10,
-                chest_pitch=30 + 1.4 * breath + 8 * hold, chest_bank=17 + 8 * hold - 4 * reach,
-                chest_yaw=16 + 8 * hold,
-                head_pitch=10 + 14 * hold - 4 * reach, head_yaw=4 + 10 * hold,
-                foot_L=(.300, -.290, 0, 0), foot_R=(-.080, .395, 0, 74),
-                foot_yaw=(-14, 4),
-                hand_L=hand_L, hand_R=hand_R,
-                knee_pole=(0, -.85, -.53))
-
-
-def holder_kneel():
-    return cycle(lambda breath, shift, sweep: holder_pose(breath))
-
-
-def holder_place():
-    # Live place-kick clock (one frame per 60 Hz tick): snap in the hands at 20, the ball down on the
-    # spot at 30, and the fingertip holds it there through the strike at 78.
-    frame = 1 / 84
-    return [
-        (0.0, holder_pose()),
-        (11 * frame, holder_pose(reach=.75)),
-        (20 * frame, holder_pose(reach=1)),
-        (26 * frame, holder_pose(reach=.45, hold=.62)),
-        (30 * frame, holder_pose(hold=1)),
-        (52 * frame, holder_pose(hold=1, breath=.5)),
-        (1.0, holder_pose(hold=1)),
-    ]
-
-
-def snapper_pose(breath=0.0, snap=0.0, rise=0.0):
-    # Long snapper: wide base, hips high, back flat, head down looking back between the legs.
-    # snap: hands whipped back through the legs.  rise: the head up and hands into pass protection.
-    base = pose(pelvis=(.000, .090, -.340 + .006 * breath),
-                pelvis_pitch=58, chest_pitch=82 + 1.2 * breath, chest_bank=0,
-                head_pitch=118 - 2 * breath,
-                foot_L=(.330, -.020, 0, 4), foot_R=(-.330, .020, 0, 4),
-                foot_yaw=(10, -10),
-                hand_L=(.055, -.405, .315), hand_R=(-.060, -.290, .255),
-                knee_pole=(0, -1, 0))
-    whip = dict(hand_L=(.060, .040, .470), hand_R=(-.060, .070, .440), head_pitch=96, chest_pitch=80)
-    up = ol_pose(0)
-    values = dict(base)
-    for key, value in whip.items():
-        values[key] = blend(base[key], value, snap)
-    for key in ("pelvis", "pelvis_pitch", "chest_pitch", "head_pitch", "foot_L", "foot_R", "hand_L", "hand_R",
-                "foot_yaw"):
-        values[key] = blend(values[key], up[key], rise)
-    return values
-
-
-def blend(a, b, w):
-    if isinstance(a, tuple):
-        return tuple(x + (y - x) * w for x, y in zip(a, b))
-    return a + (b - a) * w
-
-
-def snapper_stance():
-    return cycle(lambda breath, shift, sweep: snapper_pose(breath))
-
-
-def long_snap():
-    return [
-        (0.0, snapper_pose()),
-        (0.10, snapper_pose(snap=.35)),
-        (0.24, snapper_pose(snap=1)),
-        (0.45, snapper_pose(snap=.55, rise=.45)),
-        (0.72, snapper_pose(snap=.1, rise=.92)),
-        (1.0, snapper_pose(rise=1)),
-    ]
-
-
 def celebrate_score():
     # Scorer: gather, swing the arms forward into a leap with the ball punched overhead in the right hand and
     # the left arm open in a V, land, then flex and roar.
@@ -1422,12 +1297,6 @@ KEYS = {
     "LBStance": lb_stance,
     "DBStance": db_stance,
     "SafetyStance": safety_stance,
-    "KickerReady": kicker_ready,
-    "PunterReady": punter_ready,
-    "HolderKneel": holder_kneel,
-    "HolderPlace": holder_place,
-    "SnapperStance": snapper_stance,
-    "LongSnap": long_snap,
     "CelebrateScore": celebrate_score,
     "CelebrateTeam": celebrate_team,
     "Dejected": dejected,

@@ -98,10 +98,11 @@ internal sealed partial class ContactView
         {
             switch (events[i].Kind)
             {
-                case SimulationEventKind.PassReleased:
+                case SimulationEventKind.PassReleased or SimulationEventKind.PitchStarted:
                     _passer = events[i].PlayerId;
                     break;
                 case SimulationEventKind.CatchCompleted or SimulationEventKind.Interception:
+                case SimulationEventKind.HandoffCompleted when Pitching:
                     Secure(events[i].PlayerId);
                     break;
                 case SimulationEventKind.CatchFailed:
@@ -113,7 +114,11 @@ internal sealed partial class ContactView
             }
         }
 
-        if (passing.Ball.Phase == BallPhase.InFlight && !_repEnded)
+        if (Kick is { } kick)
+        {
+            AnticipateKick(kick);
+        }
+        else if (passing.Ball.Phase == BallPhase.InFlight && !_repEnded)
         {
             Anticipate(passing);
         }
@@ -203,7 +208,9 @@ internal sealed partial class ContactView
         float opponent = NearestOpponentMeters(pose);
         float reach = new Vector2(local.X, local.Z).Length();
         // A swat meets it where it is ruled on; hands take it a moment later, where they can hold it.
-        (float late, Vector3 spot) = reception.Started ? Continue(reception, local, incoming)
+        (float late, Vector3 spot) = Kick is not null ? (0f, local)
+            : Pitching && !reception.Defends ? ExchangeMotion.PitchHands(local, incoming)
+            : reception.Started ? Continue(reception, local, incoming)
             : reach > CatchSelection.RunningReach ? (0f, local)
             : CatchSelection.Hands(local, incoming, opponent < 1.25f && local.Y > 1.95f);
         if (!reception.Started)
@@ -213,7 +220,8 @@ internal sealed partial class ContactView
             var facts = new CatchFacts(spot, incoming, arrival.Run.Length(),
                 MathF.Abs(left) < 0.35f ? 99f : half - MathF.Abs(arrival.Feet.Z), left * arrival.Feet.Z > 0f, opponent, stretch,
                 TackleSelection.Roll(TackleSelection.Seed(_current, actor.PlayerId, actor.PlayerId), 17));
-            reception.Plan = !reception.Defends ? CatchSelection.Receive(facts)
+            reception.Plan = Kick is not null ? PlanKick(facts)
+                : !reception.Defends ? Pitching ? ExchangeMotion.TakePitch(facts) : CatchSelection.Receive(facts)
                 : AssignmentOf(actor.PlayerId) == AssignmentKind.Rush ? CatchSelection.HandsUp
                 : CatchSelection.Defend(facts, reach * scale < targetReach);
             if (reception.Defends && reception.Plan.OneHand)
@@ -310,9 +318,17 @@ internal sealed partial class ContactView
         (reception.Until, reception.Late) = (flight, 0f);
         bool bobbled = !reception.Plan.FullBody && reception.Plan.Clip is "CatchChest" or "CatchAcross" or "CatchAcrossLeft" &&
             NearestOpponentMeters(pose) < 1.3f && TackleSelection.Roll(TackleSelection.Seed(_current, player, player), 23) < 0.4f;
+        if (Pitching && actor.Hands is { } arms)
+        {
+            // Into the arm away from the men chasing it.
+            arms.LeftTuck = ExchangeMotion.LeadsLeft(reception.Plan.Clip);
+            bobbled = NearestOpponentMeters(pose) < 2.5f && TackleSelection.Roll(TackleSelection.Seed(_current, player, player), 29) < 0.25f;
+        }
+
         if (bobbled)
         {
-            actor.PlayLayer("CatchBobble", LayerMask.Upper, 0f, 0.05f + flight, 0.2f);
+            string clip = !Pitching ? "CatchBobble" : ExchangeMotion.LeadsLeft(reception.Plan.Clip) ? "RBPitchBobbleLeft" : "RBPitchBobble";
+            actor.PlayLayer(clip, LayerMask.Upper, ClipMarkers.Seconds(Pitching ? clip : null, "Catch"), 0.05f + flight, 0.2f);
         }
 
         _ball.Reception = new BallReception(reception.Plan.FullBody, reception.Plan.OneHand, reception.Plan.Left,
@@ -346,12 +362,13 @@ internal sealed partial class ContactView
         Vector3 run = PracticeField.Point(pose.VelocityMetersPerSecond);
         Vector3 local = (heading.Inverse() * (ball - PracticeField.Point(pose.PositionMeters)) / scale).LimitLength(2.6f);
         Vector3 incoming = heading.Inverse() * (travel - run) / scale;
-        (reception.Late, Vector3 spot) = CatchSelection.Hands(local, incoming, contested: false);
-        reception.Plan = CatchSelection.Receive(new CatchFacts(spot with
+        (reception.Late, Vector3 spot) = Kick is not null ? (0f, local) : Pitching ? ExchangeMotion.PitchHands(local, incoming) : CatchSelection.Hands(local, incoming, contested: false);
+        var facts = new CatchFacts(spot with
         {
             X = Mathf.Clamp(spot.X, -0.8f, 0.8f),
             Z = Mathf.Clamp(spot.Z, -0.5f, 0.55f)
-        }, incoming, run.Length(), 99f, false, 99f, null, 0.5f));
+        }, incoming, run.Length(), 99f, false, 99f, null, 0.5f);
+        reception.Plan = Kick is not null ? PlanKick(facts) : Pitching ? ExchangeMotion.TakePitch(facts) : CatchSelection.Receive(facts);
         reception.Travel = (travel - run).LengthSquared() > 0.01f ? (travel - run).Normalized() : -heading.Z;
         reception.Started = true;
         Place(reception, spot, incoming, heading, scale);
@@ -379,7 +396,9 @@ internal sealed partial class ContactView
         // His hands are where he was taking it, wherever the ball was ruled on.
         height = reception is { Started: true } ? reception.Offset.Y / (actor.Height / 1.914f) : height;
         bool hit = NearestOpponentMeters(pose) < 0.95f;
-        actor.PlayLayer(CatchSelection.Drop(height, hit), LayerMask.Upper, 0f, 0.06f, 0.24f);
+        string dropped = Kick is not null ? "ReturnCatchMuff" : !Pitching ? CatchSelection.Drop(height, hit)
+            : reception?.Plan.Clip is { } reached && ExchangeMotion.LeadsLeft(reached) ? "RBPitchDropLeft" : "RBPitchDrop";
+        actor.PlayLayer(dropped, LayerMask.Upper, ClipMarkers.Seconds(dropped, "Catch"), 0.06f, 0.24f);
         if (reception is not null)
         {
             reception.Released = true;
@@ -467,7 +486,7 @@ internal sealed partial class ContactView
         {
             if (reception.Holds)
             {
-                _ball.CatchPoint = reception.Actor.Root.GlobalPosition + reception.Offset;
+                _ball.CatchPoint = reception.Actor.Root.GlobalPosition + reception.Offset + (Kick is null ? Vector3.Zero : KickGive(reception));
             }
         }
     }

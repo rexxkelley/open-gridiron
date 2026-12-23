@@ -9,7 +9,8 @@ namespace OpenGridiron.Client;
 /// drops, sets and shuffles; it eases to and from the one-hand <see cref="Carry"/> tuck. <see cref="Cover"/> keeps
 /// the tuck and brings the free hand over the nose of the ball when the carrier is wrapped or protecting it.
 /// </summary>
-internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw, Pocket, Cover }
+/// <remarks>In <see cref="Held"/> the clip has already put the hands where they belong and the ball goes in them.</remarks>
+internal enum BallGrip { None, Carry, AuthoredTuck, CarrierAction, TwoHands, Throw, Pocket, Cover, Held }
 internal enum ContactGrip { None, Block, Wrap, Dive }
 
 /// <summary>Where a lineman's hand is trying to be on the man in front of him.</summary>
@@ -76,6 +77,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     private static readonly Vector3 TuckTorsoOffset = new(0f, 0.09f, 0.03f);
     private const float TuckBallInset = 0.06f;
     private const float TuckBlendPerSecond = 6f;
+    private const float HeldBlendPerSecond = 9f;
     private float _tuckWeight;
     private float _coverWeight;
 
@@ -114,6 +116,12 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     /// <summary>The quarterback carries a possessed ball in the two-hand pocket hold at walking speeds.</summary>
     public bool Passer { get; set; }
+
+    /// <summary>The ball as the clip being played has it, or null for a hold worked out here.</summary>
+    internal BallHold? Authored { get; set; }
+
+    private float _heldWeight;
+    private BallHold _hold;
 
     internal float PocketWeight => _pocketWeight;
     internal float TuckWeight => _tuckWeight;
@@ -315,6 +323,8 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         _pocketWeight = 0f;
         _tuckWeight = 0f;
         _coverWeight = 0f;
+        _heldWeight = 0f;
+        Authored = null;
         RefreshActive();
     }
 
@@ -330,9 +340,33 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         }
     }
 
-    /// <summary>The world-space top of the spotted ball, while the holder is in his kneeling pose.</summary>
-    public void SetSpotHold(Vector3? tip)
+    private Vector3? _mesh;
+    private float _meshWeight;
+
+    /// <summary>
+    /// Where the other man's arms are waiting for the ball this one is holding out. The clip has it nearly there; the
+    /// hands, and the ball in them, go the rest of the way.
+    /// </summary>
+    public void SetMesh(Vector3? pocket, float weight) => (_mesh, _meshWeight) = (pocket, Mathf.Clamp(weight, 0f, 1f));
+
+    /// <summary>Takes up at most an arm's slack: a pair further apart than that has not met.</summary>
+    private void AlignMesh(Vector3 pocket)
     {
+        Vector3 ball = _skeleton.IsInsideTree() ? BallInHand.Pose(_skeleton, _right.End, _left.End, _hold.TwoHands, _hold.Left).Origin : pocket;
+        Vector3 shift = (pocket - ball).LimitLength(0.24f) * _meshWeight;
+        bool left = _hold.Left;
+        AlignPalm(left ? _left : _right, Palm(!left) + shift, 0.5f, 1f, refine: true);
+        if (_hold.TwoHands > 0.05f)
+        {
+            AlignPalm(left ? _right : _left, Palm(left) + shift, 0.5f, _hold.TwoHands, refine: true);
+        }
+    }
+
+    /// <summary>The world-space top of the spotted ball, while the holder is in his kneeling pose.</summary>
+    /// <param name="right">His right hand is the one on it.</param>
+    public void SetSpotHold(Vector3? tip, bool right = false)
+    {
+        _spotHoldRight = right;
         if (_spotHoldTip != tip)
         {
             _spotHoldTip = tip;
@@ -340,7 +374,11 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         }
     }
 
-    internal Vector3 HoldFingertip => _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(_left.End) * HoldFingerOffset);
+    private bool _spotHoldRight;
+
+    private Vector3 SpotFinger => _spotHoldRight ? HoldFingerOffset * new Vector3(-1f, 1f, 1f) : HoldFingerOffset;
+
+    internal Vector3 HoldFingertip => _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose((_spotHoldRight ? _right : _left).End) * SpotFinger);
 
     public Vector3 Palm(bool right) =>
         _skeleton.ToGlobal(_skeleton.GetBoneGlobalPose(right ? _right.End : _left.End) * PalmOffset);
@@ -402,6 +440,27 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
     }
 
     public Transform3D HeldBallPose()
+    {
+        _hold = Authored ?? _hold;
+        if (InPhysicsTackle || _heldWeight <= 0.001f && _ballGrip != BallGrip.Held)
+        {
+            return WorkedBallPose();
+        }
+
+        Transform3D held = BallInHand.Pose(_skeleton, _right.End, _left.End, _hold.TwoHands, _hold.Left);
+        held.Origin += Vector3.Up * _hold.Loose;
+        if (_heldWeight >= 0.999f)
+        {
+            return held;
+        }
+
+        Transform3D other = WorkedBallPose();
+        float share = Mathf.SmoothStep(0f, 1f, _heldWeight);
+        return new Transform3D(new Basis(other.Basis.GetRotationQuaternion().Slerp(held.Basis.GetRotationQuaternion(), share)),
+            other.Origin.Lerp(held.Origin, share));
+    }
+
+    private Transform3D WorkedBallPose()
     {
         Vector3 position = Palm(right: !LeftTuck);
         if (InPhysicsTackle || _ballGrip == BallGrip.CarrierAction)
@@ -508,6 +567,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             _tuckWeight = Mathf.MoveToward(_tuckWeight, tuckTarget, TuckBlendPerSecond * dt);
             _coverWeight = Mathf.MoveToward(_coverWeight, _ballGrip == BallGrip.Cover ? 1f : 0f,
                 TuckBlendPerSecond * dt);
+            _heldWeight = Mathf.MoveToward(_heldWeight, _ballGrip == BallGrip.Held ? 1f : 0f, HeldBlendPerSecond * dt);
         }
 
         float handoffRate = _player.Active ? 1f - Mathf.Exp(-18f * dt) : 0f;
@@ -550,6 +610,12 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
             }
 
             RefreshActive();
+            return;
+        }
+
+        if (_mesh is { } pocket && _ballGrip == BallGrip.Held && _meshWeight > 0.01f)
+        {
+            AlignMesh(pocket);
             return;
         }
 
@@ -796,7 +862,7 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
         }
 
         if (_ballGrip is BallGrip.Carry or BallGrip.Pocket or BallGrip.Cover or BallGrip.AuthoredTuck or
-            BallGrip.CarrierAction)
+            BallGrip.CarrierAction or BallGrip.Held)
         {
             // Full weight once settled; authored tucks and carrier moves only see the tuck fading out.
             AlignTuck(_ballGrip is BallGrip.Carry or BallGrip.Pocket or BallGrip.Cover ? _ballWeight : 1f);
@@ -869,19 +935,20 @@ internal sealed partial class PlayerHands : SkeletonModifier3D
 
     private void AlignSpotHold(Vector3 tip)
     {
-        // Preserve the authored snap catch as the hands rise, then drive the left glove to the ball's tip.
-        float height = Palm(right: false).Y - _actor.GlobalPosition.Y;
+        // Preserve the authored snap catch as the hands rise, then drive the near glove to the ball's tip.
+        TwoBonePose arm = _spotHoldRight ? _right : _left;
+        float height = Palm(_spotHoldRight).Y - _actor.GlobalPosition.Y;
         float weight = 1f - Mathf.SmoothStep(HoldReachTopMeters, HoldCatchMeters, height);
         if (weight <= 0)
         {
             return;
         }
 
-        Transform3D wrist = _skeleton.GetBoneGlobalPose(_left.End);
-        Vector3 finger = wrist * HoldFingerOffset;
+        Transform3D wrist = _skeleton.GetBoneGlobalPose(arm.End);
+        Vector3 finger = wrist * SpotFinger;
         Vector3 target = finger + (_skeleton.ToLocal(tip) - finger).LimitLength(0.35f) * weight;
         // The glove mesh is skinned to the forearm, so solve to the fingertip rather than the wrist socket.
-        _left.Solve(_skeleton, wrist, target, preserveEndOrientation: false, endpoint: finger);
+        arm.Solve(_skeleton, wrist, target, preserveEndOrientation: false, endpoint: finger);
     }
 
     private void AlignPalm(TwoBonePose arm, Vector3 goal, float maxOffset, float weight, bool refine = false,

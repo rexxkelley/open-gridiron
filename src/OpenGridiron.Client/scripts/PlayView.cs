@@ -20,8 +20,6 @@ namespace OpenGridiron.Client;
 internal sealed class PlayView
 {
     private const int MaximumReceiverBadges = 5;
-    private const float ShotgunSnapVisualSeconds = 0.35f;
-    private const float FootballRestHeightMeters = 0.11f;
     private static readonly Color OffenseAccent = new("#4ebaff");
     private static readonly Color DefenseAccent = new("#ff9059");
     private static readonly Color TackleNearColor = new("#ffdf5d");
@@ -128,7 +126,7 @@ internal sealed class PlayView
         _world = new ContactView(scene, initial, configuration, _syntheticContact, ContactDebug.Off,
             Array.Empty<ContactBinding>(), homeUniform, awayUniform, profiles, manageHud: false,
             tackling: setup.FeelConfig?.Tackling);
-        _world.SetPlayAction(options.Offense);
+        _world.SetPlay(options);
         _world.SelectDriven(_focus);
         _audio = new PlayAudio(scene);
         _world.TackleImpacted = _audio.OnTackleImpact;
@@ -417,6 +415,8 @@ internal sealed class PlayView
     public int ContactRigCount => _world.ContactRigCount;
     public int UnboundClipCount => _world.UnboundClipCount;
     public bool HasBallAsset => _world.HasBallAsset;
+    internal PassingBallVisual Ball => _world.Ball;
+
     public Vector3 BallVisualPosition => _world.Ball.Root.GlobalPosition;
 
     public bool BallVisible => _world.Ball.Visible;
@@ -611,12 +611,40 @@ internal sealed class PlayView
         }
     }
 
+    internal static string? PreSnapSignal(PlayOptions before, PlayOptions now) =>
+        before.Offense.Id != now.Offense.Id ? "QBAudible"
+        : before.ProtectionSlide != now.ProtectionSlide ? now.ProtectionSlide == ProtectionSlide.Left ? "QBProtectionLeft" : "QBProtection"
+        : HotRoute(before.Offense, now.Offense) is { } side ? side > 0f ? "QBPointLeft" : "QBPoint"
+        : null;
+
+    /// <summary>The side of the one receiver whose route is not what it was, positive to the quarterback's left.</summary>
+    private static float? HotRoute(PlayDefinition before, PlayDefinition now)
+    {
+        foreach (PlayAssignment job in now.Assignments)
+        {
+            if (before.Assignments.FirstOrDefault(other => other.Slot == job.Slot) is { } was &&
+                (was.Route != job.Route || was.DepthMeters != job.DepthMeters))
+            {
+                return now.Slots.FirstOrDefault(slot => slot.Slot == job.Slot)?.AlignmentMeters.Y;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>M5 selection changes swap the playbook pair before tick zero is rebuilt.</summary>
     public void SetOptions(PlayOptions options, MatchSnapshot? alignment = null)
     {
         ArgumentNullException.ThrowIfNull(options);
+        if (options.Seed == _options.Seed && options.AttackSign == _options.AttackSign &&
+            PreSnapSignal(_options, options) is { } signal)
+        {
+            // The same snap called differently: the quarterback lets the others know.
+            _world.SignalPreSnap(signal);
+        }
+
         _options = options;
-        _world.SetPlayAction(options.Offense);
+        _world.SetPlay(options);
         _syntheticContact = new ContactOptions(ContactDrillKind.CarrierContact, Seed: options.Seed);
         _visuals = PlayVisuals.Build(options);
         _defensiveStrength = DefensiveStrength.Resolve(options);
@@ -673,6 +701,7 @@ internal sealed class PlayView
     public void Reset(MatchSnapshot initial, bool keepStandingAnimation = false)
     {
         _current = initial;
+        ForgetKick();
         _world.Reset(initial, _syntheticContact, Array.Empty<ContactBinding>(), keepStandingAnimation);
         _focus = PlayDrill.QuarterbackId;
         _controllingDefense = false;
@@ -714,6 +743,7 @@ internal sealed class PlayView
         }
 
         _current = players;
+        ForgetKick();
         _world.Reset(players, _syntheticContact, Array.Empty<ContactBinding>());
         _world.Ball.Reset();
         _world.SelectDriven(_focus);
@@ -732,52 +762,48 @@ internal sealed class PlayView
     }
 
     /// <summary>
-    /// Commits one authoritative live kick tick into the existing 22 presentation actors. This adapts
-    /// poses, locomotion and committed contact; it creates no runner and decides no catch, tackle or possession fact.
-    /// The passing ball is hidden because the special-teams view owns the committed kick ball.
+    /// Shows one committed tick of a live kick through the code that shows every other play. The same snapshot twice is
+    /// time passing after the whistle. The special-teams view owns the camera and the landing cues.
     /// </summary>
-    public void CommitLiveKick(KickLiveSnapshot current, KickLiveSnapshot previous)
+    public void CommitLiveKick(KickLiveSnapshot current)
     {
         ArgumentNullException.ThrowIfNull(current);
-        ArgumentNullException.ThrowIfNull(previous);
-        _current = current.Players;
-        _world.Ball.Reset();
+        _kickPlayback ??= new KickPlayback();
+        StepResult step = _kickPlayback.Read(current);
+        MatchSnapshot previous = ShownKick ?? step.Snapshot;
         _liveMotions.Clear();
-        IReadOnlyList<PlayerSnapshot> currentPlayers = current.Players.Players;
-        IReadOnlyList<PlayerSnapshot> previousPlayers = previous.Players.Players;
-        PlayerId? carrier = null;
-        for (int index = 0; index < currentPlayers.Count; index++)
+        for (int index = 0; index < step.Snapshot.Players.Count; index++)
         {
-            PlayerSnapshot pose = currentPlayers[index];
-            if (pose.EntityId == current.Ball.Carrier)
-            {
-                carrier = pose.PlayerId;
-            }
-            PlayerSnapshot from = index < previousPlayers.Count && previousPlayers[index].PlayerId == pose.PlayerId
-                ? previousPlayers[index]
-                : pose;
+            PlayerSnapshot pose = step.Snapshot.Players[index];
             PlayerPhysicalProperties physical = _visuals.TryGetValue(pose.PlayerId, out PlayVisual? visual)
                 ? visual.Physical
                 : LocomotionProfiles.WideReceiver;
-            _liveMotions[pose.PlayerId] = PracticeMotion.From(from, pose, _stepSeconds, physical);
+            _liveMotions[pose.PlayerId] = PracticeMotion.From(previous.Players[index], pose, _stepSeconds, physical);
         }
 
-        _world.ApplyPoses(previous.Players, current.Players, 1f);
-        _world.CommitLive(previous.Players, current.Players, carrier, _liveMotions);
-        if (carrier is { } receiver && current.Phase == KickLivePhase.Return && previous.Ball.Carrier is null &&
-            previous.Ball.PositionMeters.Z < 0.55f)
-        {
-            // A scoop still needs the low full-body pose. A kick caught higher up uses the two-hand gather while
-            // the current moving or standing leg pose continues.
-            _world.Actors.GetValueOrDefault(receiver)?.PlayCatch(previous.Ball.PositionMeters.Z, CatchKind.Low);
-        }
-
-        UpdateMotion(_liveMotions, paused: false, snap: false);
+        ShownKick = step.Snapshot;
+        _world.Kick = current;
+        _world.SetBallLandingReticleVisible(false);
+        Commit(step, previous, _liveMotions);
+        _world.Present(previous, step.Snapshot, 1f, _liveMotions, paused: false, _focus, null, null, CommandRejection.None,
+            string.Empty, default, showMatchup: false);
         _routePreview.SetVisible(false);
         _defensePreview.SetVisible(false);
         _protectionPreview.SetVisible(false);
-        _assignmentLabelsDirty = true;
-        _filmMeshDirty = true;
+    }
+
+    /// <summary>Once a frame, after its ticks.</summary>
+    public void KeepKickTime(double frameSeconds) => _world.KeepKickTime((float)frameSeconds);
+
+    /// <summary>The kick as it was last drawn, with the men who have run themselves out since the whistle.</summary>
+    public MatchSnapshot? ShownKick { get; private set; }
+
+    private KickPlayback? _kickPlayback;
+
+    private void ForgetKick()
+    {
+        _kickPlayback = null;
+        ShownKick = null;
     }
 
     public void Commit(StepResult result, MatchSnapshot previous,
@@ -833,7 +859,7 @@ internal sealed class PlayView
                 ? passing.Diagnostics.Target : null) ?? _focus;
         }
 
-        UpdateShotgunSnapVisual(current, alpha);
+        _world.ShowSnap((_frame?.Phase ?? PlayPhase.Result) is PlayPhase.PreSnap or PlayPhase.Live);
         PlayerId? identityTarget = _feel.ShowReceiverBadges && !FilmVisible
             ? null
             : _frame?.SelectedTarget;
@@ -939,82 +965,6 @@ internal sealed class PlayView
     }
 
     public string FocusLabel => PlayHudText.Focus(_focus, _options);
-
-    /// <summary>
-    /// Presentation-only shotgun snap. At PreSnap the ball waits on the center's snap spot; for the first
-    /// <see cref="ShotgunSnapVisualSeconds"/> of Live it travels back to the quarterback's hands. The
-    /// authoritative snapshots stay untouched, so replay hashes and possession facts are unchanged.
-    /// </summary>
-    private void UpdateShotgunSnapVisual(MatchSnapshot current, float alpha)
-    {
-        PlayPhase phase = _frame?.Phase ?? PlayPhase.Result;
-        if (!_options.Offense.Shotgun || phase is not (PlayPhase.PreSnap or PlayPhase.Live) ||
-            !TryGetShotgunSnapPoints(current, out Vector3 snapSpot, out Vector3 quarterbackHand))
-        {
-            _world.Ball.ClearSnapFlight();
-            return;
-        }
-
-        if (phase == PlayPhase.PreSnap)
-        {
-            _world.Ball.SetSnapFlight(snapSpot, snapSpot, 0);
-            return;
-        }
-
-        float elapsedSeconds = (Math.Max(0, current.Tick.Value) - 1 + Mathf.Clamp(alpha, 0, 1)) *
-            (float)_stepSeconds;
-        float progress = Mathf.Clamp(elapsedSeconds / ShotgunSnapVisualSeconds, 0, 1);
-        if (progress >= 1)
-        {
-            _world.Ball.ClearSnapFlight();
-            return;
-        }
-
-        _world.Ball.SetSnapFlight(snapSpot, quarterbackHand, progress);
-    }
-
-    private bool TryGetShotgunSnapPoints(MatchSnapshot current, out Vector3 snapSpot, out Vector3 quarterbackHand)
-    {
-        snapSpot = default;
-        quarterbackHand = default;
-        PlaySlot? centerSlot = _options.Offense.Slots.FirstOrDefault(
-            static slot => slot.Role == PositionRole.Center);
-        if (centerSlot is null ||
-            !_world.Actors.TryGetValue(new PlayerId(centerSlot.Slot + 1), out ContactActor? center) ||
-            !_world.Actors.TryGetValue(PlayDrill.QuarterbackId, out ContactActor? quarterback))
-        {
-            return false;
-        }
-
-        snapSpot = new Vector3(center.Root.Position.X, FootballRestHeightMeters, center.Root.Position.Z);
-        if (quarterback.Hands is { } hands)
-        {
-            quarterbackHand = hands.HeldBallPose().Origin;
-            return true;
-        }
-
-        for (int index = 0; index < current.Players.Count; index++)
-        {
-            if (current.Players[index].PlayerId == PlayDrill.QuarterbackId)
-            {
-                quarterbackHand = AuthoredHand(current.Players[index], quarterback.Height);
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    // Mirrors Possession.Hand in the simulation: slightly forward/right and at 58% of body height.
-    private static Vector3 AuthoredHand(PlayerSnapshot player, float heightMeters)
-    {
-        float heading = (float)player.HeadingRadians;
-        var forward = new System.Numerics.Vector3(MathF.Cos(heading), MathF.Sin(heading), 0);
-        var right = new System.Numerics.Vector3(forward.Y, -forward.X, 0);
-        System.Numerics.Vector3 hand = player.PositionMeters +
-            forward * 0.20f + right * 0.16f + new System.Numerics.Vector3(0, 0, heightMeters * 0.58f);
-        return PracticeField.Point(hand);
-    }
 
     internal void UpdateCameraContext(MatchSnapshot current, bool playingDefense, bool? preSnap = null)
     {
@@ -1678,7 +1628,7 @@ internal sealed class PlayView
             PlayPhase.Live when current.Passing?.Ball.Phase == BallPhase.InFlight =>
                 "Tab Switch   C/X Camera   V/Y Film",
             PlayPhase.Live =>
-                "WASD Move/Lead   1-5/A-B-X-Y-RB Throw (Tap Lob/Hold Bullet)   T/R3 Throwaway   I/J/K/L Lead   F Style",
+                "WASD Move/Lead   1-5/A-B-X-Y-RB Throw (Tap Lob/Hold Bullet)   T/R3 Throwaway   G/D-pad ↑ Pump   I/J/K/L Lead   F Style",
             _ => "Enter/R Next play   Backspace Replay same   C/X Camera   V/Y Film   M Mute"
         };
         if (_lastHelpText != helpText)

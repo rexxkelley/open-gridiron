@@ -55,9 +55,9 @@ internal static partial class ContactAnimationPlan
     public const string KickerReady = "KickerReady";
     public const string PunterReady = "PunterReady";
     public const string HolderKneel = "HolderKneel";
-    public const string HolderPlace = "HolderPlace";
+    public const string HolderPlace = "HolderReceive";
     public const string SnapperStance = "SnapperStance";
-    public const string LongSnap = "LongSnap";
+    public const string LongSnap = "LongSnapFieldGoal";
 
     // Dead-ball reactions after a score or turnover.
     public const string CelebrateScore = "CelebrateScore";

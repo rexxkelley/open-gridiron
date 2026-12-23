@@ -172,6 +172,28 @@ internal static class Blocking
         return blow > stand;
     }
 
+    /// <summary>How likely a blocker with the upper hand is to end it, each time a sustained block is looked at.</summary>
+    internal static float FinishChance(in ContactBody blocker, in ContactBody defender, Vector2 normal, float aggressiveness, bool doubleTeamed)
+    {
+        float score = SustainLeverageScore(blocker, defender, normal, aggressiveness);
+        float shaken = 1f - defender.Balance;
+        return Math.Clamp((aggressiveness > 0 ? 0.008f : 0.002f) + 0.04f * MathF.Max(0f, score - 0.05f) + 0.12f * shaken + (doubleTeamed ? 0.008f : 0f), 0f, 0.3f);
+    }
+
+    /// <summary>How likely a shed is to take the blocker off his feet: strength and weight, and how shaken he already is.</summary>
+    internal static float ShedFinishChance(in ContactBody blocker, in ContactBody defender, RushTechnique rush)
+    {
+        float edge = defender.Attributes.Strength - blocker.Attributes.Strength +
+            Math.Clamp((defender.MassKilograms - blocker.MassKilograms) / 160f, -0.2f, 0.2f);
+        float shaken = 1f - blocker.Balance;
+        return rush switch
+        {
+            RushTechnique.None => 0f,
+            RushTechnique.Bull => Math.Clamp(0.04f + 0.25f * edge + 0.3f * shaken, 0.01f, 0.35f),
+            _ => Math.Clamp(0.018f + 0.12f * edge + 0.25f * shaken, 0.005f, 0.3f)
+        };
+    }
+
     /// <summary>
     /// Advances an established engagement. Positive blocker aggressiveness drives the pair forward,
     /// negative aggressiveness anchors against displacement and neutral aggressiveness maintains. A

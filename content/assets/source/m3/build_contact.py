@@ -115,6 +115,16 @@ def export(rig, target=None):
           f"{len(mesh.data.vertices)} vertices, {target.stat().st_size} bytes")
 
 
+def write_markers(clips, fps):
+    """The moments the client times actions by, in seconds, for every clip in the library."""
+    rows = [f"  {json.dumps(name)}: {json.dumps({marker: round(frame / fps, 4) for marker, frame in spec['phases'].items()})}"
+            for name, spec in sorted(clips.items())]
+    target = EXPORT / "player-contact.markers.json"
+    text = "{\n" + ",\n".join(rows) + "\n}\n"
+    if not target.exists() or target.read_text(encoding="utf-8") != text:
+        target.write_text(text, encoding="utf-8", newline="\n")
+
+
 def bake_in_parallel(names, workers):
     """Bake shards of the clip list in child processes, then collect the actions in library order."""
     with tempfile.TemporaryDirectory() as directory:
@@ -150,6 +160,8 @@ def main():
     preview = Path(options[options.index("--out") + 1]) if "--out" in options else None
     shard = Path(options[options.index("--actions") + 1]) if "--actions" in options else None
     workers = int(options[options.index("--workers") + 1]) if "--workers" in options else min(6, max(1, os.cpu_count() // 2))
+    if not shard:
+        write_markers(animation.CLIPS, animation.FPS)
     if preview or shard:
         wanted = options[options.index("--only") + 1].split(",")
         for name in [name for name in animation.CLIPS if name not in wanted]:

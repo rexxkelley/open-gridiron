@@ -20,6 +20,7 @@ internal sealed class PassingBallVisual
     private Vector3 _snapFlightStart;
     private Vector3 _snapFlightEnd;
     private float _snapFlightProgress;
+    private float _snapFlightLoft;
     private PlayerHands? _heldHands;
     private PlayerHands? _releaseHands;
     private PlayerId? _displayOwner;
@@ -97,8 +98,10 @@ internal sealed class PassingBallVisual
     /// Presentation-only shotgun snap override. While active the ball is drawn on the authored path from the
     /// center's snap spot to the quarterback's hand; the authoritative ball snapshot is untouched.
     /// </summary>
-    public void SetSnapFlight(Vector3 start, Vector3 end, float progress)
+    /// <param name="loft">How far the path rises over the straight line.</param>
+    public void SetSnapFlight(Vector3 start, Vector3 end, float progress, float loft = 0.24f)
     {
+        _snapFlightLoft = loft;
         _snapFlightActive = true;
         _snapFlightStart = start;
         _snapFlightEnd = end;
@@ -121,6 +124,13 @@ internal sealed class PassingBallVisual
     private float _arrival = 1f;
     private float _flightSeconds;
     private bool _arriving;
+    private bool _handed;
+    private bool _handing;
+    private const float LaunchSeconds = 0.3f;
+    private Vector3 _launchOffset;
+    private Quaternion _launchTurn = Quaternion.Identity;
+    private long _launchTick;
+    private float _launchSeconds = LaunchSeconds;
 
     public bool SnapFlightActive => _snapFlightActive;
 
@@ -135,7 +145,8 @@ internal sealed class PassingBallVisual
         _arrival = 1f;
         _flightSeconds = 0f;
         _seat = Vector3.Zero;
-        _arriving = false;
+        _arriving = _handed = _handing = false;
+        _launchOffset = Vector3.Zero;
         _root.Visible = false;
         _groundShadow.Visible = false;
         _landingReticle.Visible = false;
@@ -177,6 +188,17 @@ internal sealed class PassingBallVisual
         bool snap = _snap || prior is null || from.DistanceSquaredTo(position) > 9;
         bool launch = ball.Phase == BallPhase.InFlight && prior is { Phase: BallPhase.Preparing };
         PlayerHands? releasing = launch ? _releaseHands ?? _heldHands : null;
+        if (launch && releasing is { } let && !snap && _root.Visible && GodotObject.IsInstanceValid(let) && let.Authored is not null)
+        {
+            // It leaves the hand that is drawn throwing it, and finds the true flight within a few metres of there.
+            _launchOffset = (_root.GlobalPosition - PracticeField.Point(current.Diagnostics.ReleasePositionMeters)).LimitLength(0.9f);
+            _launchTurn = _root.Quaternion;
+            _launchTick = tick.Value;
+            // One that is only dropped is on the foot sooner than a pass is out of sight of the hand.
+            _launchSeconds = current.ScheduledTransitionTick is { } next ? MathF.Min(LaunchSeconds, 0.7f * (float)((next.Value - tick.Value) * stepSeconds)) : LaunchSeconds;
+            releasing = null;
+        }
+
         if (ball.Owner != _displayOwner || snap)
         {
             _gatherPoint = fieldingPoint ?? (!snap && ball.Owner.HasValue && prior is { } incoming
@@ -185,8 +207,10 @@ internal sealed class PassingBallVisual
                     : from + PracticeField.Point(incoming.VelocityMetersPerSecond) * (float)(stepSeconds * 0.5)
                 : null);
             _gatherTick = tick.Value;
-            _arriving = Reception is not null && !snap && ball.Owner.HasValue && prior is { Phase: BallPhase.InFlight };
+            _arriving = Reception is not null && !snap && ball.Owner.HasValue && prior is { Phase: BallPhase.InFlight or BallPhase.Loose };
             _arrival = _arriving ? 0f : 1f;
+            _handed = !snap && !_arriving && ball.Owner.HasValue && (prior is { Owner: not null } or { Phase: BallPhase.InFlight }) && _root.Visible && ownerHands?.Authored is not null;
+            _handing = _handed;
             _flightSeconds = 0f;
             _seat = _arriving ? null : Vector3.Zero;
             Reception = _arriving ? Reception : null;
@@ -199,7 +223,7 @@ internal sealed class PassingBallVisual
         {
             ClearReleaseHands();
             float gatherAge = (float)((tick.Value - _gatherTick + alpha) * stepSeconds);
-            _arrival = Reception is null && !_arriving ? 1f : gatherAge;
+            _arrival = Reception is null && !_arriving && !_handed ? 1f : gatherAge;
             ConfigureGrip(hands, clip, ball.Phase, position, ownerHeight, gatherAge);
             PoseHeld(armsPosed: false);
         }
@@ -217,6 +241,16 @@ internal sealed class PassingBallVisual
                 ? PassingVisualMath.ToGodot(ball.Orientation)
                 : PassingVisualMath.InterpolateOrientation(PassingVisualMath.ToGodot(prior!.Value.Orientation),
                     PassingVisualMath.ToGodot(ball.Orientation), alpha);
+            if (_launchOffset != Vector3.Zero)
+            {
+                float left = ball.Phase == BallPhase.InFlight && !snap
+                    ? 1f - Mathf.SmoothStep(0f, _launchSeconds, (float)((tick.Value - _launchTick + alpha) * stepSeconds))
+                    : 0f;
+                _root.Position += _launchOffset * left;
+                _root.Quaternion = _root.Quaternion.Slerp(_launchTurn, left * left);
+                _launchOffset = left > 0f ? _launchOffset : Vector3.Zero;
+            }
+
             UpdateGroundShadow();
         }
 
@@ -244,7 +278,7 @@ internal sealed class PassingBallVisual
             return;
         }
 
-        Vector3 control = (_snapFlightStart + _snapFlightEnd) * 0.5f + Vector3.Up * 0.24f;
+        Vector3 control = (_snapFlightStart + _snapFlightEnd) * 0.5f + Vector3.Up * _snapFlightLoft;
         float t = _snapFlightProgress;
         Vector3 first = _snapFlightStart.Lerp(control, t);
         Vector3 second = control.Lerp(_snapFlightEnd, t);
@@ -291,7 +325,16 @@ internal sealed class PassingBallVisual
     private void ConfigureGrip(PlayerHands hands, string? clip, BallPhase phase, Vector3 snapshotPoint,
         float height, float gatherAge)
     {
-        if (Reception is { } arriving && gatherAge < arriving.FlightSeconds && phase == BallPhase.Possessed)
+        if (_snapFlightActive)
+        {
+            // Not his yet.
+            hands.SetBallGrip(BallGrip.None);
+        }
+        else if (hands.Authored is not null && phase is BallPhase.Possessed or BallPhase.Preparing)
+        {
+            hands.SetBallGrip(BallGrip.Held);
+        }
+        else if (Reception is { } arriving && gatherAge < arriving.FlightSeconds && phase == BallPhase.Possessed)
         {
             // Still in the air as drawn: the hands are closing on it by themselves.
             hands.SetBallGrip(BallGrip.None);
@@ -428,6 +471,18 @@ internal sealed class PassingBallVisual
             _flightSeconds = reception.FlightSeconds;
             // It was last drawn a frame ago, and has been moving since.
             _arrivalStart = _arrival - Mathf.Clamp((float)_root.GetProcessDeltaTime(), 0f, 0.034f);
+        }
+
+        if (_handing)
+        {
+            if (!armsPosed)
+            {
+                // It stays where it was last drawn until the arms it is going into are where they belong.
+                return;
+            }
+
+            // From one man's hands to the other's without a jump, whatever is left between them.
+            (_seat, _arrivalTurn, _handing) = ((_root.GlobalPosition - grip.Origin).LimitLength(0.5f), _root.GlobalBasis.GetRotationQuaternion(), false);
         }
 
         if (_arrival < _flightSeconds)

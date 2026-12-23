@@ -2505,6 +2505,7 @@
       "primaryRole": "Safety",
       "archetype": "punt-specialist",
       "depthOrder": 4,
+      "leftFooted": true,
       "physical": {
         "massKilograms": 94.926,
         "maxSpeedMetersPerSecond": 6.872,

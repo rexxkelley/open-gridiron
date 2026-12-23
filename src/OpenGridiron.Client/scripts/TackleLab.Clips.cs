@@ -6,16 +6,17 @@ using Godot;
 namespace OpenGridiron.Client;
 
 /// <summary>
-/// Clip sheets for authoring (<c>--tackle-lab --clips file.glb --tackle-capture DIR [--names A,B]</c>): every clip of a
+/// Clip sheets for authoring (<c>--tackle-lab --clips file.glb --tackle-capture DIR [--names A,B]
+/// [--span 0.1~0.6]</c>): every clip of a
 /// GLB as a strip of evenly spaced poses, from the side and from the front. The two or three halves of a finish are
-/// posed together on one clock.
+/// posed together on one clock, and a clip that handles the ball holds one. <c>--span</c> is the part of the clip to show.
 /// </summary>
 internal sealed partial class TackleLab
 {
     private const int SheetPoses = 8;
     private const float SheetSpacing = 2.3f;
 
-    private async Task CaptureClips(string glb, string directory, string? names)
+    private async Task CaptureClips(string glb, string directory, string? names, string? span)
     {
         var document = new GltfDocument();
         var state = new GltfState();
@@ -25,6 +26,7 @@ internal sealed partial class TackleLab
         }
 
         var cast = new List<(Node3D Model, AnimationPlayer Player)>();
+        var balls = new List<Node3D>();
         (Node3D Model, AnimationPlayer Player) Actor(int index)
         {
             while (cast.Count <= index)
@@ -33,7 +35,11 @@ internal sealed partial class TackleLab
                 AddChild(model);
                 model.Visible = false;
                 StadiumPresentation.PolishPlayer(model);
+                var ball = GD.Load<PackedScene>("res://assets/m2/football.glb").Instantiate<Node3D>();
+                ball.Name = "LabBall";
+                AddChild(ball);
                 cast.Add((model, (AnimationPlayer)model.FindChildren("*", "AnimationPlayer", owned: false).First()));
+                balls.Add(ball);
             }
 
             return cast[index];
@@ -56,6 +62,7 @@ internal sealed partial class TackleLab
             Far = 60
         };
         viewport.AddChild(camera);
+        float[] part01 = span?.Split('~').Select(value => float.Parse(value, CultureInfo.InvariantCulture)).ToArray() ?? [0f, 1f];
         string[] clips = [.. Actor(0).Player.GetAnimationList()];
         foreach (string clip in clips.Where(clip => names is null || names.Split(',').Contains(clip)))
         {
@@ -74,6 +81,7 @@ internal sealed partial class TackleLab
                 model.Visible = false;
             }
 
+            balls.ForEach(static ball => ball.Visible = false);
             var image = Image.CreateEmpty(viewport.Size.X, viewport.Size.Y, false, Image.Format.Rgb8);
             foreach (bool front in new[] { false, true })
             {
@@ -99,8 +107,10 @@ internal sealed partial class TackleLab
 
                         Animation animation = player.GetAnimation(parts[part]);
                         player.Play(parts[part], 0);
-                        player.Seek(animation.Length * 0.999 * pose / (SheetPoses - 1), update: true);
+                        double at = animation.Length * 0.999 * Mathf.Lerp(part01[0], part01[1], pose / (SheetPoses - 1f));
+                        player.Seek(at, update: true);
                         player.Pause();
+                        PlaceLabBall(balls[pose * 3 + part], model, parts[part], (float)at);
                     }
                 }
 
@@ -120,6 +130,22 @@ internal sealed partial class TackleLab
             image.SavePng(Path.Combine(directory, clip + ".png"));
             GD.Print(string.Create(CultureInfo.InvariantCulture,
                 $"OPENGRIDIRON_TACKLE_CLIP {string.Join('+', parts)} {Actor(0).Player.GetAnimation(clip).Length:F2}s"));
+        }
+    }
+
+    /// <summary>The ball as the game would hold it in this clip: in both hands, in one after they part, gone after the release.</summary>
+    private static void PlaceLabBall(Node3D ball, Node3D model, string clip, float seconds)
+    {
+        ball.Visible = ContactAnimationPlan.HoldsBall(clip) && seconds >= ClipMarkers.Seconds(clip, "Secure") &&
+            seconds <= ClipMarkers.Seconds(clip, "Release", float.MaxValue) + 0.02f;
+        if (ball.Visible)
+        {
+            var skeleton = (Skeleton3D)model.FindChildren("*", "Skeleton3D", owned: false).First();
+            // The importer numbers the bones of every copy it makes after the first.
+            int Socket(char side) => Enumerable.Range(0, skeleton.GetBoneCount()).First(bone =>
+                skeleton.GetBoneName(bone).StartsWith($"HandSocket.{side}", StringComparison.Ordinal));
+            ball.GlobalTransform = BallInHand.Pose(skeleton, Socket('R'), Socket('L'),
+                BallInHand.TwoHands(clip, seconds), clip.EndsWith("Left", StringComparison.Ordinal));
         }
     }
 }

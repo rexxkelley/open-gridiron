@@ -140,8 +140,8 @@ def main():
             ("m3-te-stance", "TEStance", 1, .70), ("m3-lb-stance", "LBStance", 1, .85),
             ("m3-db-stance", "DBStance", 1, .80), ("m3-safety-stance", "SafetyStance", 1, .90),
             ("m3-kicker-ready", "KickerReady", 1, .95), ("m3-punter-ready", "PunterReady", 1, .95),
-            ("m3-holder-kneel", "HolderKneel", 1, .60), ("m3-holder-place-down", "HolderPlace", 31, .60),
-            ("m3-snapper-stance", "SnapperStance", 1, .60), ("m3-long-snap-release", "LongSnap", 11, .60),
+            ("m3-holder-kneel", "HolderKneel", 1, .60), ("m3-holder-place-down", "HolderReceive", 34, .60),
+            ("m3-snapper-stance", "SnapperStance", 1, .60), ("m3-long-snap-release", "LongSnapFieldGoal", 9, .60),
             ("m3-celebrate-score-leap", "CelebrateScore", 38, 1.15), ("m3-celebrate-team-hop", "CelebrateTeam", 32, 1.10),
             ("m3-dejected", "Dejected", 1, .95)):
         solo(scene, camera, rig, output, name, clip, frame, (2.6, -3.9, 1.6), (0, -.1, target), 2.6)

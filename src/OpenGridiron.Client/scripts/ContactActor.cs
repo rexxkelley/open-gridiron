@@ -953,8 +953,8 @@ internal sealed class ContactActor
             }
             else if (preSnapReady && speed < 0.35f && _rig is { } rig)
             {
-                // Each position sets its own stance; the quarterback keeps the shotgun PreSnap clip.
-                string? stance = ContactAnimationPlan.PreSnapStance(_roleLabel);
+                // Each position sets its own stance; the quarterback's depends on where he takes the snap.
+                string? stance = LineStance ?? ContactAnimationPlan.PreSnapStance(_roleLabel);
                 state = stance is not null && rig.HasClip(stance) ? stance
                     : rig.HasClip("PreSnap") ? "PreSnap"
                     : null;
@@ -1083,6 +1083,33 @@ internal sealed class ContactActor
     }
 
     internal bool HasClip(string clip) => _rig?.HasClip(clip) == true;
+
+    /// <summary>Lets go of a one-shot before it is over, for whatever he is doing underneath to take back.</summary>
+    internal void EndClip(string clip) => _rig?.CancelOneShot(clip);
+
+    /// <summary>The action has reached the moment it was timed to: from here it runs at its own pace.</summary>
+    internal void ContinueClip(string clip, float seconds) => _rig?.TryContinueThrow(clip, MathF.Max(seconds, ClipSeconds), float.MaxValue);
+
+    internal void SeekClip(string clip, float seconds) => _rig?.TryContinueThrow(clip, MathF.Max(0f, seconds), float.MaxValue);
+
+    /// <summary>He throws, and carries, with his left.</summary>
+    internal bool LeftHanded { get => _leftHanded ?? _rosterIdentity?.RosterPlayer.LeftHanded ?? false; set => _leftHanded = value; }
+
+    private bool? _leftHanded;
+
+    /// <summary>How the clip he is in has him holding the ball, or null when the clip has nothing to say about it.</summary>
+    internal BallHold? Holding
+    {
+        get
+        {
+            (string? clip, float at) = ContactAnimationPlan.HoldsBall(LayerClip) ? (LayerClip, Layer!.Time) : (PlayingClip, ClipSeconds);
+            return !ContactAnimationPlan.HoldsBall(clip) || ClipMarkers.Find(clip, "Tucked") is { } tucked && at >= tucked
+                ? null
+                : new BallHold(BallInHand.TwoHands(clip, at), ClipMarkers.Knows(clip) && ClipMarkers.Find(clip, "Exchange") is not null
+                    ? ExchangeMotion.LeadsLeft(clip!) : ContactAnimationPlan.PuntsBall(clip!) ? clip!.EndsWith("Left", StringComparison.Ordinal) : LeftHanded,
+                    BallInHand.Loose(clip, at));
+        }
+    }
 
     /// <summary>Moves his clips on by hand when nothing is being drawn to do it.</summary>
     internal void AdvanceClipsUndrawn(double seconds) => _rig?.AdvanceClipsUndrawn(seconds);
@@ -1545,11 +1572,12 @@ internal sealed class ContactActor
     /// </summary>
     public void SetSpecialStance(string? clip) => _specialStance = clip;
 
-    public void SetSpecialHoldTip(Vector3 tip)
+    /// <param name="right">A left-footed kicker's holder has his right hand on it.</param>
+    public void SetSpecialHoldTip(Vector3? tip, bool right = false)
     {
         if (_rig is not null)
         {
-            _rig.HoldTip = tip;
+            (_rig.HoldTip, _rig.HoldRight) = (tip, right);
         }
     }
 
@@ -2173,7 +2201,8 @@ internal sealed class ContactRig
         ContactAnimationPlan.Grounded, ContactAnimationPlan.OffensiveLineStance,
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
         ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive, ContactAnimationPlan.CarrierSlideDown,
-        .. ContactAnimationPlan.StanceLoops, .. ContactAnimationPlan.TackleLoops, .. ContactAnimationPlan.LineLoops
+        .. ContactAnimationPlan.StanceLoops, .. ContactAnimationPlan.TackleLoops, .. ContactAnimationPlan.LineLoops,
+        .. ContactAnimationPlan.QuarterbackLoops, .. ContactAnimationPlan.KickLoops
     ];
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {
@@ -2236,6 +2265,8 @@ internal sealed class ContactRig
     public ActionLayerModifier? Layer { get; }
     public PlayerHands? Hands { get; }
     public Vector3? HoldTip { get; set; }
+
+    public bool HoldRight { get; set; }
     public BodyPolishModifier? BodyPolish { get; }
     public TackleRagdollModifier? Ragdoll { get; }
     public bool Visible { get => _model.Visible; set => _model.Visible = value; }
@@ -2955,7 +2986,7 @@ internal sealed class ContactRig
             return;
         }
 
-        Hands?.SetSpotHold(Playing is ContactAnimationPlan.HolderKneel or ContactAnimationPlan.HolderPlace ? HoldTip : null);
+        Hands?.SetSpotHold(Playing is { } holding && holding.StartsWith("Holder", StringComparison.Ordinal) && holding != "HolderRelease" ? HoldTip : null, HoldRight);
         _locomotion.AdvanceLean(delta);
         if (_ragdollFade > 0 && Ragdoll is { } fading)
         {

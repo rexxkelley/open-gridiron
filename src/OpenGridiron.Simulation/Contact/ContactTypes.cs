@@ -113,6 +113,10 @@ internal readonly record struct EngagementState(
     [JsonIgnore]
     public float RushSide { get; init; }
 
+    /// <summary>One of the two has lost it and is on his way down.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlockFinishSnapshot? Finish { get; init; }
+
     public readonly bool Matches(int blockerSlot, int defenderSlot) =>
         BlockerSlot == blockerSlot && DefenderSlot == defenderSlot;
 }

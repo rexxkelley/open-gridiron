@@ -24,6 +24,7 @@
       "primaryRole": "Quarterback",
       "archetype": "field-general",
       "depthOrder": 1,
+      "leftHanded": true,
       "physical": {
         "massKilograms": 101.765,
         "maxSpeedMetersPerSecond": 6.09,

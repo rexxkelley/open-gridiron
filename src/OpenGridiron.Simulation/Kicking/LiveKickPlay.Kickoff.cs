@@ -116,7 +116,16 @@ public sealed partial class LiveKickPlay
             if (index == _carrierIndex)
             {
                 Steer(actor, new Vector2(ball.X - _start.KickingAttackSign * 5f, _returnTargetY),
-                    actor.SprintSpeed, braking: false);
+                    actor.SprintSpeed * (Skilled ? BallSpeedShare : 1f), braking: false);
+            }
+            else if (Skilled && IsReturner(actor) && _carrierIndex < 0)
+            {
+                MoveReturnerUnderKick(actor);
+            }
+            else if (Skilled && _touched && _carrierIndex < 0 && !_ballInFlight && actor.EngagedWith < 0 &&
+                Vector2.Distance(Ground(actor), ball) < 9f)
+            {
+                Steer(actor, XY(_ballPosition + _ballVelocity * 0.1f), actor.SprintSpeed, braking: false);
             }
             else if (IsReturner(actor) && _carrierIndex < 0)
             {
@@ -138,6 +147,10 @@ public sealed partial class LiveKickPlay
             {
                 float lateralLeverage = index == support ? Math.Clamp(actor.Lane - ball.Y, -1.6f, 1.6f) : 0;
                 DriveAtRunner(actor, ball + new Vector2(0, lateralLeverage), runnerVelocity);
+            }
+            else if (Skilled && actor.KickingTeam && _carrierIndex >= 0 && Vector2.Distance(Ground(actor), ball) < 8f)
+            {
+                DriveAtRunner(actor, ball, runnerVelocity);
             }
             else if (actor.KickingTeam)
             {
@@ -305,6 +318,18 @@ public sealed partial class LiveKickPlay
         float awaySpeed = Vector2.Dot(runnerVelocity, offset / distance);
         float closing = MathF.Max(3f, defender.SprintSpeed - awaySpeed);
         float arrival = Math.Clamp((distance - defender.TackleReach) / closing, 0, 0.75f);
+        if (Skilled)
+        {
+            // The angle, not the man: where the two of them can meet. A runner still getting going will be further on
+            // than his speed says.
+            float speed = runnerVelocity.Length();
+            runnerVelocity *= speed > 1f ? 1f + Math.Clamp((8f - speed) / speed, 0f, 1.2f) * MathF.Min(arrival * 1.4f, 0.8f) : 1f;
+            for (int pass = 0; pass < 4; pass++)
+            {
+                arrival = Math.Clamp((Vector2.Distance(runner + runnerVelocity * arrival, Ground(defender)) - 0.6f) / defender.SprintSpeed, 0f, 2.4f);
+            }
+        }
+
         Vector2 intercept = runner + runnerVelocity * arrival;
         intercept.X = Math.Clamp(intercept.X, -Goal, Goal);
         intercept.Y = Math.Clamp(intercept.Y, -Sideline, Sideline);

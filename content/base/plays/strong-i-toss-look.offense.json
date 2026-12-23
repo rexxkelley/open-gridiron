@@ -4,6 +4,7 @@
   "name": "Strong I Toss Look",
   "shotgun": false,
   "kind": "Run",
+  "concept": "Toss",
   "slots": [
     { "slot": 0, "role": "Quarterback", "alignmentMeters": { "x": -0.95, "y": 0 }, "eligible": false },
     { "slot": 1, "role": "RunningBack", "alignmentMeters": { "x": -5.5, "y": 0 }, "eligible": true },

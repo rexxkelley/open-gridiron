@@ -91,7 +91,8 @@ internal enum DrawSite
     LiveKickoff,
     LivePlaceKick,
     KickReturnSimulation,
-    SituationalCoach
+    SituationalCoach,
+    BallExchange
 }
 
 internal readonly record struct RandomDraw(DrawSite Site, int Actor, ulong Value, string File, int Line);

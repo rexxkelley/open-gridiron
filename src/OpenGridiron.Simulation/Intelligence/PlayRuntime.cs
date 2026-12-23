@@ -22,7 +22,8 @@ internal sealed record PlayState(
     bool ForwardPassThrown = false,
     MatchSnapshot? CommittedSnapshot = null,
     long HandoffTick = -1,
-    bool CarryAssistReleased = false);
+    bool CarryAssistReleased = false,
+    long PumpTick = -1);
 
 /// <summary>
 /// M4/M5 integration runtime. Plans every participant's intent from assignments against the prior committed
@@ -58,12 +59,18 @@ internal sealed partial class PlayRuntime
     private readonly int[] _routeCursorsScratch;
     private readonly PlayerDecisionDiagnostic[] _diagnosticsScratch;
     private readonly LiveCoverage? _coverage;
+    private readonly SnapResult _snap;
+    private readonly bool _exchanges;
+    private const int RunPassOptionMeshTicks = 40;
 
     public PlayRuntime(PlayOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = PlayDrill.Freeze(options);
         _handoffTarget = PlayDrill.HandoffTarget(_options.Offense);
+        _snap = SnapExchange.For(_options);
+        // A back to meet, or to look like meeting, and either the played game or a concept that has no other plan.
+        _exchanges = BallExchange.BackSlot(_options.Offense) > 0 && (_options.SkilledMovement || BallExchange.Plans(_options.Offense));
         _dt = 1f / rate;
         _roster = roster;
 
@@ -104,7 +111,8 @@ internal sealed partial class PlayRuntime
             catchSkills: resolved.Catches,
             quarterbackAttributes: resolved.Quarterback,
             scrimmage: _frame,
-            skilledMovement: _options.SkilledMovement);
+            skilledMovement: _options.SkilledMovement,
+            snapReadyTick: _snap.ReadyTick);
         _carrierContacts = resolved.Contacts;
         _coverage = InitializeCoverage();
     }
@@ -168,6 +176,12 @@ internal sealed partial class PlayRuntime
         if (command.Ball.Kind == BallActionKind.Handoff && _options.Offense.Kind == PlayKind.Run)
         {
             return command.Ball.Receiver == _handoffTarget;
+        }
+
+        if (command.Ball.Kind == BallActionKind.PumpFake)
+        {
+            return !state.QuarterbackCrossedLineOfScrimmage && !state.ForwardPassThrown &&
+                (state.PumpTick < 0 || command.IntendedTick.Value - state.PumpTick >= PocketPlay.PumpCooldownTicks);
         }
 
         if (command.Ball.Kind != BallActionKind.Pass)
@@ -241,6 +255,7 @@ internal sealed partial class PlayRuntime
         }
 
         DecisionTrace decision = state.Decision;
+        bool commandedByBall = false;
         bool scrambleCommitted = state.ScrambleCommitted;
         bool carryAssistReleased = state.CarryAssistReleased;
         PlayerId handler = state.Contact.Ball.Owner ?? new PlayerId(QuarterbackSlot + 1);
@@ -280,13 +295,17 @@ internal sealed partial class PlayRuntime
                     if (_handoffTarget.HasValue && requestedAction.Kind == BallActionKind.Handoff &&
                         tick.Value <= OffenseCoordination.ExchangeEnd(_options.Offense))
                     {
-                        assist = OffenseCoordination.QuarterbackExchangeMove(_options.Offense, point);
+                        assist = _exchanges
+                            ? BallExchange.QuarterbackMove(_options.Offense, point)
+                            : OffenseCoordination.QuarterbackExchangeMove(_options.Offense, point);
                         decision = DecisionTrace.Handoff;
                     }
                     else if (_options.Offense.Kind == PlayKind.Pass && moves[slot].KeepFacing &&
                         requestedAction.Kind == BallActionKind.None && !state.QuarterbackCrossedLineOfScrimmage)
                     {
-                        assist = OffenseCoordination.AssistedDropback(_options.Offense, point, (int)tick.Value);
+                        assist = Selling(previous, tick.Value)
+                            ? BallExchange.QuarterbackMove(_options.Offense, point)
+                            : OffenseCoordination.AssistedDropback(_options.Offense, point, (int)tick.Value);
                         if (assist != default)
                         {
                             decision = DecisionTrace.Dropback;
@@ -343,11 +362,32 @@ internal sealed partial class PlayRuntime
                     _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(self.PlayerId, DecisionReason.None);
                 }
             }
+            else if (slot < OffenseCount && _options.SkilledMovement && GoesForFumble(previous, slot))
+            {
+                moves[slot] = DefensePolicy.BreakOnPass(previous.Players[slot], ball.PositionMeters);
+                contacts[slot] = ContactIntent.Recover();
+                if (captureDiagnostics)
+                {
+                    _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(previous.Players[slot].PlayerId, DecisionReason.LooseBallRecover);
+                }
+            }
             else if (slot == QuarterbackSlot)
             {
                 PlayerId qbId = new(QuarterbackSlot + 1);
                 if (!_options.ScriptedQuarterback || ball.Owner != qbId || ball.Phase != BallPhase.Possessed)
                 {
+                    if (_options.SkilledMovement && ball.Phase == BallPhase.Preparing && contact.Pending.Kind is BallActionKind.Pass or BallActionKind.Handoff &&
+                        previous.Players[slot].VelocityMetersPerSecond is { } going && going.X > -0.6f * going.Length())
+                    {
+                        // Rolling out he throws without pulling up; off a retreat he sets his feet.
+                        moves[slot] = PlayerLocomotion.CarryOn(previous.Players[slot], _physicals[slot]);
+                    }
+
+                    if (_exchanges && _options.ScriptedQuarterback && state.HandoffTick >= 0 && ball.Phase == BallPhase.Possessed)
+                    {
+                        moves[slot] = BallExchange.CarryOut(_options.Offense, tick.Value - state.HandoffTick);
+                    }
+
                     if (captureDiagnostics)
                     {
                         _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(qbId, DecisionReason.None);
@@ -356,12 +396,45 @@ internal sealed partial class PlayRuntime
                     continue;
                 }
 
-                PlayIntent plan = OffenseCoordination.PlanQuarterbackPlay(
-                    _options.Offense, previous, (int)tick.Value, _options.Seed,
-                    _intelligence[slot], _physicals, _routeCursorsScratch, scrambleCommitted,
-                    out decision, out PlayerDecisionDiagnostic qbDiag, out scrambleCommitted,
-                    fullField: _frame.HasValue, catches: _catches,
-                    crossedLineOfScrimmage: state.QuarterbackCrossedLineOfScrimmage);
+                PlayIntent plan;
+                PlayerDecisionDiagnostic qbDiag;
+                if (BallExchange.Plans(_options.Offense))
+                {
+                    plan = BallExchange.PlanQuarterback(_options.Offense, previous, (int)tick.Value, _intelligence[slot],
+                        scrambleCommitted || state.QuarterbackCrossedLineOfScrimmage, out decision, out qbDiag, out scrambleCommitted);
+                }
+                else if (_exchanges && !scrambleCommitted && (Selling(previous, tick.Value) ||
+                    _options.Offense.Concept == PlayConcept.RunPassOption && BallExchange.StillMeshing(_options.Offense, previous) && tick.Value < RunPassOptionMeshTicks))
+                {
+                    // The run and the fake of it, and an option before he has made up his mind, all look the same.
+                    decision = DecisionTrace.Read;
+                    plan = new PlayIntent(BallExchange.QuarterbackMove(_options.Offense,
+                        new Vector2(previous.Players[slot].PositionMeters.X, previous.Players[slot].PositionMeters.Y)), default);
+                    qbDiag = new PlayerDecisionDiagnostic(qbId, _options.Offense.Concept switch
+                    {
+                        PlayConcept.PlayAction => DecisionReason.PlayActionFake,
+                        PlayConcept.Bootleg => DecisionReason.BootlegFake,
+                        _ => DecisionReason.RunPassOptionRead
+                    });
+                }
+                else
+                {
+                    plan = OffenseCoordination.PlanQuarterbackPlay(
+                        _options.Offense, previous, (int)tick.Value, _options.Seed,
+                        _intelligence[slot], _physicals, _routeCursorsScratch, scrambleCommitted,
+                        out decision, out qbDiag, out scrambleCommitted,
+                        fullField: _frame.HasValue, catches: _catches,
+                        crossedLineOfScrimmage: state.QuarterbackCrossedLineOfScrimmage);
+                    if (_exchanges && decision == DecisionTrace.Handoff)
+                    {
+                        plan = plan with
+                        {
+                            Move = BallExchange.QuarterbackMove(_options.Offense,
+                                new Vector2(previous.Players[slot].PositionMeters.X, previous.Players[slot].PositionMeters.Y))
+                        };
+                    }
+                }
+
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (plan.Ball.Kind is BallActionKind.Pass or BallActionKind.Handoff)
@@ -408,7 +481,20 @@ internal sealed partial class PlayRuntime
                      (trackingPass || contact.RouteCursors[slot] > 0 || tick.Value >= OffensePolicy.CheckReleaseTicks ||
                       ball.Phase is BallPhase.InFlight or BallPhase.Loose));
 
-                if (runningRoute)
+                if (_exchanges && assignment.Kind == AssignmentKind.Carry && slot == BallExchange.BackSlot(_options.Offense) &&
+                    (_options.Offense.Kind == PlayKind.Run || Selling(previous, tick.Value)))
+                {
+                    PlayIntent run = trackingPass && _handoffTarget is not null
+                        ? new PlayIntent(BallExchange.TrackPitch(player, ball, _frame?.ToPlay(contact.PassDiag.AimMeters) ?? contact.PassDiag.AimMeters,
+                            _physicals[slot]), default)
+                        : BallExchange.PlanBack(_options.Offense, previous, player, (int)tick.Value, _snap.ReadyTick, out _, out _);
+                    moves[slot] = run.Move;
+                    if (captureDiagnostics)
+                    {
+                        _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(player.PlayerId, DecisionReason.HandoffMesh);
+                    }
+                }
+                else if (runningRoute)
                 {
                     PlayerPhysicalProperties physical = _physicals[slot];
                     ReceiverRoutes.BallIntercept? intercept = trackingPass
@@ -466,6 +552,10 @@ internal sealed partial class PlayRuntime
                 }
                 if (liveCoverage && plan.Contact.Kind != ContactActionKind.Tackle)
                     plan = CoverageIntent(coverage, plan.Contact, out defDiag);
+                if (ball.Phase == BallPhase.Preparing && contact.Pending.Kind == BallActionKind.PumpFake &&
+                    _rosterAssignments[slot].Kind is AssignmentKind.ManCover or AssignmentKind.ZoneCover &&
+                    PocketPlay.Bite(_options, contact.Deadline, tick.Value, slot, _intelligence[slot].Awareness) is { } fooled)
+                    plan = plan with { Move = fooled };
                 moves[slot] = plan.Move;
                 contacts[slot] = plan.Contact;
                 if (captureDiagnostics)
@@ -503,9 +593,22 @@ internal sealed partial class PlayRuntime
         if (_frame is { } frame)
         {
             action = frame.ToWorld(action);
+            if (_options.SkilledMovement && _options.ScriptedQuarterback && !commanded[QuarterbackSlot] && action == default &&
+                ball is { Phase: BallPhase.Possessed, Owner.Value: QuarterbackSlot + 1 })
+            {
+                action = PocketPlay.Decide(_options, state, worldSnapshot, decision, tick.Value);
+            }
+
+            if (tick.Value < _snap.ReadyTick && _snap.Kind != SnapKind.Clean)
+            {
+                // He is still after the ball.
+                moves[QuarterbackSlot] = frame.ToWorld(new MoveIntent(0f, 0f, Sprint: false, KeepFacing: true));
+                commandedByBall = true;
+            }
+
             for (int slot = 0; slot < _roster.Length; slot++)
             {
-                if (!commanded[slot])
+                if (!commanded[slot] && (slot != QuarterbackSlot || !commandedByBall))
                 {
                     moves[slot] = frame.ToWorld(moves[slot]);
                     if (_options.SkilledMovement && slot >= OffenseCount && _rosterAssignments[slot].Kind is AssignmentKind.ManCover or AssignmentKind.ZoneCover &&
@@ -542,6 +645,32 @@ internal sealed partial class PlayRuntime
             CarryAssistReleased = carryAssistReleased
         };
     }
+
+    /// <summary>The two men of the offense nearest a ball that has been fumbled go for it.</summary>
+    private static bool GoesForFumble(MatchSnapshot previous, int slot)
+    {
+        const float reach = 8f;
+        if (previous.Passing?.Ball is not { Phase: BallPhase.Loose or BallPhase.Grounded } ball ||
+            previous.Contact?.Diagnostics?.LastFumbleCarrier is null)
+        {
+            return false;
+        }
+
+        float own = Vector3.DistanceSquared(previous.Players[slot].PositionMeters, ball.PositionMeters);
+        int nearer = 0;
+        for (int other = 0; other < OffenseCount; other++)
+        {
+            float distance = Vector3.DistanceSquared(previous.Players[other].PositionMeters, ball.PositionMeters);
+            nearer += distance < own || distance == own && other < slot ? 1 : 0;
+        }
+
+        return own < reach * reach && nearer < 2;
+    }
+
+    /// <summary>True while a play fake is still being sold with the footwork of the run it copies: until the back is past.</summary>
+    private bool Selling(MatchSnapshot previous, long tick) => _exchanges && _options.Offense.Kind == PlayKind.Pass &&
+        _options.Offense.Concept is PlayConcept.PlayAction or PlayConcept.Bootleg && tick < PlayActionFake.MaximumSellTicks &&
+        (tick < PlayActionFake.SellTicks(_options.Offense) || BallExchange.StillMeshing(_options.Offense, previous));
 
     /// <summary>
     /// Keeps a user-controlled back on his designed path for a short window after the handoff, so a neutral stick
@@ -614,8 +743,10 @@ internal sealed partial class PlayRuntime
                 (state.QuarterbackCrossedLineOfScrimmage ||
                  ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(_options, players[QuarterbackSlot]) ||
                  ForwardPassEligibility.HasQuarterbackCrossedLineOfScrimmage(_options, players[handoffTarget.Value - 1]));
-            if (action.Receiver != handoffTarget || receiverExchangeAheadOfLine ||
-                !OffenseCoordination.IsExchangeOpen(_options.Offense, tick.Value))
+            if (action.Receiver != handoffTarget || receiverExchangeAheadOfLine || tick.Value < _snap.ReadyTick ||
+                !OffenseCoordination.IsExchangeOpen(_options.Offense, tick.Value) ||
+                _exchanges && !BallExchange.Pitches(_options.Offense) && !BallExchange.Meets(previous.Players[QuarterbackSlot],
+                    previous.Players[handoffTarget.Value - 1], players[QuarterbackSlot], players[handoffTarget.Value - 1]))
             {
                 action = default;
             }
@@ -697,7 +828,8 @@ internal sealed partial class PlayRuntime
             BallHandler = contact.Ball.Owner ?? state.BallHandler,
             QuarterbackCrossedLineOfScrimmage = crossedLos,
             ForwardPassThrown = forwardPassThrown,
-            HandoffTick = handoffTick
+            HandoffTick = handoffTick,
+            PumpTick = events.Exists(static fact => fact.Kind == SimulationEventKind.PumpFaked) ? tick.Value : state.PumpTick
         };
         MatchSnapshot committedSnapshot = new(
             previous.MatchId,
@@ -752,6 +884,7 @@ internal sealed partial class PlayRuntime
                 carryAssistReleased = state.CarryAssistReleased
             },
             HashOptions);
-        return EncodeCoverage(contact, play);
+        // Added only once there is something to add, so plays without one keep the hash they had.
+        return EncodeCoverage(contact, state.PumpTick < 0 ? play : [.. play, .. BitConverter.GetBytes(state.PumpTick)]);
     }
 }

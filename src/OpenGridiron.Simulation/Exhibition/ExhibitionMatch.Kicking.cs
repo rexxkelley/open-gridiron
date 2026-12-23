@@ -210,7 +210,7 @@ public sealed partial class ExhibitionMatch
         ReturnVariant? returnCall = intent.Kind is KickKind.Kickoff or KickKind.Punt ? _returnCall : null;
         return new KickLiveStart(_matchId, intent.Kind, kicking, kickingTeam, receivingTeam,
             direction, kickSpotX, lineOfScrimmageX, intent, _config.Ruleset, seed, _tick,
-            liveLook, returnCall);
+            liveLook, returnCall) { SkilledMovement = true };
     }
 
     /// <summary>
@@ -384,7 +384,7 @@ public sealed partial class ExhibitionMatch
         }
 
         bool advanced = kick.ResultKind == KickResultKind.Returned ||
-            kick.Kind == KickKind.FieldGoal && kick.ResultKind == KickResultKind.Blocked && kick.ReturnYards != 0;
+            kick.Kind is KickKind.FieldGoal or KickKind.Punt && kick.ResultKind == KickResultKind.Blocked && kick.ReturnYards != 0;
         if (advanced && x * -direction >= ScrimmageSpots.Goal)
         {
             scoring = ScoringKind.Touchdown;
@@ -411,7 +411,8 @@ public sealed partial class ExhibitionMatch
         TeamSide? scorer = points == 0 ? null : scoring == ScoringKind.Touchdown ? receiver : kicking;
         return new PlayRuling(outcome, scoring, scorer, points,
             touchback ? DeadBallReason.Touchback : scoring == ScoringKind.Touchdown ? DeadBallReason.GoalLine : DeadBallReason.KickEnded,
-            new Vector3(x, 0, 0), x, 0, next != _possession, next, false, true, false, true,
+            // A punt the receiving side touched and the kicking side fell on is a new series.
+            new Vector3(x, 0, 0), x, 0, next != _possession, next, kickingTeamRecovered && kick.Kind == KickKind.Punt, true, false, true,
             next != _possession ? rules.AdministrativePlayClockSeconds : rules.StandardPlayClockSeconds,
             false, flags, kick.ResultKind.ToString());
     }

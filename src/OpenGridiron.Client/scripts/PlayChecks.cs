@@ -64,7 +64,8 @@ internal static class PlayChecks
         CheckReceiverPromptsAndPassEligibility(view, setup);
         CheckView(practice, view);
         CheckShotgunSnapVisual(view, setup);
-        CheckPlayActionHands(view, setup);
+        CheckQuarterbackMotion();
+        CheckExchangeClips(view, setup);
         PlayDefenseArtChecks.Run(view, setup);
         return passes;
     }
@@ -808,6 +809,69 @@ internal static class PlayChecks
         }
     }
 
+    /// <summary>Which delivery a throw gets, and that every clip it can name is in the library with the moment it is timed by.</summary>
+    private static void CheckQuarterbackMotion()
+    {
+        var clean = new ThrowLook(20f, PassStyle.Touch, Target: true, Rush: 5f, RushAhead: false, Climb: 0f, Travel: 0f, Across: 0f,
+            Behind: false, Settled: 0f);
+        (ThrowLook Look, bool Left, float Roll, string Clip)[] cases =
+        [
+            (clean with { Range = 6f }, false, 0.9f, "QBThrowQuick"),
+            (clean with { Range = 12f }, false, 0.9f, "QBThrowShort"),
+            (clean, false, 0.1f, "QBThrowTouch"),
+            (clean with { Range = 28f }, false, 0.5f, "QBThrowIntermediate"),
+            (clean with { Range = 45f }, false, 0.5f, "QBThrowDeep"),
+            (clean with { Style = PassStyle.Bullet }, false, 0.9f, "QBThrowBullet"),
+            (clean with { Style = PassStyle.Lob }, false, 0.5f, "QBThrowLob"),
+            (clean with { Style = PassStyle.Bullet, Rush = 3f, RushAhead = true }, false, 0.2f, "QBThrowSidearm"),
+            (clean with { Range = 7f, Rush = 3f, RushAhead = true }, false, 0.2f, "QBThrowLowSlot"),
+            (clean with { Range = 7f, Behind = true }, false, 0.5f, "QBThrowScreen"),
+            (clean with { Range = 3f, Behind = true }, false, 0.5f, "QBThrowShovel"),
+            (clean with { Climb = 1f }, false, 0.5f, "QBThrowStepUp"),
+            (clean with { Settled = 1f }, false, 0.2f, "QBThrowHitch"),
+            (clean with { Rush = 1.4f }, false, 0.9f, "QBThrowPressure"),
+            (clean with { Rush = 1.4f, RushAhead = true }, false, 0.9f, "QBThrowBackFoot"),
+            (clean with { Rush = 1.4f, Climb = -1f }, false, 0.9f, "QBThrowFallAway"),
+            (clean with { Target = false }, false, 0.5f, "QBThrowAway"),
+            // Rolling right, the field is on his left: his arm's side for a right-hander, across his body for a left-hander.
+            (clean with { Travel = 3f, Across = 1.3f }, false, 0.5f, "QBThrowRollout"),
+            (clean with { Travel = 3f, Across = 1.3f }, true, 0.5f, "QBThrowAcrossBody"),
+            (clean with { Travel = 3f, Across = -1.3f }, false, 0.5f, "QBThrowAcrossBody"),
+            (clean with { Travel = 4f, Across = 0.1f }, false, 0.5f, "QBThrowOnTheRun")
+        ];
+        foreach ((ThrowLook look, bool left, float roll, string clip) in cases)
+        {
+            string got = QuarterbackMotion.Throw(look, left, roll);
+            Require(got == clip, $"{look} left={left} must be thrown as {clip}, not {got}.");
+            foreach (string name in (string[])[clip, clip + "Left"])
+            {
+                Require(ClipMarkers.Find(name, "Release") is > 0.1f and < 0.5f, $"{name} has no usable Release marker.");
+            }
+        }
+
+        for (int ticks = 1; ticks <= 40; ticks++)
+        {
+            foreach (string clip in cases.Select(static entry => entry.Clip).Distinct())
+            {
+                float window = ticks / 60f;
+                float release = ClipMarkers.Seconds(clip, "Release");
+                if (QuarterbackMotion.Timing(clip, window) is { } timing)
+                {
+                    Require(timing.Speed is >= 1f and <= 1.56f && MathF.Abs(timing.Seek + window * timing.Speed - release) < 0.02f,
+                        $"{clip} started {window:F3} s before the release must let go on it.");
+                }
+                else
+                {
+                    Require(window > release, $"{clip} cannot wait with {window:F3} s to go.");
+                }
+            }
+        }
+
+        Require(PlayControls.IsLivePumpEvent(new InputEventKey { PhysicalKeycode = Key.G, Pressed = true }) &&
+            PlayControls.IsLivePumpEvent(new InputEventJoypadButton { ButtonIndex = JoyButton.DpadUp, Pressed = true }),
+            "Pump fake bindings.");
+    }
+
     private static void CheckShotgunSnapVisual(PlayView view, PlaySetup setup)
     {
         PlayDefinition offense = PlaybookLoader.LoadFile(
@@ -879,45 +943,64 @@ internal static class PlayChecks
         throw new InvalidOperationException(message);
     }
 
-    private static void CheckPlayActionHands(PlayView view, PlaySetup setup)
+    /// <summary>
+    /// A handoff and the fake that copies it: both men in the two halves of one clip on one clock, together at the moment
+    /// it is about, with the ball changing hands on that moment or not at all.
+    /// </summary>
+    private static void CheckExchangeClips(PlayView view, PlaySetup setup)
     {
         PlayDefinition defense = PlaybookLoader.LoadFile(Path.Combine(setup.PlaysRoot, "cover3.defense.json"));
         PlayerId qb = PlayDrill.QuarterbackId;
         PlayerId back = new(2);
-        foreach (string playId in new[] { "shotgun-pa-glance", "singleback-pa-boot" })
+        foreach (string playId in new[] { "shotgun-inside-zone", "singleback-dive", "shotgun-pa-glance", "singleback-pa-boot" })
         {
             PlayDefinition offense = PlaybookLoader.LoadOffenseFile(
                 Path.Combine(setup.PlaysRoot, playId + ".offense.json"));
-            var options = new PlayOptions(offense, defense, CoverageShell.Cover3, 42);
+            var options = new PlayOptions(offense, defense, CoverageShell.Cover3, 42) { SkilledMovement = true };
+            bool fake = offense.Kind == PlayKind.Pass;
             using MatchRunner runner = PlayDrill.Create(options);
             MatchSnapshot previous = runner.Snapshot;
             view.SetOptions(options);
             view.Reset(previous);
             view.SetFrame(new PlayFrameState(PlayPhase.Live, options, null, string.Empty, null, null));
-            PlayerHands quarterbackHands = view.HandsForCheck(qb) ??
-                throw new InvalidOperationException("Play-action pose verification needs the quarterback's imported rig.");
-            PlayerHands backHands = view.HandsForCheck(back) ??
-                throw new InvalidOperationException("Play-action pose verification needs the running back's imported rig.");
+            ContactActor passer = view.ActorsForCheck[qb], runnerBack = view.ActorsForCheck[back];
             var motions = new Dictionary<PlayerId, PracticeMotion>();
-            bool heldExchange = false;
-            bool emptyTuck = false;
-            for (int tick = 0; tick < 120 && !emptyTuck; tick++)
+            int together = 0;
+            float drift = 0f, exchange = 0f, apart = float.MaxValue;
+            bool given = false, over = false;
+            for (int tick = 0; tick < 120 && !given && !over; tick++)
             {
                 StepResult step = runner.AdvanceOneTick();
                 view.Commit(step, previous, motions);
                 view.Present(previous, step.Snapshot, 1f, motions, paused: false,
-                    CommandRejection.None, "play-action check");
-                heldExchange |= quarterbackHands.HandoffTargetWeight >= 0.5f && backHands.HandoffTargetWeight >= 0.5f;
-                emptyTuck = backHands.FakeHandoffTuckActive;
-                Require(step.Snapshot.Passing?.Ball.Owner == qb &&
-                        !step.Events.Any(static fact => fact.Kind == SimulationEventKind.HandoffCompleted),
-                    $"{playId} must keep the ball with the quarterback through the fake.");
+                    CommandRejection.None, "exchange check");
+                foreach (ContactActor actor in view.ActorsForCheck.Values)
+                {
+                    actor.AdvanceClipsUndrawn(1.0 / 60);
+                }
+
                 previous = step.Snapshot;
+                given = step.Events.Any(static fact => fact.Kind == SimulationEventKind.HandoffCompleted);
+                if (passer.LayerClip?.StartsWith(fake ? "QBFake" : "QBGive", StringComparison.Ordinal) == true &&
+                    runnerBack.LayerClip?.StartsWith(fake ? "RBFake" : "RBTake", StringComparison.Ordinal) == true)
+                {
+                    together++;
+                    exchange = ClipMarkers.Seconds(passer.LayerClip, "Exchange");
+                    drift = MathF.Max(drift, MathF.Abs(passer.Layer!.Time - runnerBack.Layer!.Time));
+                    if (MathF.Abs(passer.Layer.Time - exchange) < 0.05f)
+                    {
+                        apart = MathF.Min(apart, TackleSelection.Flat(passer.Root.GlobalPosition - runnerBack.Root.GlobalPosition).Length());
+                    }
+                }
+
+                over = fake && together > 0 && (passer.LayerClip?.StartsWith("QBFake", StringComparison.Ordinal) != true || passer.Layer!.Time > exchange + 0.2f);
+                Require(!fake || !given && step.Snapshot.Passing?.Ball.Owner == qb,
+                    $"{playId} must keep the ball with the quarterback through the fake.");
             }
 
-            Require(heldExchange && emptyTuck && quarterbackHands.HandoffTargetWeight == 0f,
-                $"{playId} must pose both players at the mesh and clear the quarterback's reach as the back tucks.");
-            GD.Print($"OPENGRIDIRON_PLAY_ACTION_HANDS_OK play={playId}");
+            Require(together >= 12 && drift < 0.08f && apart < 1.1f && given != fake,
+                FormattableString.Invariant($"{playId} must play both halves of one exchange together (ticks {together}, drift {drift:F3} s, apart {apart:F2} m, given {given})."));
+            GD.Print(FormattableString.Invariant($"OPENGRIDIRON_EXCHANGE_CLIPS_OK play={playId} clip={passer.LayerClip} apart={apart:F2} drift={drift:F3}"));
         }
     }
 

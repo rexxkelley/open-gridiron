@@ -161,7 +161,13 @@ public static class RosterGenerator
                 draft.Quarterback,
                 draft.Intelligence,
                 depth,
-                draft.Kicker);
+                draft.Kicker)
+            {
+                // One left-handed quarterback and two left-footed kickers in the league.
+                LeftHanded = (archetype, plan.Role, depth) is (TeamArchetype.Lockdown, PositionRole.Quarterback, 1),
+                LeftFooted = (archetype, plan.Role, depth) is (TeamArchetype.WestCoast, PositionRole.Receiver, 6) or
+                    (TeamArchetype.AirRaid, PositionRole.Safety, 4)
+            };
         }
 
         throw new InvalidOperationException(

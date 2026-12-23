@@ -28,6 +28,8 @@ internal sealed partial class TackleLab
             Directory.CreateDirectory(directory);
             AddField();
             ClipTelemetry.Enable();
+            _asked = LabSetup.Parse(name => Option(args, name), args.Contains("--lefty", StringComparer.Ordinal));
+            _follow = args.Contains("--follow", StringComparer.Ordinal);
             string wanted = Option(args, "--event") ?? "Snap";
             string? kind = Option(args, "--kind");
             int plays = int.TryParse(Option(args, "--count"), out int n) ? n : 3;
@@ -49,12 +51,13 @@ internal sealed partial class TackleLab
             int[] seeds = Option(args, "--seeds") is { } named ? [.. named.Split(',').Select(int.Parse)] : [.. Enumerable.Range(seed, plays)];
             if (args.Contains("--coverage", StringComparer.Ordinal))
             {
-                await Coverage(kind, seeds);
+                await (KickLab.Parse(name => Option(args, name)) is { } kicks ? KickCoverage(kicks, seeds) : Coverage(kind, seeds));
                 GetTree().Quit(0);
                 return;
             }
 
-            IEnumerable<TackleLabTape> tapes = EventTapes(wanted, kind, who, plays, seed, press);
+            IEnumerable<TackleLabTape> tapes = KickLab.Parse(name => Option(args, name)) is { } kick ? kick.Tapes(plays, seed)
+                : EventTapes(wanted, kind, who, plays, seed, press);
             if (Option(args, "--clip") is { } clips)
             {
                 tapes = await FirstUses(clips.Split(','), kind, seeds,
@@ -137,6 +140,12 @@ internal sealed partial class TackleLab
             GD.Print($"OPENGRIDIRON_MOTION_TOTAL {total.Summary()}");
             GD.Print("OPENGRIDIRON_MOTION_CLIPS " + string.Join(' ', ClipTelemetry.Starts
                 .OrderByDescending(static pair => pair.Value).Select(static pair => $"{pair.Key}={pair.Value}")));
+            if (_view.KickClipForCheck is { } kicked)
+            {
+                (float authored, float drawn) = _view.KickContactGapForCheck;
+                GD.Print(string.Create(CultureInfo.InvariantCulture, $"OPENGRIDIRON_KICK_CONTACT clip={kicked} authored_gap_m={authored:F3} drawn_gap_m={drawn:F3} late_ms={_view.KickMomentForCheck * 1000:F0} missed_left_up_ahead={_view.KickMissForCheck}"));
+            }
+
             GD.Print($"OPENGRIDIRON_MOTION_OK plays={made} dir={directory}");
             GetTree().Quit(0);
         }
@@ -174,6 +183,56 @@ internal sealed partial class TackleLab
         GD.Print($"OPENGRIDIRON_MOTION_COVERAGE plays={watched} " + string.Join(' ', _view.Actors.First().Value.Clips
             .Union(ClipTelemetry.Starts.Keys).Order(StringComparer.Ordinal)
             .Select(static clip => $"{clip}={ClipTelemetry.Starts.GetValueOrDefault(clip)}")));
+    }
+
+    /// <summary>The same for live kicks, with the seeds each clip was first seen on, to go and look at.</summary>
+    private async Task KickCoverage(KickLab kicks, int[] seeds)
+    {
+        RenderingServer.RenderLoopEnabled = false;
+        ulong began = Time.GetTicksMsec();
+        var seen = new SortedDictionary<string, (int Count, int Seed)>(StringComparer.Ordinal);
+        int watched = 0;
+        foreach (int number in seeds.TakeWhile(_ => Time.GetTicksMsec() - began < CoverageMilliseconds))
+        {
+            if (kicks.Tapes(1, number).FirstOrDefault() is not { } tape)
+            {
+                continue;
+            }
+
+            watched++;
+            Dictionary<string, int> before = new(ClipTelemetry.Starts);
+            Load(tape);
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            while (!Finished)
+            {
+                AdvanceUndrawn();
+            }
+
+            foreach ((string clip, int count) in ClipTelemetry.Starts.Where(pair => pair.Value > before.GetValueOrDefault(pair.Key)))
+            {
+                seen[clip] = (count, seen.TryGetValue(clip, out var first) ? first.Seed : number);
+            }
+        }
+
+        GD.Print($"OPENGRIDIRON_MOTION_COVERAGE kicks={watched} " +
+            string.Join(' ', seen.Select(static pair => $"{pair.Key}={pair.Value.Count}@{pair.Value.Seed}")));
+    }
+
+    private static LabSetup _asked = new();
+    private bool _follow;
+
+    /// <summary>
+    /// The situation asked for instead of whatever the seeds bring: <c>--call id,id</c> and <c>--against id</c> (part of a
+    /// name will do), <c>--snap High|Low|WideLeft|WideRight|Bobble</c>, and <c>--lefty</c> for a left-handed quarterback.
+    /// <c>--follow</c> keeps the camera on the first man alone.
+    /// </summary>
+    internal sealed record LabSetup(string[]? Offense = null, string[]? Defense = null, SnapKind? Snap = null, bool Lefty = false)
+    {
+        public static LabSetup Parse(Func<string, string?> option, bool lefty) => new(option("--call")?.Split(','),
+            option("--against")?.Split(','), Enum.TryParse(option("--snap"), ignoreCase: true, out SnapKind snap) ? snap : null, lefty);
+
+        public static bool Among(string[]? wanted, string id) => wanted is null ||
+            wanted.Any(part => id.Contains(part, StringComparison.OrdinalIgnoreCase));
     }
 
     private const ulong CoverageMilliseconds = 50_000;
@@ -262,11 +321,12 @@ internal sealed partial class TackleLab
             .Where(static path => !NotScrimmage
                 .Any(skip => Path.GetFileName(path).StartsWith(skip, StringComparison.Ordinal)))
             .Select(PlaybookLoader.LoadFile)
-            .Where(play => kind is null || play.Kind.ToString().Equals(kind, StringComparison.OrdinalIgnoreCase))];
+            .Where(play => (kind is null || play.Kind.ToString().Equals(kind, StringComparison.OrdinalIgnoreCase)) && LabSetup.Among(_asked.Offense, play.Id))];
         PlayDefinition[] defense = [.. Directory.GetFiles(root, "*.defense.json").Order(StringComparer.Ordinal)
             .Where(static path => !NotScrimmage
                 .Any(skip => Path.GetFileName(path).StartsWith(skip, StringComparison.Ordinal)))
-            .Select(PlaybookLoader.LoadFile)];
+            .Select(PlaybookLoader.LoadFile)
+            .Where(static play => LabSetup.Among(_asked.Defense, play.Id))];
         return (offense, defense);
     }
 
@@ -278,7 +338,7 @@ internal sealed partial class TackleLab
         {
             int number = seed + i;
             if (TackleLabTape.Around(offense[number * 5 % offense.Length], defense[number * 7 % defense.Length],
-                    (ulong)number, wanted, who, press: press?.Fresh()) is { } tape)
+                    (ulong)number, wanted, who, press: press?.Fresh(), snap: _asked.Snap) is { } tape)
             {
                 made++;
                 yield return tape;

@@ -50,6 +50,7 @@ internal static class SpecialTeamsChecks
             CheckStrike(scene, "punt-x", new FieldPoint(0, 0, 0), -Math.PI,
                 new FieldPoint(-ExhibitionKickPresentation.PuntStrikeAheadMeters, 0,
                     ExhibitionKickPresentation.PuntStrikeHeightMeters), -1, placeBody: false, speed: 0);
+            CheckAuthoredKicks(scene);
             CheckHolder(scene, 1);
             CheckHolder(scene, -1);
         }
@@ -111,7 +112,7 @@ internal static class SpecialTeamsChecks
             Dictionary<PlayerId, ContactActor> preKickActors = view.AlignedActorsForCheck();
             Dictionary<PlayerId, string> preKickStances = view.AlignedActorStances();
             Require(preKickActors.Count == 22, $"All 22 pre-kick actors must map by PlayerId (found {preKickActors.Count}).");
-            Require(preKickStances.Count > 0 && preKickStances.ContainsValue(ContactAnimationPlan.KickerReady),
+            Require(preKickStances.Count > 0 && preKickStances.ContainsValue("KickoffReady"),
                 "Pre-kick stances must include the kicker's ready stance before handoff.");
 
             // The live kick takes over where the waiting unit stood.
@@ -495,7 +496,7 @@ internal static class SpecialTeamsChecks
                 kick: new KickIntent(KickKind.Punt, 0.9f, 0f, MathF.PI / 4)), "The punt must be admitted.");
 
             controller.AdvanceOneTickPresentingForCheck();
-            int strike = LiveKickPlay.ScheduledStrikeTick(KickKind.Punt);
+            int strike = LiveKickPlay.ScheduledStrikeTick(KickKind.Punt, skilled: true);
             int launch = -1;
             float atLaunch = float.NaN;
             float afterOne = float.NaN;
@@ -518,8 +519,9 @@ internal static class SpecialTeamsChecks
                     launch = shown.ElapsedTicks;
                 }
 
-                // A ball in the returner's hands is drawn at the grip, not at the flight.
-                if (launch < 0 || shown.Ball.Carrier is not null)
+                // A ball in the returner's hands is drawn at the grip, not at the flight, and so is a fair catch: the
+                // authority stops that one in the air at the whistle.
+                if (launch < 0 || shown.Ball.Carrier is not null || shown.Outcome is not null)
                 {
                     continue;
                 }
@@ -708,6 +710,87 @@ internal static class SpecialTeamsChecks
         {
             actor.Root.QueueFree();
         }
+    }
+
+    /// <summary>
+    /// Every authored kick, off either foot, where the simulation really has the kicker on the strike: the instep is on
+    /// the ball before anything corrects it, the plant foot is on the turf, and the leg goes back and through.
+    /// </summary>
+    private static void CheckAuthoredKicks(Node3D scene)
+    {
+        TeamCatalog catalog = TeamCatalog.LoadDefaultTeams();
+        (KickKind Kind, string[] Clips)[] kicks =
+        [
+            (KickKind.FieldGoal, ["KickFieldGoalShort", "KickFieldGoalStandard", "KickFieldGoalLong", "KickFieldGoalMax", "KickFieldGoalRushed"]),
+            (KickKind.Kickoff, ["KickoffStandard", "KickoffDeep", "KickoffCornerRight", "KickoffCornerLeft", "KickoffSquib"]),
+            (KickKind.OnsideKick, ["KickoffOnside"]),
+            (KickKind.Punt, ["PuntStandard", "PuntPooch", "PuntCornerRight", "PuntCornerLeft", "PuntPressure"])
+        ];
+        float worstGap = 0f;
+        int checkedKicks = 0;
+        foreach ((KickKind kind, string[] clips) in kicks)
+        {
+            foreach (bool left in new[] { false, true })
+            {
+                TeamDefinition kicking = catalog.Teams[0];
+                kicking = kicking with { Roster = [.. kicking.Roster.Select(man => man with { LeftFooted = man.Kicker is not null && left })] };
+                const float line = 9.144f;
+                float spot = kind == KickKind.Punt ? line - 14 * 0.9144f : kind == KickKind.FieldGoal ? line - 7 * 0.9144f : line;
+                using var play = new LiveKickPlay(new KickLiveStart(new MatchId(1), kind, TeamSide.Home, kicking, catalog.Teams[1], 1, spot, line,
+                    new KickIntent(kind, 0.8f, 0f, kind == KickKind.OnsideKick ? 0.15f : 0.7f), RulesetCatalog.Pro2025, 7, 0) { SkilledMovement = true, Snap = SnapKind.Clean });
+                while (play.Snapshot.ElapsedTicks < play.Snapshot.Operation!.StrikeTick)
+                {
+                    play.Advance();
+                }
+
+                KickLiveSnapshot struck = play.Snapshot;
+                PlayerSnapshot kicker = struck.Players.Players.First(man => man.PlayerId == struck.Operation!.Kicker);
+                Vector3 ball = PracticeField.Point(struck.Ball.PositionMeters);
+                foreach (string name in clips)
+                {
+                    string clip = KickMotion.Footed(name, left);
+                    var actor = new ContactActor(scene, kicker, Colors.White, allowRig: true, 1.914f, 0.31f, "K");
+                    try
+                    {
+                        Require(actor.HasClip(clip), $"The library must have {clip}.");
+                        actor.UpdatePose(kicker, kicker, 1);
+                        var skeleton = (Skeleton3D)actor.Root.FindChildren("*", "Skeleton3D", owned: false).Single();
+                        var player = (AnimationPlayer)actor.Root.FindChildren("*", "AnimationPlayer", owned: false).Single();
+                        KickContactModifier foot = KickContactModifier.Attach(actor.Root, left) ?? throw new InvalidOperationException("The kick needs a leg.");
+                        float contact = ClipMarkers.Seconds(clip, "Contact");
+                        actor.PlayBodyClip(clip, 0f, 0f);
+
+                        // Hips, instep and plant ankle against the ball: to the kicker's left, up, ahead.
+                        (Vector3 Instep, float Plant) Pose(float seconds)
+                        {
+                            player.Seek(seconds, update: true);
+                            Vector3 ankle = skeleton.GlobalTransform * skeleton.GetBoneGlobalPose(skeleton.FindBone(left ? "Foot.R" : "Foot.L")).Origin;
+                            return (foot.Instep() - ball, ankle.Y);
+                        }
+
+                        (Vector3 strike, float plant) = Pose(contact);
+                        Vector3 miss = strike - (kind == KickKind.Punt ? new Vector3(0f, -0.115f, 0f) : new Vector3(-0.105f, -0.01f, 0f));
+                        Vector3 back = Pose(contact - 5 * StepSeconds).Instep, through = Pose(ClipMarkers.Seconds(clip, "Follow")).Instep;
+                        string report = FormattableString.Invariant($"{clip}: miss={miss.Length():F3} plant_ankle={plant:F3} back={back.X:F2},{back.Y:F2} follow={through.X:F2},{through.Y:F2}");
+                        Require(miss.Length() < 0.05f, $"The instep must be on the ball at the strike by itself. {report}");
+                        Require(plant is > 0.05f and < 0.17f, $"He must be standing on his plant foot. {report}");
+                        Require(back.X < -0.55f && back.X < strike.X, $"The leg must come from behind. {report}");
+                        // A place kick drives through the ball; a punt swings up past where it was.
+                        Require(kind == KickKind.Punt ? through.Y > strike.Y + 0.35f : through.X > strike.X + 0.12f && through.Y > strike.Y + 0.10f,
+                            $"The leg must go through and up. {report}");
+                        worstGap = MathF.Max(worstGap, miss.Length());
+                        checkedKicks++;
+                    }
+                    finally
+                    {
+                        scene.RemoveChild(actor.Root);
+                        actor.Root.QueueFree();
+                    }
+                }
+            }
+        }
+
+        GD.Print(FormattableString.Invariant($"OPENGRIDIRON_AUTHORED_KICKS_OK clips={checkedKicks} worst_miss_m={worstGap:F3}"));
     }
 
     /// <summary>The holder's glove reaches the point-down ball from the committed kneeling alignment.</summary>

@@ -51,14 +51,14 @@ internal static class LiveKickChecks
         try
         {
             playView.BindLiveKick(first.Players);
-            playView.CommitLiveKick(first, first);
+            playView.CommitLiveKick(first);
             Require(playView.ActorCount == 22, "PlayView must accept the 22-player live kick roster.");
 
             Dictionary<PlayerId, ContactActor> actors = ContactActor.FindInScene(playScene);
             Require(actors.Count == 22, "PlayView must expose all 22 committed live kick actors.");
             Vector3 firstPose = actors[new PlayerId(1)].Root.Position;
             Vector3 firstReceiver = actors[new PlayerId(12)].Root.Position;
-            playView.CommitLiveKick(second, first);
+            playView.CommitLiveKick(second);
             Vector3 secondPose = actors[new PlayerId(1)].Root.Position;
             Vector3 secondReceiver = actors[new PlayerId(12)].Root.Position;
             Require(firstPose.DistanceTo(secondPose) > 0.20f && firstReceiver.DistanceTo(secondReceiver) > 0.20f,

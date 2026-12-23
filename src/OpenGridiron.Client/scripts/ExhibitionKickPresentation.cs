@@ -43,8 +43,6 @@ internal sealed class ExhibitionKickPresentation
     private readonly PlayerSnapshot[] _poses = new PlayerSnapshot[22];
     private readonly PassingBallVisual _ball;
     private readonly Node3D _tee;
-    private ContactActor? _liveCarrier;
-    private PassingSnapshot? _heldBall;
     private readonly ExhibitionKickLeg? _leg;
     private readonly Node3D _landingZoneRoot;
     private readonly MeshInstance3D _landingZoneFill;
@@ -296,21 +294,20 @@ internal sealed class ExhibitionKickPresentation
     public bool Live => _live;
     internal KickLiveSnapshot? LiveSnapshotForCheck => _liveCurrent;
     internal KickLiveSnapshot? LastLiveSnapshotForCheck { get; private set; }
-    internal Vector3 BallPositionForCheck => _ball.Root.Position;
-    internal bool BallVisibleForCheck => _ball.Root.IsVisibleInTree();
-    internal bool BallHeldForCheck => _ball.Held;
-    internal Vector3 BallWorldForCheck => _ball.Root.GlobalPosition;
+    internal Vector3 BallPositionForCheck => ShownBall.Root.Position;
+    internal bool BallVisibleForCheck => ShownBall.Root.IsVisibleInTree();
+    internal bool BallHeldForCheck => ShownBall.Held;
+    internal Vector3 BallWorldForCheck => ShownBall.Root.GlobalPosition;
     internal bool TeeVisibleForCheck => _tee.Visible;
     internal Vector3 TeeTopForCheck => _tee.GlobalPosition + Vector3.Up * TeeTopMeters;
     /// <summary>The ball's long axis (root +X, tip to tip) in the world, and its lower tip on the tee.</summary>
-    internal Vector3 BallLongAxisForCheck => _ball.Root.GlobalBasis.X.Normalized();
-    internal Vector3 BallTipForCheck => _ball.Root.GlobalPosition - BallLongAxisForCheck * BallHalfLengthMeters;
+    internal Vector3 BallLongAxisForCheck => ShownBall.Root.GlobalBasis.X.Normalized();
+    internal Vector3 BallTipForCheck => ShownBall.Root.GlobalPosition - BallLongAxisForCheck * BallHalfLengthMeters;
 
-    /// <summary>
-    /// The live returner's actor in the play world. While he carries the committed ball it is drawn in his
-    /// high-and-tight tuck, like any other carrier, instead of at the authority's body-centre carry point.
-    /// </summary>
-    public void SetLiveCarrier(ContactActor? carrier) => _liveCarrier = carrier;
+    /// <summary>The football of the world the live kick is played in; this view's own is for the waiting units.</summary>
+    internal PassingBallVisual? LiveBall { get; set; }
+
+    private PassingBallVisual ShownBall => LiveBall ?? _ball;
 
     internal bool LandingZoneVisibleForCheck => _landingZoneRoot.Visible;
     internal KickoffLandingZoneBounds LandingZoneBoundsForCheck => _landingZoneBounds;
@@ -463,6 +460,7 @@ internal sealed class ExhibitionKickPresentation
             ReclaimCamera();
             UpdateKickoffVisualCues();
             AdvanceKickoffFade((float)Math.Max(0, delta));
+            Ready(delta);
             if (_gliding)
             {
                 Render((float)Math.Max(0, delta), snap: false);
@@ -476,6 +474,7 @@ internal sealed class ExhibitionKickPresentation
             // A different call at the same spot (punt to field goal, a new block look): the unit walks to its new
             // alignment instead of snapping there.
             _kind = kind;
+            _ritualSeconds = 0;
             ReclaimCamera();
             SetAlignment(alignment);
             _landingZoneBounds = KickoffCueMath.ComputeLandingZone(_ruleset, _direction, FieldDimensions.Reference.WidthMeters);
@@ -493,7 +492,7 @@ internal sealed class ExhibitionKickPresentation
         _direction = direction;
         _crossbarHeight = crossbarHeight;
         _goalpostHalfWidth = halfWidth;
-        _elapsed = 0;
+        _elapsed = _ritualSeconds = 0;
         _kick = null;
         _kickoff = null;
         _live = false;
@@ -657,6 +656,43 @@ internal sealed class ExhibitionKickPresentation
     internal Vector3[] ActorPositionsForCheck() => [.. _actors.Select(static actor => actor.Root.Position)];
 
     private KickLiveSnapshot? _alignment;
+    private float _ritualSeconds;
+
+    private bool LeftFooted => _alignment?.Operation?.LeftFooted == true;
+
+    private string? RitualClip => _kind switch
+    {
+        KickKind.Kickoff => KickMotion.Footed("KickoffSignal", LeftFooted),
+        KickKind.FieldGoal or KickKind.ExtraPoint => KickMotion.Footed("KickerMeasure", LeftFooted),
+        _ => null
+    };
+
+    /// <summary>What the kicker is in the middle of as he waits, for whoever draws him next.</summary>
+    internal (string Clip, float Seconds)? Ritual => RitualClip is { } clip && _actors[0].PlayingClip == clip ? (clip, _actors[0].ClipSeconds) : null;
+
+    /// <summary>Once he is on his mark he signals that he is ready, or has a last look at the posts.</summary>
+    private void Ready(double delta)
+    {
+        if (_gliding || RitualClip is not { } clip)
+        {
+            return;
+        }
+
+        float before = _ritualSeconds;
+        _ritualSeconds += (float)Math.Max(0, delta);
+        if (before < RitualDelaySeconds && _ritualSeconds >= RitualDelaySeconds)
+        {
+            _actors[0].PlaySpecialTeamsAction(clip);
+        }
+
+        if (before >= RitualDelaySeconds && _ritualSeconds < RitualDelaySeconds + 2.5f)
+        {
+            // Nothing else moves a unit that has already lined up.
+            _actors[0].AdvanceAnimation(delta);
+        }
+    }
+
+    private const float RitualDelaySeconds = 0.5f;
     private readonly int[] _alignmentSlot = new int[22];
     private bool _gliding;
 
@@ -781,8 +817,7 @@ internal sealed class ExhibitionKickPresentation
     public void EndKickoff()
     {
         HideAimGuide();
-        _liveCarrier = null;
-        ReleaseHeldBall();
+        LiveBall = null;
         _kickoff = null;
         _committedGroundPoint = null;
         _live = false;
@@ -802,8 +837,7 @@ internal sealed class ExhibitionKickPresentation
         live.Validate();
         Preview(before, kind);
         ClearKickoffFade();
-        _liveCarrier = null;
-        ReleaseHeldBall();
+        LiveBall = null;
         _live = true;
         _liveCurrent = live;
         _liveReceivingTeam = new TeamId((before.KickingTeam ?? before.Possession) == TeamSide.Home ? 2 : 1);
@@ -845,7 +879,8 @@ internal sealed class ExhibitionKickPresentation
         LastLiveSnapshotForCheck = current;
         float liveSeconds = Math.Max(0, current.ElapsedTicks) / (float)ExhibitionMatch.TickRateHz;
         _elapsed = StrikeSeconds + liveSeconds;
-        if (_scoredBallFlight is null && current.Outcome?.ResultKind == KickResultKind.Good && previous.Ball.InFlight)
+        if (_scoredBallFlight is null && current.Outcome is { ResultKind: not KickResultKind.FairCatch } &&
+            current.Ball.Carrier is null && previous.Ball.VelocityMetersPerSecond.LengthSquared() > 0.25f)
         {
             FieldPoint velocity = previous.Ball.VelocityMetersPerSecond;
             var rotation = System.Numerics.Quaternion.CreateFromAxisAngle(FieldPoint.UnitZ, MathF.Atan2(velocity.Y, velocity.X));
@@ -855,21 +890,27 @@ internal sealed class ExhibitionKickPresentation
 
         BallSnapshot? scoredBall = _scoredBallFlight?.Sample(_scoredBallSeconds);
         FieldPoint ball = scoredBall?.PositionMeters ?? current.Ball.PositionMeters;
-        _ball.Root.Visible = true;
+        _ball.Root.Visible = LiveBall is null;
         if (_liveLaunchTick < 0 && current.Phase != KickLivePhase.Setup)
         {
             _liveLaunchTick = current.ElapsedTicks;
-            _liveLaunchBall = ball;
         }
 
+        PlaceTee(current.Ball.PositionMeters, visible: IsTee(_kind) && _liveLaunchTick < 0);
         if (scoredBall is { } cosmetic)
         {
-            _ball.Root.Position = PracticeField.Point(ball);
-            _ball.Root.Quaternion = PassingVisualMath.ToGodot(cosmetic.Orientation);
+            // It is dead and nobody has it: it falls behind the uprights, or rolls out.
+            ShownBall.Root.Position = PracticeField.Point(ball);
+            ShownBall.Root.Quaternion = PassingVisualMath.ToGodot(cosmetic.Orientation);
         }
-        else
+        else if (LiveBall is null)
         {
-            PresentLiveBall(current, previous);
+            _ball.Root.Position = PracticeField.Point(ball);
+        }
+
+        if (current.Phase == KickLivePhase.Setup)
+        {
+            StrikePoint = ShownBall.Root.Position;
         }
 
         UpdateLiveVisualCues(current);
@@ -921,7 +962,7 @@ internal sealed class ExhibitionKickPresentation
     }
 
     // Keep a short beat after first turf contact for the bounce without waiting out a long roll.
-    public float ScoredBallHoldSeconds => _scoredBallFlight is { } flight
+    public float ScoredBallHoldSeconds => _scoredBallFlight is { } flight && _liveCurrent?.Outcome?.ResultKind == KickResultKind.Good
         ? Math.Min(flight.DurationSeconds, (flight.FirstGroundSeconds ?? flight.DurationSeconds) + 0.65f)
         : 0f;
 
@@ -976,8 +1017,7 @@ internal sealed class ExhibitionKickPresentation
         _root.Hide();
         HideAimGuide();
         ClearKickoffFade();
-        _liveCarrier = null;
-        ReleaseHeldBall();
+        LiveBall = null;
         _kick = null;
         _kickoff = null;
         _live = false;
@@ -1288,27 +1328,11 @@ internal sealed class ExhibitionKickPresentation
         _camera.LookAtFromPosition(_currentCameraPose.Position, _currentCameraPose.LookTarget, Vector3.Up);
     }
 
-    private static Vector3 LiveBallRotation(KickBallSnapshot ball)
-    {
-        FieldPoint velocity = ball.VelocityMetersPerSecond;
-        if (velocity.X * velocity.X + velocity.Y * velocity.Y < 0.0001f)
-        {
-            return Vector3.Zero;
-        }
-
-        // Keep the long axis level along the committed horizontal travel: a yaw about the vertical axis (simulation
-        // +Y is Godot -Z, so the heading maps straight onto Godot yaw). The vertical arc is presentation-only.
-        return new Vector3(0, MathF.Atan2(velocity.Y, velocity.X), 0);
-    }
-
     /// <summary>
     /// Top of the kicking tee. The kickoff ball's centre is at 0.24 m; tilted back 12 degrees its tip sits about 0.14 m
     /// below the centre, so a 0.10 m tee holds it at the authoritative height.
     /// </summary>
     internal const float TeeTopMeters = 0.10f;
-
-    /// <summary>The foot knocks the ball off the tee over the first tenth of a second, then it flies level.</summary>
-    private const int TeeTipOffTicks = 6;
 
     /// <summary>
     /// Stands the kicking tee under the ball's lower tip, or takes it off the field once the kick is away. The tip sits
@@ -1332,126 +1356,13 @@ internal sealed class ExhibitionKickPresentation
     private const float BallHalfLengthMeters = 0.14f;
     private static readonly float HeldBallHeightMeters = BallHalfLengthMeters * MathF.Cos(HoldTiltRadians);
 
-    // A punter catches the snap in front of the hands, then drops the ball onto the foot.
-    private const float PuntHoldAheadMeters = 0.50f;
-    private const float PuntHoldHeightMeters = 1.00f;
     internal const float PuntStrikeAheadMeters = 0.60f;
     internal const float PuntStrikeHeightMeters = 0.70f;
-    private const int PuntDropTicks = 12;
-
-    /// <summary>
-    /// Flight distance over which the drop's offset from the committed flight closes. The error is under 0.15 m after
-    /// about 0.47 m of flight, about one tick. Closing the 0.6 m forward gap that fast steps the drawn ball back up to
-    /// about 0.15 m in that first tick; a slower blend avoids the step but leaves about 0.3 m of error in that tick.
-    /// </summary>
-    private const float PuntBlendMeters = 0.6f;
-
     /// <summary>World point where the kicking foot meets the ball, for the kicker's strike. Null before setup.</summary>
     internal Vector3? StrikePoint { get; private set; }
 
     /// <summary>Kicking direction along field X (+1 or -1).</summary>
     internal int KickDirection => _direction;
-
-    /// <summary>
-    /// Presents the committed live ball. Two presentation-only touches keep it in the specialists' hands: the punt
-    /// is held in front of the punter and dropped onto his foot (the authority launches it from his spot), and the
-    /// place-kick hold stands the ball point-down on the spot with the laces out. Both blend back to the committed
-    /// position, which the flight follows exactly.
-    /// </summary>
-    private void PresentLiveBall(KickLiveSnapshot current, KickLiveSnapshot previous)
-    {
-        KickBallSnapshot snapshot = current.Ball;
-        if (snapshot.Carrier is not null && _liveCarrier is { Hands: { } hands } carrier &&
-            GodotObject.IsInstanceValid(carrier.Root))
-        {
-            // Possessed: the production grip follows the carrier's arm through every frame of his clips.
-            var held = new PassingSnapshot(new BallSnapshot(new FootballId(1), BallPhase.Possessed, carrier.PlayerId,
-                snapshot.PositionMeters, snapshot.VelocityMetersPerSecond, System.Numerics.Quaternion.Identity,
-                FieldPoint.Zero), new SimulationTick(Math.Max(1, current.ElapsedTicks)), default);
-            // Begin the two-hand gather at the incoming ball without interrupting the player's footwork.
-            Vector3? fieldingPoint = _heldBall is null && previous.Ball.Carrier is null &&
-                current.Phase == KickLivePhase.Return
-                ? PracticeField.Point(previous.Ball.PositionMeters)
-                : null;
-            _ball.Update(_heldBall ?? held, held, held.PhaseStartedTick, 1, 1.0 / ExhibitionMatch.TickRateHz, hands,
-                carrier.PlayingClip, carrier.Height, showLandingReticle: false, fieldingPoint: fieldingPoint);
-            _heldBall = held;
-            return;
-        }
-
-        ReleaseHeldBall();
-        FieldPoint ball = snapshot.PositionMeters;
-        Quaternion rotation = Quaternion.FromEuler(LiveBallRotation(snapshot));
-        int ticks = current.ElapsedTicks;
-        PlaceTee(snapshot.PositionMeters, visible: IsTee(_kind) && _liveLaunchTick < 0);
-        if (_kind == KickKind.Punt && snapshot.Carrier is null)
-        {
-            int strike = LiveKickPlay.ScheduledStrikeTick(KickKind.Punt);
-            if (current.Phase == KickLivePhase.Setup)
-            {
-                float hold = Mathf.SmoothStep(12f, 21f, ticks);
-                float drop = Math.Clamp((ticks - (strike - PuntDropTicks)) / (float)PuntDropTicks, 0f, 1f);
-                float ahead = Mathf.Lerp(PuntHoldAheadMeters, PuntStrikeAheadMeters, drop);
-                float height = Mathf.Lerp(PuntHoldHeightMeters, PuntStrikeHeightMeters, drop * drop);
-                ball = new FieldPoint(ball.X + _direction * ahead * hold, ball.Y, Mathf.Lerp(ball.Z, height, hold));
-                _puntStrike = new FieldPoint(snapshot.PositionMeters.X + _direction * PuntStrikeAheadMeters,
-                    snapshot.PositionMeters.Y, PuntStrikeHeightMeters);
-                StrikePoint = PracticeField.Point(_puntStrike);
-            }
-            else if (_liveLaunchTick >= 0 && snapshot.InFlight)
-            {
-                // The ball leaves the foot where the drop met it. The gap to the committed flight closes over the
-                // distance flown, not a fixed number of ticks, so the drawn ball sits within about 0.15 m of the
-                // authority once clear of the foot.
-                float flown = (ball - _liveLaunchBall).Length();
-                float fade = Mathf.Clamp(1f - flown / PuntBlendMeters, 0f, 1f);
-                ball += (_puntStrike - _liveLaunchBall) * fade;
-            }
-        }
-        else if (_kind is KickKind.FieldGoal or KickKind.ExtraPoint && current.Phase == KickLivePhase.Setup)
-        {
-            // Snap in the hands at about 0.55 m, down on the spot at the place-kick height.
-            float down = Math.Clamp((0.55f - ball.Z) / 0.38f, 0f, 1f);
-            down = Mathf.SmoothStep(0f, 1f, down);
-            rotation = rotation.Slerp(HoldRotation(_direction), down);
-            ball.Z = Mathf.Lerp(ball.Z, HeldBallHeightMeters, down);
-            StrikePoint = PracticeField.Point(ball);
-        }
-        else if (current.Phase == KickLivePhase.Setup)
-        {
-            StrikePoint = PracticeField.Point(ball);
-            if (IsTee(_kind))
-            {
-                // Stood upright on the tee, tipped back toward the kicker, until the foot arrives.
-                rotation = HoldRotation(_direction);
-            }
-        }
-
-        if (IsTee(_kind) && _liveLaunchTick >= 0)
-        {
-            // The foot knocks the ball off the tee: it turns from upright to level along its flight over a tenth of
-            // a second.
-            float tipOff = Mathf.Clamp((ticks - _liveLaunchTick) / (float)TeeTipOffTicks, 0f, 1f);
-            rotation = HoldRotation(_direction).Slerp(rotation, tipOff);
-        }
-
-        _ball.Root.Position = PracticeField.Point(ball);
-        _ball.Root.Quaternion = rotation;
-    }
-
-    /// <summary>Unbinds a carried ball from the returner's hands so the next owner or flight draws it.</summary>
-    private void ReleaseHeldBall()
-    {
-        if (_heldBall is null)
-        {
-            return;
-        }
-
-        _heldBall = null;
-        bool visible = _ball.Root.Visible;
-        _ball.Reset();
-        _ball.Root.Visible = visible;
-    }
 
     /// <summary>
     /// The held ball: long axis (the ball root's +X) point-down with the top tilted back toward the kicker, laces
@@ -1467,9 +1378,6 @@ internal sealed class ExhibitionKickPresentation
 
     internal static Vector3 HoldTip(FieldPoint spot, int direction) =>
         PracticeField.Point(spot with { Z = HeldBallHeightMeters }) + HoldRotation(direction) * Vector3.Right * BallHalfLengthMeters;
-
-    private FieldPoint _puntStrike;
-    private FieldPoint _liveLaunchBall;
 
     private static FieldPoint? PredictLiveLanding(KickBallSnapshot ball)
     {
@@ -2055,7 +1963,7 @@ internal sealed class ExhibitionKickPresentation
         actor.SetSpecialStance(SpecialStance(i));
         if (i == 1 && _kind is KickKind.FieldGoal or KickKind.ExtraPoint)
         {
-            actor.SetSpecialHoldTip(HoldTip(Origin(_kind, _line, _direction), _direction));
+            actor.SetSpecialHoldTip(HoldTip(Origin(_kind, _line, _direction), _direction), LeftFooted);
         }
 
         if (_kick is not null && !IsTee(_kind))
@@ -2102,8 +2010,9 @@ internal sealed class ExhibitionKickPresentation
         return i switch
         {
             0 when _elapsed >= StrikeSeconds => null,
-            0 => punt ? ContactAnimationPlan.PunterReady : ContactAnimationPlan.KickerReady,
-            1 when !tee && !punt => ContactAnimationPlan.HolderKneel,
+            0 => punt ? ContactAnimationPlan.PunterReady
+                : KickMotion.Footed(_kind == KickKind.Kickoff ? "KickoffReady" : ContactAnimationPlan.KickerReady, LeftFooted),
+            1 when !tee && !punt => KickMotion.Footed(ContactAnimationPlan.HolderKneel, LeftFooted),
             SnapperIndex when !tee && (_kick is null || _elapsed < ScriptedSnapSeconds) => ContactAnimationPlan.SnapperStance,
             _ => null
         };

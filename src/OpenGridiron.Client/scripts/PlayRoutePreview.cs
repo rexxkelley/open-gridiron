@@ -2,6 +2,7 @@
 
 using Godot;
 using OpenGridiron.Contracts;
+using OpenGridiron.Simulation.Intelligence;
 using NumericsVector3 = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
@@ -207,9 +208,9 @@ internal sealed class PlayRoutePreview
             DrawRibbon(path, 0.14f, _run);
         }
 
-        bool give = offense.Concept == PlayConcept.RunPassOption;
+        bool give = offense.Concept is PlayConcept.RunPassOption or PlayConcept.ReadOption;
         DrawRunCap(end, path[^1] - path[^2], give);
-        return AddLabel(usedLabels, give ? "▶ GIVE" : "▶ RUN", end, new Color("#ffab4c"));
+        return AddLabel(usedLabels, give ? "▶ GIVE" : BallExchange.Pitches(offense) ? "▶ PITCH" : "▶ RUN", end, new Color("#ffab4c"));
     }
 
     private void DrawRoute(Vector3[] path, Material material, float width)

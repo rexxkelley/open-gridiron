@@ -460,7 +460,9 @@ public sealed class PlayCallerCatalog
             bool qbRun = handoffSlot < 0;
             bool outside = carry is not null && MathF.Abs(carry.ZoneCenter.Y) > 2.5f;
             string runSubtype = play.Id.Contains("sneak", StringComparison.OrdinalIgnoreCase) ? "QB SNEAK"
-                : play.Id.Contains("draw", StringComparison.OrdinalIgnoreCase) ? "QB DRAW"
+                : play.Concept == PlayConcept.ReadOption ? "ZONE READ"
+                : play.Concept == PlayConcept.SpeedOption ? "SPEED OPTION"
+                : play.Id.Contains("draw", StringComparison.OrdinalIgnoreCase) ? (qbRun ? "QB DRAW" : "DRAW")
                 : play.Id.Contains("end-around", StringComparison.OrdinalIgnoreCase) ? "END AROUND"
                 : play.Id.Contains("jet-sweep", StringComparison.OrdinalIgnoreCase) ? "JET SWEEP"
                 : play.Id.Contains("sweep", StringComparison.OrdinalIgnoreCase) ? (qbRun ? "QB SWEEP" : "SWEEP")
@@ -474,7 +476,10 @@ public sealed class PlayCallerCatalog
                 : "INSIDE RUN";
             conceptBadge = $"RUN · {runSubtype}";
             primaryTag = "RUN";
-            string carrierText = qbRun ? "QB keeper" : receiverHandoff ? "Receiver handoff" : "RB handoff";
+            string carrierText = qbRun ? "QB keeper" : receiverHandoff ? "Receiver handoff"
+                : play.Concept == PlayConcept.ReadOption ? "Give or QB keep"
+                : play.Concept == PlayConcept.SpeedOption ? "QB run or pitch"
+                : play.Concept == PlayConcept.Toss ? "RB pitch" : "RB handoff";
             string laneText = outside ? "perimeter edge" : "interior gap";
             summary = string.Create(CultureInfo.InvariantCulture,
                 $"{carrierText} ({laneText}) · {blockers} run blockers");

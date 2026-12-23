@@ -40,19 +40,23 @@ def _track(keys, frame):
     return sample([(at, {"v": tuple(map(float, value))}) for at, value in keys], frame, False)["v"]
 
 
-def travel(frames, speed, body, left, right, turn=((0, 0),), air_l=None, air_r=None):
+def travel(frames, speed, body, left, right, turn=((0, 0),), air_l=None, air_r=None, lift=.17):
     """Keys for a clip whose body moves ``speed`` metres a second straight ahead while it turns.
 
     ``left`` and ``right`` list each boot's steps as (down, up, across, ahead): it is planted from one frame to the
     other, ``across`` to his left of the line he runs on and ``ahead`` of the hips halfway through.  Between steps it
-    swings by itself, or through the body-frame points of ``air_*``: {frame: (x, y, lift, pitch)}.
+    swings by itself, ``lift`` high, or through the body-frame points of ``air_*``: {frame: (x, y, lift, pitch)}.
     """
     turn = [(at, (value,)) for at, value in turn]
     facing = [_track(turn, f)[0] if len(turn) > 1 else 0.0 for f in range(frames + 1)]
+
+    def faces(frame):
+        return facing[max(0, min(frames, frame))]
+
     step = speed / 60.0
 
     def body_frame(x, y, frame):
-        angle = -radians(facing[max(0, min(frames, frame))])
+        angle = -radians(faces(frame))
         y += step * frame
         return x * cos(angle) - y * sin(angle), x * sin(angle) + y * cos(angle)
 
@@ -61,15 +65,17 @@ def travel(frames, speed, body, left, right, turn=((0, 0),), air_l=None, air_r=N
         for down, up, across, ahead in steps:
             middle = (down + up) / 2
             # He puts it down already turned a little the way he is about to go.
-            opens = 5 * side if len(turn) < 2 or down < 0 else -18 if facing[min(frames, up)] - facing[max(0, down)] < -30 else 5 * side
+            opens = 5 * side if len(turn) < 2 or down < 0 else -18 if faces(up) - faces(down) < -30 else 5 * side
             world_yaw = None
-            for f in range(max(0, down), min(frames, up) + 1):
+            # A step wholly outside the clip is there so a loop's foot swings in from it.
+            outside = up < 0 or down > frames
+            for f in range(down if outside else max(0, down), (up if outside else min(frames, up)) + 1):
                 x, y = body_frame(across, -ahead - step * middle, f)
                 into = (f - down) / max(1, up - down)
                 angle = -7 * max(0.0, 1 - into * 5) + 30 * max(0.0, (into - .62) / .38)
-                world_yaw = facing[f] + opens if world_yaw is None else world_yaw
-                relative = max(-34, min(34, world_yaw - facing[f]))
-                world_yaw = facing[f] + relative
+                world_yaw = faces(f) + opens if world_yaw is None else world_yaw
+                relative = max(-34, min(34, world_yaw - faces(f)))
+                world_yaw = faces(f) + relative
                 spots[f] = (x, y, 0.0, angle)
                 yaws[f] = (relative,)
         planted = sorted(spots)
@@ -77,7 +83,7 @@ def travel(frames, speed, body, left, right, turn=((0, 0),), air_l=None, air_r=N
             if after - before > 1 and not any(before < f < after for f in (air or {})):
                 a, b = spots[before], spots[after]
                 middle = (before + after) // 2
-                spots[middle] = ((a[0] + b[0]) / 2 + .02 * side, (a[1] + b[1]) / 2, .17, 26)
+                spots[middle] = ((a[0] + b[0]) / 2 + .02 * side, (a[1] + b[1]) / 2, lift, 26)
         spots.update(air or {})
         # Off the ground at either end he is still running: the foot is on its way down, or has just left.
         first, last = planted[0], planted[-1]

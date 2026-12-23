@@ -73,11 +73,11 @@ internal sealed record ContactState(
 /// possession. All seeded draws flow through the versioned outcomes stream at the contract's documented
 /// points only.
 /// </summary>
-internal sealed class ContactRuntime(
+internal sealed partial class ContactRuntime(
     ContactOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate,
     ContactAttributes[]? attributes = null, PlayDefinition? playOffense = null, Vector2? fieldBounds = null,
     CatchAttributes[]? catchSkills = null, QuarterbackAttributes? quarterbackAttributes = null,
-    ScrimmageFrame? scrimmage = null, bool skilledMovement = false)
+    ScrimmageFrame? scrimmage = null, bool skilledMovement = false, int snapReadyTick = 0)
 {
     private static readonly JsonSerializerOptions HashOptions = new() { IncludeFields = true };
     private const int QuarterbackSlot = 0;
@@ -105,6 +105,7 @@ internal sealed class ContactRuntime(
     private readonly QuarterbackAttributes _quarterback = quarterbackAttributes ?? QuarterbackAttributes.Reference;
     private readonly CatchAttributes _catching = CatchAttributes.Reference;
     private readonly float _dt = 1f / rate;
+    private readonly bool _pitches = playOffense is not null && BallExchange.Pitches(playOffense);
     private readonly ContactSolver _solver = new(ContactTuning.Reference);
     private readonly ContactManifold[] _manifolds = new ContactManifold[PairCount(roster.Length)];
     private readonly ContactAdjustment[] _adjustments = new ContactAdjustment[roster.Length];
@@ -226,6 +227,12 @@ internal sealed class ContactRuntime(
                 state.Ball.Owner == command.PlayerId &&
                 state.Ball.Phase == BallPhase.Possessed &&
                 ValidHandoff(command.Ball);
+        }
+
+        if (command.Ball.Kind == BallActionKind.PumpFake)
+        {
+            return skilledMovement && playOffense is not null && command.PlayerId.Value - 1 == QuarterbackSlot &&
+                state.Ball.Owner == command.PlayerId && state.Ball.Phase == BallPhase.Possessed;
         }
 
         if (command.Ball.Kind == BallActionKind.Catch)
@@ -491,6 +498,7 @@ internal sealed class ContactRuntime(
         ApplyStumbleRecovery(statuses, balances);
         HoldFloored(players, previous, statuses);
         _flooredThisTick = 0;
+        AdvanceBlockFinishes(engagements, cooldowns, players, previous, statuses, balances, events, tick, repEnded);
         float[] stamina = new float[roster.Length];
         for (int slot = 0; slot < stamina.Length; slot++)
         {
@@ -797,7 +805,7 @@ internal sealed class ContactRuntime(
                 .Select(e => new EngagementSnapshot(
                     roster[e.BlockerSlot].Pose.PlayerId, roster[e.DefenderSlot].Pose.PlayerId,
                     e.Leverage, e.StartedTick)
-                { Restrained = e.Restrained, Rush = e.Rush, RushSide = e.RushSide })
+                { Restrained = e.Restrained, Rush = e.Rush, RushSide = e.RushSide, Finish = e.Finish })
                 .ToList(),
             diagnostics);
         projection = projection with
@@ -1133,6 +1141,11 @@ internal sealed class ContactRuntime(
         }
 
         EngagementState engagement = engagements[index];
+        if (Losing(engagement.BlockerSlot) || Losing(engagement.DefenderSlot))
+        {
+            return true;
+        }
+
         ContactBody blocker = LiveBody(engagement.BlockerSlot, players, statuses, balances);
         ContactBody defender = LiveBody(engagement.DefenderSlot, players, statuses, balances);
         // Detect coordinated double-team when another active engagement also blocks this same defender.
@@ -1192,6 +1205,13 @@ internal sealed class ContactRuntime(
                 result.BlockerDisplacementMeters, result.DefenderDisplacementMeters);
         }
 
+        if (!result.Engaged && result.Shed && BeatsBlocker(engagement, blocker, defender, result, tick) is { } beaten)
+        {
+            engagements[index] = engagement with { Rush = result.Rush, RushSide = result.RushSide, Finish = beaten };
+            statuses[engagement.BlockerSlot] = statuses[engagement.DefenderSlot] = ContactStatus.Engaged;
+            return true;
+        }
+
         if (!result.Engaged)
         {
             engagements.RemoveAt(index);
@@ -1210,9 +1230,14 @@ internal sealed class ContactRuntime(
             Leverage = result.Leverage,
             Restrained = restrained,
             Rush = result.Rush,
-            RushSide = result.RushSide
+            RushSide = result.RushSide,
+            Finish = BeatsDefender(engagement, blocker, defender, blockerIntent, defenderIntent, result, doubleTeamed, ballOwner, tick)
         };
-        NoteFloored(blocker, defender, balances[engagement.DefenderSlot], result.Leverage, ballOwner, doubleTeamed);
+        if (!skilledMovement)
+        {
+            NoteFloored(blocker, defender, balances[engagement.DefenderSlot], result.Leverage, ballOwner, doubleTeamed);
+        }
+
         return true;
     }
 
@@ -1254,7 +1279,7 @@ internal sealed class ContactRuntime(
         PlayerId? ballOwner)
     {
         ContactBody? blocker = BlockerWithIntent(manifold, intents);
-        if (blocker is null)
+        if (blocker is null || Losing(manifold.FirstSlot) || Losing(manifold.SecondSlot))
         {
             return false;
         }
@@ -1280,6 +1305,12 @@ internal sealed class ContactRuntime(
             result.BlockerBalanceDelta, result.DefenderBalanceDelta, liveBlocker.Slot, defender.Slot);
         engagements.Add(new EngagementState(liveBlocker.Slot, defender.Slot, tick, result.Leverage));
         Add(events, tick, SimulationEventKind.ContactEngaged, liveBlocker.Player);
+        if (skilledMovement)
+        {
+            engagements[^1] = engagements[^1] with { Finish = RunsThrough(liveBlocker, defender, balances[defenderSlot], result.Leverage, ballOwner, tick, tick) };
+            return true;
+        }
+
         NoteFloored(liveBlocker, defender, balances[defenderSlot], result.Leverage, ballOwner);
         return true;
     }
@@ -1355,7 +1386,8 @@ internal sealed class ContactRuntime(
         }
 
         int carrierSlot = owner.Value - 1;
-        if (manifold.FirstSlot != carrierSlot && manifold.SecondSlot != carrierSlot)
+        if (manifold.FirstSlot != carrierSlot && manifold.SecondSlot != carrierSlot ||
+            Losing(manifold.FirstSlot) || Losing(manifold.SecondSlot))
         {
             // Tackles resolve only against the carrier; other contacts are passive or blocking.
             return false;
@@ -1543,7 +1575,7 @@ internal sealed class ContactRuntime(
             if (slot == carrierSlot || roster[slot].Pose.TeamId == carrierTeam ||
                 intents[slot].Kind != ContactActionKind.Tackle ||
                 statuses[slot] is ContactStatus.Downed or ContactStatus.Stumbled or ContactStatus.Engaged or
-                    ContactStatus.Floored)
+                    ContactStatus.Floored || Losing(slot))
             {
                 continue;
             }
@@ -1680,6 +1712,23 @@ internal sealed class ContactRuntime(
 
         switch (ball.Phase)
         {
+            case BallPhase.Possessed when !repEnded && _pitches && action.Kind == BallActionKind.Handoff && ValidHandoff(action):
+                {
+                    // On a toss or a speed option the ball goes to the back through the air.
+                    int backSlot = SlotOf(action.Receiver!.Value);
+                    ball = Possession.Attach(ball, players[ownerSlot], roster[ownerSlot].PhysicalProperties.HeightMeters, ball.Phase);
+                    if (ownerSlot != QuarterbackSlot || statuses[ownerSlot] != ContactStatus.Open || tick.Value < snapReadyTick ||
+                        statuses[backSlot] is ContactStatus.Downed or ContactStatus.Floored ||
+                        !BallExchange.CanPitch(players[ownerSlot], players[backSlot], scrimmage?.AttackSign ?? 1))
+                    {
+                        return new BallAdvance(ball, state.Pending, state.Deadline, passDiag, caughtFromPass, tipSlot, tipUntil, false);
+                    }
+
+                    Add(events, tick, SimulationEventKind.PitchStarted, ball.Owner!.Value);
+                    return new BallAdvance(ball with { Phase = BallPhase.Preparing }, action,
+                        checked(tick.Value + BallExchange.PitchTicks), passDiag, caughtFromPass, -1, -1, false);
+                }
+
             case BallPhase.Possessed when !repEnded && statuses[ownerSlot] != ContactStatus.Downed &&
                 action.Kind == BallActionKind.Handoff && ValidHandoff(action):
                 {
@@ -1689,6 +1738,11 @@ internal sealed class ContactRuntime(
                         ? OffenseCoordination.HandoffReachMeters : HandoffReachMeters;
                     if (dist <= reach && statuses[targetSlot] != ContactStatus.Downed)
                     {
+                        if (skilledMovement && playOffense is not null && Muffed(players, statuses, ownerSlot, targetSlot, ref rng))
+                        {
+                            return DropExchange(ball, players, ownerSlot, targetSlot, events, tick, ref rng, ref diagnostics, passDiag);
+                        }
+
                         Add(events, tick, SimulationEventKind.PossessionReleased, ball.Owner!.Value);
                         Add(events, tick, SimulationEventKind.HandoffCompleted, action.Receiver.Value);
                         Add(events, tick, SimulationEventKind.PossessionAcquired, action.Receiver.Value);
@@ -1709,9 +1763,14 @@ internal sealed class ContactRuntime(
                     roster[ownerSlot].PhysicalProperties.HeightMeters, BallPhase.Preparing);
                 Add(events, tick, SimulationEventKind.PassPreparing, ball.Owner!.Value);
                 passDiag = passDiag with { Target = action.Receiver, Style = action.Style };
-                return new BallAdvance(ball, action,
-                    checked(tick.Value + Quarterback.PreparationTicks(_quarterback, rate)),
+                return new BallAdvance(ball, action, ReleaseTick(action, players, tick),
                     passDiag, caughtFromPass, -1, -1, false);
+            case BallPhase.Possessed when skilledMovement && !repEnded && ownerSlot == QuarterbackSlot &&
+                statuses[ownerSlot] is ContactStatus.Open && action.Kind == BallActionKind.PumpFake && tick.Value >= snapReadyTick:
+                Add(events, tick, SimulationEventKind.PumpFaked, ball.Owner!.Value);
+                return new BallAdvance(
+                    Possession.Attach(ball, players[ownerSlot], roster[ownerSlot].PhysicalProperties.HeightMeters, BallPhase.Preparing),
+                    action, checked(tick.Value + PocketPlay.PumpTicks), passDiag, caughtFromPass, -1, -1, false);
             case BallPhase.Possessed when !repEnded && statuses[ownerSlot] != ContactStatus.Downed &&
                 ScriptedPassDue(state, tick):
                 {
@@ -1755,15 +1814,25 @@ internal sealed class ContactRuntime(
                         }
                     }
 
+                    if (state.Pending.Kind == BallActionKind.Handoff && statuses[ownerSlot] == ContactStatus.Wrapped)
+                    {
+                        // Grabbed with the pitch on its way: he gets rid of it as well as he can.
+                        return Pitch(state, players, events, tick, ref rng, passDiag, 1f);
+                    }
+
                     // Otherwise a tackler downing or wrapping the quarterback during the throwing windup disrupts
                     // the throw and returns possession to Possessed so the wrap/sack resolves normally.
                     return new BallAdvance(
                         Possession.Attach(ball, players[ownerSlot], roster[ownerSlot].PhysicalProperties.HeightMeters, BallPhase.Possessed),
                         default, 0, passDiag, caughtFromPass, tipSlot, tipUntil, false);
                 }
+            case BallPhase.Preparing when !repEnded && tick.Value >= state.Deadline && state.Pending.Kind == BallActionKind.Handoff:
+                return Pitch(state, players, events, tick, ref rng, passDiag,
+                    Math.Clamp((2.4f - NearestOpponent(players, ownerSlot)) / 1.6f, 0f, 1f));
             case BallPhase.Preparing when !repEnded && tick.Value >= state.Deadline:
                 {
-                    if (!CanReleaseForwardPass(players[ownerSlot], quarterbackCrossedLineOfScrimmage, forwardPassThrown))
+                    if (state.Pending.Kind == BallActionKind.PumpFake ||
+                        !CanReleaseForwardPass(players[ownerSlot], quarterbackCrossedLineOfScrimmage, forwardPassThrown))
                     {
                         // D-058(b): recheck the crossing latch and final QB pose at release. Crossing during the
                         // windup cancels the pending pass and keeps the ball in the passer's hands.
@@ -1818,6 +1887,92 @@ internal sealed class ContactRuntime(
             default:
                 return new BallAdvance(ball, state.Pending, state.Deadline, passDiag, caughtFromPass, tipSlot, tipUntil, false);
         }
+    }
+
+    private static float NearestOpponent(PlayerSnapshot[] players, int slot)
+    {
+        float nearest = float.MaxValue;
+        for (int other = 0; other < players.Length; other++)
+        {
+            if (players[other].TeamId != players[slot].TeamId)
+            {
+                nearest = MathF.Min(nearest, Vector3.Distance(players[other].PositionMeters, players[slot].PositionMeters));
+            }
+        }
+
+        return nearest;
+    }
+
+    private static bool Muffed(PlayerSnapshot[] players, ContactStatus[] statuses, int owner, int target, ref SplitMix64 rng) =>
+        rng.NextUnitInterval(DrawSite.BallExchange, target + 1) < BallExchange.MuffChance(
+            MathF.Min(NearestOpponent(players, owner), NearestOpponent(players, target)),
+            statuses[owner] == ContactStatus.Wrapped || statuses[target] == ContactStatus.Wrapped);
+
+    /// <summary>The ball is on the ground between them: loose and anybody's.</summary>
+    private BallAdvance DropExchange(BallSnapshot ball, PlayerSnapshot[] players, int owner, int target, List<SimulationEvent> events,
+        SimulationTick tick, ref SplitMix64 rng, ref ContactDiagnostics diagnostics, PassDiagnostics passDiag)
+    {
+        Add(events, tick, SimulationEventKind.FumbleForced, ball.Owner!.Value);
+        Add(events, tick, SimulationEventKind.PossessionReleased, ball.Owner.Value);
+        diagnostics = diagnostics with { LastFumbleCarrier = ball.Owner, LastFumbleReason = FumbleReason.CollisionStrip };
+        BallSnapshot held = Possession.Attach(ball, players[owner], roster[owner].PhysicalProperties.HeightMeters, BallPhase.Possessed);
+        float wander = (float)rng.NextUnitInterval(DrawSite.BallExchange, owner + 1) - 0.5f;
+        Vector3 going = players[target].VelocityMetersPerSecond * 0.45f;
+        return new BallAdvance(held with
+        {
+            Phase = BallPhase.Loose,
+            Owner = null,
+            PositionMeters = (players[owner].PositionMeters * 0.35f + players[target].PositionMeters * 0.65f) with { Z = 1f },
+            VelocityMetersPerSecond = new Vector3(going.X - going.Y * wander, going.Y + going.X * wander, 0.7f),
+            AngularVelocityRadiansPerSecond = new Vector3(4f * wander, 7f, 3f)
+        }, default, 0, passDiag, false, -1, -1, true);
+    }
+
+    private BallAdvance Pitch(ContactState state, PlayerSnapshot[] players, List<SimulationEvent> events, SimulationTick tick,
+        ref SplitMix64 rng, PassDiagnostics passDiag, float pressure)
+    {
+        PlayerSnapshot passer = players[QuarterbackSlot];
+        Vector3 origin = Possession.Hand(passer, roster[QuarterbackSlot].PhysicalProperties.HeightMeters);
+        Vector3 velocity = BallExchange.PitchVelocity(origin, passer, players[SlotOf(state.Pending.Receiver!.Value)], pressure,
+            scrimmage?.AttackSign ?? 1, ref rng, out Vector3 aim);
+        Add(events, tick, SimulationEventKind.PossessionReleased, passer.PlayerId);
+        return new BallAdvance(state.Ball with
+        {
+            Phase = BallPhase.InFlight,
+            Owner = null,
+            PositionMeters = origin,
+            VelocityMetersPerSecond = velocity,
+            Orientation = FootballPhysics.Align(new Vector3(-velocity.Y, velocity.X, 0f)),
+            AngularVelocityRadiansPerSecond = Vector3.Normalize(new Vector3(-velocity.Y, velocity.X, 0f)) * 9f
+        }, state.Pending, state.Deadline, passDiag with
+        {
+            Target = state.Pending.Receiver,
+            AimMeters = aim,
+            ReleasePositionMeters = origin,
+            ReleaseVelocityMetersPerSecond = velocity,
+            PredictedLandingMeters = aim,
+            AimReachable = true,
+            Outcome = PassOutcome.None
+        }, false, -1, -1, false);
+    }
+
+    /// <summary>
+    /// When a throw begun now leaves his hand. A played game has him get rid of a short one quicker and wind up for a
+    /// long one, and he cannot start before he has the snap.
+    /// </summary>
+    private long ReleaseTick(BallIntent action, PlayerSnapshot[] players, SimulationTick tick)
+    {
+        int preparation = Quarterback.PreparationTicks(_quarterback, rate);
+        if (!skilledMovement)
+        {
+            return checked(tick.Value + preparation);
+        }
+
+        Vector3 target = action.TargetMeters ?? players[SlotOf(action.Receiver!.Value)].PositionMeters;
+        Vector3 from = players[QuarterbackSlot].PositionMeters;
+        float range = Vector2.Distance(new Vector2(target.X, target.Y), new Vector2(from.X, from.Y));
+        preparation += range < 9f && action.Style != PassStyle.Lob ? -2 : range > 32f ? 4 : 0;
+        return checked(Math.Max(tick.Value, snapReadyTick) + Math.Max(6, preparation));
     }
 
     private bool CanReleaseForwardPass(PlayerSnapshot passer, bool quarterbackCrossedLineOfScrimmage,
@@ -2142,7 +2297,10 @@ internal sealed class ContactRuntime(
             case ContestOutcome.UncontestedCatch or ContestOutcome.ContestedCatch:
                 {
                     int winnerSlot = contest.Winner.Value - 1;
-                    Add(events, tick, SimulationEventKind.CatchCompleted, contest.Winner);
+                    // A pitch the back has caught is the exchange, not a reception.
+                    Add(events, tick, !_pitches ? SimulationEventKind.CatchCompleted
+                        : contest.Winner == state.Pending.Receiver ? SimulationEventKind.HandoffCompleted
+                        : SimulationEventKind.BallRecovered, contest.Winner);
                     Add(events, tick, SimulationEventKind.PossessionAcquired, contest.Winner);
                     if (playOffense is null)
                     {
@@ -2155,8 +2313,9 @@ internal sealed class ContactRuntime(
 
                     BallSnapshot caughtBall = Possession.Attach(step.Ball with { Phase = BallPhase.Loose },
                         players[winnerSlot], roster[winnerSlot].PhysicalProperties.HeightMeters, BallPhase.Possessed);
-                    return new BallAdvance(caughtBall, state.Pending, state.Deadline, passDiag,
-                        BallCaughtFromPass: true, -1, -1, ResetAttemptAnchor: true);
+                    return new BallAdvance(caughtBall, state.Pending, state.Deadline,
+                        _pitches ? passDiag with { Outcome = PassOutcome.None } : passDiag,
+                        BallCaughtFromPass: !_pitches, -1, -1, ResetAttemptAnchor: true);
                 }
 
             case ContestOutcome.Interception:
@@ -2691,7 +2850,7 @@ internal sealed class ContactRuntime(
             worldReceiver.PositionMeters, scrimmage?.Direction(velocity) ?? velocity, worldReceiver.HeadingRadians);
     }
 
-    private bool IsBackwardPass(PassDiagnostics pass) =>
+    private bool IsBackwardPass(PassDiagnostics pass) => _pitches ||
         DefensiveControl.IsBackwardPass(pass, scrimmage?.AttackSign);
 
     private int InboundsCatchCount(int count, ReadOnlySpan<ContactBody> prior, ReadOnlySpan<ContactBody> current,
@@ -2904,11 +3063,14 @@ internal sealed class ContactRuntime(
 
             for (int i = engagements.Count - 1; i >= 0; i--)
             {
-                if (engagements[i].DefenderSlot == slot)
+                if (engagements[i].DefenderSlot == slot || engagements[i].BlockerSlot == slot)
                 {
-                    statuses[engagements[i].BlockerSlot] = ContactStatus.Open;
+                    bool blockerDown = engagements[i].BlockerSlot == slot;
+                    int other = blockerDown ? engagements[i].DefenderSlot : engagements[i].BlockerSlot;
+                    statuses[other] = ContactStatus.Open;
                     engagements.RemoveAt(i);
-                    Add(events, tick, SimulationEventKind.EngagementEnded, roster[slot].Pose.PlayerId);
+                    Add(events, tick, blockerDown ? SimulationEventKind.BlockShed : SimulationEventKind.EngagementEnded,
+                        roster[blockerDown ? other : slot].Pose.PlayerId);
                 }
             }
 

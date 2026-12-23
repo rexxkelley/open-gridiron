@@ -473,6 +473,11 @@ internal static class CallConcepts
         {
             concepts |= OffenseConcepts.RunPassOption;
         }
+        else if (play.Concept is PlayConcept.ReadOption or PlayConcept.SpeedOption or PlayConcept.Draw)
+        {
+            // Built to be right against a defense that comes hard at what it sees first.
+            concepts |= OffenseConcepts.Misdirection;
+        }
 
         OffenseFamily family = (concepts & (OffenseConcepts.RunPassOption | OffenseConcepts.Misdirection)) != 0
             ? OffenseFamily.Constraint

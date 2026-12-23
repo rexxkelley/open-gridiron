@@ -442,6 +442,16 @@ public sealed class TeamCatalog
             WriteKicker(writer, player.Kicker);
         }
 
+        if (player.LeftHanded)
+        {
+            writer.WriteBoolean("leftHanded", true);
+        }
+
+        if (player.LeftFooted)
+        {
+            writer.WriteBoolean("leftFooted", true);
+        }
+
         writer.WriteEndObject();
     }
 

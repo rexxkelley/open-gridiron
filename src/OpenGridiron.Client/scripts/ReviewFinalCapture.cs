@@ -591,14 +591,19 @@ public sealed partial class MainMenuRouter
                     continue;
                 }
 
-                int strike = OpenGridiron.Simulation.Kicking.LiveKickPlay.ScheduledStrikeTick(kind);
+                int strike = OpenGridiron.Simulation.Kicking.LiveKickPlay.ScheduledStrikeTick(kind, skilled: true);
                 int ticks = live.ElapsedTicks;
                 int dir = c.KickPresentationForCheck?.KickDirection ?? 1;
                 var aim = new Vector3(dir, 0, 0);
                 Vector3 right = aim.Cross(Vector3.Up).Normalized();
                 string key = group.ToLowerInvariant();
-                ContactActor? kicker = c.ActivePlayActorsForCheck.Values.FirstOrDefault(static actor =>
-                    actor.Root.FindChildren("KickLeg", "", true, false).Count > 0);
+                ContactActor? kicker = live.Operation is { } plan ? c.ActivePlayActorsForCheck.GetValueOrDefault(plan.Kicker) : null;
+                if (ticks % 20 == 0 && ticks <= 440 && done.Add($"{group}-game-{ticks}"))
+                {
+                    // As the player sees it, menus and all: the frame that is already up.
+                    SaveViewportPng(Path.Combine(_reviewDir, $"game_{key}_{ticks:000}.png"));
+                }
+
                 foreach ((int at, string beat) in new[] { (strike - 8, "backswing"), (strike, "strike"), (strike + 8, "follow") })
                 {
                     if (kicker is not null && ticks >= at && done.Add($"{group}-{beat}"))

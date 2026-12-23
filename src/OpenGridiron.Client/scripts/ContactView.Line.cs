@@ -72,6 +72,7 @@ internal sealed partial class ContactView
     {
         _floored.Clear();
         ResetCatch();
+        ResetKick();
         ResetMovement();
         _linePairs.Clear();
         Array.Clear(_lineMen);
@@ -531,7 +532,7 @@ internal sealed partial class ContactView
         PlayerId id = actor.PlayerId;
         man.PostureAge += dt;
         man.Alone += dt;
-        if (_current.Passing?.Ball.Owner == id || actor.InTackle || actor.OnGround || PoseFor(_current, id) is not { } pose)
+        if (_current.Passing?.Ball.Owner == id || actor.InTackle || actor.OnGround || OperatesKick(actor) || PoseFor(_current, id) is not { } pose)
         {
             Stand(actor, ref man);
             return;
@@ -710,6 +711,7 @@ internal sealed partial class ContactView
 
         return actor.RoleLabel switch
         {
+            "C" when actor.HasClip("CenterStance") => "CenterStance",
             "T" when depth > 3f => Sided(ContactAnimationPlan.OffensiveLineStanceTall, LineSide(actor.PlayerId, _offensiveLine) < 0f),
             "DE" => Sided(ContactAnimationPlan.EdgeStance, LineSide(actor.PlayerId, _defensiveLine) < 0f),
             "DT" when depth < 3f && backs > 1 => ContactAnimationPlan.DefensiveLineStanceFour,
@@ -843,7 +845,7 @@ internal sealed partial class ContactView
         {
             Hand left = blocks ? fight.BlockerLeft : fight.DefenderLeft;
             Hand right = blocks ? fight.BlockerRight : fight.DefenderRight;
-            float hold = actor.Footwork?.Stepping == false ? 0f : 1f;
+            float hold = actor.Footwork?.Stepping == false || Snapping(actor) ? 0f : 1f;
             hands.SetBlockHands(opponent, left.Spot, left.Weight * hold, right.Spot, right.Weight * hold);
         }
 

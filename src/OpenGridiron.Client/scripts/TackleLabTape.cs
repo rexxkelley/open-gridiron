@@ -110,6 +110,8 @@ internal sealed class TackleLabTape
     private const int HoldTicks = 200;
 
     public required string Name { get; init; }
+    /// <summary>The play it was recorded from; null for a scripted hit.</summary>
+    public PlayOptions? Called { get; init; }
     public required MatchSnapshot Initial { get; init; }
     /// <summary>How many ticks of the play were cut off before it.</summary>
     public int FirstStep { get; init; }
@@ -125,6 +127,9 @@ internal sealed class TackleLabTape
 
     /// <summary>Step index at which the carrier is down, or -1.</summary>
     public required int DownStep { get; init; }
+    /// <summary>The kick behind it: the opening tick, then one for every step. Null for a play from scrimmage.</summary>
+    public IReadOnlyList<KickLiveSnapshot>? Kicks { get; init; }
+
     /// <summary>What a scripted tackle asked for; null for a real play, which leaves everything to the game.</summary>
     public TackleScenario? Scenario { get; init; }
 
@@ -597,9 +602,10 @@ internal sealed class TackleLabTape
     }
 
     public static TackleLabTape? Around(PlayDefinition offense, PlayDefinition defense, ulong seed, string wanted,
-        PlayerId? who = null, int? atStep = null, MovePress? press = null)
+        PlayerId? who = null, int? atStep = null, MovePress? press = null, SnapKind? snap = null)
     {
-        var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, press is null, null, false, press?.Line ?? -20f, 1, true) { SkilledMovement = true };
+        var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, press is null, null, false, press?.Line ?? -20f, 1, true)
+            { SkilledMovement = true, Snap = snap };
         using MatchRunner runner = PlayDrill.Create(options);
         var pad = new PlayController(runner);
         var snapshots = new List<MatchSnapshot> { runner.Snapshot };
@@ -706,6 +712,7 @@ internal sealed class TackleLabTape
         return new TackleLabTape
         {
             Name = FormattableString.Invariant($"{wanted.Replace(':', '-')}-{offense.Id}-{seed}"),
+            Called = options,
             Initial = snapshots[start],
             FirstStep = start,
             Steps = trimmed,
@@ -725,6 +732,7 @@ internal sealed class TackleLabTape
     public TackleLabTape Named(string name) => new()
     {
         Name = name,
+        Called = Called,
         Initial = Initial,
         Steps = Steps,
         Configuration = Configuration,

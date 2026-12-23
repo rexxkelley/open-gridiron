@@ -29,7 +29,7 @@ public enum PlayKind { Pass, Run }
 /// Authored concept layered on <see cref="PlayKind"/>: standard dropback/run, play-action, bootleg, or a
 /// run-pass option. Standard is the default and keeps every schema-v1 document and digest unchanged.
 /// </summary>
-public enum PlayConcept { Standard, PlayAction, Bootleg, RunPassOption }
+public enum PlayConcept { Standard, PlayAction, Bootleg, RunPassOption, Toss, Draw, ReadOption, SpeedOption }
 
 /// <summary>One aligned participant slot in a play definition.</summary>
 public sealed record PlaySlot(
@@ -204,7 +204,8 @@ public sealed record PlayDefinition(
 
         if (Concept == PlayConcept.PlayAction && Kind != PlayKind.Pass ||
             Concept == PlayConcept.Bootleg && Kind != PlayKind.Pass ||
-            Concept == PlayConcept.RunPassOption && Kind != PlayKind.Run)
+            Concept is PlayConcept.RunPassOption or PlayConcept.Toss or PlayConcept.Draw or PlayConcept.ReadOption or
+                PlayConcept.SpeedOption && Kind != PlayKind.Run)
         {
             throw new ArgumentException("The play concept must agree with the base pass or run kind.");
         }
@@ -598,6 +599,14 @@ public sealed record PlayOptions(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SkilledMovement { get; init; }
 
+    /// <summary>
+    /// The snap a drill asks for. Null, and omitted, lets the play's seed decide; it only matters with
+    /// <see cref="SkilledMovement"/>.
+    /// </summary>
+    [JsonPropertyName("snap")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SnapKind? Snap { get; init; }
+
     [JsonIgnore]
     public bool UsesFullField => FullField || LineOfScrimmageXMeters != 0 || AttackSign != 1 || BallSpotYMeters != 0 ||
         FieldFormat != ScrimmageFieldFormat.Professional;
@@ -626,6 +635,11 @@ public sealed record PlayOptions(
         if (!Enum.IsDefined(Shell))
         {
             throw new ArgumentOutOfRangeException(nameof(Shell));
+        }
+
+        if (Snap is { } snap && !Enum.IsDefined(snap))
+        {
+            throw new ArgumentOutOfRangeException(nameof(Snap));
         }
 
         if (ProtectionSlide is not (OpenGridiron.Contracts.ProtectionSlide.None or

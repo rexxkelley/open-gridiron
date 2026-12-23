@@ -62,6 +62,7 @@ internal static partial class OffensePolicy
         bool hasLead = HasLeadBack(offense);
         bool isOutsideRun = offense.Kind == PlayKind.Run && !hasLead && MathF.Abs(runLane.Y) > 2.5f;
         bool isQbDraw = OffenseCoordination.IsQuarterbackDraw(offense, runLane);
+        int readKey = BallExchange.ReadKey(offense, previous);
         ScreenContext screen = ResolveScreen(offense, previous, quarterback);
 
         Span<int> opponents = stackalloc int[OpponentCount];
@@ -70,7 +71,8 @@ internal static partial class OffensePolicy
         int count = 0;
         foreach (PlayerSnapshot player in previous.Players)
         {
-            if (player.TeamId != quarterback.TeamId)
+            // An option leaves the man it reads alone.
+            if (player.TeamId != quarterback.TeamId && player.PlayerId.Value - 1 != readKey)
             {
                 opponents[count] = player.PlayerId.Value;
                 opponentPositions[count] = Planar(player);
@@ -962,7 +964,8 @@ internal static partial class OffensePolicy
         }
 
         // On QB Draw, OL sells a brief pass set for DrawPassSetTicks before driving
-        if (!isPassBlock && isQbDraw && tick < DrawPassSetTicks &&
+        bool draw = offense.Concept == PlayConcept.Draw;
+        if (!isPassBlock && (isQbDraw && tick < DrawPassSetTicks || draw && tick < BallExchange.DrawSellTicks) &&
             slotDef.Role is PositionRole.Center or PositionRole.Guard or PositionRole.Tackle)
         {
             Vector2 drawSet = anchor - new Vector2(0.55f, 0f);

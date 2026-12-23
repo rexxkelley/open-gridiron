@@ -899,7 +899,10 @@ internal static class StadiumChecks
                 LastRuling = firstDownRuling
             };
             float expectedNewLosX = FieldScrimmageMarkers.ComputeLayout(nextDown, ExhibitionPhase.BetweenPlays).LosWorldX;
-            for (int step = 0; step < 120; step++)
+            // The last play may have ended a long way from here: a second to settle on top of the run at an official's pace.
+            float run = MathF.Abs(officials.OfficialPosition(OfficialRole.Umpire).X - expectedNewLosX);
+            int settle = (int)((1f + run / 8f) / dt);
+            for (int step = 0; step < settle; step++)
             {
                 officials.Sync(spotSnap, null, dt);
             }

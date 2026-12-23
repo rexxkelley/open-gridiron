@@ -34,12 +34,59 @@ public enum ContactActionKind
 public enum TackleStyle { Standard, Wrap, Aggressive }
 
 /// <summary>
-/// Authoritative per-player contact status. Downed is a rep-terminal fact. Floored is a defender a block has put on
-/// his back: he is out of the play until his balance returns and he is up again.
+/// Authoritative per-player contact status. Downed is a rep-terminal fact. Floored is a man a block has put on
+/// the ground: he is out of the play until his balance returns and he is up again.
 /// </summary>
 public enum ContactStatus { Open, Engaged, Wrapping, Wrapped, Stumbled, Downed, Floored }
 
 public enum EngagementLeverage { Neutral, BlockerAdvantage, DefenderAdvantage }
+
+/// <summary>How a block that one of the two has already won comes to its end.</summary>
+public enum BlockFinishKind
+{
+    /// <summary>Driven straight back off his base.</summary>
+    DriveBack,
+
+    /// <summary>A rusher lifted and set down by a protector who has got under him.</summary>
+    Leverage,
+
+    /// <summary>Turned and put down on the side the winner is working to.</summary>
+    Sideways,
+
+    /// <summary>The defender threw his weight at a man who was no longer there.</summary>
+    Overextended,
+
+    /// <summary>Caught at speed by somebody he was not set for.</summary>
+    OpenField,
+
+    /// <summary>Two blockers on one man.</summary>
+    DoubleTeam,
+
+    /// <summary>The defender walks the blocker back until he goes down.</summary>
+    BlockerCollapse,
+
+    /// <summary>The defender throws the blocker aside; he keeps his feet, barely.</summary>
+    BlockerThrown,
+
+    /// <summary>Neither keeps his feet.</summary>
+    Both
+}
+
+/// <summary>
+/// The last half second of a block. The outcome is decided on the first tick; the loser is off his feet on the last, or
+/// earlier when somebody else runs into them.
+/// </summary>
+/// <param name="Side">Which way the loser goes, seen by the winner: 1 to his left, -1 to his right, 0 straight.</param>
+public readonly record struct BlockFinishSnapshot(
+    BlockFinishKind Kind, int Side, SimulationTick StartedTick, SimulationTick DownTick)
+{
+    /// <summary>The defender is the one who has won.</summary>
+    [JsonIgnore]
+    public bool DefenderWins => Kind is BlockFinishKind.BlockerCollapse or BlockFinishKind.BlockerThrown;
+
+    internal bool IsValid(SimulationTick started) => Enum.IsDefined(Kind) && Side is >= -1 and <= 1 &&
+        StartedTick.Value >= started.Value && DownTick.Value > StartedTick.Value;
+}
 
 /// <summary>How a blocked defender is working to beat his blocker this tick.</summary>
 public enum RushTechnique { None, Bull, Speed, Rip }
@@ -174,8 +221,17 @@ public readonly record struct EngagementSnapshot(
     [JsonIgnore]
     public float RushSide { get; init; }
 
+    /// <summary>Set once one of the two has lost it; only in a play with <see cref="PlayOptions.SkilledMovement"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BlockFinishSnapshot? Finish { get; init; }
+
     internal void Validate()
     {
+        if (Finish is { } finish && !finish.IsValid(StartedTick))
+        {
+            throw new ArgumentException("A block finish needs a defined kind and a down after its start.");
+        }
+
         if (Blocker.Value <= 0 || Defender.Value <= 0 || Blocker == Defender || !Enum.IsDefined(Leverage) ||
             StartedTick.Value < 0 || !Enum.IsDefined(Rush) || RushSide is not (-1 or 0 or 1))
         {

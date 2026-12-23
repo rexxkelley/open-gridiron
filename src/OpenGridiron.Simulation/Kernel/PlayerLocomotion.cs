@@ -197,6 +197,25 @@ internal static class PlayerLocomotion
         return new MoveIntent(direction.X, direction.Y, Sprint: false, KeepFacing: true);
     }
 
+    /// <summary>The intent that keeps a moving man on his line at his speed, facing where he faces; none for one who is not really going anywhere.</summary>
+    internal static MoveIntent CarryOn(PlayerSnapshot player, PlayerPhysicalProperties physical)
+    {
+        var velocity = new Vector2(player.VelocityMetersPerSecond.X, player.VelocityMetersPerSecond.Y);
+        float speed = velocity.Length();
+        if (speed < 1.8f)
+        {
+            return default;
+        }
+
+        var facing = new Vector2((float)SimMath.Cos(player.HeadingRadians), (float)SimMath.Sin(player.HeadingRadians));
+        float alignment = Math.Clamp(Vector2.Dot(facing, velocity) / speed, -1, 1);
+        float cap = physical.MaxSpeedMetersPerSecond * (alignment >= 0
+            ? SideSpeedRatio + (1 - SideSpeedRatio) * alignment
+            : SideSpeedRatio + (SideSpeedRatio - ReverseSpeedRatio) * alignment);
+        velocity *= MathF.Min(1f, speed / cap) / speed;
+        return new MoveIntent(velocity.X, velocity.Y, Sprint: false, KeepFacing: true);
+    }
+
     private static Vector2 VelocityChange(Vector2 velocity, float speed, Vector2 target,
         PlayerPhysicalProperties physical, float stepSeconds, float steering, float accelerationScale, float plant,
         int actor, Action<LocomotionBranch>? observe)

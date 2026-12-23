@@ -22,6 +22,8 @@
     <ProjectReference Include="..\OpenGridiron.Contracts\OpenGridiron.Contracts.csproj" />
     <ProjectReference Include="..\OpenGridiron.Simulation\OpenGridiron.Simulation.csproj" />
     <PlayFixture Include="$(PlayFixtureSource)/*.json" />
+    <EmbeddedResource Include="..\..\content\assets\export\m3\player-contact.markers.json" LogicalName="player-contact.markers.json"
+                      Condition="Exists('..\..\content\assets\export\m3\player-contact.markers.json')" />
   </ItemGroup>
 
   <Target Name="StageM1Player" BeforeTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">

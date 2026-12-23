@@ -574,6 +574,7 @@
       "primaryRole": "Receiver",
       "archetype": "kick-specialist",
       "depthOrder": 6,
+      "leftFooted": true,
       "physical": {
         "massKilograms": 87.119,
         "maxSpeedMetersPerSecond": 6.785,

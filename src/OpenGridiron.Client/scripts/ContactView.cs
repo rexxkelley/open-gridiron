@@ -336,6 +336,7 @@ internal sealed partial class ContactView
         _ball.Reset();
         _turfSpray.Reset();
         ResetLine();
+        ResetQuarterback();
         foreach (ContactActor actor in _actors.Values)
         {
             if (keepStandingAnimation && !actor.OnGround && !actor.InTackle)
@@ -370,6 +371,7 @@ internal sealed partial class ContactView
         _gaveUp = null;
         _handoffFollowThrough = null;
         _liveCarrier = null;
+        Kick = null;
         ReleaseTackle();
         Array.Clear(_contacts);
         Array.Clear(_engagements);
@@ -431,12 +433,19 @@ internal sealed partial class ContactView
         UpdateLine(result.Events);
         AnticipateCatch();
         UpdateCatch(result.Events);
+        if (Kick is null)
+        {
+            UpdateExchange(result.Events);
+            UpdateQuarterback(result.Events);
+        }
+
+        UpdateKick();
         ApplyContactStates(motions);
         foreach ((PlayerId id, PracticeMotion motion) in motions)
         {
             if (_actors.TryGetValue(id, out ContactActor? actor))
             {
-                actor.UpdateMotion(motion, snap: false);
+                actor.UpdateMotion(TurnedMotion(actor, motion), snap: false);
             }
         }
 
@@ -480,6 +489,13 @@ internal sealed partial class ContactView
         }
 
         PlaceCatchPoint();
+        PresentSnap(alpha);
+        if (_qb is { Actor: { Hands: { } passing } drawn })
+        {
+            passing.Authored = drawn.Holding;
+        }
+
+        PresentExchange();
         (PlayerId Giver, PlayerId Receiver, float Intensity)? activeHandoff = PresentHandoffHands();
         ContactActor? owner = current.Passing?.Ball.Owner is { } ownerId ? ActorFor(ownerId) : null;
         _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, 1.0 / _tickRate,
@@ -524,6 +540,8 @@ internal sealed partial class ContactView
         {
             actor.SettleIntoState();
         }
+
+        WaitForSnap((float)_camera.GetProcessDeltaTime());
     }
 
     public void UpdateMotion(IReadOnlyDictionary<PlayerId, PracticeMotion> motions, bool paused, bool snap)
@@ -628,40 +646,6 @@ internal sealed partial class ContactView
                 actor.UpdatePose(from, to, alpha);
             }
         }
-    }
-
-    /// <summary>
-    /// Presents committed kick movement and contact. The kick view owns the ball and camera separately.
-    /// </summary>
-    public void CommitLive(MatchSnapshot previous, MatchSnapshot current, PlayerId? carrier,
-        IReadOnlyDictionary<PlayerId, PracticeMotion> motions)
-    {
-        _previous = previous;
-        _current = current;
-        _repEnded = current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
-        IndexContactStates();
-        SyncLiveTackle(carrier);
-        UpdateLine([]);
-        ApplyContactStates(motions, carrier);
-        if (carrier is { } runner && current.Contact?.Diagnostics is { LastTackler: { } tackler } contact)
-        {
-            if (contact.LastTackleOutcome == TackleOutcome.Completed)
-            {
-                StartTackleDown(runner, current);
-            }
-            else if (contact.LastTackleOutcome == TackleOutcome.BrokenByCarrier)
-            {
-                if (ActorFor(runner) is { } free)
-                {
-                    PresentBrokenTackle(free, ActorFor(tackler), completedPowerMove: false);
-                }
-            }
-        }
-
-        PresentContactPoses();
-        HideMatchupMarker();
-        _cameraStepAdvance = true;
-        _hudDirty = true;
     }
 
     public void SetBallLandingReticleVisible(bool visible) => _showBallLandingReticle = visible;
@@ -922,7 +906,7 @@ internal sealed partial class ContactView
         switch (simulationEvent.Kind)
         {
             case SimulationEventKind.PassPreparing:
-                if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? preparing) &&
+                if (_qb is null && _actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? preparing) &&
                     snapshot.Passing is { ScheduledTransitionTick: { } release } passing)
                 {
                     preparing.PrepareThrow((float)(release.Value - simulationEvent.Tick.Value) / _tickRate,
@@ -931,7 +915,7 @@ internal sealed partial class ContactView
 
                 break;
             case SimulationEventKind.PassReleased:
-                if (_actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? thrower))
+                if (_qb is null && _actors.TryGetValue(simulationEvent.PlayerId, out ContactActor? thrower))
                 {
                     thrower.ReleaseThrow(snapshot.Passing?.Diagnostics.Style ?? PassStyle.Touch,
                         PassAnimationPlan.MovingClip(snapshot, simulationEvent.PlayerId));
@@ -1030,6 +1014,9 @@ internal sealed partial class ContactView
                     AddCameraShake(0.75f);
                 }
 
+                break;
+            case SimulationEventKind.HandoffCompleted when _meeting is not null || Pitching:
+                _handoffCompletedThisRep = true;
                 break;
             case SimulationEventKind.HandoffCompleted:
                 {
@@ -1269,6 +1256,12 @@ internal sealed partial class ContactView
 
     private (PlayerId Giver, PlayerId Receiver, float Intensity)? ResolveActiveHandoff()
     {
+        if (_metThisRep || Pitching)
+        {
+            // The authored exchange has the hands of both of them.
+            return null;
+        }
+
         if (_handoffFollowThrough is { RemainingSeconds: > 0f } follow)
         {
             float normalized = Mathf.Clamp(follow.RemainingSeconds / MathF.Max(0.01f, follow.DurationSeconds), 0f, 1f);
@@ -1490,6 +1483,11 @@ internal sealed partial class ContactView
                 continue;
             }
 
+            if (PresentQuarterback(actor))
+            {
+                continue;
+            }
+
             if (PresentCatch(actor))
             {
                 hands?.SetContact(null, ContactGrip.None);
@@ -1538,6 +1536,11 @@ internal sealed partial class ContactView
                 polish.SetUpperBodyFocus(rbBelly, Mathf.DegToRad(38f), Mathf.DegToRad(14f), handoff.Intensity);
                 polish.SetHeadLookTarget(rbActor.Root.GlobalPosition + Vector3.Up * (rbActor.Height * 0.72f),
                     handoff.Intensity);
+                continue;
+            }
+
+            if (PolishQuarterback(actor, polish))
+            {
                 continue;
             }
 
@@ -1647,9 +1650,9 @@ internal sealed partial class ContactView
         bool linedUp = _playMode && (_current.Tick.Value == 0 || _setOnMarks?.Contains(id) == true);
         bool isOl = (linedUp && _offensiveLine.Contains(id)) || ContactRoles.IsLineBattleBlocker(_options, id);
         bool isDl = (linedUp && _defensiveLine.Contains(id)) || ContactRoles.IsLineBattleRusher(_options, id);
-        if (linedUp && (isOl || isDl))
+        if (linedUp)
         {
-            actor.LineStance = StanceFor(actor);
+            actor.LineStance = isOl || isDl ? StanceFor(actor) : QuarterbackStance(actor);
         }
 
         actor.ApplyState(contact, protect, isCarrier, engagement, isOl, isDl, speed,

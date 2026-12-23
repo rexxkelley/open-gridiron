@@ -92,7 +92,7 @@ public sealed partial class LiveKickPlay
             ? 1000 - 10 * player.DepthOrder + attributes.LegStrength
             : 0);
         AddActor(actors, kicking, kickingTeam: true, LiveRole.KickoffKicker, kicker,
-            new Vector2(tee - sign * 1.6f, 0), 0);
+            Skilled ? new Vector2(tee - sign * OnsideRunMeters, FromLeft(kicking.Roster[kicker]) * OnsideSideMeters) : new Vector2(tee - sign * 1.6f, 0), 0);
 
         // The aim side is the overloaded hands side; a zero aim picks a side from the seeded stream.
         float aimSide = _start.Intent.AimOffsetRadians switch
@@ -157,6 +157,12 @@ public sealed partial class LiveKickPlay
                 continue;
             }
 
+            if (actor.Role == LiveRole.KickoffKicker && Skilled)
+            {
+                MoveKickoffApproach(actor);
+                continue;
+            }
+
             if (actor.Role == LiveRole.KickoffKicker)
             {
                 Steer(actor, new Vector2(_start.KickSpotX, 0), actor.MaxSpeed, braking: true);
@@ -186,6 +192,11 @@ public sealed partial class LiveKickPlay
 
             switch (actor.Role)
             {
+                case LiveRole.KickoffKicker when Skilled:
+                    // He goes after it like everybody else, a step behind them.
+                    Steer(actor, OnsideRecoveryTarget(approachFromBehind: true) - new Vector2(_start.KickingAttackSign * 2.5f, 0),
+                        actor.MaxSpeed, braking: true);
+                    break;
                 case LiveRole.KickoffKicker:
                     Steer(actor, new Vector2(_start.KickSpotX - _start.KickingAttackSign * 2f, 0),
                         actor.MaxSpeed, braking: true);

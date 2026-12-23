@@ -290,6 +290,13 @@ public partial class PlayPractice : Node3D
                 return true;
             }
 
+            if (PlayControls.IsLivePumpEvent(@event) && _pendingPass.Kind == BallActionKind.None && !_throwGesture.HasValue)
+            {
+                _pendingPass = BallIntent.PumpFake;
+                _message = "Pump fake";
+                return true;
+            }
+
             if (joypad.HasValue &&
                 PlayControls.TryGetLivePassReceiverButton(@event, out int directIcon, out bool directPressed) &&
                 directPressed)
@@ -751,15 +758,15 @@ public partial class PlayPractice : Node3D
 
         BallIntent pass = _pendingPass;
         _pendingPass = default;
-        if (pass.Kind == BallActionKind.Pass)
+        if (pass.Kind != BallActionKind.None)
         {
-            _handoffQueued = false;
+            _handoffQueued &= pass.Kind != BallActionKind.Pass;
             return pass;
         }
 
         // Request the mesh while it is available. Authority owns the exchange and its range.
         bool autoHandoff = _feel.AutoHandoffMesh && !movement.Sprint &&
-            _options.Offense.Concept != PlayConcept.RunPassOption;
+            !BallExchange.IsOption(_options.Offense);
         return _handoffTarget is { } handoffTarget && _ticks < PlayDrill.ExchangeEndTick(_options.Offense) &&
             (_handoffQueued || autoHandoff)
             ? BallIntent.Handoff(handoffTarget) : default;

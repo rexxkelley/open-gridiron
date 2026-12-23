@@ -91,8 +91,6 @@ public sealed partial class ExhibitionController : Node3D
     private ExhibitionKickPresentation? _kickPresentation;
     private ExhibitionCommit? _presentedKick;
     private KickLiveSnapshot? _previousLiveKick;
-    private ExhibitionKickLeg? _liveStrikeLeg;
-    private int _liveStrikeTick;
     private double _liveKickHoldSeconds;
     private ExhibitionCommit? _scoredKickCommit;
     private PlayerId? _liveKickControlledOverride;
@@ -102,9 +100,7 @@ public sealed partial class ExhibitionController : Node3D
     private TeamSide _liveKickKickingSide;
     private bool _liveKickOutcomeShown;
     private readonly HashSet<PlayerId> _liveKickKickingPlayers = [];
-    private readonly List<ContactActor> _liveKickSpecialists = [];
     private readonly List<ContactActor> _liveKickCarriedStances = [];
-    private ContactActor? _liveKickStriker;
     private PlayerId? _liveKickKickerId;
     private bool _liveKickStrikeSoundPlayed;
     private readonly HashSet<PlayerId> _liveKickReceivingPlayers = [];
@@ -1976,6 +1972,7 @@ public sealed partial class ExhibitionController : Node3D
         if (_previousLiveKick is not null)
         {
             AdvanceLiveKickPresentation(delta);
+            _playView?.KeepKickTime(delta);
             return;
         }
 
@@ -2067,6 +2064,13 @@ public sealed partial class ExhibitionController : Node3D
                 AdvanceOneAuthoritativeTick(presentTransitions: true);
             }
 
+            // The whistle does not stop anybody's legs, or a catch he is still finishing.
+            _tickAccumulator = Math.Min(_tickAccumulator + delta * ExhibitionMatch.TickRateHz, MaxTicksPerFrame);
+            for (; _tickAccumulator >= 1 && _previousLiveKick is { } dead; _tickAccumulator -= 1)
+            {
+                _playView?.CommitLiveKick(dead);
+            }
+
             view.AdvanceScoredBall(Math.Min(delta, _liveKickHoldSeconds));
             _liveKickHoldSeconds = Math.Max(0, _liveKickHoldSeconds - delta);
             _playView?.TrackCamera(delta, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
@@ -2095,14 +2099,6 @@ public sealed partial class ExhibitionController : Node3D
             _playView?.TrackCamera(delta, _feel.FollowDistanceMeters, _feel.FollowPitchDegrees, _paused);
         }
     }
-
-    /// <summary>The play-world actor carrying the live kick ball, if any.</summary>
-    private ContactActor? LiveKickCarrier(KickLiveSnapshot live) =>
-        live.Ball.Carrier is { } entity &&
-        live.Players.Players.FirstOrDefault(player => player.EntityId == entity) is { } carrier &&
-        _activePlayActors.TryGetValue(carrier.PlayerId, out ContactActor? actor)
-            ? actor
-            : null;
 
     private void PresentLiveKick(ExhibitionCommit commit, KickLiveSnapshot live)
     {
@@ -2134,31 +2130,19 @@ public sealed partial class ExhibitionController : Node3D
             Dictionary<PlayerId, string> stances = view.AlignedActorStances();
             view.BeginLive(commit.Before, live, kind);
             EnsureLiveKickPlayView(commit.Before, live, kind);
-            _liveStrikeTick = LiveKickPlay.ScheduledStrikeTick(kind);
-            int attackSign = commit.Before.DownDistance.AttackSign < 0 ? -1 : 1;
-            float line = (commit.Before.DownDistance.LineOfScrimmageYardsFromOwnGoal - 50f) *
-                (float)FootballUnits.MetersPerYard * attackSign;
-            FieldPosition puntMark = ExhibitionKickPresentation.Origin(KickKind.Punt, line, attackSign) with { Z = 0 };
-            PlayerSnapshot? kicker = live.Players.Players
-                .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId))
-                .MinBy(player => kind switch
-                {
-                    // The punt safety can line up behind the punter. Identify the specialist by the punt mark.
-                    KickKind.Punt => FieldPosition.DistanceSquared(player.PositionMeters, puntMark),
-                    KickKind.FieldGoal or KickKind.ExtraPoint => player.PositionMeters.X * attackSign,
-                    _ => System.Numerics.Vector3.DistanceSquared(player.PositionMeters, live.Ball.PositionMeters)
-                });
-            _liveKickKickerId = kicker?.PlayerId;
-            _liveStrikeLeg = kicker is not null && _activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? actor)
-                ? ExhibitionKickLeg.Attach(actor.Root)
-                : null;
-            PresentLiveKickSpecialists(kind, kicker, live, line, attackSign);
+            view.LiveBall = _playView?.Ball;
+            _liveKickKickerId = live.Operation?.Kicker;
+            if (view.Ritual is { } ritual && _liveKickKickerId is { } early && _activePlayActors.TryGetValue(early, out ContactActor? readying))
+            {
+                // Still telling the referee he is ready, or measuring it.
+                readying.PlaySpecialTeamsAction(ritual.Clip, ritual.Seconds);
+            }
+
             ApplyCarriedKickStances(stances);
             _playWorldRoot?.Show();
             _playView?.SetPaused(false);
-            _playView?.CommitLiveKick(live, live);
+            _playView?.CommitLiveKick(live);
             HandOffAlignedActors(aligned);
-            view.SetLiveCarrier(LiveKickCarrier(live));
             view.PresentLive(live, live, 1.0 / ExhibitionMatch.TickRateHz);
         }
         else
@@ -2170,21 +2154,13 @@ public sealed partial class ExhibitionController : Node3D
                 _liveKickControlledOverride = null;
             }
 
-            _playView?.CommitLiveKick(live, previous);
-            _kickPresentation?.SetLiveCarrier(LiveKickCarrier(live));
+            _playView?.CommitLiveKick(live);
             _kickPresentation?.PresentLive(live, previous, 1.0 / ExhibitionMatch.TickRateHz);
         }
 
         _previousLiveKick = live;
         if (live.Phase != KickLivePhase.Setup)
         {
-            if (_liveKickStriker is { } striker)
-            {
-                // The kicker or punter leaves the mark with the strike; the holder stays down.
-                striker.SetSpecialStance(null);
-                _liveKickStriker = null;
-            }
-
             if (_liveKickCarriedStances.Count > 0)
             {
                 foreach (ContactActor carried in _liveKickCarriedStances)
@@ -2200,16 +2176,6 @@ public sealed partial class ExhibitionController : Node3D
         {
             _liveKickStrikeSoundPlayed = true;
             _stadiumAudio.OnKickStrike();
-        }
-
-        if (_liveStrikeLeg is { } leg && _kickPresentation is { } kickView)
-        {
-            leg.Phase = Math.Clamp((live.ElapsedTicks - _liveStrikeTick + 15f) / 34f, 0f, 1f);
-            leg.Swing = live.Outcome?.ResultKind == KickResultKind.Blocked ? 0f : 1f;
-            leg.ContactPhase = ExhibitionKickLeg.LiveContactPhase;
-            leg.Ball = kickView.StrikePoint;
-            leg.Aim = new Vector3(kickView.KickDirection, 0, 0);
-            leg.PlaceBody = live.Kind != KickKind.Punt;
         }
 
         _playView?.TrackCamera(1.0 / ExhibitionMatch.TickRateHz, _feel.FollowDistanceMeters,
@@ -2403,59 +2369,6 @@ public sealed partial class ExhibitionController : Node3D
         RecordAndShowResultCue(cue, presentTransitions: false);
     }
 
-    /// <summary>
-    /// Presentation-only specialist actions as a live kick starts, read from the committed alignment: the kicker
-    /// or punter at the mark, the snapper (the kicking player nearest the ball) whipping it back, and for a place
-    /// kick the holder (the deepest kicking player after the kicker) catching and spotting it. Kickoffs have none.
-    /// </summary>
-    private void PresentLiveKickSpecialists(KickKind kind, PlayerSnapshot? kicker, KickLiveSnapshot live, float line,
-        int attackSign)
-    {
-        _liveKickSpecialists.Clear();
-        _liveKickStriker = null;
-        if (kicker is null || !_activePlayActors.TryGetValue(kicker.PlayerId, out ContactActor? striker))
-        {
-            return;
-        }
-
-        striker.SetSpecialStance(kind == KickKind.Punt ? ContactAnimationPlan.PunterReady : ContactAnimationPlan.KickerReady);
-        _liveKickSpecialists.Add(striker);
-        _liveKickStriker = striker;
-        if (kind is KickKind.Kickoff or KickKind.OnsideKick)
-        {
-            return;
-        }
-
-        float elapsed = Math.Max(0, live.ElapsedTicks) / (float)ExhibitionMatch.TickRateHz;
-        var ball = new FieldPosition(live.Ball.PositionMeters.X, live.Ball.PositionMeters.Y, 0);
-        PlayerSnapshot[] unit = live.Players.Players
-            .Where(player => _liveKickKickingPlayers.Contains(player.PlayerId) && player.PlayerId != kicker.PlayerId)
-            .ToArray();
-        PlayerSnapshot? snapper = unit.MinBy(player =>
-            FieldPosition.DistanceSquared(player.PositionMeters with { Z = 0 }, ball));
-        if (snapper is not null && _activePlayActors.TryGetValue(snapper.PlayerId, out ContactActor? snapActor))
-        {
-            snapActor.PlaySpecialTeamsAction(ContactAnimationPlan.LongSnap,
-                ExhibitionKickPresentation.LongSnapLeadSeconds + elapsed);
-        }
-
-        if (kind is not (KickKind.FieldGoal or KickKind.ExtraPoint))
-        {
-            return;
-        }
-
-        PlayerSnapshot? holder = unit.Where(player => player.PlayerId != snapper?.PlayerId)
-            .MinBy(player => player.PositionMeters.X * attackSign);
-        if (holder is not null && _activePlayActors.TryGetValue(holder.PlayerId, out ContactActor? holdActor))
-        {
-            holdActor.SetSpecialStance(ContactAnimationPlan.HolderKneel);
-            holdActor.SetSpecialHoldTip(ExhibitionKickPresentation.HoldTip(
-                ExhibitionKickPresentation.Origin(kind, line, attackSign), attackSign));
-            holdActor.PlaySpecialTeamsAction(ContactAnimationPlan.HolderPlace, elapsed);
-            _liveKickSpecialists.Add(holdActor);
-        }
-    }
-
     private void FinishLiveKickPresentation(ExhibitionCommit commit)
     {
         _scoredKickCommit = null;
@@ -2465,20 +2378,12 @@ public sealed partial class ExhibitionController : Node3D
         _lastLiveControlledEntity = null;
         _liveKickTackleBuffer = 0;
         _liveKickHoldSeconds = 0;
-        _liveStrikeLeg = null;
-        foreach (ContactActor specialist in _liveKickSpecialists)
-        {
-            specialist.SetSpecialStance(null);
-        }
-
         foreach (ContactActor carried in _liveKickCarriedStances)
         {
             carried.SetSpecialStance(null);
         }
 
-        _liveKickSpecialists.Clear();
         _liveKickCarriedStances.Clear();
-        _liveKickStriker = null;
         _liveKickKickerId = null;
         _liveKickStrikeSoundPlayed = false;
         Camera3D? kickShot = GetViewport()?.GetCamera3D();
@@ -2489,7 +2394,7 @@ public sealed partial class ExhibitionController : Node3D
         {
             // Live kick rosters interleave the teams by PlayerId with TeamId 1 the home side; the huddle helpers
             // read TeamId 1 as the poses' offense, so the poses' offense is home.
-            _huddlePose = last.Players;
+            _huddlePose = _playView?.ShownKick ?? last.Players;
             _huddlePoseOffense = TeamSide.Home;
             if (last.Outcome is { } outcome)
             {
@@ -2614,6 +2519,14 @@ public sealed partial class ExhibitionController : Node3D
             return;
         }
 
+        PlayerId? driven = _liveKickControlledOverride ?? LivePlayerIdForEntity(live, live.ControlledPlayer);
+        if (driven is not null && driven == LivePlayerIdForEntity(live, live.Ball.Carrier) &&
+            _carrierMoves.Capture(@event, passEligible: false, _feel.InputBufferTicks))
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+
         if (PlayControls.DefensiveTackleEffort(@event) is { } tackleEffort)
         {
             _liveKickTackleBuffer = _feel.InputBufferTicks;
@@ -2695,7 +2608,14 @@ public sealed partial class ExhibitionController : Node3D
         ContactIntent contact = default;
         if (LivePlayerIdForEntity(live, live.Ball.Carrier) == player)
         {
-            contact = PracticeInput.IsProtectBallHeld() ? ContactIntent.ProtectBall() : default;
+            contact = _carrierMoves.Take(live.Players, player) ??
+                (PracticeInput.IsProtectBallHeld() ? ContactIntent.ProtectBall() : default);
+        }
+        else if (!kicking && live is { Kind: KickKind.Punt, Phase: KickLivePhase.Flight } && player == live.Fielding?.Returner &&
+            PracticeInput.IsProtectBallHeld())
+        {
+            // With a punt over his head, covering up is asking for a fair catch.
+            contact = ContactIntent.ProtectBall();
         }
         else if (_liveKickTackleBuffer > 0)
         {
@@ -4195,6 +4115,13 @@ public sealed partial class ExhibitionController : Node3D
                 return;
             }
 
+            if (PlayControls.IsLivePumpEvent(@event) && _pendingPass.Kind == BallActionKind.None && !_throwGesture.HasValue)
+            {
+                _pendingPass = BallIntent.PumpFake;
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
             if (PlayControls.TryGetLivePassReceiverButton(@event, out int directIcon, out bool directPressed) && directPressed)
             {
                 if (_handoffTarget.HasValue && joypad.HasValue && directIcon == 0)
@@ -4407,14 +4334,14 @@ public sealed partial class ExhibitionController : Node3D
 
         BallIntent pass = _pendingPass;
         _pendingPass = default;
-        if (pass.Kind == BallActionKind.Pass)
+        if (pass.Kind != BallActionKind.None)
         {
-            _handoffQueued = false;
+            _handoffQueued &= pass.Kind != BallActionKind.Pass;
             return pass;
         }
 
         bool autoHandoff = _feel.AutoHandoffMesh && !move.Sprint &&
-            _activePlayOptions!.Offense.Concept != PlayConcept.RunPassOption;
+            !BallExchange.IsOption(_activePlayOptions!.Offense);
         return _handoffTarget is { } handoffTarget && _livePlayTicks < PlayDrill.ExchangeEndTick(_activePlayOptions!.Offense) &&
             (_handoffQueued || autoHandoff) ? BallIntent.Handoff(handoffTarget) : default;
     }
