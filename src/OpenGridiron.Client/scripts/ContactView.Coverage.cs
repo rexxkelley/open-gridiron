@@ -461,6 +461,11 @@ internal sealed partial class ContactView
             return null;
         }
 
+        if (_protectors.TryGetValue(actor.PlayerId, out Protector? back) && back is { Seen: true, Released: false, Threat: { } coming } && ActorFor(coming) is { } rusher)
+        {
+            return (rusher.BodyPosition + Vector3.Up * (rusher.Height * 0.7f), 0.8f);
+        }
+
         if (PressOf(actor.PlayerId) is { Phase: not (PressPhase.Done or PressPhase.Recover) } press &&
             ActorFor(press.Defender == actor.PlayerId ? press.Receiver : press.Defender) is { } facing)
         {

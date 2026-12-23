@@ -694,7 +694,9 @@ internal sealed class PlayView
     public void ReleaseContactForAfterPlay() => _world.ReleaseContactForAfterPlay();
 
     /// <summary>Starts a downed player's after-the-whistle rise (presentation only).</summary>
-    public void BeginGetUp(PlayerId player, float playbackScale) => _world.BeginGetUp(player, playbackScale);
+    public void BeginGetUp(PlayerId player, float playbackScale, string? rise = null) => _world.BeginGetUp(player, playbackScale, rise);
+
+    public void StartTogether(PlayerId first, PlayerId second, string family, float pace) => _world.StartTogether(first, second, family, pace);
 
     /// <param name="keepStandingAnimation">Standing actors keep their current animation, so an after-play walk can
     /// flow into the huddle jog without a pose pop; downed actors are still reset upright.</param>

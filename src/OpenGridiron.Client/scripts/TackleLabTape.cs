@@ -687,6 +687,62 @@ internal sealed class TackleLabTape
             focus = row.Receiver;
             partnered = row.Defender;
         }
+        else if (wanted.StartsWith("Recover", StringComparison.Ordinal) && wanted != nameof(SimulationEventKind.BallRecovered))
+        {
+            // Recover, Recover:Dive, Recover:Scoop:Secured or Recover:Fall:Bobble: the tick his hands get there.
+            string[] parts = wanted.Split(':');
+            RecoverySnapshot? Fits(StepResult step) => step.Snapshot.Contact?.LooseBall?.Attempts.FirstOrDefault(go =>
+                (who is null || go.Player == who) && (parts.Length < 2 || go.Technique.ToString() == parts[1]) &&
+                (parts.Length < 3 ? go.Phase != RecoveryPhase.Going : go.Phase.ToString() == parts[2] || go.Miss.ToString() == parts[2]));
+            at = steps.FindIndex(step => Fits(step) is not null);
+            if (at < 0)
+            {
+                return null;
+            }
+
+            focus = Fits(steps[at])!.Player;
+        }
+        else if (wanted.StartsWith("Pile:", StringComparison.Ordinal))
+        {
+            // Pile:2 or Pile:3, that many men with a hand on it.
+            int men = int.Parse(wanted[5..], CultureInfo.InvariantCulture);
+            at = steps.FindIndex(step => step.Snapshot.Contact?.LooseBall?.Attempts.Count(static go => go.Phase == RecoveryPhase.Contested) >= men);
+            if (at < 0)
+            {
+                return null;
+            }
+
+            RecoverySnapshot[] on = [.. steps[at].Snapshot.Contact!.LooseBall!.Attempts.Where(static go => go.Phase == RecoveryPhase.Contested)];
+            (focus, partnered) = (on[0].Player, on[1].Player);
+        }
+        else if (wanted.StartsWith("BackBlock", StringComparison.Ordinal))
+        {
+            // BackBlock:Chip, BackBlock:Cut:Fell, as the simulation rules it.
+            string[] parts = wanted.Split(':');
+            BackBlockSnapshot? Fits(StepResult step) => step.Snapshot.Contact?.BackBlocks?.FirstOrDefault(row => (parts.Length < 2 || row.Style.ToString() == parts[1]) &&
+                (parts.Length < 3 ? row.Outcome != BackBlockOutcome.Coming : row.Outcome.ToString() == parts[2]) && (who is null || row.Back == who));
+            at = steps.FindIndex(step => Fits(step) is not null);
+            if (at < 0)
+            {
+                return null;
+            }
+
+            (focus, partnered) = (Fits(steps[at])!.Back, Fits(steps[at])!.Rusher);
+        }
+        else if (wanted.StartsWith("BackRead", StringComparison.Ordinal))
+        {
+            // BackRead:Seen, a back who has just found his man; BackRead:Released, one who has nobody and goes out.
+            bool gone = wanted.EndsWith("Released", StringComparison.Ordinal);
+            BackReadSnapshot? Fits(StepResult step) => step.Snapshot.Intelligence?.BackReads?.FirstOrDefault(row => row.Released == gone && (gone || row.Threat is not null) && (who is null || row.Back == who));
+            at = steps.FindIndex(step => Fits(step) is not null);
+            if (at < 0)
+            {
+                return null;
+            }
+
+            focus = Fits(steps[at])!.Back;
+            partnered = Fits(steps[at])!.Threat;
+        }
         else if (wanted.StartsWith("Route:", StringComparison.Ordinal))
         {
             // Route:PostCorner or Route:Dig: a receiver as he makes his break.

@@ -1643,7 +1643,7 @@ internal static class ContactChecks
     // 46 before the tackling overhaul, then its strikes, holds, paired finishes, misses, escapes and rises (128),
     // then line play, receiving, running and the carrier moves (330), then the quarterback, exchanges, kicks and two-man plays.
     // Every one is in the asset (check_m3.py) and has a way to be reached.
-    private const int ClipCount = 885;
+    private const int ClipCount = 1171;
 
     private static void CheckAnimationPlan()
     {

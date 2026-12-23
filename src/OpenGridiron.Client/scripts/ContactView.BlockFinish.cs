@@ -110,6 +110,7 @@ internal sealed partial class ContactView
             BlockFinishKind.Overextended => (Sided("PancakeSlip", left), Sided("PancakeSlipLoser", left)),
             BlockFinishKind.OpenField => ("PancakeOpen", finish.Side == 0 || squared ? "PancakeOpenLoser" : Sided("PancakeBlindLoser", left)),
             BlockFinishKind.DoubleTeam => (DoubleHalf(block, winner), "PancakeDoubleLoser"),
+            BlockFinishKind.BlockerCollapse when _runningBacks.Contains(block.Blocker) && winner.HasClip("BlitzRunsOver") => ("BlitzRunsOver", "RBBlockCollapse"),
             BlockFinishKind.BlockerCollapse => ("BullCollapse", "BullCollapseLoser"),
             BlockFinishKind.BlockerThrown => (Sided("RushThrow", left), Sided("BlockerThrown", left)),
             BlockFinishKind.Both => (Sided("PancakeBoth", even), Sided("PancakeBothLoser", even)),

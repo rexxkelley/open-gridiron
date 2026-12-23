@@ -3003,8 +3003,10 @@ public sealed partial class ExhibitionController : Node3D
             interception,
             grounded,
             Seed: unchecked((ulong)whistle.MatchId.Value * 1_000_003UL + (ulong)commit.After.PlayNumber),
-            Previous: _previousPlaySnapshot);
+            Previous: _previousPlaySnapshot,
+            Story: TellPlay(commit, whistle, outcome, hero, incomplete, yardsGained, (lineToGain - spot.X) * sign));
         _afterPlay = new AfterPlayChoreography(setup);
+        Remember(_afterPlay);
         if (_cutaway.TryBegin(outcome, possessionChanged, yardsGained, hero, possessionChanged ? -sign : sign) &&
             OS.HasFeature("movie"))
         {
@@ -3021,6 +3023,98 @@ public sealed partial class ExhibitionController : Node3D
         PresentAfterPlay(_bundle.Match.Snapshot, 0);
         BeginAfterPlayBallRelay(whistle, new System.Numerics.Vector3(spot.X, spot.Y, 0));
         return true;
+    }
+
+    // What each player did about his last play, by who he is and not where he lined up.
+    private readonly Dictionary<int, string> _lastActs = [];
+
+    private int CharacterOf(PlayerId player)
+    {
+        if (_activeRosterIdentities.GetValueOrDefault(player) is not { } identity)
+        {
+            return player.Value;
+        }
+
+        // The same man is the same man all game, whichever slot he is in.
+        uint hash = 2166136261;
+        foreach (char c in identity.RosterPlayer.Name)
+        {
+            hash = (hash ^ c) * 16777619;
+        }
+
+        return (int)((hash ^ (uint)identity.RosterPlayer.JerseyNumber) & 0x7FFFFFFF);
+    }
+
+    private void Remember(AfterPlayChoreography plan)
+    {
+        foreach ((PlayerId player, string act) in plan.Shown)
+        {
+            _lastActs[CharacterOf(player)] = act;
+        }
+    }
+
+    /// <summary>What the play was about, from what has been committed: nothing here is guessed ahead or written back.</summary>
+    private AfterPlayStory TellPlay(ExhibitionCommit commit, MatchSnapshot whistle, AfterPlayOutcome outcome, PlayerId? hero, bool incomplete, float yardsGained, float shortMeters)
+    {
+        ExhibitionSnapshot before = commit.Before;
+        PassDiagnostics? pass = whistle.Passing?.Diagnostics;
+        bool Has(SimulationEventKind kind) => _playFacts.Any(fact => fact.Kind == kind);
+        PlayerId? Of(SimulationEventKind kind) => _playFacts.LastOrDefault(fact => fact.Kind == kind) is { } fact ? fact.PlayerId : null;
+        PlayerSnapshot? At(PlayerId? player) => player is { } id ? whistle.Players.FirstOrDefault(p => p.PlayerId == id) : null;
+        float Apart(PlayerSnapshot a, System.Numerics.Vector3 b) => new System.Numerics.Vector2(a.PositionMeters.X - b.X, a.PositionMeters.Y - b.Y).Length();
+        PlayerSnapshot? NearestOf(System.Numerics.Vector3 point, Func<PlayerId, bool> who) => whistle.Players.Where(p => who(p.PlayerId)).MinBy(p => Apart(p, point));
+
+        bool defended = Has(SimulationEventKind.PassDefended);
+        bool missed = pass is { Reason: CatchReason.OutsideReach or CatchReason.AboveReach or CatchReason.BelowReach or CatchReason.NoOpportunity or
+            CatchReason.Underthrown or CatchReason.Overthrown };
+        PlayerSnapshot? target = At(pass?.Target);
+        bool nearPick = false;
+        if (incomplete && defended && At(Of(SimulationEventKind.PassDefended)) is { } breaker && target is not null &&
+            (_previousPlaySnapshot ?? whistle).Passing?.Ball.PositionMeters is { } ball)
+        {
+            // It hit him, and nobody else was near it.
+            nearPick = Apart(breaker, ball) < 0.9f && Apart(target, ball) > 1.25f;
+        }
+
+        PlayerId? beaten = null;
+        bool thrown = Has(SimulationEventKind.PassReleased);
+        if (thrown && target is not null && (incomplete && !defended || yardsGained >= 15f || outcome == AfterPlayOutcome.Touchdown) &&
+            NearestOf(target.PositionMeters, id => _activeRosterIdentities.GetValueOrDefault(id)?.RoleLabel is "CB" or "S") is { } cover && Apart(cover, target.PositionMeters) is > 1.5f and < 9f)
+        {
+            beaten = cover.PlayerId;
+        }
+
+        bool sacked = Has(SimulationEventKind.QuarterbackSacked);
+        PlayerId? missedBlock = sacked && At(hero) is { } down
+            ? NearestOf(down.PositionMeters, id => _activeRosterIdentities.GetValueOrDefault(id)?.RoleLabel is "C" or "G" or "T")?.PlayerId : null;
+        GameClockState clock = before.GameClock;
+        float left = clock.RemainingTicks / (float)ExhibitionMatch.TickRateHz;
+        bool late = clock.Quarter is 2 or >= 4 && left < 120f;
+        int margin = Math.Abs(before.Score.HomeScore - before.Score.AwayScore), number = before.DownDistance.IsTryAttempt ? 0 : before.DownDistance.Down;
+        float weight = 0.2f + (number >= 4 ? 0.45f : number == 3 ? 0.3f : 0f) + (clock.Quarter >= 4 && margin <= 8 ? 0.35f : 0f) + (late ? 0.1f : 0f);
+        var men = new Dictionary<PlayerId, AfterPlayMan>();
+        foreach (PlayerSnapshot player in whistle.Players)
+        {
+            ActorRosterIdentity? identity = _activeRosterIdentities.GetValueOrDefault(player.PlayerId);
+            int character = CharacterOf(player.PlayerId);
+            men[player.PlayerId] = new AfterPlayMan(identity?.RoleLabel ?? "", identity is null ? 0f : Math.Clamp(1f - identity.Stamina, 0f, 1f), character, _lastActs.GetValueOrDefault(character));
+        }
+
+        return new AfterPlayStory(number, shortMeters / (float)FootballUnits.MetersPerYard, Math.Clamp(weight, 0f, 1f),
+            Brief: commit.After.HurryUpActive || before.HurryUpActive || late && clock.Running)
+        {
+            Passer = thrown ? Of(SimulationEventKind.PassReleased) : men.FirstOrDefault(static pair => pair.Value.Role == "QB").Key is { Value: > 0 } passer ? passer : null,
+            Tackler = whistle.Contact?.Diagnostics?.LastTackler,
+            Sacked = sacked,
+            Dropped = incomplete && !defended && !missed && Has(SimulationEventKind.CatchFailed),
+            Uncatchable = incomplete && !defended && missed,
+            NearPick = nearPick,
+            Fumbler = Of(SimulationEventKind.FumbleForced),
+            Beaten = beaten,
+            MissedBlock = missedBlock,
+            BallInLeftArm = hero is { } holder && _activePlayActors.GetValueOrDefault(holder)?.BallInLeftArm == true,
+            Men = men
+        };
     }
 
     private void DiscardAfterPlay()
@@ -3134,6 +3228,16 @@ public sealed partial class ExhibitionController : Node3D
         }
     }
 
+    /// <summary>How far the body is from the spot it was ruled down on, and the way he will face as he gets up.</summary>
+    private static (FieldDirection Offset, double? Heading) LiesAt(ContactActor actor)
+    {
+        (Vector3 offset, Vector3 head) = actor.RestingBody();
+        FieldPosition fieldOffset = FieldCoordinates.FromGodot(new FieldPosition(offset.X, offset.Y, offset.Z));
+        FieldPosition fieldHead = FieldCoordinates.FromGodot(new FieldPosition(head.X, head.Y, head.Z));
+        return (new FieldDirection(fieldOffset.X, fieldOffset.Y), fieldHead.X * fieldHead.X + fieldHead.Y * fieldHead.Y > 0.04f
+            ? Math.Atan2(fieldHead.Y, fieldHead.X) : null);
+    }
+
     private void DispatchAfterPlayCue(AfterPlayChoreography afterPlay, AfterPlayCue cue)
     {
         ContactActor? actor = _activePlayActors.GetValueOrDefault(cue.Player);
@@ -3142,16 +3246,44 @@ public sealed partial class ExhibitionController : Node3D
             if (actor is not null)
             {
                 // Put the root under the body where the presentation tackle left it, facing along the body.
-                (Vector3 offset, Vector3 head) = actor.RestingBody();
-                FieldPosition fieldOffset = FieldCoordinates.FromGodot(new FieldPosition(offset.X, offset.Y, offset.Z));
-                FieldPosition fieldHead = FieldCoordinates.FromGodot(new FieldPosition(head.X, head.Y, head.Z));
-                double? heading = fieldHead.X * fieldHead.X + fieldHead.Y * fieldHead.Y > 0.04f
-                    ? Math.Atan2(fieldHead.Y, fieldHead.X)
-                    : null;
-                afterPlay.AnchorRestingBody(cue.Player, new FieldDirection(fieldOffset.X, fieldOffset.Y), heading);
+                (FieldDirection offset, double? heading) = LiesAt(actor);
+                afterPlay.AnchorRestingBody(cue.Player, offset, heading);
             }
 
-            _playView?.BeginGetUp(cue.Player, AfterPlayChoreography.GetUpPlaybackScale);
+            _playView?.BeginGetUp(cue.Player, cue.Clip is null ? AfterPlayChoreography.GetUpPlaybackScale : cue.Pace, cue.Clip);
+        }
+        else if (cue.Kind is AfterPlayCueKind.Act or AfterPlayCueKind.Carry)
+        {
+            if (cue.Clip is { } act)
+            {
+                actor?.PlayAct(act, cue.HoldSeconds, cue.Pace, cue.Kind == AfterPlayCueKind.Carry);
+            }
+            else
+            {
+                actor?.StopLayer(0.3f);
+            }
+        }
+        else if (cue.Kind == AfterPlayCueKind.Rest)
+        {
+            if (actor is { OnGround: true })
+            {
+                (FieldDirection offset, double? heading) = LiesAt(actor);
+                afterPlay.ReportRest(cue.Player, offset, heading ?? afterPlay.Whistle.Players.First(p => p.PlayerId == cue.Player).HeadingRadians, ContactView.LiesHow(actor));
+            }
+        }
+        else if (cue.Kind == AfterPlayCueKind.Together)
+        {
+            if (cue.Partner is { } partner && cue.Clip is { } family)
+            {
+                bool helps = family.StartsWith("TeammateHelpUp", StringComparison.Ordinal);
+                if (helps && _activePlayActors.GetValueOrDefault(partner) is { } down)
+                {
+                    (FieldDirection offset, double? heading) = LiesAt(down);
+                    afterPlay.AnchorRestingBody(partner, offset, heading);
+                }
+
+                _playView?.StartTogether(cue.Player, partner, family, helps ? AfterPlayChoreography.HelpPlaybackScale : 1f);
+            }
         }
         else
         {

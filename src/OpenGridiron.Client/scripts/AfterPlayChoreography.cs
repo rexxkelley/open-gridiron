@@ -31,12 +31,30 @@ internal enum AfterPlayReaction
 internal enum AfterPlayCueKind
 {
     GetUp,
-    React
+    React,
+
+    /// <summary>A named clip, from the hips up over whatever his legs are doing.</summary>
+    Act,
+
+    /// <summary>The same, held for as long as he walks.</summary>
+    Carry,
+
+    /// <summary>He and his partner, on one clock.</summary>
+    Together,
+
+    /// <summary>He has come to rest: somebody wants to know how he lies.</summary>
+    Rest
 }
 
 /// <summary>A timed presentation cue: a downed player starts to rise, or a standing player reacts.</summary>
 internal readonly record struct AfterPlayCue(float AtSeconds, PlayerId Player, AfterPlayCueKind Kind,
-    AfterPlayReaction Reaction, float HoldSeconds);
+    AfterPlayReaction Reaction, float HoldSeconds)
+{
+    /// <summary>The clip, or the family of clips for a pair; null for what the kind and the reaction already say.</summary>
+    public string? Clip { get; init; }
+    public PlayerId? Partner { get; init; }
+    public float Pace { get; init; } = 1f;
+}
 
 /// <summary>Committed facts at the whistle that seed the after-play. Nothing here is written back.</summary>
 internal sealed record AfterPlaySetup(
@@ -56,7 +74,8 @@ internal sealed record AfterPlaySetup(
     IReadOnlyCollection<PlayerId> Grounded,
     ulong Seed,
     MatchSnapshot? Previous = null,
-    TeamId? OffenseTeam = null);
+    TeamId? OffenseTeam = null,
+    AfterPlayStory? Story = null);
 
 /// <summary>
 /// Presentation-only motion between the whistle and the huddle. Seeded from the last committed play snapshot, it
@@ -65,7 +84,7 @@ internal sealed record AfterPlaySetup(
 /// the elapsed presentation time and the resting points the renderer reports when a downed body starts to rise.
 /// It never writes gameplay state and is discarded when the next committed huddle or pre-snap snapshot arrives.
 /// </summary>
-internal sealed class AfterPlayChoreography
+internal sealed partial class AfterPlayChoreography
 {
     public const float GetUpSeconds = 1.3f / GetUpPlaybackScale;
     public const float GetUpPlaybackScale = 1.15f;
@@ -138,8 +157,23 @@ internal sealed class AfterPlayChoreography
             if (track.GetUpAt >= 0)
             {
                 _cues.Add(new AfterPlayCue(track.GetUpAt, track.Whistle.PlayerId, AfterPlayCueKind.GetUp,
-                    AfterPlayReaction.None, GetUpSeconds));
-                settle = MathF.Max(settle, track.GetUpAt + GetUpSeconds);
+                    AfterPlayReaction.None, track.RiseSeconds)
+                { Clip = track.RiseClip, Pace = track.RiseScale });
+                settle = MathF.Max(settle, track.GetUpAt + track.RiseSeconds);
+            }
+
+            if (track.Then is { } then)
+            {
+                _cues.Add(new AfterPlayCue(track.GetUpAt + then.After, track.Whistle.PlayerId, AfterPlayCueKind.Act, AfterPlayReaction.None,
+                    track.RiseSeconds - then.After)
+                { Clip = then.Clip });
+            }
+
+            if (track.ActClip is { } act)
+            {
+                _cues.Add(new AfterPlayCue(track.ReactAt, track.Whistle.PlayerId, AfterPlayCueKind.Act, AfterPlayReaction.None, track.ReactHold)
+                { Clip = act, Pace = track.ActPace });
+                settle = MathF.Max(settle, MathF.Min(track.ReactAt + track.ReactHold * 0.7f, MaxSettleSeconds - 0.1f));
             }
 
             if (track.Reaction != AfterPlayReaction.None)
@@ -157,25 +191,27 @@ internal sealed class AfterPlayChoreography
             settle = MathF.Max(settle, MathF.Min(track.CoastSeconds, MaxCoastSeconds));
         }
 
-        _cues.Sort(static (a, b) => a.AtSeconds != b.AtSeconds ? a.AtSeconds.CompareTo(b.AtSeconds)
-            : a.Player.Value != b.Player.Value ? a.Player.Value.CompareTo(b.Player.Value)
-            : a.Kind != b.Kind ? a.Kind.CompareTo(b.Kind)
-            : a.Reaction.CompareTo(b.Reaction));
-        float playerSettle = MathF.Min(settle + 0.1f,
-            Outcome == AfterPlayOutcome.Touchdown ? MaxTouchdownSeconds : MaxSettleSeconds);
+        _cues.Sort(ByTime);
+        float playerSettle = MathF.Min(MathF.Max(settle, _pairedSeconds) + 0.1f,
+            Outcome == AfterPlayOutcome.Touchdown ? MaxTouchdownSeconds : _pairedSeconds > 0f || settle > MaxSettleSeconds ? MaxHelpedSeconds : MaxSettleSeconds);
         SettledSeconds = MathF.Max(playerSettle, _deadBall?.DurationSeconds ?? 0f);
     }
 
     public AfterPlayOutcome Outcome { get; }
     public float ElapsedSeconds { get; private set; }
     /// <summary>When the runners, reactions and any dead-ball motion are ready for the next setup.</summary>
-    public float SettledSeconds { get; }
+    public float SettledSeconds { get; private set; }
     public bool Settled => ElapsedSeconds >= SettledSeconds;
     public bool HasDeadBallMotion => _deadBall is not null;
     public bool BallStillMoving => _deadBall is not null && ElapsedSeconds < _deadBall.DurationSeconds;
     public bool Skipped { get; private set; }
     public IReadOnlyList<AfterPlayCue> Cues => _cues;
     public MatchSnapshot Whistle => _whistle;
+
+    private static int ByTime(AfterPlayCue a, AfterPlayCue b) => a.AtSeconds != b.AtSeconds ? a.AtSeconds.CompareTo(b.AtSeconds)
+        : a.Player.Value != b.Player.Value ? a.Player.Value.CompareTo(b.Player.Value)
+        : a.Kind != b.Kind ? a.Kind.CompareTo(b.Kind)
+        : a.Reaction.CompareTo(b.Reaction);
 
     /// <summary>The user skipped the dead-ball presentation; the controller moves on to the huddle.</summary>
     public void Skip() => Skipped = true;
@@ -209,7 +245,7 @@ internal sealed class AfterPlayChoreography
     public void AnchorRestingBody(PlayerId player, FieldVector offsetMeters, double? headingRadians)
     {
         if (!_index.TryGetValue(player, out int i) || _tracks[i] is not { GetUpAt: >= 0, BodyAnchored: false } track ||
-            ElapsedSeconds >= track.GetUpAt + GetUpSeconds || !float.IsFinite(offsetMeters.X) ||
+            ElapsedSeconds >= track.GetUpAt + track.RiseSeconds || !float.IsFinite(offsetMeters.X) ||
             !float.IsFinite(offsetMeters.Y))
         {
             return;
@@ -264,7 +300,7 @@ internal sealed class AfterPlayChoreography
 
     public bool IsUpright(PlayerId player) =>
         _index.TryGetValue(player, out int i) &&
-        (_tracks[i].GetUpAt < 0 || ElapsedSeconds >= _tracks[i].GetUpAt + GetUpSeconds);
+        (_tracks[i].GetUpAt < 0 || ElapsedSeconds >= _tracks[i].GetUpAt + _tracks[i].RiseSeconds);
 
     public float GetUpAt(PlayerId player) => _index.TryGetValue(player, out int i) ? _tracks[i].GetUpAt : -1;
 
@@ -281,9 +317,9 @@ internal sealed class AfterPlayChoreography
 
         Track track = _tracks[index];
         float t = ElapsedSeconds;
-        bool upright = track.GetUpAt < 0 || t >= track.GetUpAt + GetUpSeconds;
+        bool upright = track.GetUpAt < 0 || t >= track.GetUpAt + track.RiseSeconds;
         bool reacting = track.Reaction != AfterPlayReaction.None && t >= track.ReactAt &&
-            t < track.ReactAt + track.ReactHold;
+            t < track.ReactAt + track.ReactHold || t < track.PartedAt;
         return upright && !reacting && t >= track.MoveAt && t >= track.CoastSeconds;
     }
 
@@ -619,6 +655,12 @@ internal sealed class AfterPlayChoreography
 
     private void PlanReactions(AfterPlaySetup setup)
     {
+        if (setup.Story is { } story)
+        {
+            PlanStory(setup, story);
+            return;
+        }
+
         switch (setup.Outcome)
         {
             case AfterPlayOutcome.Touchdown:
@@ -899,6 +941,23 @@ internal sealed class AfterPlayChoreography
         public float ReactAt;
         public float ReactHold;
         public AfterPlayReaction ReactOnArrival;
+        /// <summary>A named reaction, played over his legs at <see cref="ReactAt"/>.</summary>
+        public string? ActClip;
+        public float ActPace = 1f;
+        /// <summary>Which way he faces for it.</summary>
+        public double? ReactHeading;
+        public string? RiseClip;
+        public float RiseScale = GetUpPlaybackScale;
+        public float RiseSeconds = GetUpSeconds;
+        /// <summary>What his rise goes on into, this long after it starts.</summary>
+        public (string Clip, float After)? Then;
+        public PlayerId? Partner;
+        public float PartedAt;
+
+        public bool Acts => Reaction != AfterPlayReaction.None || ActClip is not null;
+        public bool Rises => RiseClip is not null;
+        /// <summary>He is on his way to somebody.</summary>
+        public bool Walks => ReactOnArrival != AfterPlayReaction.None || Partner is not null;
 
         private FieldVector _walkDirection;
         private float _walkLength;
@@ -920,9 +979,23 @@ internal sealed class AfterPlayChoreography
             {
                 float restEnd = GetUpAt >= 0 ? MoveAt
                     : Reaction != AfterPlayReaction.None && ReactAt < MoveAt ? ReactAt + ReactHold
+                    : ReactHeading is not null ? MathF.Min(MoveAt, MathF.Max(ReactAt + ReactHold, PartedAt))
                     : CoastSeconds;
                 return MathF.Max(restEnd, MoveAt - TurnSeconds);
             }
+        }
+
+        /// <summary>From how he stopped or lay, round to whatever he reacts to, and then to the way he walks off.</summary>
+        private double Turning(float t)
+        {
+            double from = RestHeading;
+            if (ReactHeading is { } toward)
+            {
+                float starts = GetUpAt >= 0 && ReactAt > GetUpAt + 0.45f ? MathF.Max(GetUpAt + 0.55f * RiseSeconds, ReactAt - 0.45f) : ReactAt - 0.45f;
+                from = LerpAngle(from, toward, SmoothStep((t - MathF.Max(starts, GetUpAt >= 0 ? GetUpAt : CoastSeconds * 0.7f)) / 0.45f));
+            }
+
+            return LerpAngle(from, _walkHeading, SmoothStep((t - TurnStart) / TurnSeconds));
         }
 
         public static float WalkDuration(float distance, float speed) =>
@@ -961,8 +1034,8 @@ internal sealed class AfterPlayChoreography
             else if (GetUpAt >= 0 && t < MoveAt)
             {
                 // The sidestep out of a pile belongs to the rise, not to the body on the turf.
-                position = StopPoint - new FieldPoint(RiseStep * (1 - SmoothStep((t - GetUpAt) / GetUpSeconds)), 0);
-                heading = GroundHeading;
+                position = StopPoint - new FieldPoint(RiseStep * (1 - SmoothStep((t - GetUpAt) / RiseSeconds)), 0);
+                heading = ReactHeading is null ? GroundHeading : Turning(t);
             }
             else if (t < CoastSeconds)
             {
@@ -977,14 +1050,14 @@ internal sealed class AfterPlayChoreography
             else if (t < MoveAt)
             {
                 position = StopPoint;
-                heading = LerpAngle(RestHeading, _walkHeading, SmoothStep((t - TurnStart) / TurnSeconds));
+                heading = Turning(t);
             }
             else
             {
                 (float distance, float speed) = Walk(t - MoveAt);
                 position = StopPoint + new FieldPoint(_walkDirection * distance, 0);
                 velocity = _walkDirection * speed;
-                heading = LerpAngle(RestHeading, _walkHeading, SmoothStep((t - TurnStart) / TurnSeconds));
+                heading = Turning(t);
             }
 
             return new PlayerSnapshot(Whistle.EntityId, Whistle.PlayerId, Whistle.TeamId,

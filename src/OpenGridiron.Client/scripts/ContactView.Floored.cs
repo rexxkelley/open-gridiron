@@ -40,7 +40,7 @@ internal sealed partial class ContactView
 
     private void Floor(ContactActor actor)
     {
-        if (PoseFor(_current, actor.PlayerId) is not { } pose)
+        if (OwnFall(actor.PlayerId) || PoseFor(_current, actor.PlayerId) is not { } pose)
         {
             return;
         }

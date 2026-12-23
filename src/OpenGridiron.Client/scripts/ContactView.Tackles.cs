@@ -155,7 +155,12 @@ internal sealed partial class ContactView
         // A bump: he staggers by how much it took out of him, and the man who gave it pulls up.
         float balance = BalanceFor(live.Runner.PlayerId);
         bool left = live.Facts.Bearing > 0f;
-        if (!live.Runner.OnGround && (ContactStatusFor(live.Runner.PlayerId) == ContactStatus.Stumbled || live.Plan.Intensity > 0.35f))
+        if (_lost is { } lost && lost.Man == live.Runner)
+        {
+            _lost = null;
+            PlayLoss(lost.Man, lost.Clip, lost.Body);
+        }
+        else if (!live.Runner.OnGround && (ContactStatusFor(live.Runner.PlayerId) == ContactStatus.Stumbled || live.Plan.Intensity > 0.35f))
         {
             // A hard hit shows, but only committed balance can bring him close to the ground.
             live.Runner.PlayStumble(Mathf.Max(1f - balance, MathF.Min(0.45f, live.Plan.Intensity * 0.6f)), left);
@@ -360,6 +365,12 @@ internal sealed partial class ContactView
             }
 
             diver.PlayCarrierGiveUp(ContactActionKind.Dive);
+            return;
+        }
+
+        if (ActorFor(carrierId) is { Lying: true })
+        {
+            // On the ball already: he only has to be touched.
             return;
         }
 

@@ -209,7 +209,7 @@ internal sealed class PassingBallVisual
             _gatherTick = tick.Value;
             _arriving = Reception is not null && !snap && ball.Owner.HasValue && prior is { Phase: BallPhase.InFlight or BallPhase.Loose };
             _arrival = _arriving ? 0f : 1f;
-            _handed = !snap && !_arriving && ball.Owner.HasValue && (prior is { Owner: not null } or { Phase: BallPhase.InFlight }) && _root.Visible && ownerHands?.Authored is not null;
+            _handed = !snap && !_arriving && ball.Owner.HasValue && (prior is { Owner: not null } or { Phase: BallPhase.InFlight or BallPhase.Loose or BallPhase.Grounded }) && _root.Visible && ownerHands?.Authored is not null;
             _handing = _handed;
             _flightSeconds = 0f;
             _seat = _arriving ? null : Vector3.Zero;

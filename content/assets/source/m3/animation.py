@@ -37,6 +37,9 @@ import returning  # noqa: F401  likewise
 import kicking  # noqa: F401  likewise
 import paired  # noqa: F401  likewise
 import coverage  # noqa: F401  likewise
+import looseball  # noqa: F401  likewise
+import protection  # noqa: F401  likewise
+import postplay  # noqa: F401  likewise
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",

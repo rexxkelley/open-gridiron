@@ -817,7 +817,8 @@ internal sealed class ContactActor
         _handoffDuration = HandoffSeconds;
         _handoffStart = Vector3.Zero;
         _downed = false;
-        _laidOutAtWhistle = false;
+        _laidOut = false;
+        _rises = null;
         _finishingTackle = false;
         _pairedFinish = false;
         _physicsTackle = false;
@@ -860,7 +861,7 @@ internal sealed class ContactActor
             return;
         }
 
-        if (_laidOutAtWhistle)
+        if (_laidOut)
         {
             return;
         }
@@ -1103,7 +1104,7 @@ internal sealed class ContactActor
         get
         {
             (string? clip, float at) = ContactAnimationPlan.HoldsBall(LayerClip) ? (LayerClip, Layer!.Time) : (PlayingClip, ClipSeconds);
-            return !ContactAnimationPlan.HoldsBall(clip) || ClipMarkers.Find(clip, "Tucked") is { } tucked && at >= tucked
+            return !ContactAnimationPlan.HoldsBall(clip) || ClipMarkers.Find(clip, "Tucked") is { } tucked && at >= tucked && !OnGround
                 ? null
                 : new BallHold(BallInHand.TwoHands(clip, at), ClipMarkers.Knows(clip) && ClipMarkers.Find(clip, "Exchange") is not null
                     ? ExchangeMotion.LeadsLeft(clip!) : ContactAnimationPlan.PuntsBall(clip!) ? clip!.EndsWith("Left", StringComparison.Ordinal) : LeftHanded,
@@ -1145,14 +1146,41 @@ internal sealed class ContactActor
         if (!_downed && !OnGround && ContactAnimationPlan.EndsOnTheGround(PlayingClip) && _rig is { ClipPosition: > 0.25 } rig)
         {
             _downed = true;
-            _laidOutAtWhistle = true;
+            _laidOut = true;
             _downedClip = ContactAnimationPlan.Grounded;
             rig.SetState(_downedClip);
         }
     }
 
-    // The play ended with him in the air or on the turf of his own accord; no tackle ever marked him down.
-    private bool _laidOutAtWhistle;
+    /// <summary>
+    /// On the turf by his own choice, on the ball or going for a man's legs, with the play still alive round him. He lies in
+    /// <paramref name="lies"/> until somebody gets him up.
+    /// </summary>
+    internal void GoDown(string clip, float seekSeconds, float blendSeconds, string lies, float speed = 1f, string? rises = null)
+    {
+        if (_rig is not { } rig || !rig.HasClip(clip) || InTackle)
+        {
+            return;
+        }
+
+        rig.Layer?.Stop(0.08f);
+        rig.Footwork?.Set(null);
+        rig.SetState(lies);
+        if (PlayingClip != clip)
+        {
+            rig.PlayOneShot(clip, seekSeconds, blendSeconds, speed, restart: true, allowEarlyExit: false);
+        }
+
+        (_downed, _laidOut, _downedClip, _rises) = (true, true, lies, rises);
+    }
+
+    internal bool Lying => _downed && _laidOut;
+
+    // How he gets up from where he put himself; the ordinary rise by default.
+    private string? _rises;
+
+    // On the turf of his own accord, or still in the air when the play ended; no tackle ever marked him down.
+    private bool _laidOut;
 
     /// <summary>Turns the drawn body once around while his feet step under it; +1 turns to his left.</summary>
     internal void PlaySpin(float side, float seconds)
@@ -1644,12 +1672,49 @@ internal sealed class ContactActor
         return (new Vector3(pivot.X, 0, pivot.Z), Vector3.Zero);
     }
 
+    /// <summary>The rise that fits how he lies.</summary>
+    internal string RiseClip => _physicsTackle && _rig?.Ragdoll is { IsRagdollActive: true } ragdoll
+        ? ContactAnimationPlan.Rise(ragdoll.HeldPose).Clip
+        : _rises is { } own && HasClip(own) ? own
+        : _rig is { } lying && ContactAnimationPlan.IsDive(lying.LastStartedClip) && lying.HasClip("DiveRecovery")
+            ? BallInLeftArm ? "DiveRecoveryLeft" : "DiveRecovery"
+        : ContactAnimationPlan.GetUp;
+
+    /// <summary>The ball is in his right arm, and not only by habit.</summary>
+    internal bool CarriesInRight => _isBallCarrier && !BallInLeftArm;
+
+    // Acted from the hips down as well.
+    private static readonly HashSet<string> WholeBodyActs = ["RunnerStoppedShort", "RunnerStoppedShortLeft"];
+
+    /// <summary>
+    /// Something small after the whistle, over whatever his legs are doing. A carriage (<paramref name="carried"/>) keeps step
+    /// with him for as long as he walks. Returns whether it was played.
+    /// </summary>
+    internal bool PlayAct(string clip, float holdSeconds, float pace, bool carried)
+    {
+        if (OnGround || _rig is not { } rig || !rig.HasClip(clip) || carried && rig.Layer?.Playing is not null)
+        {
+            return false;
+        }
+
+        if (WholeBodyActs.Contains(clip))
+        {
+            // He is on a knee already.
+            PlayBodyClip(clip, 12f / 60f, 0.16f, pace);
+            return true;
+        }
+
+        LayerMask mask = _isBallCarrier ? LayerMask.Upper.WithoutArm(BallInLeftArm) : LayerMask.Upper;
+        bool loops = ContactAnimationPlan.SituationLoops.Contains(clip);
+        return PlayLayer(clip, mask, 0f, carried ? 0.35f : 0.2f, 0.28f, pace, end: loops && !carried ? holdSeconds : null, stride: carried);
+    }
+
     /// <summary>
     /// After-the-whistle rise. The caller has already moved the root under the resting body; this leaves the
     /// tackle finish, crossfades out of the ragdoll into <see cref="ContactAnimationPlan.GetUp"/> and lets the
     /// capsule fallback tip back upright. Presentation only.
     /// </summary>
-    public void BeginGetUp(float playbackScale = 1)
+    public void BeginGetUp(float playbackScale = 1, string? own = null)
     {
         if (!OnGround)
         {
@@ -1657,12 +1722,9 @@ internal sealed class ContactActor
         }
 
         bool physics = _physicsTackle;
-        _laidOutAtWhistle = false;
-        string rise = physics && _rig?.Ragdoll is { IsRagdollActive: true } ragdoll
-            ? ContactAnimationPlan.Rise(ragdoll.HeldPose).Clip
-            : _rig is { } lying && ContactAnimationPlan.IsDive(lying.LastStartedClip) && lying.HasClip("DiveRecovery")
-                ? BallInLeftArm ? "DiveRecoveryLeft" : "DiveRecovery"
-            : ContactAnimationPlan.GetUp;
+        _laidOut = false;
+        string rise = own is not null && HasClip(own) ? own : RiseClip;
+        _rises = null;
         _downed = false;
         _finishingTackle = false;
         _pairedFinish = false;
@@ -2202,7 +2264,7 @@ internal sealed class ContactRig
         ContactAnimationPlan.DefensiveLineStance, ContactAnimationPlan.CarryProtect,
         ContactAnimationPlan.BlockDrive, ContactAnimationPlan.BullRushDrive, ContactAnimationPlan.CarrierSlideDown,
         .. ContactAnimationPlan.StanceLoops, .. ContactAnimationPlan.TackleLoops, .. ContactAnimationPlan.LineLoops,
-        .. ContactAnimationPlan.QuarterbackLoops, .. ContactAnimationPlan.KickLoops
+        .. ContactAnimationPlan.QuarterbackLoops, .. ContactAnimationPlan.KickLoops, .. ContactAnimationPlan.SituationLoops
     ];
     private static readonly Dictionary<string, float> OneShotEarlyExitSeconds = new(StringComparer.Ordinal)
     {
@@ -3063,6 +3125,12 @@ internal sealed class ContactRig
     /// </summary>
     private bool ChainAfter(string finished)
     {
+        if (ContactAnimationPlan.Afterwards(finished) is { } next && HasClip(next))
+        {
+            PlayOneShot(next, 0, 0.14, allowEarlyExit: false);
+            return true;
+        }
+
         if (finished != ContactAnimationPlan.TackleDive && !ContactAnimationPlan.EndsOnTheGround(finished))
         {
             return false;

@@ -14,6 +14,8 @@ namespace OpenGridiron.Client;
 internal sealed partial class ContactView
 {
     private const float HandsLead = 0.16f;
+    // The back leaves his pass set on this tick, just ahead of his feet (BallExchange.DrawSellTicks).
+    private const int DrawTurnTick = 23;
 
     private sealed class Meeting
     {
@@ -24,6 +26,9 @@ internal sealed partial class ContactView
         public required Vector3 Facing;
         public bool Fake;
         public bool Started;
+        /// <summary>A draw: he has taken his protection step, and has begun to leave it.</summary>
+        public bool Disguised;
+        public bool Waited;
         /// <summary>It has changed hands, or he has pulled it.</summary>
         public bool Over;
         public bool Given;
@@ -103,8 +108,17 @@ internal sealed partial class ContactView
         if (dropped)
         {
             meeting.Passer.PlayLayer("QBGiveDropped", LayerMask.Upper, 0f, 0.05f);
-            meeting.Back.PlayLayer("RBTakeBobble" + (ExchangeMotion.LeadsLeft(meeting.Clips.Take) ? "Left" : ""), LayerMask.Upper,
-                ClipMarkers.Seconds("RBTakeBobble", "Pop"), 0.06f, end: ClipMarkers.Seconds("RBTakeBobble", "Caught"));
+            bool leads = ExchangeMotion.LeadsLeft(meeting.Clips.Take);
+            if (meeting.Back.HasClip("FumbleExchangeMiss") && TackleSelection.Roll(_playSeed, 73) < 0.6f)
+            {
+                meeting.Back.PlayLayer(Sided("FumbleExchangeMiss", leads), LayerMask.Upper, 0f, 0.06f, 0.24f);
+            }
+            else
+            {
+                meeting.Back.PlayLayer(Sided("RBTakeBobble", leads), LayerMask.Upper,
+                    ClipMarkers.Seconds("RBTakeBobble", "Pop"), 0.06f, end: ClipMarkers.Seconds("RBTakeBobble", "Caught"));
+            }
+
             EndMeeting(meeting);
             return;
         }
@@ -139,6 +153,12 @@ internal sealed partial class ContactView
         float at = meeting.At;
         bool keeps = !meeting.Fake && _current.Intelligence?.BallDecision is DecisionTrace.Carry or DecisionTrace.Scramble or DecisionTrace.Throw ||
             ball.Value.Phase == BallPhase.Preparing;
+        bool draws = _offense.Concept == PlayConcept.Draw && meeting.Back.HasClip("RBDrawPassSet");
+        if (draws && _current.Tick.Value > 2 && _current.Tick.Value < DrawTurnTick && meeting.Back.LayerClip != meeting.Taking)
+        {
+            Disguise(meeting);
+        }
+
         if (!meeting.Started)
         {
             if (keeps || _current.Tick.Value > PlayDrill.ExchangeEndTick(_offense) + 20)
@@ -148,7 +168,7 @@ internal sealed partial class ContactView
                 return;
             }
 
-            if (until > at || _current.Tick.Value < _snap.ArrivalTick + 3 || apart.Length() > 4.2f)
+            if (until > at || draws && _current.Tick.Value < DrawTurnTick || _current.Tick.Value < _snap.ArrivalTick + 3 || apart.Length() > 4.2f)
             {
                 return;
             }
@@ -156,7 +176,16 @@ internal sealed partial class ContactView
             meeting.Started = true;
             float seek = MathF.Max(0f, at - until);
             meeting.Passer.PlayLayer(meeting.Passing, LayerMask.Upper, seek, 0.12f, 0.2f);
-            meeting.Back.PlayLayer(meeting.Taking, LayerMask.Upper, seek, 0.12f, 0.2f);
+            if (!draws)
+            {
+                meeting.Back.PlayLayer(meeting.Taking, LayerMask.Upper, seek, 0.12f, 0.2f);
+            }
+        }
+
+        if (draws && meeting.Back.LayerClip != meeting.Taking && _current.Tick.Value >= DrawTurnTick)
+        {
+            // Not a moment before he has to: until then he is staying in to block.
+            meeting.Back.PlayLayer(meeting.Taking, LayerMask.Upper, MathF.Max(0f, at - until), 0.14f, 0.2f);
         }
 
         float clock = meeting.Clock;
@@ -210,6 +239,8 @@ internal sealed partial class ContactView
         {
             hands.LeftTuck = left;
         }
+
+        _drawRunner = _offense?.Concept == PlayConcept.Draw && meeting.Back.HasClip("RBDrawAccelerate") ? meeting.Back : null;
     }
 
     /// <summary>He has kept it. Until now nobody could have told.</summary>

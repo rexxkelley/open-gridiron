@@ -342,7 +342,10 @@ internal sealed partial class TackleLab
         MovePress? press)
     {
         (PlayDefinition[] offense, PlayDefinition[] defense) = Playbook(kind);
-        for (int i = 0, made = 0; made < count && i < count * 40; i++)
+        // A ball comes loose once in fifty plays.
+        int search = wanted.StartsWith("Recover", StringComparison.Ordinal) || wanted.StartsWith("Pile", StringComparison.Ordinal) || wanted.StartsWith("Fumble", StringComparison.Ordinal) ? 700 : 40;
+        ulong began = Time.GetTicksMsec();
+        for (int i = 0, made = 0; made < count && i < count * search && Time.GetTicksMsec() - began < SearchMilliseconds; i++)
         {
             int number = seed + i;
             if (TackleLabTape.Around(offense[number % offense.Length], defense[number * 7 % defense.Length],

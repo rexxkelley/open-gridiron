@@ -53,6 +53,9 @@ internal sealed partial class ContactView
     private void ResetMovement()
     {
         ResetPress();
+        ResetLooseBall();
+        ResetProtection();
+        _together.Clear();
         Array.Clear(_runners);
         _act = null;
         (_wrongSide, _switchedTick) = (0, -1000);

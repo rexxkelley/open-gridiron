@@ -270,6 +270,12 @@ internal sealed partial class ContactView
         }
 
         bool protect = Protecting(pair.Blocker);
+        if (IsProtectingBack(pair.Blocker) && StrikeBack(pair, blocker, defender, closing))
+        {
+            Jolt();
+            return;
+        }
+
         if (protect)
         {
             // A rusher who arrives with speed stands him up; one who does not meets the punch.
@@ -282,13 +288,18 @@ internal sealed partial class ContactView
         }
 
         defender.PlayLineAction("RushPunch", 0.08f, interrupt: true, seekSeconds: 0.05f);
-        if (closing > 3f)
+        Jolt();
+
+        void Jolt()
         {
-            // Both men give at the hips for an instant.
-            Vector3 push = PracticeField.Point(PoseFor(_current, pair.Defender)!.PositionMeters -
-                PoseFor(_current, pair.Blocker)!.PositionMeters);
-            defender.ApplyContactImpulse(push, MathF.Min(closing * 0.35f, 2.4f));
-            blocker.ApplyContactImpulse(-push, MathF.Min(closing * 0.35f, 2.4f));
+            if (closing > 3f)
+            {
+                // Both men give at the hips for an instant.
+                Vector3 push = PracticeField.Point(PoseFor(_current, pair.Defender)!.PositionMeters -
+                    PoseFor(_current, pair.Blocker)!.PositionMeters);
+                defender.ApplyContactImpulse(push, MathF.Min(closing * 0.35f, 2.4f));
+                blocker.ApplyContactImpulse(-push, MathF.Min(closing * 0.35f, 2.4f));
+            }
         }
     }
 
@@ -358,6 +369,12 @@ internal sealed partial class ContactView
         ref Hand target = ref right ? ref pair.BlockerLeft : ref pair.BlockerRight;
         ref Hand other = ref right ? ref pair.BlockerRight : ref pair.BlockerLeft;
         pair.NextExchange = Mathf.Lerp(0.42f, 0.95f, Chance(pair, turn + 1));
+        if (IsProtectingBack(pair.Blocker) && FightBack(pair, blocker, defender, Chance(pair, turn + 6)))
+        {
+            pair.NextExchange += 0.25f;
+            return;
+        }
+
         if (pair.Rush == RushTechnique.None || pair.Leverage == EngagementLeverage.BlockerAdvantage && roll < 0.42f)
         {
             // The blocker's turn: a fresh punch, or a hand worked back inside.
@@ -456,6 +473,15 @@ internal sealed partial class ContactView
             (_, RushTechnique.Rip) => roll < 0.45f ? "RushRip" : roll < 0.75f ? "RushClub" : "RushSpin",
             _ => roll < 0.4f ? "ShedPush" : roll < 0.7f ? "ShedPull" : "RushSwim"
         };
+        if (IsProtectingBack(pair.Blocker) && !split && move != "RushSpin" && Chance(pair, 92 + pair.Exchanges) < 0.5f &&
+            ActorFor(pair.Blocker) is { } back && back.HasClip("RBBlockPushPast"))
+        {
+            // He cannot hold him, so he helps him by. Drawn for a rusher who goes past the back's right.
+            Duet(back, Sided("RBBlockPushPast", right), defender, Sided("BlitzPushedPast", right));
+            pair.DefenderLeft.OffSeconds = pair.DefenderRight.OffSeconds = 0.55f;
+            return;
+        }
+
         if (move == "RushSpin" && speed > 2.6f)
         {
             move = "RushRip";
@@ -522,6 +548,21 @@ internal sealed partial class ContactView
             : ahead ? "BlockOverextend"
             : !Protecting(pair.Blocker) && gap.Length() > 0.9f ? Sided("OpenFieldMiss", left > 0f)
             : Sided("BlockBeaten", left > 0f);
+        if (IsProtectingBack(pair.Blocker) && blocker.HasClip("RBBlockMiss"))
+        {
+            if (_protectors.TryGetValue(pair.Blocker, out Protector? man))
+            {
+                man.Beaten = true;
+            }
+
+            if (blocker.PlayingClip?.StartsWith("RBBlockPushPast", StringComparison.Ordinal) == true)
+            {
+                return;
+            }
+
+            reaction = ahead || gap.Length() > 0.85f ? Sided("RBBlockMiss", left > 0f) : reaction;
+        }
+
         blocker.PlayLineAction(reaction, 0.09f, interrupt: true);
     }
 
@@ -579,6 +620,11 @@ internal sealed partial class ContactView
         Vector3 velocity = PracticeField.Point(pose.VelocityMetersPerSecond);
         bool passing = _current.Passing is { Ball.Phase: BallPhase.Possessed or BallPhase.Preparing or BallPhase.Snapping } live &&
             (live.Ball.Owner is not { } holder || _quarterbacks.Contains(holder));
+        if (_runningBacks.Contains(id) && PoseBack(actor, ref man, pose, speed))
+        {
+            return;
+        }
+
         if (job is AssignmentKind.PassProtect && passing && speed < 2.9f && velocity.Dot(forward) < 1.4f)
         {
             Hold(actor, ref man, ContactAnimationPlan.PassSet, FootworkStyle.PassSet, 1f);
@@ -625,11 +671,15 @@ internal sealed partial class ContactView
         string posture;
         FootworkStyle feet;
         float lean, turn = 1f;
-        if (blocks && Protecting(fight.Blocker))
+        if (blocks && (Protecting(fight.Blocker) || IsProtectingBack(fight.Blocker)))
         {
             bool pressed = fight.Rush == RushTechnique.Bull && fight.Age > 0.12f || gaining < -0.32f;
             (posture, feet, lean) = blockers > 1
                 ? (DoubleSide(fight, actor), FootworkStyle.Fight, 0.05f)
+                : _runningBacks.Contains(fight.Blocker) && actor.HasClip("RBBlockAnchor")
+                    ? losing || gaining < -0.6f ? ("RBBlockLoseGround", FootworkStyle.Reel, -0.03f)
+                    : winning && !pressed ? ("RBBlockDrive", FootworkStyle.Drive, 0.09f)
+                    : ("RBBlockAnchor", FootworkStyle.Anchor, 0.07f)
                 : pressed ? (ContactAnimationPlan.PassProtectAnchor, FootworkStyle.Anchor, 0.07f)
                 : (ContactAnimationPlan.PassProtectFit, FootworkStyle.PassSet, losing ? -0.04f : 0.02f);
         }

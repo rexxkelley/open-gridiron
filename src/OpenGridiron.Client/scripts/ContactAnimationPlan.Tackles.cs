@@ -131,7 +131,12 @@ internal static partial class ContactAnimationPlan
 
     public static bool IsMiss(string? clip) => clip == TackleMiss || clip?.StartsWith("Miss", StringComparison.Ordinal) == true;
 
-    public static bool IsGetUp(string? clip) => clip?.StartsWith(GetUp, StringComparison.Ordinal) == true;
+    public static bool IsGetUp(string? clip) => clip is not null && (clip.StartsWith(GetUp, StringComparison.Ordinal) ||
+        clip.StartsWith("DiveRecovery", StringComparison.Ordinal) || clip.StartsWith("SlowGetUp", StringComparison.Ordinal) ||
+        clip.StartsWith("QuickGetUp", StringComparison.Ordinal) || clip.StartsWith("RollToKneel", StringComparison.Ordinal) ||
+        clip.StartsWith("RecoveryPileSeparation", StringComparison.Ordinal) || clip.StartsWith("FirstDownGetUpSignal", StringComparison.Ordinal) ||
+        clip.StartsWith("SackGetUpCelebrate", StringComparison.Ordinal) ||
+        clip.StartsWith("TeammateHelpUp", StringComparison.Ordinal) && clip.EndsWith("Helped", StringComparison.Ordinal));
 
     /// <summary>
     /// The rise that starts from how a body really came to rest, and the ground direction the player faces while he does

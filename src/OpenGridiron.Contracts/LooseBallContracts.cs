@@ -68,9 +68,10 @@ public enum RecoveryMiss
 /// <param name="Bearing">Radians, world frame: the way he is going at it.</param>
 /// <param name="Try">1 for his first go of the play.</param>
 /// <param name="AimMeters">Where he thinks the ball will be then.</param>
+/// <param name="ReachMeters">From the middle of him to his hands then; longer for a man who comes to a ball with somebody on it.</param>
 public sealed record RecoverySnapshot(
     PlayerId Player, RecoveryTechnique Technique, RecoveryPhase Phase, RecoveryMiss Miss,
-    SimulationTick StartedTick, SimulationTick HandsTick, float Bearing, int Try, Vector3 AimMeters)
+    SimulationTick StartedTick, SimulationTick HandsTick, float Bearing, int Try, Vector3 AimMeters, float ReachMeters)
 {
     /// <summary>He ends on the turf, whether he gets it or not.</summary>
     [JsonIgnore]
@@ -80,7 +81,7 @@ public sealed record RecoverySnapshot(
     {
         if (Player.Value <= 0 || !Enum.IsDefined(Technique) || !Enum.IsDefined(Phase) || !Enum.IsDefined(Miss) ||
             StartedTick.Value < 0 || StartedTick.Value > tick.Value || HandsTick.Value <= StartedTick.Value ||
-            !float.IsFinite(Bearing) || !float.IsFinite(AimMeters.LengthSquared()) || Try < 1 || Miss != RecoveryMiss.None != (Phase == RecoveryPhase.Missed))
+            !(ReachMeters is > 0f and < 2f) || !float.IsFinite(Bearing) || !float.IsFinite(AimMeters.LengthSquared()) || Try < 1 || Miss != RecoveryMiss.None != (Phase == RecoveryPhase.Missed))
         {
             throw new ArgumentException("A recovery needs a player, defined states and hands that arrive after he starts.");
         }

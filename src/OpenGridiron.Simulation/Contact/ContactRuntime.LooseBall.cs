@@ -20,6 +20,9 @@ internal sealed partial class ContactRuntime
     // An opponent this close to a man on the ground with the ball has him down.
     private const float TouchMeters = 1.0f;
 
+    // A second man comes at it from beyond the first one's shoulders.
+    private const float JoinMeters = 1.10f;
+
     private readonly Vector3[] _ballPath = new Vector3[LooseBall.PathTicks + 1];
     private LooseBallSnapshot? _loose;
     // On the turf with a hand on it: nobody blocks, tackles or shoves him, and he goes nowhere.
@@ -79,7 +82,7 @@ internal sealed partial class ContactRuntime
             PlayerSnapshot before = previous.Players[slot];
             if (attempt.Phase == RecoveryPhase.Going && statuses[slot] is ContactStatus.Open or ContactStatus.Stumbled)
             {
-                players[slot] = Commit(attempt.AimMeters, ReachOf(attempt.Technique), attempt.HandsTick, attempt.Bearing,
+                players[slot] = Commit(attempt.AimMeters, attempt.ReachMeters, attempt.HandsTick, attempt.Bearing,
                     attempt.Technique == RecoveryTechnique.Scoop, before, slot, tick);
             }
             else if (attempt.Grounds && attempt.Phase is RecoveryPhase.Contested ||
@@ -103,6 +106,39 @@ internal sealed partial class ContactRuntime
                     _covered = true;
                 }
             }
+        }
+
+        // Nobody shoves a man on the ball, so nobody may stand in him either.
+        for (int other = 0; other < roster.Length && _onTheBall != 0; other++)
+        {
+            if (OnTheBall(other) || statuses[other] is not (ContactStatus.Open or ContactStatus.Stumbled) || Tries(other))
+            {
+                continue;
+            }
+
+            for (int down = 0; down < roster.Length; down++)
+            {
+                Vector2 off = OnTheBall(down) ? Planar(players[other].PositionMeters - players[down].PositionMeters) : new Vector2(9f, 0f);
+                float gap = off.Length();
+                if (gap is < 0.72f and > 0.01f)
+                {
+                    float room = MathF.Min(0.72f - gap, 1.8f * _dt);
+                    players[other] = WithPose(players[other], players[other].PositionMeters + new Vector3(off * (room / gap), 0f), players[other].VelocityMetersPerSecond * 0.9f);
+                }
+            }
+        }
+
+        bool Tries(int slot)
+        {
+            foreach (RecoverySnapshot attempt in _loose.Attempts)
+            {
+                if (attempt.Player.Value == slot + 1 && attempt.Phase == RecoveryPhase.Going)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 
@@ -177,7 +213,7 @@ internal sealed partial class ContactRuntime
             }
 
             var way = new Vector2((float)SimMath.Cos(attempt.Bearing), (float)SimMath.Sin(attempt.Bearing));
-            Vector2 hands = Planar(players[slot].PositionMeters) + way * ReachOf(attempt.Technique);
+            Vector2 hands = Planar(players[slot].PositionMeters) + way * attempt.ReachMeters;
             float gap = Vector2.Distance(hands, Planar(ball.PositionMeters));
             if (decided >= 0)
             {
@@ -237,7 +273,7 @@ internal sealed partial class ContactRuntime
             ball = ball with
             {
                 PositionMeters = (players[SlotOf(first.Player)].PositionMeters + new Vector3((float)SimMath.Cos(first.Bearing),
-                    (float)SimMath.Sin(first.Bearing), 0f) * ReachOf(first.Technique) * 0.8f) with { Z = _ball.RadiusMeters },
+                    (float)SimMath.Sin(first.Bearing), 0f) * first.ReachMeters) with { Z = _ball.RadiusMeters },
                 VelocityMetersPerSecond = Vector3.Zero,
                 AngularVelocityRadiansPerSecond = Vector3.Zero
             };
@@ -371,7 +407,7 @@ internal sealed partial class ContactRuntime
                 traced = true;
             }
 
-            if (Choose(slot, pile, attempts, players, statuses, tick) is not { } way)
+            if (Choose(slot, pile, attempts, players, statuses) is not { } way)
             {
                 continue;
             }
@@ -379,6 +415,7 @@ internal sealed partial class ContactRuntime
             int lead = (int)Scaled(TicksOf(way));
             Vector3 aim = Expect(slot, way, lead, tick);
             Vector2 at = Planar(aim - man.PositionMeters);
+            bool joins = attempts.Exists(static other => other.Phase is RecoveryPhase.Going or RecoveryPhase.Contested);
             float bearing = at.Length() > 0.2f ? (float)SimMath.Atan2(at.Y, at.X) : (float)FieldCoordinates.NormalizeHeadingRadians(man.HeadingRadians);
             // Round the men already there, not through them.
             foreach (RecoverySnapshot attempt in attempts)
@@ -391,7 +428,7 @@ internal sealed partial class ContactRuntime
             }
 
             attempts.Add(new RecoverySnapshot(man.PlayerId, way, RecoveryPhase.Going, RecoveryMiss.None, tick,
-                new SimulationTick(tick.Value + lead), (float)Math.IEEERemainder(bearing, Math.Tau), tries + 1, aim));
+                new SimulationTick(tick.Value + lead), (float)Math.IEEERemainder(bearing, Math.Tau), tries + 1, aim, joins && way != RecoveryTechnique.Scoop ? JoinMeters : ReachOf(way)));
             ours[side]++;
         }
     }
@@ -413,7 +450,7 @@ internal sealed partial class ContactRuntime
     }
 
     /// <summary>What fits the ball, his speed, his balance and how much time the nearest opponent leaves him; null to keep running.</summary>
-    private RecoveryTechnique? Choose(int slot, bool pile, List<RecoverySnapshot> attempts, PlayerSnapshot[] players, ContactStatus[] statuses, SimulationTick tick)
+    private RecoveryTechnique? Choose(int slot, bool pile, List<RecoverySnapshot> attempts, PlayerSnapshot[] players, ContactStatus[] statuses)
     {
         int lead = (int)Math.Min(Scaled(14), LooseBall.PathTicks);
         Vector3 there = _ballPath[lead];

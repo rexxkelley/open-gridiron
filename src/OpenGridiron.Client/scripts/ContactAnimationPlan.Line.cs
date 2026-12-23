@@ -35,5 +35,6 @@ internal static partial class ContactAnimationPlan
         EdgeStance + "Left";
 
     /// <summary>A lay-out for the ball or the line leaves him lying where it ends.</summary>
-    public static bool EndsOnTheGround(string? clip) => clip is "CatchDive" or "CatchDiveSide" or "CatchDiveSideLeft" || IsDive(clip);
+    public static bool EndsOnTheGround(string? clip) => clip is "CatchDive" or "CatchDiveSide" or "CatchDiveSideLeft" or
+        "FumbleReachRecovery" or "FumbleReachRecoveryLeft" || IsDive(clip);
 }

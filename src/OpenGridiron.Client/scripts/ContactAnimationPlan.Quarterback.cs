@@ -10,7 +10,8 @@ internal static partial class ContactAnimationPlan
 {
     /// <summary>A clip drawn around a ball in both hands, rather than one the hands have to be brought to.</summary>
     public static bool HoldsBall(string? clip) => clip is not null &&
-        (clip.StartsWith("QB", StringComparison.Ordinal) && !PreSnapSignals.Contains(clip) || clip.StartsWith("RBTake", StringComparison.Ordinal) || PuntsBall(clip));
+        (clip.StartsWith("QB", StringComparison.Ordinal) && !PreSnapSignals.Contains(clip) || clip.StartsWith("RBTake", StringComparison.Ordinal) || PuntsBall(clip) ||
+            RecoversBall(clip));
 
     /// <summary>Held or repeated for as long as they are wanted.</summary>
     public static readonly string[] QuarterbackLoops =

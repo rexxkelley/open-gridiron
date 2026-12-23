@@ -389,7 +389,7 @@ internal sealed partial class ContactView
     /// Starts a downed player's rise. If the presentation tackle still holds him it stops simulating, and the other
     /// bodies in it keep their settled poses until their own rise.
     /// </summary>
-    public void BeginGetUp(PlayerId player, float playbackScale)
+    public void BeginGetUp(PlayerId player, float playbackScale, string? rise = null)
     {
         if (ActorFor(player) is not { } actor)
         {
@@ -401,7 +401,7 @@ internal sealed partial class ContactView
             _tackleFinish = null;
         }
 
-        actor.BeginGetUp(playbackScale);
+        actor.BeginGetUp(playbackScale, rise);
     }
 
     public void Commit(StepResult result, MatchSnapshot previous,
@@ -430,6 +430,8 @@ internal sealed partial class ContactView
 
         _repEnded = _current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         SyncLiveTackle(_current.Passing?.Ball.Owner);
+        UpdateLooseBall(result.Events);
+        UpdateProtection();
         UpdateLine(result.Events);
         UpdatePress();
         AnticipateCatch();
@@ -497,6 +499,7 @@ internal sealed partial class ContactView
         }
 
         PresentExchange();
+        PresentGathering();
         (PlayerId Giver, PlayerId Receiver, float Intensity)? activeHandoff = PresentHandoffHands();
         ContactActor? owner = current.Passing?.Ball.Owner is { } ownerId ? ActorFor(ownerId) : null;
         _ball.Update(previous.Passing, current.Passing, current.Tick, alpha, 1.0 / _tickRate,
@@ -1479,7 +1482,7 @@ internal sealed partial class ContactView
                 continue;
             }
 
-            if (PresentMove(actor))
+            if (PresentTogether(actor) || PresentScramble(actor) || PresentMove(actor))
             {
                 continue;
             }
