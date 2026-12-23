@@ -478,6 +478,10 @@ public sealed record IntelligenceSnapshot(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<PressSnapshot>? Press { get; init; }
 
+    /// <summary>What each back kept in to protect has seen, by slot. Null in a play without <see cref="PlayOptions.SkilledMovement"/> or such a back.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BackReadSnapshot>? BackReads { get; init; }
+
     internal void Validate(IReadOnlyList<PlayerSnapshot> roster, SimulationTick tick)
     {
         ArgumentNullException.ThrowIfNull(Players);
@@ -497,6 +501,11 @@ public sealed record IntelligenceSnapshot(
         if (!Enum.IsDefined(BallDecision))
         {
             throw new ArgumentException("The ball decision must be a defined trace.");
+        }
+
+        foreach (BackReadSnapshot read in BackReads ?? [])
+        {
+            read.Validate();
         }
 
         if (Press is not null)

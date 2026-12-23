@@ -180,7 +180,7 @@ internal sealed partial class ContactRuntime(
             ContactActionKind.Tackle => command.PlayerId != ball.Owner &&
                 ball.Phase is BallPhase.Possessed or BallPhase.Preparing &&
                 roster[SlotOf(command.PlayerId)].Pose.TeamId != TeamOf(ball.Owner ?? ContactDrill.CarrierId),
-            ContactActionKind.Block => command.Contact.Target is { } target &&
+            ContactActionKind.Block => command.Contact is { Style: BlockStyle.Hold, Target: { } target } &&
                 target != command.PlayerId && target.Value <= roster.Length &&
                 roster[target.Value - 1].Pose.TeamId != TeamOf(command.PlayerId) &&
                 ball.Owner != command.PlayerId,
@@ -498,6 +498,7 @@ internal sealed partial class ContactRuntime(
         ApplyStumbleRecovery(statuses, balances);
         HoldFloored(players, previous, statuses);
         CarryRecoveries(state, previous, players, statuses, wraps, tick);
+        AdvanceCuts(state, previous, players, statuses, balances, contactIntents, tick);
         _flooredThisTick = 0;
         AdvanceBlockFinishes(engagements, cooldowns, players, previous, statuses, balances, events, tick, repEnded);
         float[] stamina = new float[roster.Length];
@@ -812,7 +813,8 @@ internal sealed partial class ContactRuntime(
         projection = projection with
         {
             CarrierMove = CarrierMoveProjection(advance.Ball, diagnostics, statuses, balances, stamina, players, tick),
-            LooseBall = _loose
+            LooseBall = _loose,
+            BackBlocks = _backBlocks.Count == 0 ? null : _backBlocks.ToArray()
         };
         cooldowns.Sort(static (a, b) =>
         {
@@ -1300,6 +1302,11 @@ internal sealed partial class ContactRuntime(
 
         ContactBody liveBlocker = LiveBody(blocker.Value.Slot, players, statuses, balances);
         ContactBody defender = LiveBody(defenderSlot, players, statuses, balances);
+        if (intents[blocker.Value.Slot].Style == BlockStyle.Chip)
+        {
+            return Chip(liveBlocker, defender, cooldowns, players, balances, tick);
+        }
+
         BlockResult result = Blocking.Engage(liveBlocker, defender, intents[blocker.Value.Slot], manifold,
             _dt, ref rng);
         ApplyPair(result.BlockerDisplacementMeters, result.DefenderDisplacementMeters, players,
@@ -3049,7 +3056,8 @@ internal sealed partial class ContactRuntime(
         for (int i = 0; i < count; i++)
         {
             if (statuses[_manifolds[i].FirstSlot] != ContactStatus.Floored && !OnTheBall(_manifolds[i].FirstSlot) &&
-                statuses[_manifolds[i].SecondSlot] != ContactStatus.Floored && !OnTheBall(_manifolds[i].SecondSlot))
+                statuses[_manifolds[i].SecondSlot] != ContactStatus.Floored && !OnTheBall(_manifolds[i].SecondSlot) &&
+                !Cutting(_manifolds[i].FirstSlot, _manifolds[i].SecondSlot))
             {
                 _manifolds[kept++] = _manifolds[i];
             }

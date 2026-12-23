@@ -24,7 +24,8 @@ internal sealed record PlayState(
     long HandoffTick = -1,
     bool CarryAssistReleased = false,
     long PumpTick = -1,
-    ImmutableArray<PressState> Press = default);
+    ImmutableArray<PressState> Press = default,
+    ImmutableArray<BackReadSnapshot> BackReads = default);
 
 /// <summary>
 /// M4/M5 integration runtime. Plans every participant's intent from assignments against the prior committed
@@ -65,6 +66,7 @@ internal sealed partial class PlayRuntime
     private readonly SnapResult _snap;
     private readonly bool _exchanges;
     private readonly PressCoverage? _press;
+    private readonly BackProtection? _backs;
     private const int RunPassOptionMeshTicks = 40;
 
     public PlayRuntime(PlayOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate)
@@ -120,6 +122,7 @@ internal sealed partial class PlayRuntime
             snapReadyTick: _snap.ReadyTick);
         _carrierContacts = resolved.Contacts;
         _coverage = InitializeCoverage();
+        _backs = BackProtection.For(_options, resolved.Intelligence, resolved.Physicals);
         _press = PressCoverage.For(_options, resolved, Array.ConvertAll(roster, static player => player.Pose.PlayerId));
     }
 
@@ -160,7 +163,7 @@ internal sealed partial class PlayRuntime
     public PlayState Initialize()
     {
         ContactState initialContact = _contact.Initialize();
-        var initialState = new PlayState(initialContact, DecisionTrace.None, default, 0, Press: _press?.Initial ?? []);
+        var initialState = new PlayState(initialContact, DecisionTrace.None, default, 0, Press: _press?.Initial ?? [], BackReads: _backs?.Initial ?? []);
         MatchSnapshot initialSnapshot = new(
             new MatchId(1),
             default,
@@ -287,6 +290,13 @@ internal sealed partial class PlayRuntime
         Span<bool> doubleTeamHelp = stackalloc bool[OffenseCount];
         OffensePolicy.AssignBlocks(_options.Offense, previous, blockTargets, doubleTeamHelp,
             Span<DecisionReason>.Empty, _options.ProtectionSlide);
+
+        ImmutableArray<BackReadSnapshot> backReads = state.BackReads;
+        if (_backs is not null)
+        {
+            backReads = _backs.Read(backReads, previous, (int)tick.Value, blockTargets, doubleTeamHelp,
+                ball.Phase is not (BallPhase.InFlight or BallPhase.Loose or BallPhase.Grounded) && ball.Owner is null or { Value: QuarterbackSlot + 1 });
+        }
 
         ImmutableArray<PressState> press = state.Press;
         if (_press is not null)
@@ -485,6 +495,7 @@ internal sealed partial class PlayRuntime
                 bool runningRoute = assignment.Kind == AssignmentKind.PassRoute ||
                     (assignment.Kind == AssignmentKind.CheckRelease && !hasBlitzPickup &&
                      (trackingPass || contact.RouteCursors[slot] > 0 || tick.Value >= OffensePolicy.CheckReleaseTicks ||
+                      _backs is not null && BackProtection.HasHit(previous, slot) ||
                       ball.Phase is BallPhase.InFlight or BallPhase.Loose));
 
                 if (_exchanges && assignment.Kind == AssignmentKind.Carry && slot == BallExchange.BackSlot(_options.Offense) &&
@@ -533,6 +544,7 @@ internal sealed partial class PlayRuntime
                         _options.Offense, assignment, _rosterSlots[slot], previous, slot,
                         (int)tick.Value, blockTargets[slot], doubleTeamHelp[slot], _options.ProtectionSlide,
                         out PlayerDecisionDiagnostic blockDiag);
+                    plan = _backs?.Keeps(slot) == true ? _backs.Meet(plan, slot, previous, doubleTeamHelp[slot]) : plan;
                     moves[slot] = plan.Move;
                     contacts[slot] = plan.Contact;
                     if (captureDiagnostics)
@@ -672,7 +684,8 @@ internal sealed partial class PlayRuntime
             ScrambleCommitted = scrambleCommitted,
             Diagnostics = diagnostics,
             CarryAssistReleased = carryAssistReleased,
-            Press = press
+            Press = press,
+            BackReads = backReads
         };
     }
 
@@ -869,7 +882,8 @@ internal sealed partial class PlayRuntime
             Diagnostics = _options.IncludeDecisionDiagnostics && !state.Diagnostics.IsDefaultOrEmpty
                 ? state.Diagnostics
                 : null,
-            Press = _press?.Project(state.Press)
+            Press = _press?.Project(state.Press),
+            BackReads = _backs is null ? null : [.. state.BackReads]
         };
     }
 
@@ -898,6 +912,7 @@ internal sealed partial class PlayRuntime
             HashOptions);
         // Added only once there is something to add, so plays without one keep the hash they had.
         play = state.PumpTick < 0 ? play : [.. play, .. BitConverter.GetBytes(state.PumpTick)];
+        play = state.BackReads.IsDefaultOrEmpty ? play : [.. play, .. BackProtection.Encode(state.BackReads)];
         return EncodeCoverage(contact, state.Press.IsDefaultOrEmpty ? play : [.. play, .. PressCoverage.Encode(state.Press)]);
     }
 }

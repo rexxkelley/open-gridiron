@@ -79,7 +79,8 @@ internal sealed partial class ContactRuntime
             PlayerSnapshot before = previous.Players[slot];
             if (attempt.Phase == RecoveryPhase.Going && statuses[slot] is ContactStatus.Open or ContactStatus.Stumbled)
             {
-                players[slot] = Commit(attempt, before, slot, tick);
+                players[slot] = Commit(attempt.AimMeters, ReachOf(attempt.Technique), attempt.HandsTick, attempt.Bearing,
+                    attempt.Technique == RecoveryTechnique.Scoop, before, slot, tick);
             }
             else if (attempt.Grounds && attempt.Phase is RecoveryPhase.Contested ||
                 attempt.Grounds && attempt.Phase is RecoveryPhase.Secured && state.Ball.Owner == attempt.Player)
@@ -106,14 +107,14 @@ internal sealed partial class ContactRuntime
     }
 
     /// <summary>His last steps and the way down: to where his hands meet the ball he expects, facing it.</summary>
-    private PlayerSnapshot Commit(RecoverySnapshot attempt, PlayerSnapshot before, int slot, SimulationTick tick)
+    private PlayerSnapshot Commit(Vector3 aim, float reach, SimulationTick lands, float bearing, bool keepsGoing, PlayerSnapshot before, int slot, SimulationTick tick)
     {
-        var way = new Vector2((float)SimMath.Cos(attempt.Bearing), (float)SimMath.Sin(attempt.Bearing));
-        Vector2 spot = Planar(attempt.AimMeters) - way * ReachOf(attempt.Technique);
-        float seconds = MathF.Max(1f, attempt.HandsTick.Value - tick.Value + 1) * _dt;
+        var way = new Vector2((float)SimMath.Cos(bearing), (float)SimMath.Sin(bearing));
+        Vector2 spot = Planar(aim) - way * reach;
+        float seconds = MathF.Max(1f, lands.Value - tick.Value + 1) * _dt;
         Vector2 going = Planar(before.VelocityMetersPerSecond);
         Vector2 wanted = (spot - Planar(before.PositionMeters)) / seconds;
-        if (attempt.Technique == RecoveryTechnique.Scoop && Vector2.Dot(wanted, way) < 2.2f)
+        if (keepsGoing && Vector2.Dot(wanted, way) < 2.2f)
         {
             // He does not stop over it.
             wanted += way * (2.2f - Vector2.Dot(wanted, way)) * 0.5f;
@@ -124,7 +125,7 @@ internal sealed partial class ContactRuntime
         Vector2 change = wanted - going;
         going += change.Length() > step ? change * (step / change.Length()) : change;
         going *= going.Length() > cap ? cap / going.Length() : 1f;
-        double turn = Math.IEEERemainder(attempt.Bearing - before.HeadingRadians, Math.Tau);
+        double turn = Math.IEEERemainder(bearing - before.HeadingRadians, Math.Tau);
         double heading = FieldCoordinates.NormalizeHeadingRadians(before.HeadingRadians + Math.Clamp(turn, -9f * _dt, 9f * _dt));
         var velocity = new Vector3(going, 0f);
         return new PlayerSnapshot(before.EntityId, before.PlayerId, before.TeamId, before.PositionMeters + velocity * _dt, velocity, heading);

@@ -119,6 +119,10 @@ public enum ContactRepState { Live, Ended }
 public readonly record struct ContactIntent(
     ContactActionKind Kind, PlayerId? Target = null, float Aggressiveness = 0)
 {
+    /// <summary>How a block is meant. Chosen by the play for its own blockers; not something a command may ask for.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public BlockStyle Style { get; init; }
+
     public static ContactIntent Tackle(float aggressiveness = 0) => new(ContactActionKind.Tackle, null, aggressiveness);
     public static ContactIntent Block(PlayerId target, float aggressiveness = 0) =>
         new(ContactActionKind.Block, target, aggressiveness);
@@ -138,7 +142,7 @@ public readonly record struct ContactIntent(
         kind is ContactActionKind.Juke or ContactActionKind.Spin or ContactActionKind.StiffArm or
             ContactActionKind.Truck or ContactActionKind.Dive or ContactActionKind.Slide or ContactActionKind.Hurdle;
 
-    internal bool IsCanonical() => Kind switch
+    internal bool IsCanonical() => (Style == BlockStyle.Hold || Kind == ContactActionKind.Block && Enum.IsDefined(Style)) && Kind switch
     {
         ContactActionKind.None => this == default,
         ContactActionKind.Tackle => Target is null && IsCanonicalEffort(),
@@ -278,9 +282,18 @@ public sealed record ContactSnapshot(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public LooseBallSnapshot? LooseBall { get; init; }
 
+    /// <summary>The chips and cuts of the backs so far, in the order they were thrown; only with <see cref="PlayOptions.SkilledMovement"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BackBlockSnapshot>? BackBlocks { get; init; }
+
     internal void Validate(IReadOnlyList<PlayerSnapshot> roster, SimulationTick tick)
     {
         LooseBall?.Validate(tick);
+        foreach (BackBlockSnapshot block in BackBlocks ?? [])
+        {
+            block.Validate(tick);
+        }
+
         CarrierMove?.Validate(tick);
         ArgumentNullException.ThrowIfNull(Players);
         ArgumentNullException.ThrowIfNull(Engagements);
