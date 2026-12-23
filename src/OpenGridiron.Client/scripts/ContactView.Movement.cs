@@ -14,7 +14,7 @@ internal sealed partial class ContactView
 {
     private readonly Runner[] _runners = new Runner[22];
 
-    private enum Accent { None, Start, Stop, Cut, Open, Fake }
+    private enum Accent { None, Start, Stop, Cut, Open, Fake, Route, Pedal, Cover, Match, Look }
 
     private struct Runner
     {
@@ -29,8 +29,21 @@ internal sealed partial class ContactView
         public float Driving;
         public bool Backward;
         public bool Faked;
-        public Vector3 Start;
         public bool Placed;
+        /// <summary>Route: where it began, how many of its breaks are behind him, how much he has said on the stem.</summary>
+        public System.Numerics.Vector2? From;
+        public int Breaks;
+        public RouteBreak[]? Route;
+        public int Stems;
+        /// <summary>Coverage: the shape he is holding, how long since his hips last turned and which way, and what he has done once.</summary>
+        public string? Held;
+        public float Opened;
+        public bool OpenedLeft;
+        public float Trailed;
+        public int Chased;
+        public bool Squeezed;
+        public bool Looked;
+        public bool Located;
     }
 
     private static readonly string[] Cuts = ["CutPlant", "CutSharp", "CutReturn"];
@@ -39,6 +52,7 @@ internal sealed partial class ContactView
 
     private void ResetMovement()
     {
+        ResetPress();
         Array.Clear(_runners);
         _act = null;
         (_wrongSide, _switchedTick) = (0, -1000);
@@ -56,12 +70,12 @@ internal sealed partial class ContactView
             if (_rosterActors[i] is { } actor && motions.TryGetValue(actor.PlayerId, out PracticeMotion motion) &&
                 PoseFor(_current, actor.PlayerId) is { } pose)
             {
-                Move(actor, ref _runners[i], motion, pose, _contacts[i].Status);
+                Move(actor, ref _runners[i], i, motion, pose, _contacts[i].Status);
             }
         }
     }
 
-    private void Move(ContactActor actor, ref Runner man, PracticeMotion motion, PlayerSnapshot pose, ContactStatus status)
+    private void Move(ContactActor actor, ref Runner man, int index, PracticeMotion motion, PlayerSnapshot pose, ContactStatus status)
     {
         float dt = LineTick;
         float turned = Mathf.AngleDifference(man.Heading, (float)pose.HeadingRadians);
@@ -69,7 +83,8 @@ internal sealed partial class ContactView
         man.Age += dt;
         if (!man.Placed)
         {
-            (man.Placed, man.Start, turned, man.Still) = (true, actor.Root.GlobalPosition, 0f, 1f);
+            (man.Placed, turned, man.Still, man.Opened) = (true, 0f, 1f, 9f);
+            man.From = _attack == 0f ? null : InPlay(pose);
         }
 
         string? layer = actor.LayerClip;
@@ -78,9 +93,11 @@ internal sealed partial class ContactView
             man.Playing = Accent.None;
         }
 
+        // A short route breaks before the arms are done with the release.
+        bool releasing = layer?.StartsWith("WRRelease", StringComparison.Ordinal) == true;
         bool free = status == ContactStatus.Open && !Acting(actor) && !actor.InTackle && !actor.OnGround && !_repEnded &&
             LocomotionPlayback.IsLocomotion(actor.PlayingClip) && ReceptionOf(actor.PlayerId) is null && FightOf(actor.PlayerId) is null &&
-            (layer is null || man.Playing != Accent.None);
+            (layer is null || releasing || man.Playing != Accent.None);
         man.Still = motion.Speed < 0.35f ? man.Still + dt : 0f;
         man.Braking = motion.Drive.Y < -5f && motion.Speed > 1.2f ? man.Braking + dt : 0f;
         man.Driving = motion.Drive.Y > 4f ? man.Driving + dt : 0f;
@@ -107,12 +124,17 @@ internal sealed partial class ContactView
             return;
         }
 
+        if (RunRoute(actor, ref man, index, motion, pose, releasing) || releasing || Cover(actor, ref man, index, motion, pose, wasBackward))
+        {
+            return;
+        }
+
         if (Turning(actor, ref man, motion, wasBackward, carries))
         {
             return;
         }
 
-        if (man.Playing is Accent.Cut or Accent.Open && man.Age < 0.35f)
+        if (man.Playing is Accent.Cut or Accent.Open or Accent.Route or Accent.Cover or Accent.Look && man.Age < 0.35f)
         {
             return;
         }
@@ -135,15 +157,6 @@ internal sealed partial class ContactView
             float seconds = Mathf.Clamp(motion.Speed / -motion.Drive.Y, 0.35f, 0.95f);
             Begin(actor, ref man, Accent.Stop, Sided("StopSink", actor.LeftFootBack), carries, 0f, 0.10f, 0.52f / seconds);
             return;
-        }
-
-        if (!man.Faked && job == AssignmentKind.PassRoute && motion.Speed > 4f && BreakSide(actor, pose, man.Start) is { } side)
-        {
-            man.Faked = true;
-            if (TackleSelection.Roll(TackleSelection.Seed(_current, actor.PlayerId, actor.PlayerId), 41) < 0.6f)
-            {
-                Begin(actor, ref man, Accent.Fake, Sided("RouteNod", side < 0f), carries, 0f, 0.07f);
-            }
         }
     }
 
@@ -195,37 +208,6 @@ internal sealed partial class ContactView
         return true;
     }
 
-    /// <summary>Which side he is about to break to, +1 for his left, in the last strides before the break.</summary>
-    private float? BreakSide(ContactActor actor, PlayerSnapshot pose, Vector3 start)
-    {
-        int index = RosterIndex(actor.PlayerId);
-        if (_current.Intelligence?.Players is not { } rows || index < 0 || index >= rows.Count || rows[index].DepthMeters < 5f)
-        {
-            return null;
-        }
-
-        float ran = MathF.Abs((actor.Root.GlobalPosition - start).Dot(PracticeField.Point(System.Numerics.Vector3.UnitX).Normalized()));
-        if (rows[index].DepthMeters - ran is not (> 0.6f and < 2.2f))
-        {
-            return null;
-        }
-
-        bool? outside = rows[index].Route switch
-        {
-            RouteKind.Out or RouteKind.Corner => true,
-            RouteKind.Dig or RouteKind.Post => false,
-            _ => (bool?)null
-        };
-        if (outside is not { } wide || MathF.Abs(pose.PositionMeters.Y) < 1.5f)
-        {
-            return null;
-        }
-
-        Vector3 sideline = PracticeField.Point(new System.Numerics.Vector3(0, pose.PositionMeters.Y, 0)) - PracticeField.Point(System.Numerics.Vector3.Zero);
-        float toSideline = MathF.Sign(sideline.Dot(Vector3.Up.Cross(actor.Root.GlobalBasis.Z)));
-        return wide ? toSideline : -toSideline;
-    }
-
     private static void Begin(ContactActor actor, ref Runner man, Accent accent, string clip, bool carries, float seek, float blend,
         float speed = 1f)
     {
@@ -238,5 +220,7 @@ internal sealed partial class ContactView
     private static bool IsAccent(string clip) => clip.StartsWith("Cut", StringComparison.Ordinal) ||
         clip.StartsWith("RunRelease", StringComparison.Ordinal) || clip.StartsWith("Pivot", StringComparison.Ordinal) ||
         clip.StartsWith("HipOpen", StringComparison.Ordinal) || clip.StartsWith("RouteNod", StringComparison.Ordinal) ||
+        clip.StartsWith("WRStem", StringComparison.Ordinal) || clip.StartsWith("WRBreak", StringComparison.Ordinal) ||
+        clip.StartsWith("DB", StringComparison.Ordinal) && !clip.StartsWith("DBJam", StringComparison.Ordinal) && !clip.StartsWith("DBMirror", StringComparison.Ordinal) ||
         clip.StartsWith("StopSink", StringComparison.Ordinal) || clip.StartsWith("BreakForward", StringComparison.Ordinal);
 }

@@ -602,10 +602,10 @@ internal sealed class TackleLabTape
     }
 
     public static TackleLabTape? Around(PlayDefinition offense, PlayDefinition defense, ulong seed, string wanted,
-        PlayerId? who = null, int? atStep = null, MovePress? press = null, SnapKind? snap = null)
+        PlayerId? who = null, int? atStep = null, MovePress? press = null, SnapKind? snap = null, PressLook? look = null)
     {
         var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, press is null, null, false, press?.Line ?? -20f, 1, true)
-        { SkilledMovement = true, Snap = snap };
+        { SkilledMovement = true, Snap = snap, Press = look };
         using MatchRunner runner = PlayDrill.Create(options);
         var pad = new PlayController(runner);
         var snapshots = new List<MatchSnapshot> { runner.Snapshot };
@@ -624,6 +624,7 @@ internal sealed class TackleLabTape
 
         int at = 0;
         PlayerId focus = who ?? new PlayerId(3);
+        PlayerId? partnered = null;
         if (wanted == nameof(ContactStatus.Floored))
         {
             // A status rather than an event: the block that puts a defender on his back.
@@ -671,6 +672,41 @@ internal sealed class TackleLabTape
 
             focus = steps[at].Snapshot.Contact!.CarrierMove!.Value.Carrier;
         }
+        else if (wanted.StartsWith("Press", StringComparison.Ordinal))
+        {
+            // Press, or Press:Missed for one that ended that way: the tick the hands land or should have.
+            PressOutcome? ended = wanted.Contains(':') ? Enum.Parse<PressOutcome>(wanted[(wanted.IndexOf(':') + 1)..]) : null;
+            PressSnapshot? row = steps[^1].Snapshot.Intelligence?.Press?.FirstOrDefault(pair =>
+                (ended is null ? pair.ContactTick.Value > 0 : pair.Outcome == ended) && (who is null || pair.Receiver == who || pair.Defender == who));
+            if (row is null)
+            {
+                return null;
+            }
+
+            at = Math.Clamp(row.ContactTick.Value > 0 ? (int)row.ContactTick.Value - 1 : 24, 0, steps.Count - 1);
+            focus = row.Receiver;
+            partnered = row.Defender;
+        }
+        else if (wanted.StartsWith("Route:", StringComparison.Ordinal))
+        {
+            // Route:PostCorner or Route:Dig: a receiver as he makes his break.
+            string route = wanted["Route:".Length..];
+            int slot = snapshots[0].Intelligence!.Players.ToList().FindIndex(row => row.Kind == AssignmentKind.PassRoute &&
+                (row.Move == RouteMove.None ? row.Route.ToString() : row.Move.ToString()) == route && (who is null || row.Player == who));
+            if (slot < 1)
+            {
+                return null;
+            }
+
+            focus = snapshots[0].Players[slot].PlayerId;
+            // His first real turn, or where he has all but stopped.
+            at = steps.FindIndex(Math.Min(45, steps.Count - 1), step => step.Snapshot.Players[slot].VelocityMetersPerSecond is var run &&
+                (MathF.Abs(run.Y) > 0.6f * MathF.Abs(run.X) || run.Length() < 2f));
+            if (at < 0)
+            {
+                return null;
+            }
+        }
         else if (Movement(wanted) is { } moves)
         {
             // Something he does with his feet rather than an event.
@@ -704,13 +740,14 @@ internal sealed class TackleLabTape
             ? steps.Skip(at).Take(50).SelectMany(static step => step.Events)
                 .Where(static e => e.Kind == SimulationEventKind.TackleAttempted).Select(static e => (PlayerId?)e.PlayerId).FirstOrDefault()
             : null;
-        PlayerId partner = met ?? Pairs(moment).Concat(Pairs(snapshots[at]))
+        PlayerId partner = partnered ?? met ?? Pairs(moment).Concat(Pairs(snapshots[at]))
             .Where(pair => pair.Blocker == focus || pair.Defender == focus)
             .Select(pair => pair.Blocker == focus ? pair.Defender : pair.Blocker)
             .Concat(moment.Players.Where(p => p.TeamId != self.TeamId)
                 .OrderBy(p => Vector3.DistanceSquared(p.PositionMeters, self.PositionMeters)).Select(p => p.PlayerId))
             .First();
-        int start = Math.Max(0, at - 45);
+        // A route is measured from where he lined up, so that one is watched from the snap.
+        int start = wanted.StartsWith("Route:", StringComparison.Ordinal) ? 0 : Math.Max(0, at - 45);
         MatchSnapshot last = steps[^1].Snapshot;
         List<StepResult> trimmed = steps.GetRange(start, steps.Count - start);
         for (int i = 1; i <= HoldTicks; i++)

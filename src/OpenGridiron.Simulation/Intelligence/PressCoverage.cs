@@ -493,7 +493,7 @@ internal sealed class PressCoverage
         float margin = 1.2f * pair.Skill / (1f + 2.2f * MathF.Abs(pair.Skill)) + 0.12f // a mismatch counts, up to a point
             - 0.30f * MathF.Max(0f, ahead) + 0.12f * MathF.Max(0f, -ahead)
             + 0.22f * pair.Shade * pair.Side
-            - (pair.Bites && tick < DriveTick(pair.Footwork) + 14 ? 0.17f : 0f)
+            - (pair.Bites && tick < PressSnapshot.DriveTick(pair.Footwork) + 14 ? 0.17f : 0f)
             - 0.028f * MathF.Max(0f, speed - 1.5f)
             + (state.Jam == JamKind.TwoHand ? 0.04f : -0.02f)
             + (hands, state.Jam) switch
@@ -551,17 +551,6 @@ internal sealed class PressCoverage
         return state with { Phase = PressPhase.Recover, Since = tick, Outcome = outcome, Until = tick + rest };
     }
 
-    /// <summary>The tick on which a release stops faking and goes.</summary>
-    internal static int DriveTick(ReleaseFootwork footwork) => footwork switch
-    {
-        ReleaseFootwork.FootFire => 17,
-        ReleaseFootwork.Split => 9,
-        ReleaseFootwork.Hesitation => 19,
-        ReleaseFootwork.Diamond => 15,
-        ReleaseFootwork.DoubleMove => 21,
-        _ => 0
-    };
-
     /// <summary>Overrides the two men's plans while they are busy with each other.</summary>
     internal void Steer(ImmutableArray<PressState> states, MatchSnapshot play, int tick, MoveIntent[] moves, ContactIntent[] contacts,
         ReadOnlySpan<bool> commanded)
@@ -604,7 +593,7 @@ internal sealed class PressCoverage
             return Toward(his, own + new Vector2(0.6f, -pair.Side * BesideMeters), state.Outcome == PressOutcome.Pinned ? 0.3f : 0.55f, sprint: false);
         }
 
-        if (tick < DriveTick(pair.Footwork) && own.X - his.X < 2.6f)
+        if (tick < PressSnapshot.DriveTick(pair.Footwork) && own.X - his.X < 2.6f)
         {
             float side = pair.Side;
             return pair.Footwork switch
@@ -652,7 +641,7 @@ internal sealed class PressCoverage
 
             default:
                 // He sees where the receiver was a moment ago. Fooled, he goes with the fake.
-                bool fake = pair.Bites && tick < DriveTick(pair.Footwork) + 5;
+                bool fake = pair.Bites && tick < PressSnapshot.DriveTick(pair.Footwork) + 5;
                 float late = fake ? -0.30f : 0.012f * pair.Reaction;
                 // From further off he gives ground with the receiver, or he would be run past flat-footed.
                 float back = pair.Technique == PressTechnique.Press ? 1f : 1.25f;
@@ -757,7 +746,10 @@ internal sealed class PressCoverage
             PressState state = states[i];
             rows[i] = new PressSnapshot(_players[pair.Defender], _players[pair.Receiver], pair.Technique, pair.Leverage, state.Phase,
                 new SimulationTick(state.Since), pair.Footwork, state.Hands, state.Jam, state.Outcome, pair.Side, new SimulationTick(state.Contact))
-            { Holding = state.Holding };
+            {
+                Holding = state.Holding,
+                Edge = state.Phase != PressPhase.Fight ? 0 : state.Margin < -0.05f ? 1 : state.Margin >= 0.1f ? -1 : 0
+            };
         }
 
         (_published, _rows) = (states, rows);

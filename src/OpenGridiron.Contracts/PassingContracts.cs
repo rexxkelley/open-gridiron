@@ -14,6 +14,19 @@ public enum SnapStyle { Shotgun, UnderCenter }
 public enum SnapKind { Clean, High, Low, WideLeft, WideRight, Bobble }
 public enum PassStyle { Touch, Bullet, Lob }
 public enum RouteKind { Slant, Streak, Curl, Out, Dig, Post, Corner, Flat, Drag }
+
+/// <summary>What a receiver does to a called route on the way: sell another one first, or finish it differently.</summary>
+public enum RouteMove
+{
+    None, HitchAndGo, SlantAndGo, OutAndUp, PostCorner, CornerPost,
+
+    /// <summary>A curl finished back toward the sideline.</summary>
+    Comeback,
+
+    /// <summary>In, off the inside foot and out again.</summary>
+    Whip
+}
+
 public enum PassOutcome { None, Caught, Dropped, Incomplete, OutOfBounds, MissedSnap }
 public enum CatchReason { None, OutsideReach, BelowReach, AboveReach, TooFast, PoorAlignment, SkillError, NoOpportunity, Underthrown, Overthrown }
 /// <remarks>Diving is a lay-out for a ball past the receiver's running reach; he is on the ground with it.</remarks>

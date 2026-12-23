@@ -46,6 +46,7 @@ internal sealed partial class ContactView
     private Passer? _qb;
     private bool _passerGone;
     private PlayDefinition? _offense;
+    private ulong _playSeed;
     private SnapResult _snap = new(SnapKind.Clean, SnapExchange.GunArrivalTicks, 0);
     private bool _showSnap = true;
 
@@ -57,6 +58,7 @@ internal sealed partial class ContactView
     {
         _snap = SnapExchange.For(options);
         _offense = options.Offense;
+        _playSeed = options.Seed;
         SetPlayAction(options.Offense);
     }
 
@@ -99,6 +101,7 @@ internal sealed partial class ContactView
         }
 
         _waited += seconds;
+        _counting = _signals >= 3 && _waited < 1f;
         if (_signal is { } called)
         {
             if (actor.PlayLineAction(called, 0.18f))

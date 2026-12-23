@@ -319,8 +319,8 @@ internal sealed class ContactActor
 
     /// <summary>Plays the upper half of a clip over whatever his legs are doing.</summary>
     internal bool PlayLayer(string clip, LayerMask mask, float seekSeconds = 0f, float blendIn = 0.1f, float blendOut = 0.16f,
-        float speed = 1f, float? end = null) =>
-        !OnGround && !InTackle && _rig?.PlayLayer(clip, mask, seekSeconds, blendIn, blendOut, speed, end) == true;
+        float speed = 1f, float? end = null, bool stride = false) =>
+        !OnGround && !InTackle && _rig?.PlayLayer(clip, mask, seekSeconds, blendIn, blendOut, speed, end, stride) == true;
     public string RigSource => _rig?.Source ?? "capsule";
     public string? PlayingClip => _rig?.Playing;
     internal string? LayerClip => _rig?.Layer?.Playing;
@@ -2280,14 +2280,14 @@ internal sealed class ContactRig
 
     /// <summary>Plays the upper half of a clip over the running legs. False when the library has no such clip.</summary>
     public bool PlayLayer(string clip, LayerMask mask, float seekSeconds = 0f, float blendIn = 0.1f, float blendOut = 0.16f,
-        float speed = 1f, float? end = null)
+        float speed = 1f, float? end = null, bool stride = false)
     {
         if (Layer is not { } layer || !_clips.TryGetValue(clip, out StringName? name) || _player.GetAnimation(name) is not { } animation)
         {
             return false;
         }
 
-        layer.Play(clip, animation, mask, seekSeconds, blendIn, blendOut, speed, end);
+        layer.Play(clip, animation, mask, seekSeconds, blendIn, blendOut, speed, end, stride);
         return true;
     }
 

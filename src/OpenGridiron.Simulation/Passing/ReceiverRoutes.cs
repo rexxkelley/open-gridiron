@@ -199,8 +199,13 @@ internal static class ReceiverRoutes
     /// <summary>
     /// Builds depth-scaled waypoints for 11v11 play execution while keeping the M2 canonical templates untouched.
     /// </summary>
-    internal static int ScaledWaypoints(RouteKind route, float targetDepthMeters, Span<Vector2> destination)
+    internal static int ScaledWaypoints(RouteKind route, float targetDepthMeters, Span<Vector2> destination, RouteMove move = RouteMove.None)
     {
+        if (move != RouteMove.None)
+        {
+            return Intelligence.RouteMoves.Waypoints(move, targetDepthMeters, destination);
+        }
+
         ReadOnlySpan<Vector2> canonical = Waypoints(route);
         int count = canonical.Length;
         float canonicalDepth = 0f;
@@ -239,12 +244,13 @@ internal static class ReceiverRoutes
         float targetDepthMeters,
         MatchSnapshot? context,
         out DecisionReason reason,
-        out Vector2 aimPoint)
+        out Vector2 aimPoint,
+        RouteMove move = RouteMove.None)
     {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(physical);
         Span<Vector2> pointsBuffer = stackalloc Vector2[8];
-        int pointCount = ScaledWaypoints(route, targetDepthMeters, pointsBuffer);
+        int pointCount = ScaledWaypoints(route, targetDepthMeters, pointsBuffer, move);
         ReadOnlySpan<Vector2> points = pointsBuffer[..pointCount];
 
         float lateralSign = LateralSign(anchor);
@@ -400,10 +406,11 @@ internal static class ReceiverRoutes
     /// A receiver knocked off his line does not go back for a point of the stem he is already past: he picks the route
     /// up from where he is.
     /// </summary>
-    internal static int SkipPassed(RouteKind route, Vector3 anchor, PlayerSnapshot player, int index, float targetDepthMeters)
+    internal static int SkipPassed(RouteKind route, Vector3 anchor, PlayerSnapshot player, int index, float targetDepthMeters,
+        RouteMove move = RouteMove.None)
     {
         Span<Vector2> buffer = stackalloc Vector2[8];
-        ReadOnlySpan<Vector2> points = buffer[..ScaledWaypoints(route, targetDepthMeters, buffer)];
+        ReadOnlySpan<Vector2> points = buffer[..ScaledWaypoints(route, targetDepthMeters, buffer, move)];
         float lateral = LateralSign(anchor);
         while (index < points.Length - 1 && points[index + 1].X > points[index].X)
         {
@@ -430,7 +437,8 @@ internal static class ReceiverRoutes
         int index,
         float seconds,
         PlayerPhysicalProperties physical,
-        float targetDepthMeters)
+        float targetDepthMeters,
+        RouteMove move = RouteMove.None)
     {
         if (seconds <= 0f)
         {
@@ -438,7 +446,7 @@ internal static class ReceiverRoutes
         }
 
         Span<Vector2> pointsBuffer = stackalloc Vector2[8];
-        int pointCount = ScaledWaypoints(route, targetDepthMeters, pointsBuffer);
+        int pointCount = ScaledWaypoints(route, targetDepthMeters, pointsBuffer, move);
         ReadOnlySpan<Vector2> points = pointsBuffer[..pointCount];
 
         float lateralSign = LateralSign(anchor);

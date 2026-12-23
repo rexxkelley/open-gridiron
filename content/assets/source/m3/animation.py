@@ -36,6 +36,7 @@ import exchange  # noqa: F401  likewise
 import returning  # noqa: F401  likewise
 import kicking  # noqa: F401  likewise
 import paired  # noqa: F401  likewise
+import coverage  # noqa: F401  likewise
 
 SIDES = (("L", 1), ("R", -1))
 SOCKETS = ("HelmetSocket", "ShoulderSocket.L", "ShoulderSocket.R",

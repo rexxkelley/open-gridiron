@@ -1286,7 +1286,7 @@ internal static class OffenseCoordination
     private static float DesignedCatchX(PlaySlot slot, PlayAssignment assignment)
     {
         Span<Vector2> points = stackalloc Vector2[8];
-        int count = ReceiverRoutes.ScaledWaypoints(assignment.Route, assignment.DepthMeters, points);
+        int count = ReceiverRoutes.ScaledWaypoints(assignment.Route, assignment.DepthMeters, points, assignment.Move);
         float depth = 0f;
         for (int i = 0; i < count; i++)
         {
@@ -1470,6 +1470,13 @@ internal static class OffenseCoordination
         out PassStyle chosenStyle,
         out bool anticipationWindow)
     {
+        if (assignment.Move != RouteMove.None && !urgentPressure && routeCursor < (assignment.Move == RouteMove.Comeback ? 2 : 3))
+        {
+            // He knows what is coming and does not throw into the fake.
+            (projectedSeparation, chosenStyle, anticipationWindow) = (0f, PassStyle.Touch, false);
+            return float.NegativeInfinity;
+        }
+
         Vector2 qbPos = Planar(qb);
         Vector2 recPos = Planar(receiver);
         float range = Vector2.Distance(qbPos, recPos);
@@ -1484,7 +1491,7 @@ internal static class OffenseCoordination
         Vector3 projected3 = ReceiverRoutes.PredictForPlay(
             assignment.Route,
             new Vector3(receiverSlot.AlignmentMeters.X, receiverSlot.AlignmentMeters.Y, 0f),
-            receiver, routeCursor, horizon, receiverPhysical, targetDepth);
+            receiver, routeCursor, horizon, receiverPhysical, targetDepth, assignment.Move);
         Vector2 projected = new(projected3.X, projected3.Y);
 
         float currentNearest = float.MaxValue;

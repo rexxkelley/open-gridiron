@@ -431,6 +431,7 @@ internal sealed partial class ContactView
         _repEnded = _current.Contact?.Diagnostics?.RepState == ContactRepState.Ended;
         SyncLiveTackle(_current.Passing?.Ball.Owner);
         UpdateLine(result.Events);
+        UpdatePress();
         AnticipateCatch();
         UpdateCatch(result.Events);
         if (Kick is null)
@@ -1488,7 +1489,7 @@ internal sealed partial class ContactView
                 continue;
             }
 
-            if (!PresentCatch(actor) && !PresentLineman(actor, index))
+            if (!PresentCatch(actor) && !PresentLineman(actor, index) && !PresentPress(actor))
             {
                 actor.SetVisualYawTarget(0f);
                 hands?.SetContact(null, ContactGrip.None);
@@ -1593,6 +1594,10 @@ internal sealed partial class ContactView
                 Vector3 laneLook = actor.Root.GlobalPosition + aheadDir * 6f + Vector3.Up * (actor.Height * 0.82f);
                 polish.SetHeadLookTarget(laneLook, 0.55f);
             }
+            else if (Gaze(actor, index) is { } gaze)
+            {
+                polish.SetHeadLookTarget(gaze.Point, gaze.Weight);
+            }
             else if (ballWorld is { } ballPoint)
             {
                 polish.SetHeadLookTarget(ballPoint, 0.68f);
@@ -1648,7 +1653,7 @@ internal sealed partial class ContactView
         bool isDl = (linedUp && _defensiveLine.Contains(id)) || ContactRoles.IsLineBattleRusher(_options, id);
         if (linedUp)
         {
-            actor.LineStance = isOl || isDl ? StanceFor(actor) : QuarterbackStance(actor);
+            actor.LineStance = isOl || isDl ? StanceFor(actor) : QuarterbackStance(actor) ?? CoverageStance(actor);
         }
 
         actor.ApplyState(contact, protect, isCarrier, engagement, isOl, isDl, speed,

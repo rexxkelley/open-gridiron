@@ -41,6 +41,7 @@ internal sealed partial class ActionLayerModifier : SkeletonModifier3D
     private float _end;
     private float _weight;
     private bool _loop;
+    private bool _stride;
     private bool _leaving;
     private LayerMask _mask;
     private readonly Quaternion[] _from = new Quaternion[Bones.Length];
@@ -98,8 +99,9 @@ internal sealed partial class ActionLayerModifier : SkeletonModifier3D
     }
 
     /// <param name="end">Clip time at which it starts to leave; the whole clip by default.</param>
+    /// <param name="stride">A loop that keeps the phase of the gait under it instead of its own time.</param>
     public void Play(string clip, Animation animation, LayerMask mask, float seekSeconds = 0f, float blendIn = 0.1f,
-        float blendOut = 0.16f, float speed = 1f, float? end = null)
+        float blendOut = 0.16f, float speed = 1f, float? end = null, bool stride = false)
     {
         Track track = Tracks.GetValue(animation, Bake);
         if (_track is not null && _weight > 0.02f)
@@ -116,6 +118,7 @@ internal sealed partial class ActionLayerModifier : SkeletonModifier3D
         _speed = float.IsFinite(speed) && speed > 0f ? speed : 1f;
         _in = MathF.Max(0.01f, blendIn);
         _out = MathF.Max(0.01f, blendOut);
+        _stride = stride;
         _loop = animation.LoopMode != Animation.LoopModeEnum.None;
         _end = MathF.Min(end ?? track.Length, track.Length);
         _leaving = false;
@@ -164,7 +167,12 @@ internal sealed partial class ActionLayerModifier : SkeletonModifier3D
 
         float dt = (float)Math.Clamp(delta, 0.0, 0.1);
         _time += dt * _speed;
-        if (_loop && _time >= track.Length)
+        if (_stride && _player.IsPlaying())
+        {
+            // Written as one cycle of the gait: each arm stays with the leg across from it.
+            _time = (float)(_player.CurrentAnimationPosition / Math.Max(_player.CurrentAnimationLength, 0.01)) % 1f * track.Length;
+        }
+        else if (_loop && _time >= track.Length)
         {
             _time -= track.Length;
         }

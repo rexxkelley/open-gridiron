@@ -274,8 +274,13 @@ public sealed record ContactSnapshot(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CarrierMoveSnapshot? CarrierMove { get; init; }
 
+    /// <summary>The scramble for a fumble, from when it is out to the end of the play; only with <see cref="PlayOptions.SkilledMovement"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LooseBallSnapshot? LooseBall { get; init; }
+
     internal void Validate(IReadOnlyList<PlayerSnapshot> roster, SimulationTick tick)
     {
+        LooseBall?.Validate(tick);
         CarrierMove?.Validate(tick);
         ArgumentNullException.ThrowIfNull(Players);
         ArgumentNullException.ThrowIfNull(Engagements);

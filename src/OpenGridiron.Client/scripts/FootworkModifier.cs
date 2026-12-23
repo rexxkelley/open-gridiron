@@ -47,6 +47,12 @@ internal readonly record struct FootworkStyle(
     /// <summary>Going over backward: quick, short steps that never quite get back under him.</summary>
     public static readonly FootworkStyle Reel = new(0.42f, 0.08f, -0.17f, 0.15f, 0.06f, 0f, 0.13f, 0.20f);
 
+    /// <summary>Two or three quick ones on the spot, with the weight really going over each.</summary>
+    public static readonly FootworkStyle FootFire = new(0.40f, 0.12f, 0.02f, 0.105f, 0.075f, 0.01f, 0.06f, 0.12f, 0.03f);
+
+    /// <summary>Short slides in front of a receiver, never crossing.</summary>
+    public static readonly FootworkStyle Shuffle = new(0.52f, 0.04f, 0f, 0.13f, 0.045f, 0.22f, 0.10f, 0.14f, 0.03f);
+
     /// <summary>Breaking down in front of a man in space.</summary>
     public static readonly FootworkStyle Mirror = new(0.50f, 0.06f, 0f, 0.16f, 0.050f, 0.10f, 0.12f, 0.16f, 0.04f);
 }

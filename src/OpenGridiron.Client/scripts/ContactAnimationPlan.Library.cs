@@ -83,4 +83,53 @@ internal static partial class ContactAnimationPlan
 
         public static readonly string[] Clips = [.. Sided, .. Sided.Select(static clip => clip + "Left"), .. Centred];
     }
+
+    /// <summary>Press coverage, releases, routes and coverage footwork (coverage.py).</summary>
+    private static class CoverageLibrary
+    {
+        // Called by their own two sides: each is ...Right and ...Left.
+        private static readonly string[] Handed =
+        [
+            "DBCrossoverRun", "DBHipFlip", "DBHipOpen", "DBInPhase", "DBJamMiss", "DBJamQuickStab", "DBJamRedirect",
+            "DBLocateBall", "DBMirror", "DBMirrorDiagonal", "DBPressBail", "DBSpeedTurn", "DBWeave", "WRBreakComeback",
+            "WRBreakCorner", "WRBreakPivot", "WRBreakPost", "WRBreakSlant", "WRBreakSpeedOut", "WRBreakSquareIn",
+            "WRBreakSquareOut", "WRReleaseRip", "WRReleaseSwim", "WRReleaseSwipe"
+        ];
+
+        private static readonly string[] Sided =
+        [
+            "DBBreakDownhill", "DBBreakForward", "DBBreakInside", "DBBreakOutside", "DBFalseStepRecover",
+            "DBJamHandReplace", "DBJamInsideHand", "DBJamOutsideHand", "DBLostLeverageRecover", "DBMatchStride",
+            "DBMirrorFalseStep", "DBMirrorRecover", "DBOffManStance", "DBPlayThroughHands", "DBPressBailReady",
+            "DBPressStanceInside", "DBPressStanceOutside", "DBRecoverTopPosition", "DBRecoverySprint",
+            "DBSqueezeBoundary", "DBTrailInside", "DBTrailOutside", "DBWeaveRecover", "DBZoneStance",
+            "PressDefenderCleanWinDefender", "PressDefenderCleanWinReceiver", "PressJamVsFootFireDefender",
+            "PressJamVsFootFireReceiver", "PressJamVsPowerReleaseDefender", "PressJamVsPowerReleaseReceiver",
+            "PressJamVsRipDefender", "PressJamVsRipReceiver", "PressJamVsSpeedReleaseDefender",
+            "PressJamVsSpeedReleaseReceiver", "PressJamVsSwimDefender", "PressJamVsSwimReceiver",
+            "PressJamVsSwipeDefender", "PressJamVsSwipeReceiver", "PressMissedJamDefender", "PressMissedJamReceiver",
+            "PressNeutralHandFightDefender", "PressNeutralHandFightReceiver", "PressReceiverCleanWinDefender",
+            "PressReceiverCleanWinReceiver", "PressReceiverDisruptedDefender", "PressReceiverDisruptedReceiver",
+            "PressSuccessfulRedirectDefender", "PressSuccessfulRedirectReceiver", "WRBreakCurl", "WRBreakDoubleMove",
+            "WRBreakStop", "WRReleaseAvoid", "WRReleaseDiamond", "WRReleaseDisrupted", "WRReleaseDoubleMove",
+            "WRReleaseFootFire", "WRReleaseHesitation", "WRReleaseInside", "WRReleaseOutside", "WRReleasePower",
+            "WRReleaseReady", "WRReleaseRecover", "WRReleaseSpeed", "WRReleaseSplit", "WRStanceMotion", "WRStanceOutside",
+            "WRStancePress", "WRStanceReducedSplit", "WRStanceSlot", "WRStanceTwoPoint", "WRStemAttackLeverage",
+            "WRStemHeadFake", "WRStemInside", "WRStemLean", "WRStemOutside", "WRStemReaccelerate", "WRStemShoulderFake",
+            "WRStemStackDefender", "WRStemThrottle", "WRStemVertical"
+        ];
+
+        private static readonly string[] Centred =
+        [
+            "DBBackpedalControlled", "DBBackpedalFast", "DBBackpedalRead", "DBCatchStance", "DBJamOverextend",
+            "DBJamPatient", "DBJamRecover", "DBJamTwoHand", "DBMirrorIdle", "DBMirrorRetreat", "DBPressStance",
+            "DBSoftPedal", "DBSoftPressStance", "DBTrailBehind"
+        ];
+
+        public static readonly string[] Clips =
+        [
+            .. Handed.Select(static clip => clip + "Right"), .. Handed.Select(static clip => clip + "Left"), .. Sided,
+            .. Sided.Select(static clip => clip + "Left"), .. Centred
+        ];
+    }
 }

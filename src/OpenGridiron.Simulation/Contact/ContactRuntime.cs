@@ -497,6 +497,7 @@ internal sealed partial class ContactRuntime(
 
         ApplyStumbleRecovery(statuses, balances);
         HoldFloored(players, previous, statuses);
+        CarryRecoveries(state, previous, players, statuses, wraps, tick);
         _flooredThisTick = 0;
         AdvanceBlockFinishes(engagements, cooldowns, players, previous, statuses, balances, events, tick, repEnded);
         float[] stamina = new float[roster.Length];
@@ -589,7 +590,7 @@ internal sealed partial class ContactRuntime(
             _solver.Solve(_bodies, _passive.AsSpan(0, passiveCount), _adjustments, _dt);
         }
 
-        if (scrimmage.HasValue && !repEnded)
+        if (scrimmage.HasValue && !repEnded && (state.Ball.Owner is not { } covering || !OnTheBall(covering.Value - 1)))
         {
             ResolveFullFieldReachTackles(state, contactIntents, wraps, players, statuses, balances,
                 events, tick, ref rng, ref diagnostics, manifoldCount, defenseInputs,
@@ -604,7 +605,7 @@ internal sealed partial class ContactRuntime(
         // recovery attempts instead of trailing one tick behind.
         BuildBodies(players, statuses, balances);
 
-        bool gaveUp = _move.Outcome == CarrierMoveOutcome.GaveUp && state.CarrierMove.Outcome != CarrierMoveOutcome.GaveUp;
+        bool gaveUp = _covered || _move.Outcome == CarrierMoveOutcome.GaveUp && state.CarrierMove.Outcome != CarrierMoveOutcome.GaveUp;
 
         // A down is a contact fact: publish it before any ball-outcome facts.
         Vector3? attemptAnchor = state.FirstAttemptPositionMeters;
@@ -810,7 +811,8 @@ internal sealed partial class ContactRuntime(
             diagnostics);
         projection = projection with
         {
-            CarrierMove = CarrierMoveProjection(advance.Ball, diagnostics, statuses, balances, stamina, players, tick)
+            CarrierMove = CarrierMoveProjection(advance.Ball, diagnostics, statuses, balances, stamina, players, tick),
+            LooseBall = _loose
         };
         cooldowns.Sort(static (a, b) =>
         {
@@ -851,7 +853,7 @@ internal sealed partial class ContactRuntime(
                 (sprinting ? -CarrierMoves.SprintDrainPerSecond : CarrierMoves.RecoveryPerSecond) * _dt, 0, 1);
         }
 
-        if (carrier < 0 || statuses[carrier] == ContactStatus.Downed)
+        if (carrier < 0 || statuses[carrier] == ContactStatus.Downed || OnTheBall(carrier))
         {
             return move;
         }
@@ -1890,7 +1892,7 @@ internal sealed partial class ContactRuntime(
                 return AdvanceFlight(state, previous, players, statuses, balances, events, tick, ref rng,
                     ref diagnostics, passDiag, repEnded, defenseInputs);
             case BallPhase.Loose or BallPhase.Grounded:
-                return AdvanceLoose(state, previous, players, statuses, balances, events, tick, ref rng,
+                return AdvanceLoose(state, previous, players, statuses, balances, intents, events, tick, ref rng,
                     ref diagnostics, passDiag, tipSlot, tipUntil, repEnded);
             default:
                 return new BallAdvance(ball, state.Pending, state.Deadline, passDiag, caughtFromPass, tipSlot, tipUntil, false);
@@ -2665,7 +2667,7 @@ internal sealed partial class ContactRuntime(
     }
 
     private BallAdvance AdvanceLoose(ContactState state, MatchSnapshot previous, PlayerSnapshot[] players,
-        ContactStatus[] statuses, float[] balances, List<SimulationEvent> events, SimulationTick tick,
+        ContactStatus[] statuses, float[] balances, ReadOnlySpan<ContactIntent> contactIntents, List<SimulationEvent> events, SimulationTick tick,
         ref SplitMix64 rng, ref ContactDiagnostics diagnostics, PassDiagnostics passDiag,
         int tipSlot, long tipUntil, bool repEnded)
     {
@@ -2698,8 +2700,22 @@ internal sealed partial class ContactRuntime(
                 state.Pending, state.Deadline, passDiag, false, -1, -1, false);
         }
 
+        if (skilledMovement && playOffense is not null)
+        {
+            if (!step.OutOfBounds)
+            {
+                (BallSnapshot scrambled, int winner) = Scramble(step, players, statuses, balances, contactIntents, tick);
+                if (winner >= 0)
+                {
+                    return Recovered(state, scrambled, winner, players, events, tick, ref diagnostics, passDiag);
+                }
+
+                step = step with { Ball = scrambled };
+            }
+        }
+
         int count = 0;
-        for (int slot = 0; slot < roster.Length; slot++)
+        for (int slot = 0; slot < roster.Length && !(skilledMovement && playOffense is not null); slot++)
         {
             if (statuses[slot] is ContactStatus.Downed or ContactStatus.Floored ||
                 scrimmage.HasValue && IsOutsideField(players[slot].PositionMeters, fieldBounds!.Value))
@@ -2752,19 +2768,7 @@ internal sealed partial class ContactRuntime(
                 _recoverySkills.AsSpan(0, count), _dt, ref rng);
             if (recovery.Recovered)
             {
-                Add(events, tick, SimulationEventKind.BallRecovered, recovery.Recoverer);
-                Add(events, tick, SimulationEventKind.PossessionAcquired, recovery.Recoverer);
-                if (!scrimmage.HasValue)
-                {
-                    Add(events, tick, SimulationEventKind.PracticeRepEnded, recovery.Recoverer);
-                    diagnostics = diagnostics with { RepState = ContactRepState.Ended };
-                }
-
-                diagnostics = diagnostics with { LastRecoverer = recovery.Recoverer };
-                BallSnapshot recoveredBall = Possession.Attach(step.Ball with { Phase = BallPhase.Loose },
-                    players[recovery.WinnerSlot], roster[recovery.WinnerSlot].PhysicalProperties.HeightMeters,
-                    BallPhase.Possessed);
-                return new BallAdvance(recoveredBall, state.Pending, state.Deadline, passDiag, false, -1, -1, true);
+                return Recovered(state, step.Ball, recovery.WinnerSlot, players, events, tick, ref diagnostics, passDiag);
             }
         }
 
@@ -2787,6 +2791,24 @@ internal sealed partial class ContactRuntime(
         }
 
         return new BallAdvance(step.Ball, state.Pending, state.Deadline, passDiag, false, tipSlot, tipUntil, false);
+    }
+
+    private BallAdvance Recovered(ContactState state, BallSnapshot ball, int slot, PlayerSnapshot[] players, List<SimulationEvent> events,
+        SimulationTick tick, ref ContactDiagnostics diagnostics, PassDiagnostics passDiag)
+    {
+        PlayerId recoverer = roster[slot].Pose.PlayerId;
+        Add(events, tick, SimulationEventKind.BallRecovered, recoverer);
+        Add(events, tick, SimulationEventKind.PossessionAcquired, recoverer);
+        if (!scrimmage.HasValue)
+        {
+            Add(events, tick, SimulationEventKind.PracticeRepEnded, recoverer);
+            diagnostics = diagnostics with { RepState = ContactRepState.Ended };
+        }
+
+        diagnostics = diagnostics with { LastRecoverer = recoverer };
+        BallSnapshot held = Possession.Attach(ball with { Phase = BallPhase.Loose },
+            players[slot], roster[slot].PhysicalProperties.HeightMeters, BallPhase.Possessed);
+        return new BallAdvance(held, state.Pending, state.Deadline, passDiag, false, -1, -1, true);
     }
 
     /// <summary>Projects the receiver's route over the throw horizon so the release leads the route cut.</summary>
@@ -2828,7 +2850,7 @@ internal sealed partial class ContactRuntime(
         anchor = scrimmage?.ToPlay(anchor) ?? anchor;
 
         Vector3 projected = playOffense is not null && assignment is not null
-            ? ReceiverRoutes.PredictForPlay(route, anchor, receiver, cursor, horizon, physical, assignment.DepthMeters)
+            ? ReceiverRoutes.PredictForPlay(route, anchor, receiver, cursor, horizon, physical, assignment.DepthMeters, assignment.Move)
             : ReceiverRoutes.Predict(route, anchor, receiver, cursor, horizon, physical);
 
         // Fixed-point refinement against Quarterback's exact drag-inclusive ballistic solver so lead time
@@ -2846,7 +2868,7 @@ internal sealed partial class ContactRuntime(
 
             horizon = refinedHorizon;
             projected = playOffense is not null && assignment is not null
-                ? ReceiverRoutes.PredictForPlay(route, anchor, receiver, cursor, horizon, physical, assignment.DepthMeters)
+                ? ReceiverRoutes.PredictForPlay(route, anchor, receiver, cursor, horizon, physical, assignment.DepthMeters, assignment.Move)
                 : ReceiverRoutes.Predict(route, anchor, receiver, cursor, horizon, physical);
         }
 
@@ -3026,8 +3048,8 @@ internal sealed partial class ContactRuntime(
         int kept = 0;
         for (int i = 0; i < count; i++)
         {
-            if (statuses[_manifolds[i].FirstSlot] != ContactStatus.Floored &&
-                statuses[_manifolds[i].SecondSlot] != ContactStatus.Floored)
+            if (statuses[_manifolds[i].FirstSlot] != ContactStatus.Floored && !OnTheBall(_manifolds[i].FirstSlot) &&
+                statuses[_manifolds[i].SecondSlot] != ContactStatus.Floored && !OnTheBall(_manifolds[i].SecondSlot))
             {
                 _manifolds[kept++] = _manifolds[i];
             }

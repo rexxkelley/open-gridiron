@@ -223,13 +223,21 @@ internal sealed partial class TackleLab
 
     /// <summary>
     /// The situation asked for instead of whatever the seeds bring: <c>--call id,id</c> and <c>--against id</c> (part of a
-    /// name will do), <c>--snap High|Low|WideLeft|WideRight|Bobble</c>, and <c>--lefty</c> for a left-handed quarterback.
+    /// name will do), <c>--snap High|Low|WideLeft|WideRight|Bobble</c>, <c>--lefty</c> for a left-handed quarterback, and
+    /// <c>--technique Press|SoftPress|Bail|Catch --leverage Inside|Outside|HeadUp --release FootFire --hands Swim</c> for the line.
     /// <c>--follow</c> keeps the camera on the first man alone.
     /// </summary>
-    internal sealed record LabSetup(string[]? Offense = null, string[]? Defense = null, SnapKind? Snap = null, bool Lefty = false)
+    internal sealed record LabSetup(string[]? Offense = null, string[]? Defense = null, SnapKind? Snap = null, bool Lefty = false,
+        PressLook? Press = null)
     {
         public static LabSetup Parse(Func<string, string?> option, bool lefty) => new(option("--call")?.Split(','),
-            option("--against")?.Split(','), Enum.TryParse(option("--snap"), ignoreCase: true, out SnapKind snap) ? snap : null, lefty);
+            option("--against")?.Split(','), Enum.TryParse(option("--snap"), ignoreCase: true, out SnapKind snap) ? snap : null, lefty,
+            option("--technique") is null && option("--release") is null && option("--hands") is null && option("--leverage") is null ? null
+                : new PressLook(Named<PressTechnique>("--technique", option), Named<PressLeverage>("--leverage", option),
+                    Named<ReleaseFootwork>("--release", option), Named<ReleaseHands>("--hands", option)));
+
+        private static T? Named<T>(string name, Func<string, string?> option) where T : struct, Enum =>
+            Enum.TryParse(option(name), ignoreCase: true, out T value) ? value : null;
 
         public static bool Among(string[]? wanted, string id) => wanted is null ||
             wanted.Any(part => id.Contains(part, StringComparison.OrdinalIgnoreCase));
@@ -338,7 +346,7 @@ internal sealed partial class TackleLab
         {
             int number = seed + i;
             if (TackleLabTape.Around(offense[number % offense.Length], defense[number * 7 % defense.Length],
-                    (ulong)number, wanted, who, press: press?.Fresh(), snap: _asked.Snap) is { } tape)
+                    (ulong)number, wanted, who, press: press?.Fresh(), snap: _asked.Snap, look: _asked.Press) is { } tape)
             {
                 made++;
                 yield return tape;

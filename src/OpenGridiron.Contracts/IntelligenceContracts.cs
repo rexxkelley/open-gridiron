@@ -89,6 +89,10 @@ public sealed record PlayAssignment(
     int Slot, AssignmentKind Kind, RouteKind Route = RouteKind.Slant,
     int TargetSlot = -1, Vector2 ZoneCenter = default, float DepthMeters = 0)
 {
+    /// <summary>How the route is run. The simulation chooses it; <see cref="RouteMove.None"/>, and omitted, is as drawn.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public RouteMove Move { get; init; }
+
     internal void Validate()
     {
         if (Slot is < 0 or > 21 || !Enum.IsDefined(Kind) ||
@@ -323,6 +327,9 @@ public readonly record struct PlayerAssignmentSnapshot(
     PlayerId Player, AssignmentKind Kind, int TargetSlot, RouteKind Route,
     DecisionTrace Decision, float DepthMeters)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public RouteMove Move { get; init; }
+
     internal void Validate()
     {
         if (Player.Value <= 0 || !Enum.IsDefined(Kind) || !Enum.IsDefined(Decision) ||

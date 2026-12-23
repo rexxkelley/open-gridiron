@@ -7,9 +7,9 @@ Working record for `feat/m7-coverage-recovery`. Delete it when the ticket is han
 - [x] A. Audit: no real jam at scrimmage existed (V2 press used a generic block); quarterback timing already follows real
   receiver positions; loose-ball pursuit, `CheckRelease` and dead-ball choreography exist and are extended, not replaced.
 - [x] B. Press simulation: `PressCoverage`, `PressContracts`, contact rules, `PressCoverageTests`.
-- [ ] C. Press and receiver clips (`coverage.py`), `ContactView.Coverage.cs`.
-- [ ] D. Coverage footwork: pedals, weaves, hip turns, trail and in-phase running, finding the ball.
-- [ ] E. Loose balls: recoveries, failures, piles.
+- [x] C. Press and receiver clips (`coverage.py`), `ContactView.Coverage.cs`.
+- [x] D. Coverage footwork: pedals, weaves, hip turns, trail and in-phase running, finding the ball.
+- [ ] E. Loose balls: simulation and `LooseBallTests` done; clips and client to do.
 - [ ] F. Backs in protection: scan, square up, cut, chip, check-release.
 - [ ] G. After the whistle: what each man does, and why.
 - [ ] H. Reachability, full games, balance, performance, docs, inventory.

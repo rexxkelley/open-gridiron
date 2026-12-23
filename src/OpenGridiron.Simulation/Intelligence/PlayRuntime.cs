@@ -54,6 +54,8 @@ internal sealed partial class PlayRuntime
     private readonly (float MinY, float MaxY)?[]? _deepZoneLanes;
     private readonly ContactRuntime _contact;
     private readonly ContactAttributes[] _carrierContacts;
+    private readonly Vector2 _looseBounds;
+    private readonly Vector3[] _ballPath = new Vector3[LooseBall.PathTicks + 1];
     private readonly float _dt;
     private readonly PlayerId? _handoffTarget;
     private readonly PlayerAssignmentSnapshot[] _assignmentRows;
@@ -68,7 +70,7 @@ internal sealed partial class PlayRuntime
     public PlayRuntime(PlayOptions options, PlayerInitialization[] roster, Vector2 bounds, int rate)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _options = PlayDrill.Freeze(options);
+        _options = RouteMoves.Choose(PlayDrill.Freeze(options));
         _handoffTarget = PlayDrill.HandoffTarget(_options.Offense);
         _snap = SnapExchange.For(_options);
         // A back to meet, or to look like meeting, and either the played game or a concept that has no other plan.
@@ -105,6 +107,7 @@ internal sealed partial class PlayRuntime
             Seed: _options.Seed, Defenders: 1));
         FieldDimensions field = FieldDimensions.Reference;
         var fieldBounds = new Vector2((float)field.EndLineXMeters, (float)field.SidelineYMeters);
+        _looseBounds = fieldBounds;
         _contact = new ContactRuntime(
             contactOptions, roster, bounds, rate,
             attributes: resolved.Contacts,
@@ -374,15 +377,6 @@ internal sealed partial class PlayRuntime
                     _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(self.PlayerId, DecisionReason.None);
                 }
             }
-            else if (slot < OffenseCount && _options.SkilledMovement && GoesForFumble(previous, slot))
-            {
-                moves[slot] = DefensePolicy.BreakOnPass(previous.Players[slot], ball.PositionMeters);
-                contacts[slot] = ContactIntent.Recover();
-                if (captureDiagnostics)
-                {
-                    _diagnosticsScratch[slot] = new PlayerDecisionDiagnostic(previous.Players[slot].PlayerId, DecisionReason.LooseBallRecover);
-                }
-            }
             else if (slot == QuarterbackSlot)
             {
                 PlayerId qbId = new(QuarterbackSlot + 1);
@@ -516,11 +510,11 @@ internal sealed partial class PlayRuntime
                         assignment.Route, _frame?.ToPlay(_roster[slot].Pose.PositionMeters) ??
                             _roster[slot].Pose.PositionMeters, player,
                         contact.RouteCursors[slot], physical, intercept, assignment.DepthMeters, previous,
-                        out DecisionReason routeReason, out Vector2 routeAim);
+                        out DecisionReason routeReason, out Vector2 routeAim, assignment.Move);
                     moves[slot] = route.Intent;
                     int cursor = _press is not null && _press.Presses(slot)
                         ? ReceiverRoutes.SkipPassed(assignment.Route, _frame?.ToPlay(_roster[slot].Pose.PositionMeters) ?? _roster[slot].Pose.PositionMeters,
-                            player, route.Index, assignment.DepthMeters)
+                            player, route.Index, assignment.DepthMeters, assignment.Move)
                         : route.Index;
                     if (cursor != contact.RouteCursors[slot])
                     {
@@ -594,6 +588,16 @@ internal sealed partial class PlayRuntime
         }
 
         _press?.Steer(press, previous, (int)tick.Value, moves, contacts, commanded);
+        if (contact.Projection.LooseBall is { } loose && ball.Phase is BallPhase.Loose or BallPhase.Grounded)
+        {
+            LooseBall.Trace(contact.Ball, FootballProperties.Reference, _looseBounds, _dt, _ballPath);
+            for (int k = 0; k < _ballPath.Length && _frame.HasValue; k++)
+            {
+                _ballPath[k] = _frame.Value.ToPlay(_ballPath[k]);
+            }
+
+            LooseBall.Steer(_options.Seed, previous, loose, _ballPath, (int)MathF.Round(1f / _dt), _physicals, _carrierContacts, moves, contacts, commanded);
+        }
 
         if (_options.SkilledMovement && ball is { Phase: BallPhase.Possessed, Owner: { } runner } && !commanded[runner.Value - 1] &&
             contacts[runner.Value - 1].Kind is ContactActionKind.None or ContactActionKind.ProtectBall &&
@@ -670,27 +674,6 @@ internal sealed partial class PlayRuntime
             CarryAssistReleased = carryAssistReleased,
             Press = press
         };
-    }
-
-    /// <summary>The two men of the offense nearest a ball that has been fumbled go for it.</summary>
-    private static bool GoesForFumble(MatchSnapshot previous, int slot)
-    {
-        const float reach = 8f;
-        if (previous.Passing?.Ball is not { Phase: BallPhase.Loose or BallPhase.Grounded } ball ||
-            previous.Contact?.Diagnostics?.LastFumbleCarrier is null)
-        {
-            return false;
-        }
-
-        float own = Vector3.DistanceSquared(previous.Players[slot].PositionMeters, ball.PositionMeters);
-        int nearer = 0;
-        for (int other = 0; other < OffenseCount; other++)
-        {
-            float distance = Vector3.DistanceSquared(previous.Players[other].PositionMeters, ball.PositionMeters);
-            nearer += distance < own || distance == own && other < slot ? 1 : 0;
-        }
-
-        return own < reach * reach && nearer < 2;
     }
 
     /// <summary>True while a play fake is still being sold with the footwork of the run it copies: until the back is past.</summary>
@@ -877,7 +860,8 @@ internal sealed partial class PlayRuntime
             DecisionTrace decision = slot == QuarterbackSlot ? state.Decision : DecisionTrace.None;
             _assignmentRows[slot] = new PlayerAssignmentSnapshot(
                 _roster[slot].Pose.PlayerId, assignment.Kind, assignment.TargetSlot, assignment.Route,
-                decision, assignment.DepthMeters);
+                decision, assignment.DepthMeters)
+            { Move = assignment.Move };
         }
 
         return new IntelligenceSnapshot([.. _assignmentRows], state.BallHandler, state.Decision)

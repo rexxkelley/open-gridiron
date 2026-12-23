@@ -94,6 +94,21 @@ public sealed record PressSnapshot(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Holding { get; init; }
 
+    /// <summary>Who is getting the better of it while hands are on: 1 the receiver, -1 the defender, 0 nobody yet.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Edge { get; init; }
+
+    /// <summary>The tick on which a release stops faking and goes.</summary>
+    public static int DriveTick(ReleaseFootwork footwork) => footwork switch
+    {
+        ReleaseFootwork.FootFire => 17,
+        ReleaseFootwork.Split => 9,
+        ReleaseFootwork.Hesitation => 19,
+        ReleaseFootwork.Diamond => 15,
+        ReleaseFootwork.DoubleMove => 21,
+        _ => 0
+    };
+
     internal void Validate(SimulationTick tick)
     {
         if (Defender.Value <= 0 || Receiver.Value <= 0 || Defender == Receiver || !Enum.IsDefined(Technique) ||
