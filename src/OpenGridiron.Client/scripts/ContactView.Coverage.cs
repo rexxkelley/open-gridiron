@@ -49,7 +49,7 @@ internal sealed partial class ContactView
     private bool RunRoute(ContactActor actor, ref Runner man, int index, PracticeMotion motion, PlayerSnapshot pose, bool releasing)
     {
         if (index >= 11 || _attack == 0f || _current.Intelligence?.Players is not { } rows || index >= rows.Count || rows[index].Kind != AssignmentKind.PassRoute ||
-            !WithThePasser || !actor.HasClip("WRStemVertical"))
+            !WithThePasser || _quarterbacks.Contains(actor.PlayerId) || !actor.HasClip("WRStemVertical"))
         {
             return false;
         }

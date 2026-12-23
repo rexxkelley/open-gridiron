@@ -22,13 +22,14 @@ public sealed partial class MainMenuRouter
     /// <summary>
     /// Group 10: what players do after the whistle, in an AI game on the ordinary controller. The first time each clip is
     /// cued it is followed from just before to just after, a sheet of twelve. <c>--seed</c>, <c>--clips A,B</c> for only
-    /// those, <c>--snaps N</c> scrimmage plays, <c>--seconds S</c>, <c>--no-images</c> to only count what the game reached.
+    /// those, <c>--snaps N</c> scrimmage plays, <c>--seconds S</c>, <c>--temper Expressive</c> to give everybody the same one, <c>--no-images</c> to only count what the game reached.
     /// </summary>
     private async Task CaptureReactions()
     {
         string[] args = OS.GetCmdlineUserArgs();
         ulong seed = ulong.TryParse(ReadOption(args, "--seed"), out ulong asked) ? asked : 42;
         int plays = int.TryParse(ReadOption(args, "--snaps"), out int most) ? most : 40;
+        Temper.Only = ReadOption(args, "--temper");
         string[]? only = ReadOption(args, "--clips")?.Split(',');
         bool images = !args.Contains("--no-images", StringComparer.Ordinal);
         ExhibitionController c = StartReview(ControlMode.Ai, ControlMode.Ai, seed);
@@ -137,8 +138,7 @@ public sealed partial class MainMenuRouter
         RenderingServer.RenderLoopEnabled = true;
         Engine.TimeScale = 1;
         c.SetProcess(false);
-        string[] listed = [.. ContactAnimationPlan.AfterPlayLibrary.Clips];
-        GD.Print($"OPENGRIDIRON_REACTIONS seed={seed} plays={watched} " +
-            string.Join(' ', listed.Select(static clip => $"{clip}={ClipTelemetry.Starts.GetValueOrDefault(clip)}")));
+        string[] never = [.. ContactAnimationPlan.AfterPlayLibrary.Clips.Where(static clip => !ClipTelemetry.Starts.ContainsKey(clip))];
+        GD.Print($"OPENGRIDIRON_REACTIONS seed={seed} plays={watched} " + string.Join(' ', ClipTelemetry.Starts.Select(static pair => $"{pair.Key}={pair.Value}").Concat(never.Select(static clip => $"{clip}=0"))));
     }
 }

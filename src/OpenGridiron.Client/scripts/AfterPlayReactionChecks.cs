@@ -123,6 +123,13 @@ internal static class AfterPlayReactionChecks
                     float apart = FieldPoint.Distance(now[cue.Player.Value - 1].PositionMeters, now[partner.Value - 1].PositionMeters);
                     // The two bodies close the last of it themselves (ContactView.PresentTogether).
                     Require(MathF.Abs(apart - AfterPlayChoreography.Meetings[pair]) < 0.85f, $"{label}: {pair} finds them {apart:F2} m apart.");
+                    foreach ((PlayerSnapshot man, PlayerSnapshot other) in new[] { (now[cue.Player.Value - 1], now[partner.Value - 1]), (now[partner.Value - 1], now[cue.Player.Value - 1]) })
+                    {
+                        FieldPoint way = other.PositionMeters - man.PositionMeters;
+                        double off = Math.Abs(FieldCoordinates.NormalizeHeadingRadians(Math.Atan2(way.Y, way.X) - man.HeadingRadians));
+                        Require(off < 1.0, $"{label}: {pair}, and P{man.PlayerId.Value} looks {off * 57.3:F0} degrees past P{other.PlayerId.Value}.");
+                    }
+
                     (met, helped) = pair.StartsWith("TeammateHelpUp", StringComparison.Ordinal) ? (met, helped + 1) : (met + 1, helped);
                 }
             }

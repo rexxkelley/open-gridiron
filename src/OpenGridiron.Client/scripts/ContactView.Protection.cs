@@ -33,6 +33,8 @@ internal sealed partial class ContactView
         public int Scans;
         public bool Fights;
         public bool Beaten;
+        /// <summary>A fight has ended and he has not yet got himself back in shape for the next.</summary>
+        public bool Shaken;
         public float Alone = 9f;
         /// <summary>Seconds since he last had somebody to watch.</summary>
         public float Lost;
@@ -115,7 +117,7 @@ internal sealed partial class ContactView
         bool fights = FightOf(actor.PlayerId) is not null;
         if (fights != man.Fights)
         {
-            (man.Fights, man.Alone) = (fights, 0f);
+            (man.Fights, man.Alone, man.Shaken) = (fights, 0f, !fights);
         }
 
         if (fights || actor.InTackle || actor.OnGround || ContactStatusFor(actor.PlayerId) != ContactStatus.Open ||
@@ -139,20 +141,16 @@ internal sealed partial class ContactView
             return;
         }
 
+        if (man.Shaken && man.Alone > 0.3f)
+        {
+            // Beaten, he looks for where the man went; when the rusher leaves because the ball has, he is only getting his feet back.
+            actor.PlayLayer(Sided(man.Beaten && PocketLive() ? "RBBlockRecover" : "RBProtectRecover", across > 0f), LayerMask.Upper, 0f, 0.14f, 0.22f);
+            (man.Shaken, man.Beaten) = (false, false);
+        }
+
         if (chipping || !PocketLive())
         {
             return;
-        }
-
-        if (man.Alone < 0.02f && !man.Beaten)
-        {
-            // Off him, and still on his feet.
-            actor.PlayLayer(Sided("RBProtectRecover", across > 0f), LayerMask.Upper, 0f, 0.14f, 0.22f);
-        }
-        else if (man.Beaten && man.Alone > 0.5f)
-        {
-            man.Beaten = false;
-            actor.PlayLayer(Sided("RBBlockRecover", across > 0f), LayerMask.Upper, 0f, 0.14f, 0.22f);
         }
 
         PlayerSnapshot? threat = read.Threat is { } his && _current.Tick.Value >= read.SeenTick.Value ? PoseFor(_current, his) : null;
@@ -311,7 +309,7 @@ internal sealed partial class ContactView
         float pace = pose.VelocityMetersPerSecond.Length(), roll = TackleSelection.Roll(_playSeed + (ulong)row.ContactTick.Value, 83);
         string clip = row.Outcome == BackBlockOutcome.Missed ? Sided("RBChipMiss", left)
             : row.Outcome == BackBlockOutcome.Redirected && roll < 0.55f ? Sided("RBChipRedirect", left)
-            : pace > 3.4f ? Sided("RBChipShoulder", left)
+            : pace > 2f ? Sided("RBChipShoulder", left)
             : roll > 0.7f ? Sided("RBChipHand", left)
             : left ? "RBChipLeft" : "RBChipRight";
         float contact = ClipMarkers.Seconds(clip, row.Outcome == BackBlockOutcome.Missed ? "Swing" : "Contact", 0.12f);

@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using Godot;
+using OpenGridiron.Contracts;
+using FieldPosition = System.Numerics.Vector3;
 
 namespace OpenGridiron.Client;
 
-/// <summary>Lab overlays (<c>--overlay contact,feet,bodies,motion,readout|all</c>, or the panel's check boxes).</summary>
+/// <summary>Lab overlays (<c>--overlay contact,feet,bodies,motion,readout,duels|all</c>, or the panel's check boxes).</summary>
 [Flags]
-internal enum TackleOverlay { None = 0, Contact = 1, Feet = 2, Bodies = 4, Motion = 8, Readout = 16, All = 31 }
+internal enum TackleOverlay { None = 0, Contact = 1, Feet = 2, Bodies = 4, Motion = 8, Readout = 16, Duels = 32, All = 63 }
 
 /// <summary>
 /// What the tackle solver is doing, drawn over the players it is doing it to. It reads
@@ -47,13 +49,18 @@ internal sealed partial class TackleLab
         }
 
         _lines.ClearSurfaces();
-        if ((_overlay & ~TackleOverlay.Readout) == 0 || _view.Tackle is not { } tackle)
+        if ((_overlay & ~TackleOverlay.Readout) == 0)
         {
             return;
         }
 
         _lines.SurfaceBegin(Mesh.PrimitiveType.Lines);
-        for (int i = 0; i < tackle.BodyCount; i++)
+        if (_overlay.HasFlag(TackleOverlay.Duels))
+        {
+            DrawDuels();
+        }
+
+        for (int i = 0; _view.Tackle is { } tackle && i < tackle.BodyCount; i++)
         {
             TackleFollowThrough.BodyReadout body = tackle.Read(i);
             Color color = BodyColors[i % BodyColors.Length];
@@ -95,6 +102,84 @@ internal sealed partial class TackleLab
         // An empty surface is an error in Godot; one degenerate line keeps it legal.
         Line(Vector3.Zero, Vector3.Zero, Colors.White);
         _lines.SurfaceEnd();
+    }
+
+    /// <summary>
+    /// The committed contests away from a tackle: a press defender and his receiver with the side the release wants, a back
+    /// and the rusher he has seen, everybody going for a loose ball with where he means to put his hands and how far they
+    /// reach, and the way every man is moving.
+    /// </summary>
+    private void DrawDuels()
+    {
+        foreach (PlayerSnapshot player in _current.Players)
+        {
+            Vector3 at = PracticeField.Point(player.PositionMeters) + Vector3.Up * 0.05f;
+            DrawArrow(at, at + PracticeField.Point(player.VelocityMetersPerSecond) * 0.2f, Colors.White);
+        }
+
+        foreach (PressSnapshot press in _current.Intelligence?.Press ?? [])
+        {
+            Color color = press.Edge > 0 || press.Outcome is PressOutcome.CleanRelease or PressOutcome.ReceiverLeverage or PressOutcome.Avoided or PressOutcome.Missed ? BodyColors[0]
+                : press.Edge < 0 || press.Outcome is PressOutcome.Pinned or PressOutcome.Redirected ? BodyColors[1] : Colors.White;
+            Vector3 receiver = Chest(press.Receiver);
+            Line(Chest(press.Defender), receiver, press.Phase == PressPhase.Done ? color.Darkened(0.5f) : color);
+            DrawArrow(receiver, receiver + PracticeField.Point(new FieldPosition(0f, press.ReleaseSide * 0.7f, 0f)), ReachColor);
+        }
+
+        foreach (BackReadSnapshot read in _current.Intelligence?.BackReads ?? [])
+        {
+            if (read.Threat is { } threat)
+            {
+                Line(Chest(read.Back), Chest(threat), ReachColor);
+            }
+        }
+
+        foreach (RecoverySnapshot attempt in _current.Contact?.LooseBall?.Attempts ?? [])
+        {
+            Vector3 aim = PracticeField.Point(attempt.AimMeters);
+            Color color = attempt.Phase switch { RecoveryPhase.Secured => HeldColor, RecoveryPhase.Missed => Colors.Red, _ => ReachColor };
+            Line(Chest(attempt.Player), aim, color);
+            DrawRing(aim + Vector3.Up * 0.02f, Vector3.Up, attempt.ReachMeters, color);
+        }
+
+        Vector3 Chest(PlayerId player) => _view.Actors[player].Root.GlobalPosition + Vector3.Up * 1.2f;
+    }
+
+    /// <summary>The same in words, for the two men the tape is about and whoever is on the ball.</summary>
+    private string DuelReadout()
+    {
+        bool About(PlayerId player) => player == _tape.Carrier || player == _tape.Tackler;
+        var text = new System.Text.StringBuilder();
+        foreach (PressSnapshot press in (_current.Intelligence?.Press ?? []).Where(press => About(press.Receiver) || About(press.Defender)))
+        {
+            float apart = System.Numerics.Vector3.Distance(Man(press.Receiver).PositionMeters, Man(press.Defender).PositionMeters);
+            text.Append(System.Globalization.CultureInfo.InvariantCulture,
+                $"{press.Technique} {press.Leverage} {press.Phase} {press.Outcome} | {press.Footwork}/{press.Hands} v {press.Jam} | {apart:F1} m\n");
+        }
+
+        foreach (BackReadSnapshot read in (_current.Intelligence?.BackReads ?? []).Where(read => About(read.Back)))
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"back {read.Back.Value}: {(read.Released ? "released" : read.Threat is { } threat ? $"has P{threat.Value}" : "looking")}\n");
+        }
+
+        foreach (BackBlockSnapshot block in (_current.Contact?.BackBlocks ?? []).Where(block => About(block.Back)))
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"{block.Style} on P{block.Rusher.Value}: {block.Outcome}\n");
+        }
+
+        if (_current.Contact?.LooseBall is { } loose)
+        {
+            text.Append(string.Join(' ', loose.Attempts.Select(static attempt => $"P{attempt.Player.Value}:{attempt.Technique}:{(attempt.Miss == RecoveryMiss.None ? attempt.Phase.ToString() : attempt.Miss.ToString())}"))).Append('\n');
+        }
+
+        foreach (PlayerAssignmentSnapshot job in (_current.Intelligence?.Players ?? []).Where(job => About(job.Player)))
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"P{job.Player.Value} {job.Kind} {(job.Kind == AssignmentKind.PassRoute ? $"{job.Route} {job.Move} at {job.DepthMeters:F0} m " : "")}{Man(job.Player).VelocityMetersPerSecond.Length():F1} m/s\n");
+        }
+
+        return text.ToString();
+
+        PlayerSnapshot Man(PlayerId player) => _current.Players.First(p => p.PlayerId == player);
     }
 
     private void DrawHand(in TackleFollowThrough.HandReadout hand)

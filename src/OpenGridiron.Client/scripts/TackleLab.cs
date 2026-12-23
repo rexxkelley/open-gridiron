@@ -530,6 +530,11 @@ internal sealed partial class TackleLab : Node3D
             {
                 _status.Text += "\n" + Readout();
             }
+
+            if (_overlay.HasFlag(TackleOverlay.Duels))
+            {
+                _status.Text += "\n" + DuelReadout();
+            }
         }
     }
 
@@ -686,7 +691,8 @@ internal sealed partial class TackleLab : Node3D
         box.AddChild(arm);
         foreach (TackleOverlay layer_ in new[]
                  {
-                     TackleOverlay.Contact, TackleOverlay.Feet, TackleOverlay.Bodies, TackleOverlay.Motion, TackleOverlay.Readout
+                     TackleOverlay.Contact, TackleOverlay.Feet, TackleOverlay.Bodies, TackleOverlay.Motion, TackleOverlay.Readout,
+                     TackleOverlay.Duels
                  })
         {
             var show = new CheckBox
@@ -697,6 +703,7 @@ internal sealed partial class TackleLab : Node3D
                     TackleOverlay.Feet => "Show planted feet",
                     TackleOverlay.Bodies => "Show collision shapes",
                     TackleOverlay.Motion => "Show center of mass, velocity",
+                    TackleOverlay.Duels => "Show press, protection and loose-ball duels",
                     _ => "Show phase, clips, weights, outcome"
                 },
                 ButtonPressed = _overlay.HasFlag(layer_)

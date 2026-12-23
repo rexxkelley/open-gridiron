@@ -58,7 +58,8 @@ internal sealed partial class TackleLab
 
             IEnumerable<TackleLabTape> tapes = KickLab.Parse(name => Option(args, name)) is { } kick ? kick.Tapes(plays, seed)
                 : EventTapes(wanted, kind, who, plays, seed, press);
-            if (Option(args, "--clip") is { } clips)
+            string? clips = Option(args, "--clip");
+            if (clips is not null)
             {
                 tapes = await FirstUses(clips.Split(','), kind, seeds,
                     ulong.TryParse(Option(args, "--search"), out ulong budget) ? budget : SearchMilliseconds);
@@ -72,13 +73,22 @@ internal sealed partial class TackleLab
                 var metrics = new MotionMetrics();
                 metrics.Watch(_view);
                 var shots = viewports.ToDictionary(v => v.Name, _ => new List<Image>());
-                int next = 0;
+                int next = 0, seen = 0;
+                string asked = tape.Name.Split('-')[0];
+                RenderingServer.RenderLoopEnabled = false;
+                while (clips is not null && RelativeSeconds < times[0] / 1000.0 - 0.3 && !Finished)
+                {
+                    AdvanceUndrawn();
+                }
+
+                RenderingServer.RenderLoopEnabled = true;
                 double end = times[^1] / 1000.0;
                 // --rise MS gets the runner up again that long after the moment, as the after-play does.
                 double rises = double.TryParse(Option(args, "--rise"), CultureInfo.InvariantCulture, out double ms) ? ms / 1000 : double.MaxValue;
                 while (RelativeSeconds < end + 0.02 && !Finished)
                 {
                     Advance(1.0 / 60);
+                    seen += _view.Actors.TryGetValue(tape.Carrier, out ContactActor? he) && (he.PlayingClip == asked || he.LayerClip == asked) ? 1 : 0;
                     if (RelativeSeconds >= rises)
                     {
                         rises = double.MaxValue;
@@ -95,7 +105,7 @@ internal sealed partial class TackleLab
                     {
                         Aim(camera, name);
                         label.Text = FormattableString.Invariant(
-                            $"{tape.Name}  {RelativeSeconds * 1000:F0} ms\nA {Describe(tape.Carrier)}  B {Describe(tape.Tackler)}");
+                            $"{tape.Name}  {RelativeSeconds * 1000:F0} ms\nA {Describe(tape.Carrier)}  B {Describe(tape.Tackler)}\n{(_overlay.HasFlag(TackleOverlay.Duels) ? DuelReadout() : "")}");
                         label.AddThemeFontSizeOverride("font_size", 11);
                     }
 
@@ -134,7 +144,7 @@ internal sealed partial class TackleLab
 
                 made++;
                 total.Add(metrics);
-                GD.Print($"OPENGRIDIRON_MOTION {tape.Name} {metrics.Summary()} took={(Time.GetTicksMsec() - began) / 1000.0:F1}s");
+                GD.Print($"OPENGRIDIRON_MOTION {tape.Name} {metrics.Summary()} seen={seen} took={(Time.GetTicksMsec() - began) / 1000.0:F1}s");
             }
 
             GD.Print($"OPENGRIDIRON_MOTION_TOTAL {total.Summary()}");
@@ -225,16 +235,26 @@ internal sealed partial class TackleLab
     /// The situation asked for instead of whatever the seeds bring: <c>--call id,id</c> and <c>--against id</c> (part of a
     /// name will do), <c>--snap High|Low|WideLeft|WideRight|Bobble</c>, <c>--lefty</c> for a left-handed quarterback, and
     /// <c>--technique Press|SoftPress|Bail|Catch --leverage Inside|Outside|HeadUp --release FootFire --hands Swim</c> for the line.
+    /// <c>--skill 0.9:0.5</c> rates the corners and the receivers against them, 0 to 1.
     /// <c>--follow</c> keeps the camera on the first man alone.
     /// </summary>
     internal sealed record LabSetup(string[]? Offense = null, string[]? Defense = null, SnapKind? Snap = null, bool Lefty = false,
-        PressLook? Press = null)
+        PressLook? Press = null, (float Corner, float Receiver)? Skill = null)
     {
         public static LabSetup Parse(Func<string, string?> option, bool lefty) => new(option("--call")?.Split(','),
             option("--against")?.Split(','), Enum.TryParse(option("--snap"), ignoreCase: true, out SnapKind snap) ? snap : null, lefty,
             option("--technique") is null && option("--release") is null && option("--hands") is null && option("--leverage") is null ? null
                 : new PressLook(Named<PressTechnique>("--technique", option), Named<PressLeverage>("--leverage", option),
-                    Named<ReleaseFootwork>("--release", option), Named<ReleaseHands>("--hands", option)));
+                    Named<ReleaseFootwork>("--release", option), Named<ReleaseHands>("--hands", option)),
+            option("--skill")?.Split(':') is [{ } corner, { } receiver] ? (float.Parse(corner, CultureInfo.InvariantCulture), float.Parse(receiver, CultureInfo.InvariantCulture)) : null);
+
+        public SlotAbilityOverride[]? Abilities(PlayDefinition offense, PlayDefinition defense) => Skill is not { } skill ? null
+            : [.. offense.Slots.Where(static slot => slot.Role == PositionRole.Receiver).Select(slot => Rated(slot.Slot, skill.Receiver)),
+                .. defense.Slots.Where(static slot => slot.Role is PositionRole.Cornerback or PositionRole.Safety).Select(slot => Rated(slot.Slot + 11, skill.Corner))];
+
+        private static SlotAbilityOverride Rated(int slot, float skill) => new(slot,
+            Contact: ContactAttributes.Reference with { Strength = skill, Grip = skill, Anticipation = skill, Balance = skill, ShedTechnique = skill },
+            Intelligence: PlayerIntelligenceProfile.Reference with { TechniqueDiscipline = skill });
 
         private static T? Named<T>(string name, Func<string, string?> option) where T : struct, Enum =>
             Enum.TryParse(option(name), ignoreCase: true, out T value) ? value : null;
@@ -264,7 +284,7 @@ internal sealed partial class TackleLab
         {
             watched++;
             PlayDefinition play = offense[number % offense.Length], call = defense[number * 7 % defense.Length];
-            if (TackleLabTape.Around(play, call, (ulong)number, from) is not { } whole)
+            if (TackleLabTape.Around(play, call, (ulong)number, from, look: _asked.Press, abilities: _asked.Abilities(play, call)) is not { } whole)
             {
                 continue;
             }
@@ -279,7 +299,8 @@ internal sealed partial class TackleLab
                 {
                     string? now = actor.LayerClip is { } layer && missing.Contains(layer) ? layer : actor.PlayingClip;
                     if (now is not null && now != before.GetValueOrDefault(id) && missing.Remove(now) &&
-                        TackleLabTape.Around(play, call, (ulong)number, from, id, whole.FirstStep + Math.Max(0, _step - 1)) is { } tape)
+                        TackleLabTape.Around(play, call, (ulong)number, from, id, whole.FirstStep + Math.Max(0, _step - 1),
+                            look: _asked.Press, abilities: _asked.Abilities(play, call)) is { } tape)
                     {
                         found.Add(tape.Named($"{now}-{play.Id}-{number}"));
                     }
@@ -349,7 +370,7 @@ internal sealed partial class TackleLab
         {
             int number = seed + i;
             if (TackleLabTape.Around(offense[number % offense.Length], defense[number * 7 % defense.Length],
-                    (ulong)number, wanted, who, press: press?.Fresh(), snap: _asked.Snap, look: _asked.Press) is { } tape)
+                    (ulong)number, wanted, who, press: press?.Fresh(), snap: _asked.Snap, look: _asked.Press, abilities: _asked.Abilities(offense[number % offense.Length], defense[number * 7 % defense.Length])) is { } tape)
             {
                 made++;
                 yield return tape;

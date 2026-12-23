@@ -45,7 +45,10 @@ internal readonly record struct Temper(string Name, float Celebrates, float Frus
         new("Expressive", 1.00f, 0.90f, 0.60f, 1.00f), new("VocalLeader", 0.70f, 0.40f, 1.00f, 0.65f), new("TeamOriented", 0.60f, 0.35f, 1.00f, 0.45f)
     ];
 
-    public static Temper Of(int character) => Profiles[(int)(AfterPlayChoreography.Hash01(0x54454D50UL, character, 1) * Profiles.Length)];
+    /// <summary>Everybody has this one, for looking at it (<c>--temper</c>). Null in a game.</summary>
+    public static string? Only { get; set; }
+
+    public static Temper Of(int character) => Only is { } name ? Profiles.First(temper => temper.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) : Profiles[(int)(AfterPlayChoreography.Hash01(0x54454D50UL, character, 1) * Profiles.Length)];
 }
 
 /// <summary>
@@ -544,6 +547,7 @@ internal sealed partial class AfterPlayChoreography
 
         goes.Target = waits.StopPoint + new FieldPoint(way * gap, 0f);
         goes.WalkSpeed = 3.1f;
+        goes.Meets = Math.Atan2(-way.Y, -way.X);
         goes.MoveAt = moves;
         waits.ReactHeading = Math.Atan2(way.Y, way.X);
         waits.MoveAt = MathF.Max(waits.MoveAt, at + length);
@@ -589,6 +593,7 @@ internal sealed partial class AfterPlayChoreography
         float distance = away.Length(), gap = Meetings[cue.Clip!];
         FieldVector way = distance > 0.05f ? away / distance : new FieldVector(0f, 1f);
         goes.Target = new FieldPoint(body + way * gap, 0f);
+        goes.Meets = Math.Atan2(-way.Y, -way.X);
         goes.MoveAt = MathF.Max(goes.MoveAt, ElapsedSeconds);
         waits.ReactHeading = Math.Atan2(way.Y, way.X);
         float arrives = goes.MoveAt + Track.WalkDuration(MathF.Abs(distance - gap), goes.WalkSpeed) - 0.1f, begins = MathF.Max(cue.AtSeconds, arrives);
@@ -671,6 +676,7 @@ internal sealed partial class AfterPlayChoreography
         }
 
         (helper.Target, helper.WalkSpeed, helper.MoveAt) = (spot, 3.4f, moves);
+        helper.Meets = side + Math.PI;
         helper.FinalizeWalk();
         _cues.RemoveAll(cue => cue.Player == player && cue.Kind == AfterPlayCueKind.GetUp);
         (down.GetUpAt, down.RiseSeconds) = (at, Frames[family] / 60f / HelpPlaybackScale);

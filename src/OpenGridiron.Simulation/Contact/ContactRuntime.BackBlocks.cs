@@ -107,7 +107,7 @@ internal sealed partial class ContactRuntime
         float mass = roster[rusher].PhysicalProperties.MassKilograms, pace = velocity.Length();
         float nimble = Math.Clamp((118f - mass) / 30f, 0f, 1f);
         float sees = 0.08f + 0.55f * Math.Clamp(skill.Anticipation - 0.45f, 0f, 0.5f);
-        float over = 0.03f + 0.13f * nimble;
+        float over = 0.08f + 0.13f * nimble;
         float falls = Math.Clamp(0.30f + 0.05f * (pace - 3f) + 0.5f * (0.8f - skill.Balance), 0.12f, 0.6f);
         float roll = (float)FinishRoll(back, rusher, tick, 12);
         Vector2 way = pace > 0.1f ? velocity / pace : Facing(_bodies[rusher]);

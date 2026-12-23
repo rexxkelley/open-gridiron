@@ -602,9 +602,10 @@ internal sealed class TackleLabTape
     }
 
     public static TackleLabTape? Around(PlayDefinition offense, PlayDefinition defense, ulong seed, string wanted,
-        PlayerId? who = null, int? atStep = null, MovePress? press = null, SnapKind? snap = null, PressLook? look = null)
+        PlayerId? who = null, int? atStep = null, MovePress? press = null, SnapKind? snap = null, PressLook? look = null,
+        IReadOnlyList<SlotAbilityOverride>? abilities = null)
     {
-        var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, press is null, null, false, press?.Line ?? -20f, 1, true)
+        var options = new PlayOptions(offense, defense, CoverageShell.Man, seed, press is null, abilities, false, press?.Line ?? -20f, 1, true)
         { SkilledMovement = true, Snap = snap, Press = look };
         using MatchRunner runner = PlayDrill.Create(options);
         var pad = new PlayController(runner);
@@ -802,8 +803,8 @@ internal sealed class TackleLabTape
             .Concat(moment.Players.Where(p => p.TeamId != self.TeamId)
                 .OrderBy(p => Vector3.DistanceSquared(p.PositionMeters, self.PositionMeters)).Select(p => p.PlayerId))
             .First();
-        // A route is measured from where he lined up, so that one is watched from the snap.
-        int start = wanted.StartsWith("Route:", StringComparison.Ordinal) ? 0 : Math.Max(0, at - 45);
+        // A route is measured from where he lined up, and a clip follows from the ones before it: those are watched from the snap.
+        int start = atStep is not null || wanted.StartsWith("Route:", StringComparison.Ordinal) ? 0 : Math.Max(0, at - 45);
         MatchSnapshot last = steps[^1].Snapshot;
         List<StepResult> trimmed = steps.GetRange(start, steps.Count - start);
         for (int i = 1; i <= HoldTicks; i++)

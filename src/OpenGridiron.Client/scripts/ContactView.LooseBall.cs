@@ -153,7 +153,7 @@ internal sealed partial class ContactView
         (string clip, bool body) = passer ? ("FumbleQuarterbackHit", false)
             : balance < 0.12f && roll < 0.4f ? ("FumbleReachRecovery", true)
             : balance < 0.45f && roll < 0.6f ? ("FumbleStumbleRelease", true)
-            : MathF.Abs(bearing) > 1.75f ? (speed > 4f && roll < 0.4f ? "FumbleRealization" : "FumbleStripRelease", false)
+            : MathF.Abs(bearing) > 1.75f ? (roll is < 0.4f or > 0.8f ? "FumbleRealization" : "FumbleStripRelease", false)
             : hitter is null || why == FumbleReason.CollisionStrip && roll < 0.35f ? ("FumbleDrop", false)
             : ("FumbleHitRelease", false);
         _lost = (man, clip == "FumbleDrop" ? clip : Sided(clip, man.BallInLeftArm), body);
@@ -205,14 +205,14 @@ internal sealed partial class ContactView
         float turned = Mathf.Wrap(go.Bearing - (float)pose.HeadingRadians, -MathF.PI, MathF.PI);
         bool ballLeft = turned > 0f;
         // Up again straight off a miss, he goes from where he is.
-        bool again = go.Try > 1 && _current.Tick.Value - man.MissedTick < 40;
+        bool again = go.Try > 1 && _current.Tick.Value - man.MissedTick < 75;
         bool joins = go.Grounds && go.ReachMeters > JoinsPileMeters;
         (string clip, bool sided, bool left) = go.Technique switch
         {
             _ when joins => (speed > 3.2f ? "RecoveryDiveContestSecond" : "RecoveryPileArrival", true, ballLeft),
             RecoveryTechnique.Kneel or RecoveryTechnique.Fall when again => ("RecoverSecondAttempt", true, ballLeft),
             RecoveryTechnique.Kneel => ("RecoverKneel", true, roll < 0.5f),
-            RecoveryTechnique.Fall when BalanceFor(go.Player) < 0.5f => ("RecoverCollapse", true, turned < 0f),
+            RecoveryTechnique.Fall when BalanceFor(go.Player) < 0.8f => ("RecoverCollapse", true, turned < 0f),
             RecoveryTechnique.Fall => Falls(pose, roll),
             RecoveryTechnique.Slide => ("RecoverSlide", true, turned < 0f),
             RecoveryTechnique.Dive when MathF.Abs(across) > 0.42f => ("RecoverDiveLateral", true, across < 0f),
@@ -260,8 +260,8 @@ internal sealed partial class ContactView
         return go.AimMeters.Z > 0.32f || ball is { } bouncing && MathF.Abs(bouncing.VelocityMetersPerSecond.Z) > 1.6f && bouncing.PositionMeters.Z > 0.35f
             ? ("RecoverScoopBounce", false, false)
             : MathF.Abs(turn) > 1.9f && speed < 6f ? ("RecoverScoopTurn", true, turn > 0f)
+            : roll < 0.3f && speed < 6.5f ? ("RecoverScoopTwoHand", false, false)
             : speed > 5.2f ? ("RecoverScoopMoving", true, ballLeft)
-            : roll < 0.4f ? ("RecoverScoopTwoHand", false, false)
             : (ballLeft ? "RecoverScoopLeft" : "RecoverScoopRight", false, ballLeft);
     }
 
@@ -326,6 +326,9 @@ internal sealed partial class ContactView
                 actor.PlayLayer(Sided(go.Miss == RecoveryMiss.Overrun || speed > 5.5f && go.Miss == RecoveryMiss.Late ? "RecoverOverrun" : "RecoverScoopMiss", man.Left),
                     LayerMask.Upper, 0f, 0.08f, 0.24f);
                 break;
+            case RecoveryTechnique.Reach when go.Miss == RecoveryMiss.Overrun && speed > 2f:
+                actor.PlayLayer(Sided("RecoverOverrun", man.Left), LayerMask.Upper, 0f, 0.08f, 0.24f);
+                break;
             case RecoveryTechnique.Reach:
                 actor.PlayBodyClip(man.Left ? "RecoverReachMissLeft" : "RecoverReachMissRight", 0f, 0.09f);
                 break;
@@ -380,7 +383,7 @@ internal sealed partial class ContactView
             }
 
             bool settled = man.Actor.PlayingClip is { } now && (ContactAnimationPlan.SituationLoops.Contains(now) ||
-                man.Actor.ClipSeconds >= ClipMarkers.Seconds(now, place == 1 ? "Tucked" : "Settle", 0.4f));
+                man.Actor.ClipSeconds >= ClipMarkers.Seconds(now, "Tucked", 0.35f));
             if (man.Holds != holds && settled)
             {
                 bool jolted = place == 1 && count == 2 && attempts.Any(row => row.Phase == RecoveryPhase.Contested && row.Player != go.Player &&

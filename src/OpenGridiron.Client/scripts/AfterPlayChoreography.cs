@@ -953,6 +953,8 @@ internal sealed partial class AfterPlayChoreography
         public float ActPace = 1f;
         /// <summary>Which way he faces for it.</summary>
         public double? ReactHeading;
+        /// <summary>He has walked over to somebody: the way that man is, once he gets there.</summary>
+        public double? Meets;
         public string? RiseClip;
         public float RiseScale = GetUpPlaybackScale;
         public float RiseSeconds = GetUpSeconds;
@@ -1002,7 +1004,15 @@ internal sealed partial class AfterPlayChoreography
                 from = LerpAngle(from, toward, SmoothStep((t - MathF.Max(starts, GetUpAt >= 0 ? GetUpAt : CoastSeconds * 0.7f)) / 0.45f));
             }
 
-            return LerpAngle(from, _walkHeading, SmoothStep((t - TurnStart) / TurnSeconds));
+            if (Meets is not { } him)
+            {
+                return LerpAngle(from, _walkHeading, SmoothStep((t - TurnStart) / TurnSeconds));
+            }
+
+            // A step back to make room is taken facing him.
+            bool backs = Math.Abs(FieldCoordinates.NormalizeHeadingRadians(_walkHeading - him)) > 1.6;
+            float there = backs ? MathF.Max(CoastSeconds * 0.7f, MoveAt - 0.3f) : MoveAt + WalkDuration(_walkLength, WalkSpeed) - 0.55f;
+            return LerpAngle(backs ? from : LerpAngle(from, _walkHeading, SmoothStep((t - TurnStart) / TurnSeconds)), him, SmoothStep((t - there) / 0.45f));
         }
 
         public static float WalkDuration(float distance, float speed) =>
